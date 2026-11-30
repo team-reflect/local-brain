@@ -1,6 +1,11 @@
 import { useEffect, useRef, type ReactNode } from 'react'
-import { LoaderCircle, RefreshCw } from 'lucide-react'
-import { localDateString, type DailyBriefNote } from '@local-brain/core'
+import { AlertCircle, CheckCircle2, LoaderCircle, RefreshCw } from 'lucide-react'
+import {
+  localDateString,
+  STALE_SOURCE_DAYS,
+  type BrainHealth,
+  type DailyBriefNote,
+} from '@local-brain/core'
 import { Alert } from '../components/alert'
 import { Button } from '../components/button'
 import { ChatMarkdown } from '../components/chat/chat-markdown'
@@ -19,6 +24,7 @@ import { metaText, sectionLabel } from '../lib/ui'
 import { cn } from '../lib/utils'
 import { useRouter } from '../routing/router'
 import {
+  useBrainHealth,
   useDailyBriefNote,
   useGenerateDailyBrief,
   useInteractions,
@@ -27,6 +33,9 @@ import {
   useTasks,
 } from '../lib/queries'
 import { groupTodayTasks } from './today-task-groups'
+
+const EMBEDDING_COVERAGE_ATTENTION_THRESHOLD = 95
+const STALE_TASKS_ATTENTION_THRESHOLD = 10
 
 /** The Today brief: a generated-operating-brief shell over real queries. */
 export function TodaySurface(): ReactNode {
@@ -37,6 +46,7 @@ export function TodaySurface(): ReactNode {
   const tasks = useTasks()
   const interactions = useInteractions(5)
   const modelSettings = useModelSettings()
+  const health = useBrainHealth()
   const dailyBrief = useDailyBriefNote(today)
   const generateBrief = useGenerateDailyBrief(today)
   const taskGroups = groupTodayTasks(tasks.data ?? [], today)
@@ -81,6 +91,14 @@ export function TodaySurface(): ReactNode {
             </Button>
           )}
         />
+
+        {health.data ? (
+          <BrainHealthStrip
+            health={health.data}
+            onOpenStaleTasks={() => navigate({ kind: 'tasks', view: 'stale' })}
+            onOpenSemanticSearch={() => navigate({ kind: 'settings', section: 'search' })}
+          />
+        ) : null}
 
         <DailyBriefPanel
           note={dailyBrief.data ?? null}
@@ -211,6 +229,7 @@ function DailyBriefPanel({
   onConfigure: () => void
 }): ReactNode {
   const hasBrief = note !== null
+  const briefTimestamp = note?.generatedAt ?? note?.updatedAt ?? note?.createdAt ?? null
   const disabled = loading || generating || settingsLoading
   const headerAction = hasBrief ? (
     providersReady ? (
@@ -226,7 +245,13 @@ function DailyBriefPanel({
         {generating ? 'Generating' : 'Regenerate'}
       </Button>
     ) : (
-      <Button size="sm" variant="primary" disabled={settingsLoading} onClick={onConfigure}>
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={settingsLoading}
+        onClick={onConfigure}
+        className="h-auto px-0 underline-offset-4 hover:bg-transparent hover:underline"
+      >
         Add provider
       </Button>
     )
@@ -299,11 +324,140 @@ function DailyBriefPanel({
         )}
       </div>
 
-      {note?.generatedAt ? (
-        <p className={cn(metaText, '-mt-0.5 text-right text-[10px]')}>Generated {formatGeneratedAt(note.generatedAt)}</p>
+      {briefTimestamp ? (
+        <p className={cn(metaText, '-mt-0.5 text-right text-[10px]')}>
+          Generated {formatGeneratedAt(briefTimestamp)}
+        </p>
       ) : null}
     </section>
   )
+}
+
+function BrainHealthStrip({
+  health,
+  onOpenStaleTasks,
+  onOpenSemanticSearch,
+}: {
+  health: BrainHealth
+  onOpenStaleTasks: () => void
+  onOpenSemanticSearch: () => void
+}): ReactNode {
+  const syncStale =
+    (health.daysSinceLastSync !== null && health.daysSinceLastSync > STALE_SOURCE_DAYS) ||
+    health.staleSourceCount > 0
+  const embeddingsLow =
+    health.embeddings.totalChunks > 0 &&
+    health.embeddings.coveragePct < EMBEDDING_COVERAGE_ATTENTION_THRESHOLD
+  const staleTasksHigh = health.staleOpenTasks > STALE_TASKS_ATTENTION_THRESHOLD
+  const needsAttention = syncStale || embeddingsLow || staleTasksHigh
+
+  const syncLabel = formatSyncFreshness(health)
+  const indexLabel =
+    health.embeddings.totalChunks > 0
+      ? `${health.embeddings.coveragePct}% indexed`
+      : 'Index ready'
+  const linkClass =
+    'cursor-pointer font-mono text-[11px] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:rounded-sm'
+
+  if (!needsAttention) {
+    return (
+      <div
+        aria-label="Brain health"
+        data-health-state="healthy"
+        className="-mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground"
+      >
+        <CheckCircle2 aria-hidden className="size-3.5 shrink-0 text-emerald-600/80 dark:text-emerald-400/80" />
+        <span className="font-mono text-[11px]">{syncLabel}</span>
+        <span aria-hidden className="text-border">·</span>
+        <button
+          type="button"
+          onClick={onOpenSemanticSearch}
+          title={`${health.embeddings.embeddedChunks} / ${health.embeddings.totalChunks} chunks embedded`}
+          className={cn(linkClass, 'text-muted-foreground hover:text-foreground')}
+        >
+          {indexLabel}
+        </button>
+        {health.staleOpenTasks > 0 ? (
+          <>
+            <span aria-hidden className="text-border">·</span>
+            <button
+              type="button"
+              onClick={onOpenStaleTasks}
+              className={cn(linkClass, 'text-muted-foreground hover:text-foreground')}
+            >
+              {health.staleOpenTasks} stale {health.staleOpenTasks === 1 ? 'task' : 'tasks'}
+            </button>
+          </>
+        ) : null}
+      </div>
+    )
+  }
+
+  return (
+    <div
+      role="status"
+      aria-label="Brain health"
+      data-health-state="attention"
+      className="-mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-lg border border-amber-500/30 bg-amber-500/8 px-3 py-2 text-xs text-foreground"
+    >
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+        <AlertCircle aria-hidden className="size-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
+        <span
+          className={cn(
+            'font-mono text-[11px]',
+            syncStale ? 'text-amber-800 dark:text-amber-300' : 'text-muted-foreground',
+          )}
+        >
+          {syncLabel}
+        </span>
+        {health.staleSourceCount > 0 ? (
+          <>
+            <span aria-hidden className="text-amber-500/40">·</span>
+            <span className="font-mono text-[11px] text-amber-800 dark:text-amber-300">
+              {health.staleSourceCount} stale {health.staleSourceCount === 1 ? 'source' : 'sources'}
+            </span>
+          </>
+        ) : null}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <button
+          type="button"
+          onClick={onOpenSemanticSearch}
+          title={`${health.embeddings.embeddedChunks} / ${health.embeddings.totalChunks} chunks embedded`}
+          className={cn(
+            linkClass,
+            embeddingsLow
+              ? 'font-medium text-amber-800 dark:text-amber-300'
+              : 'text-muted-foreground hover:text-foreground',
+          )}
+        >
+          {indexLabel}
+        </button>
+        {health.staleOpenTasks > 0 ? (
+          <button
+            type="button"
+            onClick={onOpenStaleTasks}
+            className={cn(
+              linkClass,
+              staleTasksHigh
+                ? 'font-medium text-amber-800 dark:text-amber-300'
+                : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {health.staleOpenTasks} stale {health.staleOpenTasks === 1 ? 'task' : 'tasks'}
+          </button>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+function formatSyncFreshness(health: BrainHealth): string {
+  if (health.daysSinceLastSync === null) return 'No syncs yet'
+  if (health.daysSinceLastSync < 1) return 'Synced today'
+  const days = Math.floor(health.daysSinceLastSync)
+  return `Synced ${days}d ago`
 }
 
 function formatGeneratedAt(value: string): string {

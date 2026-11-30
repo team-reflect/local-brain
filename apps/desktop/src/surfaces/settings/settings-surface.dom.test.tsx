@@ -703,4 +703,58 @@ describe('SettingsSurface (Plan 08)', () => {
       ),
     )
   })
+
+  it('displays exact embedding coverage, pending count, and allows manual backfill on the same day', async () => {
+    const commands: string[] = []
+    const today = new Date()
+    const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+    installFakeBridge({
+      respond: (command) => {
+        commands.push(command)
+        if (command === 'embed_status' || command === 'embed_ensure') {
+          return { status: 'ready', model: 'all-MiniLM-L6-v2' }
+        }
+        return undefined
+      },
+      query: (sql, params) => {
+        if (sql.includes('settings')) {
+          const key = params[0]
+          if (key === 'embeddings.enabled') return [{ valueJson: 'true' }]
+          if (key === 'embeddings.lastBackfillAttemptDay') {
+            return [{ valueJson: JSON.stringify(todayKey) }]
+          }
+          return []
+        }
+        if (/select count\(\*\)/i.test(sql) && sql.includes('from "chunk_embeddings" as "ce"')) {
+          return [{ count: 0 }]
+        }
+        if (/select count\(\*\)/i.test(sql) && sql.includes('from "content_chunks" as "cc"')) {
+          return [{ count: 25 }]
+        }
+        if (/select count\(\*\)/i.test(sql)) {
+          return [{ count: 100 }]
+        }
+        return []
+      },
+    })
+
+    renderWithProviders(<SettingsSurface section="search" />)
+
+    expect(await screen.findByText('75 / 100 chunks embedded (75%)')).toBeDefined()
+    expect(screen.getByText('25 to embed')).toBeDefined()
+    expect(screen.getByText('today')).toBeDefined()
+
+    const bar = screen.getByRole('progressbar', { name: 'Semantic index coverage' })
+    expect(bar.getAttribute('aria-valuenow')).toBe('75')
+
+    const ensureCountBefore = commands.filter((command) => command === 'embed_ensure').length
+    fireEvent.click(screen.getByRole('button', { name: 'Update index' }))
+
+    await waitFor(() =>
+      expect(commands.filter((command) => command === 'embed_ensure')).toHaveLength(
+        ensureCountBefore + 1,
+      ),
+    )
+    expect(commands).not.toContain('embed_clear')
+  })
 })

@@ -7,9 +7,11 @@ import type { RecordKind } from '@local-brain/core'
  * and parse back with `routeFromPath`. `normalizeRoute` collapses anything
  * unrecognized to Today.
  */
+export type TaskRouteView = 'active' | 'waiting' | 'stale' | 'completed' | 'all'
+
 export type Route =
   | { kind: 'today' }
-  | { kind: 'tasks' }
+  | { kind: 'tasks'; view?: TaskRouteView }
   | { kind: 'network'; tab: 'graph' | 'people' | 'organizations' }
   | { kind: 'person'; id: string }
   | { kind: 'organization'; id: string }
@@ -55,6 +57,8 @@ export function routeForRecord(kind: RecordKind, id: string): Route | null {
 export function routesEqual(a: Route, b: Route): boolean {
   if (a.kind !== b.kind) return false
   switch (a.kind) {
+    case 'tasks':
+      return a.view === (b as Extract<Route, { kind: 'tasks' }>).view
     case 'network':
       return a.tab === (b as Extract<Route, { kind: 'network' }>).tab
     case 'person':
@@ -80,7 +84,7 @@ export function routeToPath(route: Route): string {
     case 'today':
       return '/today'
     case 'tasks':
-      return '/tasks'
+      return route.view ? `/tasks?view=${encodeURIComponent(route.view)}` : '/tasks'
     case 'network':
       return `/network?tab=${route.tab}`
     case 'person':
@@ -117,8 +121,21 @@ export function routeFromPath(pathWithQuery: string): Route {
     case undefined:
     case 'today':
       return { kind: 'today' }
-    case 'tasks':
-      return id ? { kind: 'task', id: decodeURIComponent(id) } : { kind: 'tasks' }
+    case 'tasks': {
+      if (id) return { kind: 'task', id: decodeURIComponent(id) }
+      const rawView = query.get('view')
+      if (rawView === 'done') return { kind: 'tasks', view: 'completed' }
+      if (
+        rawView === 'active' ||
+        rawView === 'waiting' ||
+        rawView === 'stale' ||
+        rawView === 'completed' ||
+        rawView === 'all'
+      ) {
+        return { kind: 'tasks', view: rawView }
+      }
+      return { kind: 'tasks' }
+    }
     case 'network': {
       const tab = query.get('tab')
       if (tab === 'people' || tab === 'organizations') return { kind: 'network', tab }

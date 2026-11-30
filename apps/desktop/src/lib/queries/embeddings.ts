@@ -17,6 +17,7 @@ import {
 import { runExclusiveBackfill } from '../embeddings-coordinator'
 import { errorMessage } from '../utils'
 import { ACTIVE_BRAIN_KEY } from './brains'
+import { BRAIN_HEALTH_KEY } from './health'
 
 /**
  * Semantic-search settings hooks (Reflect-embeddings port). The status query
@@ -249,7 +250,12 @@ export function useRebuildEmbeddings() {
     // the index wiped on disk. An onSuccess-only refresh would let Settings keep
     // showing a full/healthy index while the vectors are actually empty until the
     // next poll; on settle the UI reflects the wipe + sticky error immediately.
-    onSettled: () => queryClient.invalidateQueries({ queryKey: EMBEDDINGS_STATUS_KEY }),
+    onSettled: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: EMBEDDINGS_STATUS_KEY }),
+        queryClient.invalidateQueries({ queryKey: BRAIN_HEALTH_KEY }),
+      ])
+    },
   })
 }
 
@@ -271,6 +277,11 @@ export function useBackfillEmbeddingsNow() {
       void queryClient.invalidateQueries({ queryKey: EMBEDDINGS_STATUS_KEY })
       return promise
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: EMBEDDINGS_STATUS_KEY }),
+    onSettled: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: EMBEDDINGS_STATUS_KEY }),
+        queryClient.invalidateQueries({ queryKey: BRAIN_HEALTH_KEY }),
+      ])
+    },
   })
 }
