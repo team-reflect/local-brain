@@ -1,14 +1,18 @@
 import type { ReactNode } from 'react'
-import { DetailFields } from '../../components/detail-fields'
+import { sanitizeSnippet } from '@local-brain/core'
+import { Badge } from '../../components/badge'
+import { CopyChip, DetailFields, InitialsAvatar } from '../../components/detail-fields'
 import { DetailPage } from '../../components/detail-page'
+import { useInspector } from '../../components/inspector-sheet'
 import { LinkedRecords } from '../../components/linked-records'
-import { LinkedTasks } from '../../components/linked-tasks'
-import { PageHead } from '../../components/page-head'
 import {
   DetailLink,
   DetailNote,
+  DossierTasksSection,
   OrganizationProfilesSection,
   SourceTrailSection,
+  filterPastLinkedInteractions,
+  openLinkedRecord,
 } from '../../components/record-detail-sections'
 import {
   useExternalIdentities,
@@ -18,6 +22,8 @@ import {
   useRecordProvenance,
   useUnlinkFrom,
 } from '../../lib/queries'
+import { sectionLabel } from '../../lib/ui'
+import { useRouter } from '../../routing/router'
 
 function fullHeadquarters({
   hqCity,
@@ -33,6 +39,8 @@ function fullHeadquarters({
 }
 
 export function OrganizationDetail({ id }: { id: string }): ReactNode {
+  const { navigate } = useRouter()
+  const { openInspector } = useInspector()
   const organization = useOrganization(id)
   const links = useOrganizationLinks(id)
   const profiles = useOrganizationProfiles(id)
@@ -42,38 +50,103 @@ export function OrganizationDetail({ id }: { id: string }): ReactNode {
 
   return (
     <DetailPage query={organization} notFoundTitle="Organization not found">
-      {(o) => (
-        <>
-          <PageHead eyebrow="Organization" title={o.name} />
-          <DetailFields
-            fields={[
-              { label: 'Kind', value: o.kind ?? '—' },
-              { label: 'Domain', value: o.domain ?? '—' },
-              { label: 'Website', value: <DetailLink href={o.website} /> },
-              { label: 'Industry', value: o.industry ?? '—' },
-              { label: 'Location', value: o.location ?? '—' },
-              { label: 'Headquarters', value: fullHeadquarters(o) ?? '—' },
-              { label: 'Created', value: o.createdAt.slice(0, 10) },
-              { label: 'Updated', value: o.updatedAt.slice(0, 10) },
-              { label: 'Archived', value: o.archivedAt?.slice(0, 10) ?? '—' },
-            ]}
-          />
-          {o.headline ? <p className="text-sm leading-5 text-foreground">{o.headline}</p> : null}
-          {o.summary ? <p className="text-sm leading-5 text-foreground">{o.summary}</p> : null}
-          <DetailNote title="Notes">{o.notes}</DetailNote>
-          <OrganizationProfilesSection profiles={profiles.data} />
-          {links.data ? (
-            <>
-              <LinkedRecords title="People" records={links.data.people} onUnlink={onUnlink} />
-              <LinkedRecords title="Projects" records={links.data.projects} onUnlink={onUnlink} />
-              <LinkedRecords title="Documents" records={links.data.documents} onUnlink={onUnlink} />
-              <LinkedRecords title="Interactions" records={links.data.interactions} onUnlink={onUnlink} />
-              <LinkedTasks tasks={links.data.tasks} onUnlink={onUnlink} />
-            </>
-          ) : null}
-          <SourceTrailSection identities={identities.data} provenance={provenance.data} />
-        </>
-      )}
+      {(o) => {
+        const pastInteractions = links.data
+          ? filterPastLinkedInteractions(links.data.interactions)
+          : []
+        const summaryText = o.summary ? sanitizeSnippet(o.summary) : null
+
+        return (
+          <>
+            {/* Smart Organization Hero Header */}
+            <header className="flex flex-col gap-3 border-b border-border pb-4">
+              <div className="flex items-start gap-3.5">
+                <InitialsAvatar name={o.name} size="lg" className="mt-0.5" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className={sectionLabel}>{o.kind ?? 'Organization'}</p>
+                    {o.industry ? <Badge>{o.industry}</Badge> : null}
+                    {o.archivedAt ? <Badge>Archived</Badge> : null}
+                  </div>
+                  <h1 className="mt-0.5 text-xl font-semibold tracking-tight text-balance text-foreground [overflow-wrap:anywhere]">
+                    {o.name}
+                  </h1>
+                  {o.headline ? (
+                    <p className="mt-0.5 text-sm leading-snug text-muted-foreground">
+                      {o.headline}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+
+              {o.domain || o.website ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  {o.domain ? <CopyChip value={o.domain} /> : null}
+                  {o.website && o.website !== o.domain ? (
+                    <span className="inline-flex items-center rounded-md border border-border/80 bg-secondary/60 px-2 py-0.5 text-xs">
+                      <DetailLink href={o.website} />
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+            </header>
+
+            {summaryText ? (
+              <p className="lb-prose text-sm leading-relaxed text-foreground">{summaryText}</p>
+            ) : null}
+
+            {/* Actionable context immediately above the fold */}
+            {links.data ? (
+              <>
+                <DossierTasksSection
+                  tasks={links.data.tasks}
+                  onUnlink={onUnlink}
+                  onOpenTask={(task) => openInspector({ kind: 'task', id: task.id })}
+                />
+                <LinkedRecords
+                  title="People"
+                  records={links.data.people}
+                  onUnlink={onUnlink}
+                  onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
+                />
+                <LinkedRecords
+                  title="Recent interactions"
+                  records={pastInteractions}
+                  onUnlink={onUnlink}
+                  onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
+                />
+                <LinkedRecords
+                  title="Projects"
+                  records={links.data.projects}
+                  onUnlink={onUnlink}
+                  onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
+                />
+                <LinkedRecords
+                  title="Documents"
+                  records={links.data.documents}
+                  onUnlink={onUnlink}
+                  onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
+                />
+              </>
+            ) : null}
+
+            {/* Populated details only; empty attributes tucked cleanly behind disclosure */}
+            <DetailFields
+              hideEmpty
+              fields={[
+                { label: 'Website', value: <DetailLink href={o.website} /> },
+                { label: 'Location', value: o.location },
+                { label: 'Headquarters', value: fullHeadquarters(o) },
+                { label: 'Archived', value: o.archivedAt?.slice(0, 10) ?? null },
+              ]}
+            />
+
+            <DetailNote title="Notes">{o.notes}</DetailNote>
+            <OrganizationProfilesSection profiles={profiles.data} />
+            <SourceTrailSection identities={identities.data} provenance={provenance.data} />
+          </>
+        )
+      }}
     </DetailPage>
   )
 }

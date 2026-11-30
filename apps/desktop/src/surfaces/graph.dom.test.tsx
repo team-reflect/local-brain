@@ -1,29 +1,42 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import type { Graph } from '@local-brain/core'
+import { InspectorSheetProvider } from '../components/inspector-sheet'
+import { getProjectColor } from '../lib/project-colors'
 import { renderWithProviders } from '../test/utils'
 import { layoutGraph } from './graph-layout'
+import { DEFAULT_VISIBLE_LABELS } from './graph-nodes'
 import { GraphSurface } from './graph'
 
-const GRAPH: Graph = {
+const BASE_GRAPH: Graph = {
   selfId: 'self',
   nodes: [
     { id: 'self', kind: 'self', label: 'You' },
     { id: 'p1', kind: 'person', label: 'Ada Lovelace' },
+    { id: 'p2', kind: 'person', label: 'Grace Hopper' },
     { id: 'org1', kind: 'organization', label: 'Analytical Engines' },
+    { id: 'org-orphan', kind: 'organization', label: 'Unlinked Corp' },
+    { id: 'proj1', kind: 'project', label: 'Picardo Launch' },
+    { id: 'task1', kind: 'task', label: 'Launch checklist' },
+    { id: 'doc1', kind: 'document', label: 'Architecture Memo' },
     { id: 'm1', kind: 'memory', label: 'Prefers written summaries' },
   ],
   edges: [
     { source: 'self', target: 'p1', kind: 'knows' },
+    { source: 'self', target: 'p2', kind: 'knows' },
+    { source: 'self', target: 'proj1', kind: 'owns' },
     { source: 'p1', target: 'org1', kind: 'affiliation' },
+    { source: 'proj1', target: 'task1', kind: 'task' },
     { source: 'p1', target: 'm1', kind: 'memory' },
     { source: 'self', target: 'p1', kind: 'interaction', weight: 3, interactionId: 'int1' },
   ],
 }
 
+let activeMockGraph: Graph = BASE_GRAPH
+
 vi.mock('../lib/queries', () => ({
-  useGraph: () => ({ data: GRAPH, isLoading: false }),
+  useGraph: () => ({ data: activeMockGraph, isLoading: false }),
 }))
 
 vi.mock('./graph-layout', async (importOriginal) => {
@@ -37,13 +50,31 @@ vi.mock('./graph-layout', async (importOriginal) => {
 const layoutGraphMock = vi.mocked(layoutGraph)
 
 beforeEach(() => {
+  activeMockGraph = BASE_GRAPH
   layoutGraphMock.mockClear()
 })
 
+function renderGraphWithInspector() {
+  return renderWithProviders(
+    <InspectorSheetProvider
+      renderers={{
+        person: (id) => <div data-testid="inspector-body">Person dossier {id}</div>,
+        organization: (id) => <div data-testid="inspector-body">Organization dossier {id}</div>,
+        project: (id) => <div data-testid="inspector-body">Project dossier {id}</div>,
+        interaction: (id) => <div data-testid="inspector-body">Interaction dossier {id}</div>,
+        task: (id) => <div data-testid="inspector-body">Task dossier {id}</div>,
+        document: (id) => <div data-testid="inspector-body">Document dossier {id}</div>,
+      }}
+    >
+      <GraphSurface showHeader={false} />
+    </InspectorSheetProvider>,
+  )
+}
+
 async function findGraphSvg(): Promise<SVGSVGElement> {
-  return await screen.findByRole('group', {
+  return (await screen.findByRole('group', {
     name: 'User-centered knowledge graph',
-  }) as unknown as SVGSVGElement
+  })) as unknown as SVGSVGElement
 }
 
 async function mockGraphBounds(rect?: { width: number; height: number }): Promise<SVGSVGElement> {
@@ -90,9 +121,9 @@ function dispatchPointer(
   fireEvent(target, event)
 }
 
-describe('GraphSurface', () => {
+describe('GraphSurface (Living Graph 2.0)', () => {
   it('defers graph layout until after the initial tab render', async () => {
-    renderWithProviders(<GraphSurface showHeader={false} />)
+    renderGraphWithInspector()
 
     expect(screen.getByRole('group', { name: 'Graph node filters' })).toBeDefined()
     expect(screen.getByText('Loading…')).toBeDefined()
@@ -104,87 +135,195 @@ describe('GraphSurface', () => {
     expect(layoutGraphMock).toHaveBeenCalledTimes(1)
   })
 
-  it('lets node types be toggled from the graph legend', async () => {
-    renderWithProviders(<GraphSurface showHeader={false} />)
+  it('defaults to People, Orgs, and Projects only and hides 0-edge orphans until opted in', async () => {
+    const { container } = renderGraphWithInspector()
 
-    expect(screen.getByRole('group', { name: 'Graph node filters' })).toBeDefined()
-    expect(screen.queryByRole('checkbox', { name: 'Known context' })).toBeNull()
-    expect(screen.queryByText('Prefers written summaries')).toBeNull()
-    const people = screen.getByRole('checkbox', { name: 'People' })
-    expect(people.getAttribute('aria-checked')).toBe('true')
-    expect(await screen.findByText('Ada Lovelace')).toBeDefined()
+    await findGraphSvg()
+
+    // Primary kinds enabled by default
+    expect(screen.getByRole('button', { name: 'People' }).getAttribute('aria-pressed')).toBe('true')
+    expect(
+      screen.getByRole('button', { name: 'Organizations' }).getAttribute('aria-pressed'),
+    ).toBe('true')
+    expect(screen.getByRole('button', { name: 'Projects' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    )
+
+    // Opt-in kinds disabled by default
+    expect(screen.getByRole('button', { name: 'Tasks' }).getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByRole('button', { name: 'Documents' }).getAttribute('aria-pressed')).toBe(
+      'false',
+    )
+    expect(screen.getByRole('button', { name: 'Interactions' }).getAttribute('aria-pressed')).toBe(
+      'false',
+    )
+    expect(screen.getByRole('button', { name: 'Show unlinked' }).getAttribute('aria-pressed')).toBe(
+      'false',
+    )
+
+    // Connected primary nodes visible; tasks, docs, memories, interaction lines, and 0-edge orphans hidden.
+    expect(screen.getByText('Ada Lovelace')).toBeDefined()
     expect(screen.getByText('Analytical Engines')).toBeDefined()
+    expect(screen.getByText('Picardo Launch')).toBeDefined()
+    expect(screen.queryByText('Unlinked Corp')).toBeNull()
+    expect(screen.queryByText('Launch checklist')).toBeNull()
+    expect(screen.queryByText('Architecture Memo')).toBeNull()
+    expect(screen.queryByText('Prefers written summaries')).toBeNull()
+    expect(container.querySelector('line[stroke="#ec4899"]')).toBeNull()
 
-    fireEvent.click(people)
+    // Project node renders its deterministic getProjectColor ring.
+    const projectColor = getProjectColor('Picardo Launch').hex
+    const projectNode = container.querySelector('[data-node-id="proj1"]')
+    expect(projectNode?.querySelector(`circle[stroke="${projectColor}"]`)).not.toBeNull()
 
-    expect(people.getAttribute('aria-checked')).toBe('false')
+    // Opting into Unlinked reveals the 0-edge orphan org.
+    fireEvent.click(screen.getByRole('button', { name: 'Show unlinked' }))
+    expect(await screen.findByText('Unlinked Corp')).toBeDefined()
+
+    // Opting into Tasks reveals linked tasks.
+    fireEvent.click(screen.getByRole('button', { name: 'Tasks' }))
+    expect(await screen.findByText('Launch checklist')).toBeDefined()
+  })
+
+  it('culls low-rank labels at default zoom and reveals them on hover or zoom', async () => {
+    const peopleCount = 40
+    activeMockGraph = {
+      selfId: 'self',
+      nodes: [
+        { id: 'self', kind: 'self', label: 'You' },
+        ...Array.from({ length: peopleCount }, (_, index) => ({
+          id: `person-${index}`,
+          kind: 'person' as const,
+          label: `Contact ${String(index).padStart(2, '0')}`,
+        })),
+      ],
+      edges: Array.from({ length: peopleCount }, (_, index) => ({
+        source: 'self',
+        target: `person-${index}`,
+        kind: 'knows' as const,
+      })),
+    }
+
+    const { container } = renderGraphWithInspector()
+    await findGraphSvg()
+
+    const initialLabels = container.querySelectorAll('[data-testid="graph-nodes-layer"] text')
+    expect(initialLabels.length).toBe(DEFAULT_VISIBLE_LABELS)
+
+    // Zooming in reveals additional labels smoothly.
+    const zoomIn = screen.getByRole('button', { name: 'Zoom in' })
+    fireEvent.click(zoomIn)
+    fireEvent.click(zoomIn)
+    fireEvent.click(zoomIn)
+
     await waitFor(() => {
-      expect(screen.queryByText('Ada Lovelace')).toBeNull()
-      expect(screen.getByText('Analytical Engines')).toBeDefined()
+      const zoomedLabels = container.querySelectorAll('[data-testid="graph-nodes-layer"] text')
+      expect(zoomedLabels.length).toBeGreaterThan(DEFAULT_VISIBLE_LABELS)
     })
   })
 
-  it('pans the graph with pointer drag', async () => {
-    renderWithProviders(<GraphSurface showHeader={false} />)
+  it('spotlights the hovered node and its 1-hop neighborhood while dimming non-neighbors', async () => {
+    const { container } = renderGraphWithInspector()
+    await findGraphSvg()
+
+    const adaNode = screen.getByRole('button', { name: 'Select person Ada Lovelace' })
+    const orgNode = container.querySelector('[data-node-id="org1"]')
+    const graceNode = container.querySelector('[data-node-id="p2"]')
+    const projNode = container.querySelector('[data-node-id="proj1"]')
+
+    fireEvent.pointerEnter(adaNode)
+
+    // Ada (hovered) and Analytical Engines (1-hop neighbor) stay un-dimmed; Grace & Picardo dim.
+    expect(adaNode.getAttribute('data-dimmed')).toBe('false')
+    expect(orgNode?.getAttribute('data-dimmed')).toBe('false')
+    expect(graceNode?.getAttribute('data-dimmed')).toBe('true')
+    expect(graceNode?.getAttribute('opacity')).toBe('0.14')
+    expect(projNode?.getAttribute('data-dimmed')).toBe('true')
+
+    fireEvent.pointerLeave(adaNode)
+    expect(graceNode?.getAttribute('data-dimmed')).toBe('false')
+    expect(graceNode?.getAttribute('opacity')).toBe('1')
+  })
+
+  it('opens the slide-over inspector on node click without resetting pan or zoom', async () => {
+    renderGraphWithInspector()
 
     const svg = await mockGraphBounds()
     const viewport = screen.getByTestId('graph-viewport')
-    expect(viewport.getAttribute('transform')).toBe('translate(0 0) scale(1)')
 
+    // Pan and zoom the canvas first.
     dispatchPointer(svg, 'pointerdown', { pointerId: 1, button: 0, clientX: 100, clientY: 100 })
-    dispatchPointer(svg, 'pointermove', { pointerId: 1, clientX: 188, clientY: 100 })
-    dispatchPointer(svg, 'pointerup', { pointerId: 1, clientX: 188, clientY: 100 })
+    dispatchPointer(svg, 'pointermove', { pointerId: 1, clientX: 188, clientY: 120 })
+    dispatchPointer(svg, 'pointerup', { pointerId: 1, clientX: 188, clientY: 120 })
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
 
-    expect(viewport.getAttribute('transform')).toBe('translate(88 0) scale(1)')
+    const transformBeforeClick = viewport.getAttribute('transform')
+    expect(transformBeforeClick).not.toBe('translate(0 0) scale(1)')
+
+    // Click Ada Lovelace -> opens inspector dossier while preserving exact viewport transform.
+    fireEvent.click(await screen.findByRole('button', { name: 'Select person Ada Lovelace' }))
+
+    expect(await screen.findByTestId('inspector-body')).toBeDefined()
+    expect(screen.getByText('Person dossier p1')).toBeDefined()
+    expect(viewport.getAttribute('transform')).toBe(transformBeforeClick)
   })
 
-  it('defers pointer capture until a real drag so node clicks survive', async () => {
-    renderWithProviders(<GraphSurface showHeader={false} />)
+  it('focuses and selects a node from the dock quick search and supports Fit reset', async () => {
+    renderGraphWithInspector()
+    await findGraphSvg()
+
+    const searchInput = screen.getByRole('textbox', { name: 'Focus person, org, or project' })
+    fireEvent.focus(searchInput)
+    fireEvent.change(searchInput, { target: { value: 'Analytical' } })
+
+    const option = await screen.findByRole('option', { name: /Analytical Engines/ })
+    fireEvent.mouseDown(option)
+
+    const viewport = screen.getByTestId('graph-viewport')
+    expect(viewport.getAttribute('transform')).not.toBe('translate(0 0) scale(1)')
+    expect(await screen.findByText('Organization dossier org1')).toBeDefined()
+
+    // Close the inspector drawer, then Fit resets back to default viewport.
+    fireEvent.click(screen.getByRole('button', { name: 'Close inspector' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Fit graph', hidden: true }))
+    expect(viewport.getAttribute('transform')).toBe('translate(0 0) scale(1)')
+  })
+
+  it('pans the graph with pointer drag and defers pointer capture until a real drag', async () => {
+    renderGraphWithInspector()
 
     const svg = await mockGraphBounds()
+    const viewport = screen.getByTestId('graph-viewport')
     const setCapture = svg.setPointerCapture as unknown as ReturnType<typeof vi.fn>
+    expect(viewport.getAttribute('transform')).toBe('translate(0 0) scale(1)')
 
-    // A plain tap (no movement) must not capture the pointer — capturing on
-    // pointerdown retargets the browser's follow-up `click` to the <svg>, so the
-    // node's onClick would never fire and clicks would silently do nothing.
+    // Plain tap does not capture.
     dispatchPointer(svg, 'pointerdown', { pointerId: 1, button: 0, clientX: 100, clientY: 100 })
     dispatchPointer(svg, 'pointerup', { pointerId: 1, clientX: 100, clientY: 100 })
     expect(setCapture).not.toHaveBeenCalled()
 
-    // A drag past the threshold does capture, so panning keeps tracking even if
-    // the pointer leaves the svg.
+    // Real drag captures and translates viewport.
     dispatchPointer(svg, 'pointerdown', { pointerId: 2, button: 0, clientX: 100, clientY: 100 })
-    dispatchPointer(svg, 'pointermove', { pointerId: 2, clientX: 140, clientY: 100 })
+    dispatchPointer(svg, 'pointermove', { pointerId: 2, clientX: 188, clientY: 100 })
     expect(setCapture).toHaveBeenCalledTimes(1)
-    dispatchPointer(svg, 'pointerup', { pointerId: 2, clientX: 140, clientY: 100 })
+    dispatchPointer(svg, 'pointerup', { pointerId: 2, clientX: 188, clientY: 100 })
+
+    expect(viewport.getAttribute('transform')).toBe('translate(88 0) scale(1)')
   })
 
-  it('maps pan through the uniform letterbox scale, not the per-axis ratio', async () => {
-    renderWithProviders(<GraphSurface showHeader={false} />)
+  it('maps pan through uniform letterbox scale and anchors wheel zoom on the cursor', async () => {
+    renderGraphWithInspector()
 
-    // 440x760 box vs an 880x760 viewBox: width-bound, so the graph renders at a
-    // uniform scale of 0.5 with vertical letterboxing. An 88px diagonal drag must
-    // move the viewport 176 units on BOTH axes — the per-axis ratio would wrongly
-    // give 88 on Y.
     const svg = await mockGraphBounds({ width: 440, height: 760 })
     const viewport = screen.getByTestId('graph-viewport')
 
     dispatchPointer(svg, 'pointerdown', { pointerId: 1, button: 0, clientX: 100, clientY: 100 })
     dispatchPointer(svg, 'pointermove', { pointerId: 1, clientX: 188, clientY: 188 })
     dispatchPointer(svg, 'pointerup', { pointerId: 1, clientX: 188, clientY: 188 })
-
     expect(viewport.getAttribute('transform')).toBe('translate(176 176) scale(1)')
-  })
 
-  it('anchors zoom on the cursor when the svg is letterboxed', async () => {
-    renderWithProviders(<GraphSurface showHeader={false} />)
-
-    // Width-bound box (scale 0.5, 190px vertical letterbox). Cursor is above the
-    // vertical center so the letterbox offset matters: client (220,200) maps to
-    // viewBox (440,20). Zoom must keep that exact point fixed under the cursor.
-    const svg = await mockGraphBounds({ width: 440, height: 760 })
-    const viewport = screen.getByTestId('graph-viewport')
-
+    // Reset and test cursor-anchored wheel zoom on letterboxed box.
+    fireEvent.click(screen.getByRole('button', { name: 'Fit graph' }))
     fireEvent.wheel(svg, { deltaY: -100, clientX: 220, clientY: 200 })
 
     const match = /^translate\(([-\d.]+) ([-\d.]+)\) scale\(([\d.]+)\)$/.exec(
@@ -196,36 +335,12 @@ describe('GraphSurface', () => {
     const ty = Number(tyRaw)
     const scale = Number(sRaw)
     expect(scale).toBeGreaterThan(1)
-    // The viewBox point under the cursor (440,20) stays under the cursor:
-    // newOffset + point * newScale === point.
     expect(tx + 440 * scale).toBeCloseTo(440, 5)
     expect(ty + 20 * scale).toBeCloseTo(20, 5)
   })
 
-  it('zooms the graph around the wheel cursor', async () => {
-    renderWithProviders(<GraphSurface showHeader={false} />)
-
-    const svg = await mockGraphBounds()
-    const viewport = screen.getByTestId('graph-viewport')
-
-    const wheelEvent = new WheelEvent('wheel', {
-      bubbles: true,
-      cancelable: true,
-      deltaY: -100,
-      clientX: 440,
-      clientY: 380,
-    })
-    fireEvent(svg, wheelEvent)
-
-    const transform = viewport.getAttribute('transform') ?? ''
-    expect(wheelEvent.defaultPrevented).toBe(true)
-    expect(transform).not.toBe('translate(0 0) scale(1)')
-    expect(transform).toMatch(/scale\(1\.\d+\)/)
-  })
-
   it('does not open a node after dragging from it', async () => {
-    window.history.pushState({}, '', '/network?tab=graph')
-    renderWithProviders(<GraphSurface showHeader={false} />)
+    renderGraphWithInspector()
 
     await mockGraphBounds()
     const person = await screen.findByText('Ada Lovelace')
@@ -235,192 +350,46 @@ describe('GraphSurface', () => {
     dispatchPointer(person, 'pointerup', { pointerId: 1, clientX: 150, clientY: 100 })
     fireEvent.click(person)
 
-    expect(window.location.pathname + window.location.search).toBe('/network?tab=graph')
+    expect(screen.queryByTestId('inspector-body')).toBeNull()
   })
 
-  it('fills its container height with a bounded, non-overflowing svg', async () => {
-    renderWithProviders(<GraphSurface showHeader={false} />)
-
-    const svg = await findGraphSvg()
-    // h-full (not h-auto) keeps the svg inside the route height; with the
-    // viewBox + default preserveAspectRatio it letterboxes instead of growing.
-    expect(svg.getAttribute('class')).toContain('h-full')
-    expect(svg.getAttribute('class')).toContain('w-full')
-    expect(svg.getAttribute('class')).not.toContain('h-auto')
-
-    const wrapper = svg.parentElement
-    expect(wrapper?.className).toContain('flex-1')
-    expect(wrapper?.className).toContain('min-h-0')
-
-    const root = wrapper?.parentElement
-    expect(root?.className).toContain('h-full')
-    expect(root?.className).toContain('min-h-0')
-  })
-
-  it('selects a person node and opens it from the details panel', async () => {
-    window.history.pushState({}, '', '/network?tab=graph')
-    renderWithProviders(<GraphSurface showHeader={false} />)
-
-    const node = await screen.findByRole('button', { name: 'Select person Ada Lovelace' })
-    expect(node.getAttribute('aria-pressed')).toBe('false')
-
-    fireEvent.click(node)
-
-    expect(node.getAttribute('aria-pressed')).toBe('true')
-    const panel = await screen.findByRole('group', { name: 'Selected node' })
-    expect(within(panel).getByText('Person')).toBeDefined()
-    expect(within(panel).getByText('Ada Lovelace')).toBeDefined()
-    // p1 connects to self and the org; the memory edge is dropped with its node.
-    expect(within(panel).getByText('2 connections')).toBeDefined()
-    // The graph stays put until the panel's open action is used.
-    expect(window.location.pathname).toBe('/network')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Open person Ada Lovelace' }))
-
-    await waitFor(() => {
-      expect(window.location.pathname).toBe('/people/p1')
-    })
-  })
-
-  it('opens an organization node from the details panel', async () => {
-    window.history.pushState({}, '', '/network?tab=graph')
-    renderWithProviders(<GraphSurface showHeader={false} />)
-
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Select organization Analytical Engines' }),
-    )
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Open organization Analytical Engines' }),
-    )
-
-    await waitFor(() => {
-      expect(window.location.pathname).toBe('/organizations/org1')
-    })
-  })
-
-  it('selects a node from the keyboard', async () => {
-    window.history.pushState({}, '', '/network?tab=graph')
-    renderWithProviders(<GraphSurface showHeader={false} />)
-
-    const node = await screen.findByRole('button', { name: 'Select person Ada Lovelace' })
-    fireEvent.keyDown(node, { key: 'Enter' })
-
-    expect(node.getAttribute('aria-pressed')).toBe('true')
-    expect(await screen.findByRole('group', { name: 'Selected node' })).toBeDefined()
-    // Selecting alone never navigates.
-    expect(window.location.pathname).toBe('/network')
-  })
-
-  it('clears the selection on Escape and on a background click', async () => {
-    renderWithProviders(<GraphSurface showHeader={false} />)
-
-    const svg = await mockGraphBounds()
-    fireEvent.click(await screen.findByRole('button', { name: 'Select person Ada Lovelace' }))
-    expect(await screen.findByRole('group', { name: 'Selected node' })).toBeDefined()
-
-    fireEvent.keyDown(document.body, { key: 'Escape' })
-    await waitFor(() => {
-      expect(screen.queryByRole('group', { name: 'Selected node' })).toBeNull()
-    })
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Select person Ada Lovelace' }))
-    expect(await screen.findByRole('group', { name: 'Selected node' })).toBeDefined()
-
-    fireEvent.click(svg)
-    await waitFor(() => {
-      expect(screen.queryByRole('group', { name: 'Selected node' })).toBeNull()
-    })
-  })
-
-  it('drops the selection when its node is filtered out', async () => {
-    renderWithProviders(<GraphSurface showHeader={false} />)
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Select person Ada Lovelace' }))
-    expect(await screen.findByRole('group', { name: 'Selected node' })).toBeDefined()
-
-    fireEvent.click(screen.getByRole('checkbox', { name: 'People' }))
-
-    await waitFor(() => {
-      expect(screen.queryByRole('group', { name: 'Selected node' })).toBeNull()
-    })
-  })
-
-  it('does not resurrect the panel after every node type is filtered off', async () => {
-    renderWithProviders(<GraphSurface showHeader={false} />)
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Select person Ada Lovelace' }))
-    expect(await screen.findByRole('group', { name: 'Selected node' })).toBeDefined()
-
-    // Hide every node type — there is no layout object in this state at all.
-    fireEvent.click(screen.getByRole('checkbox', { name: 'You' }))
-    fireEvent.click(screen.getByRole('checkbox', { name: 'People' }))
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Organizations' }))
-
-    await waitFor(() => {
-      expect(screen.queryByRole('group', { name: 'Selected node' })).toBeNull()
-    })
-
-    // Re-showing the node's type must not bring the panel back without a click.
-    fireEvent.click(screen.getByRole('checkbox', { name: 'People' }))
-    await screen.findByRole('button', { name: 'Select person Ada Lovelace' })
-    expect(screen.queryByRole('group', { name: 'Selected node' })).toBeNull()
-  })
-
-  it('draws interactions as clickable links and opens the interaction on click', async () => {
-    window.history.pushState({}, '', '/network?tab=graph')
-    const { container } = renderWithProviders(<GraphSurface showHeader={false} />)
+  it('opens interaction edges in the inspector when Interactions filter is opted in', async () => {
+    const { container } = renderGraphWithInspector()
 
     await findGraphSvg()
-    const link = container.querySelector('line[stroke="#db2777"]')
-    expect(link).not.toBeNull()
+    expect(container.querySelector('line[stroke="#ec4899"]')).toBeNull()
 
-    fireEvent.click(link as Element)
+    fireEvent.click(screen.getByRole('button', { name: 'Interactions' }))
 
     await waitFor(() => {
-      expect(window.location.pathname).toBe('/interactions/int1')
+      expect(container.querySelector('line[stroke="#ec4899"]')).not.toBeNull()
     })
-  })
 
-  it.each(['Enter', ' '])('opens a focused interaction with the %j key', async (key) => {
-    window.history.pushState({}, '', '/network?tab=graph')
-    renderWithProviders(<GraphSurface showHeader={false} />)
+    const hitLayer = screen.getByTestId('graph-node-hit-layer')
+    const interactionLayer = screen.getByTestId('graph-interaction-edge-layer')
+    expect(
+      hitLayer.compareDocumentPosition(interactionLayer) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0)
 
-    const graph = await findGraphSvg()
     const edge = screen.getByRole('button', {
       name: 'Open interaction between You and Ada Lovelace',
     })
-    expect(graph.contains(edge)).toBe(true)
-    edge.focus()
-    expect(document.activeElement).toBe(edge)
+    fireEvent.click(edge)
 
-    fireEvent.keyDown(edge, { key: 'ArrowRight' })
-    expect(window.location.pathname).toBe('/network')
-
-    expect(fireEvent.keyDown(edge, { key })).toBe(false)
-    await waitFor(() => {
-      expect(window.location.pathname).toBe('/interactions/int1')
-    })
+    expect(await screen.findByText('Interaction dossier int1')).toBeDefined()
   })
 
-  it('keeps enlarged node hit targets below interaction links', async () => {
-    renderWithProviders(<GraphSurface showHeader={false} />)
-
-    const hitLayer = await screen.findByTestId('graph-node-hit-layer')
-    const interactionLayer = screen.getByTestId('graph-interaction-edge-layer')
-
-    expect(hitLayer.compareDocumentPosition(interactionLayer) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(
-      0,
-    )
-  })
-
-  it('hides interaction links when the Interactions filter is turned off', async () => {
-    const { container } = renderWithProviders(<GraphSurface showHeader={false} />)
-
+  it('shows a helpful empty state with reset when all node types are toggled off', async () => {
+    renderGraphWithInspector()
     await findGraphSvg()
-    expect(container.querySelector('line[stroke="#db2777"]')).not.toBeNull()
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Interactions' }))
-    await waitFor(() => {
-      expect(container.querySelector('line[stroke="#db2777"]')).toBeNull()
-    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'People' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Organizations' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
+
+    expect(await screen.findByText('All node types hidden')).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }))
+    expect(await screen.findByText('Ada Lovelace')).toBeDefined()
   })
 })

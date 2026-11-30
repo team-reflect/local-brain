@@ -13,14 +13,18 @@ import {
  * A force-directed layout for the user-centered graph, run to convergence and
  * returned statically (no animation). The self row is pinned at the center; the
  * rest settle under a weighted spring/charge simulation so that people who share
- * interactions cluster together - interaction edges pull harder and shorter the
+ * interactions cluster together — interaction edges pull harder and shorter the
  * more often you interact, while structural edges (knows/owns/member/...) act as
  * weak scaffolding. A faint radial force keeps a loose, legible "kind band" feel
- * (people inner, documents/memories outer) instead of a free-floating hairball.
+ * (people inner, organizations/projects mid, tasks/documents outer) instead of a
+ * free-floating hairball.
+ *
+ * Node radii and importance ranks are computed from weighted degree so hubs stand
+ * out visually and label culling can surface only the top ~28 nodes at default zoom.
  *
  * The simulation is deterministic: positions are seeded from a fixed radial
  * placement, d3-force uses its own seeded PRNG, and we tick a fixed number of
- * times - so the same graph always produces the same layout. Pure and
+ * times — so the same graph always produces the same layout. Pure and
  * synchronous, so it can be unit-tested without a DOM.
  */
 
@@ -31,6 +35,10 @@ export interface PositionedNode {
   x: number
   y: number
   radius: number
+  /** Number of distinct connections in this layout. */
+  degree?: number
+  /** 0-indexed importance rank (0 = highest priority for label display). */
+  importanceRank?: number
 }
 
 export interface PositionedEdge {
@@ -67,7 +75,7 @@ const BAND_FOR_KIND: Record<GraphNodeKind, number> = {
 }
 
 /** Target ring radius per band - drives both the seed and the radial force. */
-const BAND_RADIUS = [0, 150, 250, 340, 430]
+const BAND_RADIUS = [0, 150, 240, 340, 430]
 /** A per-band angular offset so seeded bands don't line up before relaxing. */
 const BAND_PHASE = [0, 0, 0.5, 0.9, 1.3]
 
@@ -77,25 +85,53 @@ const OUTER_MARGIN = 56
 
 // Hand-tuned force parameters. Adjust here to retune the layout's feel.
 const CHARGE = -260 // node repulsion (Barnes-Hut)
-const COLLIDE_RADIUS = 30 // keeps nodes (and their labels) from piling up
+const COLLIDE_PADDING = 22 // breathing room around each node's radius
 const LINK_DIST_STRUCTURE = 120 // resting length of knows/owns/member/... springs
 const LINK_DIST_INTERACTION = 80 // base resting length of interaction springs
-const STRUCTURE_PULL = 0.04 // weak: structure only scaffolds
+const STRUCTURE_PULL = 0.045 // weak: structure only scaffolds
 const INTERACTION_PULL = 0.25 // per-interaction clustering pull, capped at 1
-const RADIAL_PULL = 0.045 // faint band bias to stay legible
-const ITERATIONS = 300 // fixed ticks about default alpha cool-down
+const RADIAL_PULL = 0.048 // faint band bias to stay legible
+const DEFAULT_ITERATIONS = 300
 
 interface SimNode extends SimulationNodeDatum {
   id: string
   kind: GraphNodeKind
   label: string
   band: number
+  radius: number
+  degree: number
+  weightedDegree: number
 }
 
 interface SimLink extends SimulationLinkDatum<SimNode> {
   kind: string
   weight?: number
   interactionId?: string
+}
+
+function nodeRadiusFor(kind: GraphNodeKind, weightedDegree: number): number {
+  const boost = Math.log2(1 + weightedDegree)
+  switch (kind) {
+    case 'self':
+      return 15
+    case 'project':
+      return Math.min(13.5, 8 + boost * 1.45)
+    case 'organization':
+      return Math.min(13, 7 + boost * 1.5)
+    case 'person':
+      return Math.min(12.5, 6 + boost * 1.75)
+    case 'task':
+    case 'document':
+    case 'memory':
+      return Math.min(9, 5 + boost * 1.1)
+  }
+}
+
+function importanceScoreFor(node: SimNode): number {
+  if (node.kind === 'self') return Number.POSITIVE_INFINITY
+  const kindBonus =
+    node.kind === 'project' ? 1.6 : node.kind === 'organization' ? 1.1 : node.kind === 'person' ? 0.4 : 0
+  return node.weightedDegree + kindBonus
 }
 
 /** Deterministically seed origin-centered positions from a radial placement. */
@@ -123,13 +159,47 @@ function seedPositions(nodes: SimNode[]): void {
 }
 
 export function layoutGraph(graph: Graph, options: LayoutOptions = {}): GraphLayout {
-  const simNodes: SimNode[] = graph.nodes.map((node) => ({
-    id: node.id,
-    kind: node.kind,
-    label: node.label,
-    band: BAND_FOR_KIND[node.kind],
-  }))
-  const nodeById = new Map(simNodes.map((node) => [node.id, node]))
+  const validNodeIds = new Set(graph.nodes.map((node) => node.id))
+  const neighbors = new Map<string, Set<string>>()
+  const weightedDegrees = new Map<string, number>()
+
+  // forceLink throws on an unknown endpoint, so only wire edges whose endpoints
+  // are present nodes (this also preserves the "drop dangling edges" contract).
+  const simLinks: SimLink[] = []
+  for (const edge of graph.edges) {
+    if (!validNodeIds.has(edge.source) || !validNodeIds.has(edge.target)) continue
+    const link: SimLink = { source: edge.source, target: edge.target, kind: edge.kind }
+    if (edge.weight !== undefined) link.weight = edge.weight
+    if (edge.interactionId !== undefined) link.interactionId = edge.interactionId
+    simLinks.push(link)
+
+    const sourceNeighbors = neighbors.get(edge.source) ?? new Set<string>()
+    sourceNeighbors.add(edge.target)
+    neighbors.set(edge.source, sourceNeighbors)
+
+    const targetNeighbors = neighbors.get(edge.target) ?? new Set<string>()
+    targetNeighbors.add(edge.source)
+    neighbors.set(edge.target, targetNeighbors)
+
+    const edgeWeight =
+      edge.kind === 'interaction' ? 1.5 + Math.log2(1 + (edge.weight ?? 1)) : 1
+    weightedDegrees.set(edge.source, (weightedDegrees.get(edge.source) ?? 0) + edgeWeight)
+    weightedDegrees.set(edge.target, (weightedDegrees.get(edge.target) ?? 0) + edgeWeight)
+  }
+
+  const simNodes: SimNode[] = graph.nodes.map((node) => {
+    const degree = neighbors.get(node.id)?.size ?? 0
+    const weightedDegree = weightedDegrees.get(node.id) ?? 0
+    return {
+      id: node.id,
+      kind: node.kind,
+      label: node.label,
+      band: BAND_FOR_KIND[node.kind],
+      radius: nodeRadiusFor(node.kind, weightedDegree),
+      degree,
+      weightedDegree,
+    }
+  })
 
   // Pin the self row at the origin so it stays the visual center.
   for (const node of simNodes) {
@@ -137,17 +207,6 @@ export function layoutGraph(graph: Graph, options: LayoutOptions = {}): GraphLay
       node.fx = 0
       node.fy = 0
     }
-  }
-
-  // forceLink throws on an unknown endpoint, so only wire edges whose endpoints
-  // are present nodes (this also preserves the "drop dangling edges" contract).
-  const simLinks: SimLink[] = []
-  for (const edge of graph.edges) {
-    if (!nodeById.has(edge.source) || !nodeById.has(edge.target)) continue
-    const link: SimLink = { source: edge.source, target: edge.target, kind: edge.kind }
-    if (edge.weight !== undefined) link.weight = edge.weight
-    if (edge.interactionId !== undefined) link.interactionId = edge.interactionId
-    simLinks.push(link)
   }
 
   seedPositions(simNodes)
@@ -169,11 +228,31 @@ export function layoutGraph(graph: Graph, options: LayoutOptions = {}): GraphLay
         ),
     )
     .force('charge', forceManyBody().strength(CHARGE))
-    .force('collide', forceCollide(COLLIDE_RADIUS))
-    .force('radial', forceRadial<SimNode>((node) => BAND_RADIUS[node.band] ?? 0, 0, 0).strength(RADIAL_PULL))
+    .force(
+      'collide',
+      forceCollide<SimNode>((node) => node.radius + COLLIDE_PADDING),
+    )
+    .force(
+      'radial',
+      forceRadial<SimNode>((node) => BAND_RADIUS[node.band] ?? 0, 0, 0).strength(RADIAL_PULL),
+    )
     .stop()
 
-  for (let i = 0; i < ITERATIONS; i += 1) simulation.tick()
+  // Keep layout responsive on very dense graphs when users opt into all nodes.
+  const iterations =
+    simNodes.length > 350 ? 140 : simNodes.length > 180 ? 220 : DEFAULT_ITERATIONS
+  for (let i = 0; i < iterations; i += 1) simulation.tick()
+
+  // Deterministic importance ordering for clean top-N label culling.
+  const rankedNodes = [...simNodes].sort((a, b) => {
+    const diff = importanceScoreFor(b) - importanceScoreFor(a)
+    if (diff !== 0) return diff
+    const labelDiff = a.label.localeCompare(b.label)
+    if (labelDiff !== 0) return labelDiff
+    return a.id.localeCompare(b.id)
+  })
+  const rankById = new Map<string, number>()
+  rankedNodes.forEach((node, index) => rankById.set(node.id, index))
 
   // Size the canvas around the settled extent, keeping the origin (self) centered.
   let maxAbsX = 0
@@ -195,7 +274,9 @@ export function layoutGraph(graph: Graph, options: LayoutOptions = {}): GraphLay
       label: node.label,
       x: cx + (node.x ?? 0),
       y: cy + (node.y ?? 0),
-      radius: node.kind === 'self' ? 13 : 7,
+      radius: node.radius,
+      degree: node.degree,
+      importanceRank: rankById.get(node.id) ?? simNodes.length,
     })
   }
 

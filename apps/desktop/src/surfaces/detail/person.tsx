@@ -1,17 +1,23 @@
 import type { ReactNode } from 'react'
-import { DetailFields } from '../../components/detail-fields'
+import { sanitizeSnippet } from '@local-brain/core'
+import { Badge } from '../../components/badge'
+import { CopyChip, DetailFields, InitialsAvatar } from '../../components/detail-fields'
 import { DetailPage } from '../../components/detail-page'
+import { useInspector } from '../../components/inspector-sheet'
 import { LinkedRecords } from '../../components/linked-records'
-import { LinkedTasks } from '../../components/linked-tasks'
 import { MemoryList } from '../../components/memory-list'
-import { PageHead } from '../../components/page-head'
 import {
   DetailLink,
   DetailNote,
+  DossierTasksSection,
   ImportantDatesSection,
   PersonAffiliationsSection,
   PersonContactSection,
   SourceTrailSection,
+  StrengthMeter,
+  filterPastLinkedInteractions,
+  formatLastSeen,
+  openLinkedRecord,
 } from '../../components/record-detail-sections'
 import {
   useExternalIdentities,
@@ -24,6 +30,8 @@ import {
   useRecordProvenance,
   useUnlinkFrom,
 } from '../../lib/queries'
+import { sectionLabel } from '../../lib/ui'
+import { useRouter } from '../../routing/router'
 
 function fullLocation({
   location,
@@ -41,6 +49,8 @@ function fullLocation({
 }
 
 export function PersonDetail({ id }: { id: string }): ReactNode {
+  const { navigate } = useRouter()
+  const { openInspector } = useInspector()
   const person = usePerson(id)
   const links = usePersonLinks(id)
   const emails = usePersonEmails(id)
@@ -57,48 +67,157 @@ export function PersonDetail({ id }: { id: string }): ReactNode {
         const currentAffiliation = affiliations.data?.find((affiliation) => affiliation.isCurrent)
         const currentOrganization = currentAffiliation?.organizationName
         const currentRole =
-          [p.currentTitle ?? currentAffiliation?.title, currentOrganization].filter(Boolean).join(' at ') || null
+          [p.currentTitle ?? currentAffiliation?.title, currentOrganization]
+            .filter(Boolean)
+            .join(' at ') || null
+
+        const heroEmail =
+          p.primaryEmail ??
+          emails.data?.find((entry) => entry.isPrimary)?.email ??
+          emails.data?.[0]?.email ??
+          null
+        const heroPhone =
+          p.primaryPhone ??
+          phones.data?.find((entry) => entry.isPrimary)?.phone ??
+          phones.data?.[0]?.phone ??
+          null
+
+        const excludeEmails = heroEmail ? new Set([heroEmail.trim().toLowerCase()]) : undefined
+        const excludePhones = heroPhone ? new Set([heroPhone.trim()]) : undefined
+        const lastSeenLabel = formatLastSeen(p.lastSeenAt)
+        const pastInteractions = links.data
+          ? filterPastLinkedInteractions(links.data.interactions)
+          : []
+        const summaryText = p.summary ? sanitizeSnippet(p.summary) : null
+        const heroSubtitle = p.headline ?? currentRole
+
         return (
           <>
-            <PageHead eyebrow={p.isSelf ? 'You' : 'Person'} title={p.fullName} />
-            <DetailFields
-              fields={[
-                { label: 'Preferred name', value: p.preferredName ?? '—' },
-                { label: 'Headline', value: p.headline ?? '—' },
-                { label: 'Current role', value: currentRole ?? '—' },
-                { label: 'Department', value: p.currentDepartment ?? '—' },
-                { label: 'Role family', value: p.roleFamily ?? '—' },
-                { label: 'Seniority', value: p.seniority ?? '—' },
-                { label: 'Email', value: p.primaryEmail ?? '—' },
-                { label: 'Phone', value: p.primaryPhone ?? '—' },
-                { label: 'Location', value: fullLocation(p) ?? '—' },
-                { label: 'Timezone', value: p.timezone ?? '—' },
-                { label: 'LinkedIn', value: <DetailLink href={p.linkedinUrl} /> },
-                { label: 'Website', value: <DetailLink href={p.website} /> },
-                { label: 'Strength', value: p.relationshipStrength ?? '—' },
-                { label: 'Last seen', value: p.lastInteractionAt?.slice(0, 10) ?? '—' },
-                { label: 'Created', value: p.createdAt.slice(0, 10) },
-                { label: 'Updated', value: p.updatedAt.slice(0, 10) },
-                { label: 'Archived', value: p.archivedAt?.slice(0, 10) ?? '—' },
-              ]}
-            />
-            {p.summary ? <p className="text-sm leading-5 text-foreground">{p.summary}</p> : null}
-            <PersonContactSection emails={emails.data} phones={phones.data} />
-            <PersonAffiliationsSection affiliations={affiliations.data} />
-            <ImportantDatesSection value={p.importantDatesJson} />
-            <DetailNote title="Notes">{p.notes}</DetailNote>
+            {/* Smart Dossier Hero Header */}
+            <header className="flex flex-col gap-3 border-b border-border pb-4">
+              <div className="flex items-start gap-3.5">
+                <InitialsAvatar name={p.fullName} size="lg" className="mt-0.5" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className={sectionLabel}>{p.isSelf ? 'You' : 'Person'}</p>
+                    {p.isSelf ? <Badge tone="accent">Self</Badge> : null}
+                    {p.archivedAt ? <Badge>Archived</Badge> : null}
+                  </div>
+                  <h1 className="mt-0.5 text-xl font-semibold tracking-tight text-balance text-foreground [overflow-wrap:anywhere]">
+                    {p.fullName}
+                  </h1>
+                  {heroSubtitle ? (
+                    <p className="mt-0.5 truncate text-sm text-muted-foreground">{heroSubtitle}</p>
+                  ) : null}
+                  {p.relationshipStrength || lastSeenLabel ? (
+                    <div className="mt-2 flex flex-wrap items-center gap-3">
+                      <StrengthMeter strength={p.relationshipStrength} showLabel />
+                      {lastSeenLabel ? (
+                        <span
+                          title={p.lastSeenAt?.slice(0, 10) ?? undefined}
+                          className="lb-tabular font-mono text-[11px] text-muted-foreground"
+                        >
+                          Last seen {lastSeenLabel}
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+
+              {heroEmail || heroPhone ? (
+                <div className="flex flex-wrap items-center gap-2" aria-label="Primary contact">
+                  {heroEmail ? <CopyChip value={heroEmail} /> : null}
+                  {heroPhone ? <CopyChip value={heroPhone} /> : null}
+                </div>
+              ) : null}
+            </header>
+
+            {summaryText ? (
+              <p className="lb-prose text-sm leading-relaxed text-foreground">{summaryText}</p>
+            ) : null}
+
+            {/* Actionable context immediately above the fold */}
             {links.data ? (
               <>
-                <LinkedRecords title="Organizations" records={links.data.organizations} onUnlink={onUnlink} />
-                <LinkedRecords title="Projects" records={links.data.projects} onUnlink={onUnlink} />
-                <LinkedTasks tasks={links.data.tasks} onUnlink={onUnlink} />
-                <LinkedRecords title="Interactions" records={links.data.interactions} onUnlink={onUnlink} />
-                <LinkedRecords title="Documents" records={links.data.documents} onUnlink={onUnlink} />
+                <DossierTasksSection
+                  tasks={links.data.tasks}
+                  onUnlink={onUnlink}
+                  onOpenTask={(task) => openInspector({ kind: 'task', id: task.id })}
+                />
+                <LinkedRecords
+                  title="Recent interactions"
+                  records={pastInteractions}
+                  onUnlink={onUnlink}
+                  onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
+                />
               </>
             ) : null}
+
             {memories.data ? (
               <MemoryList records={memories.data} recordType="person" recordId={id} />
             ) : null}
+
+            {links.data ? (
+              <>
+                <LinkedRecords
+                  title="Projects"
+                  records={links.data.projects}
+                  onUnlink={onUnlink}
+                  onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
+                />
+                <LinkedRecords
+                  title="Documents"
+                  records={links.data.documents}
+                  onUnlink={onUnlink}
+                  onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
+                />
+                <LinkedRecords
+                  title="Organizations"
+                  records={links.data.organizations}
+                  onUnlink={onUnlink}
+                  onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
+                />
+              </>
+            ) : null}
+
+            {/* Zero empty "—" wall: only populated metadata shown upfront */}
+            <DetailFields
+              hideEmpty
+              fields={[
+                { label: 'Preferred name', value: p.preferredName },
+                { label: 'Current role', value: currentRole },
+                { label: 'Department', value: p.currentDepartment },
+                { label: 'Role family', value: p.roleFamily },
+                { label: 'Seniority', value: p.seniority },
+                { label: 'Location', value: fullLocation(p) },
+                { label: 'Timezone', value: p.timezone },
+                { label: 'LinkedIn', value: <DetailLink href={p.linkedinUrl} /> },
+                { label: 'Website', value: <DetailLink href={p.website} /> },
+                {
+                  label: 'Last seen',
+                  value: p.lastSeenAt ? (
+                    <span className="lb-tabular font-mono text-xs">
+                      {p.lastSeenAt.slice(0, 10)}
+                    </span>
+                  ) : null,
+                },
+                { label: 'Archived', value: p.archivedAt?.slice(0, 10) ?? null },
+              ]}
+            />
+
+            <PersonContactSection
+              emails={emails.data}
+              phones={phones.data}
+              excludeEmails={excludeEmails}
+              excludePhones={excludePhones}
+            />
+            <PersonAffiliationsSection
+              affiliations={affiliations.data}
+              onOpenOrganization={(orgId) => openInspector({ kind: 'organization', id: orgId })}
+            />
+            <ImportantDatesSection value={p.importantDatesJson} />
+            <DetailNote title="Notes">{p.notes}</DetailNote>
             <SourceTrailSection identities={identities.data} provenance={provenance.data} />
           </>
         )

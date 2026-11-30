@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
+import { InspectorSheetProvider } from '../../components/inspector-sheet'
 import { installFakeBridge, renderWithProviders } from '../../test/utils'
+import { DocumentDetail } from './document'
 import { OrganizationDetail } from './organization'
 import { PersonDetail } from './person'
 
@@ -35,6 +37,33 @@ const personRow = {
   archived_at: null,
 }
 
+const sparsePersonRow = {
+  ...personRow,
+  id: 'p3',
+  full_name: 'Minimal Contact',
+  preferred_name: null,
+  headline: 'Advisor',
+  summary: null,
+  primary_email: 'minimal@example.com',
+  primary_phone: null,
+  location: null,
+  city: null,
+  region: null,
+  country: null,
+  timezone: null,
+  linkedin_url: null,
+  website: null,
+  important_dates_json: null,
+  notes: null,
+  current_title: null,
+  current_department: null,
+  current_organization_id: null,
+  role_family: null,
+  seniority: null,
+  last_interaction_at: '2026-05-01T10:00:00.000Z',
+  relationship_strength: 3,
+}
+
 const personWithoutCurrentAffiliationRow = {
   ...personRow,
   id: 'p2',
@@ -63,15 +92,38 @@ const organizationRow = {
   archived_at: null,
 }
 
+const documentRow = {
+  id: 'doc1',
+  kind: 'note',
+  title: 'Engine Architecture',
+  summary: '--- \ntags: [arch]\n--- Summary of engine architecture.',
+  body_text:
+    '---\ntitle: Engine Architecture\nauthor: Ada\n---\nf47ac10b-58cc|First paragraph.\n\nSecond paragraph.',
+  authored_at: '2026-06-10T00:00:00.000Z',
+  original_url: null,
+  original_path: null,
+  external_id: null,
+  content_hash: null,
+  metadata_json: null,
+  created_at: '2026-06-10T00:00:00.000Z',
+  updated_at: '2026-06-10T00:00:00.000Z',
+  archived_at: null,
+}
+
 function installProfileBridge(): void {
   installFakeBridge({
     query: (sql, params) => {
       if (sql.includes('from "people"') && sql.includes('where "people"."id" = ?')) {
         if (params[0] === 'p1') return [personRow]
         if (params[0] === 'p2') return [personWithoutCurrentAffiliationRow]
+        if (params[0] === 'p3') return [sparsePersonRow]
         return []
       }
+      if (sql.includes('from "documents"') && sql.includes('where "id" = ?')) {
+        return params[0] === 'doc1' ? [documentRow] : []
+      }
       if (sql.includes('from "person_emails"')) {
+        if (params[0] === 'p3') return []
         return [
           {
             id: 'em1',
@@ -98,6 +150,7 @@ function installProfileBridge(): void {
         ]
       }
       if (sql.includes('from "person_phones"')) {
+        if (params[0] === 'p3') return []
         return [
           {
             id: 'ph1',
@@ -112,8 +165,56 @@ function installProfileBridge(): void {
           },
         ]
       }
+      if (sql.includes('from "tasks"') && sql.includes('inner join "task_people"')) {
+        if (params[0] === 'p1') {
+          return [
+            {
+              id: 't-active',
+              title: 'Send architecture notes',
+              status: 'open',
+              due_at: '2026-06-20',
+              scheduled_for: null,
+              priority: 1,
+            },
+            {
+              id: 't-done',
+              title: 'Schedule kickoff',
+              status: 'done',
+              due_at: null,
+              scheduled_for: null,
+              priority: null,
+            },
+          ]
+        }
+        return []
+      }
+      if (
+        sql.includes('from "interactions"') &&
+        sql.includes('inner join "interaction_participants"')
+      ) {
+        if (params[0] === 'p1') {
+          return [
+            {
+              id: 'int-future',
+              title: 'Future 2027 Annual Summit',
+              subtitle: '2027-09-15T14:00:00.000Z',
+            },
+            {
+              id: 'int-past',
+              title: 'Coffee catchup in London',
+              subtitle: '2026-06-12T09:00:00.000Z',
+            },
+          ]
+        }
+        return []
+      }
+      if (sql.includes('from "people"') && sql.includes('inner join "document_people"')) {
+        return params[0] === 'doc1'
+          ? [{ id: 'p1', title: 'Ada Lovelace', subtitle: 'author' }]
+          : []
+      }
       if (sql.includes('from "affiliations"') && sql.includes('left join "organizations"')) {
-        if (params[0] === 'p2') return []
+        if (params[0] === 'p2' || params[0] === 'p3') return []
         return [
           {
             id: 'aff1',
@@ -230,20 +331,66 @@ function installProfileBridge(): void {
   })
 }
 
-describe('network detail profile sheets', () => {
-  it('renders rich person profile fields, affiliations, and sources', async () => {
+describe('Smart record dossiers', () => {
+  it('renders rich person dossier with hero CopyChips (deduplicated), active tasks, past-only interactions, and zero empty wall', async () => {
     installProfileBridge()
-    renderWithProviders(<PersonDetail id="p1" />)
+    renderWithProviders(
+      <InspectorSheetProvider
+        renderers={{
+          interaction: (id) => <div data-testid="opened-interaction">Interaction {id}</div>,
+        }}
+      >
+        <PersonDetail id="p1" />
+      </InspectorSheetProvider>,
+    )
 
     expect(await screen.findByRole('heading', { name: 'Ada Lovelace' })).toBeDefined()
+    expect(screen.getByRole('img', { name: 'Relationship strength 4 of 5' })).toBeDefined()
+
+    // Primary email & phone appear ONCE as Hero CopyChips — never duplicated in contact methods or metadata!
+    expect(screen.getAllByText('ada@example.com')).toHaveLength(1)
+    expect(screen.getAllByText('+1 555 0100')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Copy ada@example.com' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Copy +1 555 0100' })).toBeDefined()
+    // Secondary email still appears in Other contact methods.
+    expect(screen.getByText('ada@personal.test')).toBeDefined()
+
+    // Actionable context: active tasks upfront, completed tasks collapsed by default.
+    expect(await screen.findByText('Send architecture notes')).toBeDefined()
+    expect(screen.queryByText('Schedule kickoff')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Show 1 completed task' }))
+    expect(screen.getByText('Schedule kickoff')).toBeDefined()
+
+    // Recent interactions strictly <= now(): past coffee catchup appears, future 2027 summit is excluded!
+    expect(screen.getByText('Coffee catchup in London')).toBeDefined()
+    expect(screen.queryByText('Future 2027 Annual Summit')).toBeNull()
+
+    // Clicking a linked interaction opens it in the Inspector sheet.
+    fireEvent.click(screen.getByText('Coffee catchup in London'))
+    expect(await screen.findByTestId('opened-interaction')).toBeDefined()
+
+    // Populated rich metadata & notes still render cleanly.
     expect(screen.getByText('Ada')).toBeDefined()
     expect(screen.getAllByText('Principal collaborator at Acme Labs').length).toBeGreaterThan(0)
     expect(screen.getByText('Europe/London')).toBeDefined()
-    expect(screen.getByText('ada@personal.test')).toBeDefined()
     expect(screen.getByText('birthday: 1815-12-10')).toBeDefined()
     expect(screen.getByText('Prefers concise project updates.')).toBeDefined()
     expect(screen.getByText('Primary company relationship.')).toBeDefined()
     expect(screen.getAllByText('external-1').length).toBeGreaterThan(0)
+  })
+
+  it('hides empty metadata fields behind progressive disclosure on sparse person records', async () => {
+    installProfileBridge()
+    renderWithProviders(<PersonDetail id="p3" />)
+
+    expect(await screen.findByRole('heading', { name: 'Minimal Contact' })).toBeDefined()
+    // Zero empty "—" rows upfront!
+    expect(screen.queryByText('—')).toBeNull()
+    expect(screen.queryByText('Timezone')).toBeNull()
+
+    const revealButton = screen.getByRole('button', { name: /Show \d+ empty fields/ })
+    fireEvent.click(revealButton)
+    expect(screen.getByText('Timezone')).toBeDefined()
   })
 
   it('does not expose raw organization ids in the current role field', async () => {
@@ -255,7 +402,7 @@ describe('network detail profile sheets', () => {
     expect(screen.queryByText(/org-secret-id/)).toBeNull()
   })
 
-  it('renders rich organization fields, research profile, and sources', async () => {
+  it('renders rich organization fields, research profile, and sources without empty dashes', async () => {
     installProfileBridge()
     renderWithProviders(<OrganizationDetail id="org1" />)
 
@@ -272,6 +419,32 @@ describe('network detail profile sheets', () => {
     expect(screen.getAllByText('Updated 2026-06-10').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Organization profile').length).toBeGreaterThan(0)
     expect(screen.queryByText(/op-secret-id/)).toBeNull()
+    expect(screen.queryByText('—')).toBeNull()
     expect(screen.getAllByText('external-1').length).toBeGreaterThan(0)
+  })
+
+  it('renders DocumentDetail with hideEmpty metadata, frontmatter-stripped prose, and inspector links', async () => {
+    installProfileBridge()
+    renderWithProviders(
+      <InspectorSheetProvider
+        renderers={{
+          person: (id) => <div data-testid="doc-linked-person">Opened {id}</div>,
+        }}
+      >
+        <DocumentDetail id="doc1" />
+      </InspectorSheetProvider>,
+    )
+
+    expect(await screen.findByRole('heading', { name: 'Engine Architecture' })).toBeDefined()
+    expect(screen.queryByText('—')).toBeNull()
+    expect(screen.queryByText(/author: Ada/)).toBeNull()
+    expect(screen.queryByText(/f47ac10b-58cc/)).toBeNull()
+    expect(screen.getByText('Summary of engine architecture.')).toBeDefined()
+    expect(screen.getByText(/First paragraph\./)).toBeDefined()
+    expect(screen.getByText(/Second paragraph\./)).toBeDefined()
+
+    // Clicking linked person opens inspector
+    fireEvent.click(await screen.findByText('Ada Lovelace'))
+    expect(await screen.findByTestId('doc-linked-person')).toBeDefined()
   })
 })

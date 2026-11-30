@@ -1,4 +1,4 @@
-import type { GraphLayout } from './graph-layout'
+import type { GraphLayout, PositionedNode } from './graph-layout'
 
 /**
  * Pure pointer/viewport math for the graph canvas. The SVG renders its viewBox
@@ -15,6 +15,12 @@ export interface GraphPoint {
   y: number
 }
 
+export interface GraphViewport {
+  offsetX: number
+  offsetY: number
+  scale: number
+}
+
 interface FitTransform {
   /** Pixels per viewBox unit (uniform — the viewBox keeps its aspect ratio). */
   scale: number
@@ -25,6 +31,35 @@ interface FitTransform {
 
 export function clampZoom(scale: number): number {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale))
+}
+
+/** Zoom a viewport while keeping `anchor` fixed in viewBox space. */
+export function zoomViewportAroundPoint(
+  viewport: GraphViewport,
+  anchor: GraphPoint,
+  targetScale: number,
+): GraphViewport {
+  const nextScale = clampZoom(targetScale)
+  const scaledBy = nextScale / viewport.scale
+  return {
+    scale: nextScale,
+    offsetX: anchor.x - (anchor.x - viewport.offsetX) * scaledBy,
+    offsetY: anchor.y - (anchor.y - viewport.offsetY) * scaledBy,
+  }
+}
+
+/** Center the viewBox on a specific node at the requested zoom scale. */
+export function centerViewportOnNode(
+  layout: Pick<GraphLayout, 'width' | 'height'>,
+  node: Pick<PositionedNode, 'x' | 'y'>,
+  targetScale = 1.4,
+): GraphViewport {
+  const scale = clampZoom(targetScale)
+  return {
+    scale,
+    offsetX: layout.width / 2 - node.x * scale,
+    offsetY: layout.height / 2 - node.y * scale,
+  }
 }
 
 /**
