@@ -23,8 +23,8 @@ use clap::{Parser, Subcommand};
 use serde_json::json;
 
 use commands::{
-    add, graph as graph_cmd, parse_evidence_refs, parse_links, read, report, resolve_optional_text,
-    resolve_text, source,
+    add, graph as graph_cmd, maintenance, mcp, parse_evidence_refs, parse_links, read, report,
+    resolve_optional_text, resolve_text, source,
 };
 use error::CliError;
 use output::{diag, print_json};
@@ -146,6 +146,18 @@ enum Command {
     GetRecords(GetRecordsArgs),
     /// Today's brief: tasks and recent interactions.
     Today,
+    /// Get or set the daily narrative brief AI note.
+    Brief {
+        #[command(subcommand)]
+        what: BriefCommand,
+    },
+    /// Database health checks, deduplication, stale task triage, and vacuum.
+    Maintenance {
+        #[command(subcommand)]
+        what: MaintenanceCommand,
+    },
+    /// Run a native stdio MCP (Model Context Protocol) JSON-RPC 2.0 server.
+    Mcp,
     /// Generate a report.
     Report {
         #[command(subcommand)]
@@ -599,6 +611,9 @@ struct AddInteractionArgs {
     /// no-op otherwise). Safe to pass on every daily-automation re-import.
     #[arg(long)]
     refresh: bool,
+    /// Strip quoted email reply chains before storing and chunking body text.
+    #[arg(long)]
+    strip_quoted_replies: bool,
 }
 
 #[derive(Parser)]
@@ -740,6 +755,9 @@ struct AddAiNoteArgs {
     metadata_json: Option<String>,
     #[arg(long = "evidence", value_name = "RECORD_TYPE:ID#CHUNK_OR_~QUOTE")]
     evidence: Vec<String>,
+    /// Update an existing AI note with the same anchor, kind, and title instead of creating a duplicate.
+    #[arg(long)]
+    upsert: bool,
 }
 
 #[derive(Parser)]
@@ -1136,6 +1154,86 @@ enum ReportCommand {
 }
 
 #[derive(Subcommand)]
+enum BriefCommand {
+    /// Get the latest or date-specific daily brief AI note.
+    Get(BriefGetArgs),
+    /// Upsert the daily brief AI note for a date (default: today).
+    Set(BriefSetArgs),
+}
+
+#[derive(Parser)]
+struct BriefGetArgs {
+    /// Optional YYYY-MM-DD date (defaults to latest brief).
+    #[arg(long)]
+    date: Option<String>,
+}
+
+#[derive(Parser)]
+struct BriefSetArgs {
+    /// Brief markdown text.
+    #[arg(long)]
+    text: Option<String>,
+    /// Path to a file containing brief markdown text, or '-' to read stdin.
+    #[arg(long, value_name = "PATH")]
+    text_file: Option<PathBuf>,
+    /// Target YYYY-MM-DD date (defaults to today).
+    #[arg(long)]
+    date: Option<String>,
+    /// Custom title (defaults to "Daily brief - YYYY-MM-DD").
+    #[arg(long)]
+    title: Option<String>,
+    /// Model name that generated the brief.
+    #[arg(long)]
+    model: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum MaintenanceCommand {
+    /// Report DB size, entity counts, source freshness, embeddings, duplicates, and stale tasks.
+    Health,
+    /// Remove duplicate AI notes, keeping the newest copy per anchor/kind/title.
+    #[command(name = "dedupe-notes")]
+    DedupeNotes(MaintenanceDedupeNotesArgs),
+    /// List or archive stale active tasks.
+    #[command(name = "stale-tasks")]
+    StaleTasks(MaintenanceStaleTasksArgs),
+    /// Checkpoint WAL, VACUUM, and optimize the SQLite database.
+    Vacuum,
+}
+
+#[derive(Parser)]
+struct MaintenanceDedupeNotesArgs {
+    /// Preview duplicate removal without mutating the database.
+    #[arg(long)]
+    dry_run: bool,
+    /// Collapse duplicates sharing the same anchor, kind, and title even if content differs.
+    #[arg(long)]
+    all_matching_titles: bool,
+}
+
+#[derive(Parser)]
+struct MaintenanceStaleTasksArgs {
+    /// Minimum days since last update.
+    #[arg(long, default_value_t = 30)]
+    older_than_days: u32,
+    /// Include tasks that have a due date set.
+    #[arg(long)]
+    include_with_due: bool,
+    /// Restrict to tasks belonging to this project ID or name.
+    #[arg(long)]
+    project: Option<String>,
+    /// Cancel and archive matching stale tasks.
+    #[arg(long)]
+    archive: bool,
+    /// Provenance reason recorded when archiving stale tasks.
+    #[arg(long)]
+    reason: Option<String>,
+    /// Preview without mutating the database.
+    #[arg(long)]
+    dry_run: bool,
+}
+
+#[derive(Subcommand)]
 enum TasksCommand {
     /// A prioritized todo list for the day.
     PlanDay {
@@ -1409,6 +1507,7 @@ impl AddInteractionArgs {
             allow_duplicate: self.allow_duplicate,
             replace_body: self.replace_body,
             refresh: self.refresh,
+            strip_quoted_replies: self.strip_quoted_replies,
         })
     }
 }
@@ -1530,6 +1629,7 @@ impl AddAiNoteArgs {
             source_slug: self.source.as_deref(),
             metadata_json: self.metadata_json.as_deref(),
             evidence: parse_evidence_refs(&self.evidence)?,
+            upsert: self.upsert,
         })
     }
 }
@@ -1924,7 +2024,11 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<(), CliError> {
-    let storage = db::resolve_storage(cli.brain.as_deref(), cli.db.as_deref())?;
+    let storage = if matches!(cli.command, Command::Mcp) {
+        db::resolve_storage_with_manifest_fallback(cli.brain.as_deref(), cli.db.as_deref())?
+    } else {
+        db::resolve_storage(cli.brain.as_deref(), cli.db.as_deref())?
+    };
     let db_path = storage.database_path.clone();
     let json = cli.json;
 
@@ -2183,6 +2287,66 @@ fn run(cli: Cli) -> Result<(), CliError> {
         Command::Today => {
             let conn = db::open_existing(&db_path)?;
             report::today_brief(&conn, json)
+        }
+        Command::Brief { what } => match what {
+            BriefCommand::Get(a) => {
+                let conn = db::open_existing(&db_path)?;
+                add::brief_get(&conn, json, a.date.as_deref())
+            }
+            BriefCommand::Set(a) => {
+                let mut conn = db::open(&db_path)?;
+                let content = resolve_text(a.text.as_deref(), a.text_file.as_deref())?;
+                add::brief_set(
+                    &mut conn,
+                    json,
+                    add::SetBriefArgs {
+                        date: a.date.as_deref(),
+                        title: a.title.as_deref(),
+                        content,
+                        model: a.model.as_deref(),
+                    },
+                )
+            }
+        },
+        Command::Maintenance { what } => match what {
+            MaintenanceCommand::Health => {
+                let conn = db::open_existing(&db_path)?;
+                maintenance::health(&conn, Some(&db_path), json)
+            }
+            MaintenanceCommand::DedupeNotes(a) => {
+                let mut conn = db::open_existing(&db_path)?;
+                maintenance::dedupe_notes(
+                    &mut conn,
+                    json,
+                    maintenance::DedupeNotesArgs {
+                        dry_run: a.dry_run,
+                        all_matching_titles: a.all_matching_titles,
+                    },
+                )
+            }
+            MaintenanceCommand::StaleTasks(a) => {
+                let mut conn = db::open_existing(&db_path)?;
+                maintenance::stale_tasks(
+                    &mut conn,
+                    json,
+                    maintenance::StaleTasksArgs {
+                        older_than_days: a.older_than_days,
+                        include_with_due: a.include_with_due,
+                        project: a.project.as_deref(),
+                        archive: a.archive,
+                        reason: a.reason.as_deref(),
+                        dry_run: a.dry_run,
+                    },
+                )
+            }
+            MaintenanceCommand::Vacuum => {
+                let mut conn = db::open_existing(&db_path)?;
+                maintenance::vacuum(&mut conn, &db_path, json)
+            }
+        },
+        Command::Mcp => {
+            let mut conn = db::open(&db_path)?;
+            mcp::serve(&mut conn, &db_path)
         }
         Command::Report { what } => {
             let conn = db::open_existing(&db_path)?;
@@ -2514,8 +2678,20 @@ fn contract(storage: &db::StoragePaths, _json: bool) -> Result<(), CliError> {
                 "requiresEvidence": true,
             },
             "addAiNote": {
-                "usage": "brain --json add ai-note --kind <summary|action_items|decisions|risks|highlights|coaching|other> (--interaction <id>|--document <id>|--subject <kind:id>) (--text <text>|--text-file <path|->) [--evidence record_type:id#0]",
-                "purpose": "Store narrative AI artifacts separately from raw evidence.",
+                "usage": "brain --json add ai-note --kind <summary|action_items|decisions|risks|highlights|coaching|other> (--interaction <id>|--document <id>|--subject <kind:id>) (--text <text>|--text-file <path|->) [--upsert] [--evidence record_type:id#0]",
+                "purpose": "Store narrative AI artifacts separately from raw evidence. Identical anchor+kind+title+content repeats are no-op duplicates; pass --upsert to update matching anchor+kind+title in place.",
+            },
+            "brief": {
+                "usage": "brain --json brief get [--date YYYY-MM-DD] | brain --json brief set (--text <text>|--text-file <path|->) [--date YYYY-MM-DD] [--title <title>] [--model <model>]",
+                "purpose": "Read or upsert the daily_brief AI note keyed by YYYY-MM-DD so headless automations update the exact record shown on Desktop Today.",
+            },
+            "maintenance": {
+                "usage": "brain --json maintenance health | dedupe-notes [--dry-run] [--all-matching-titles] | stale-tasks [--older-than-days 30] [--include-with-due] [--project <name>] [--archive --reason <text>] [--dry-run] | vacuum",
+                "purpose": "Inspect DB health, source freshness, embedding coverage, remove duplicate AI notes, triage stale tasks, and reclaim SQLite space.",
+            },
+            "mcp": {
+                "usage": "brain [--brain <dir>] mcp",
+                "purpose": "Run a native stdio MCP (Model Context Protocol) JSON-RPC 2.0 server exposing Local Brain tools and resources.",
             },
             "addFact": {
                 "usage": "brain --json add fact --subject <kind:id> --key <key> (--value-text <text>|--value-json <json>) [--source-record <kind:id>] [--source <slug> --external-kind <kind> --external-id <id> [--refresh]] [--confidence <0..1>] [--evidence record_type:id~\"quote\"]",

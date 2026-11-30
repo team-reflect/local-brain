@@ -4,10 +4,13 @@
 //! the same structured context from the terminal as the Today surface shows.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
+use super::add::get_daily_brief_value;
+use super::maintenance::health_summary_for_today;
 use super::{now_iso, today};
 use crate::error::CliError;
 use crate::output::print_json;
@@ -463,8 +466,9 @@ fn active_projects(conn: &Connection, limit: i64) -> Result<Vec<Value>, CliError
         .map_err(CliError::from)
 }
 
-/// Build the daily brief value shared by `brain today` and `brain report daily`.
-fn daily_brief(conn: &Connection) -> Result<Value, CliError> {
+/// Build the daily brief value shared by `brain today`, `brain report daily`,
+/// and `brain mcp`.
+pub fn daily_brief_value(conn: &Connection, db_path: Option<&Path>) -> Result<Value, CliError> {
     let generated_at = now_iso(conn)?;
     let today = today(conn)?;
     let cutoff = soon_cutoff(conn, 7)?;
@@ -499,6 +503,8 @@ fn daily_brief(conn: &Connection) -> Result<Value, CliError> {
     let relationships = relationship_context(conn, 8)?;
     let user_name = self_user_name(conn)?;
     let active_projects = active_projects(conn, 12)?;
+    let latest_daily_brief = get_daily_brief_value(conn, None)?;
+    let health = health_summary_for_today(conn, db_path)?;
     Ok(json!({
         "generatedAt": generated_at,
         "date": today,
@@ -509,6 +515,8 @@ fn daily_brief(conn: &Connection) -> Result<Value, CliError> {
         "recentChanges": recent_changes,
         "relationshipContext": relationships,
         "activeProjects": active_projects,
+        "latestDailyBrief": latest_daily_brief,
+        "health": health,
         "counts": {
             "openTasks": tasks.len(),
             "overdueTasks": overdue.len(),
@@ -521,12 +529,12 @@ fn daily_brief(conn: &Connection) -> Result<Value, CliError> {
 }
 
 pub fn today_brief(conn: &Connection, json: bool) -> Result<(), CliError> {
-    let brief = daily_brief(conn)?;
+    let brief = daily_brief_value(conn, None)?;
     emit(json, &brief)
 }
 
 pub fn report_daily(conn: &Connection, json: bool) -> Result<(), CliError> {
-    let brief = daily_brief(conn)?;
+    let brief = daily_brief_value(conn, None)?;
     emit(json, &brief)
 }
 

@@ -85,48 +85,115 @@ fn normalized_email_handle(raw: &str, flag: &str) -> Result<(String, String), Cl
     Ok((display, normalized))
 }
 
+fn is_opaque_messaging_handle(normalized: &str) -> bool {
+    if normalized.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let Some((local, domain)) = normalized.split_once('@') else {
+        return false;
+    };
+    !local.trim().is_empty() && matches!(domain, "lid" | "s.whatsapp.net" | "g.us" | "broadcast")
+}
+
 fn normalized_repair_handle(raw: &str, flag: &str) -> Result<(String, String), CliError> {
     let display = normalize_optional(Some(raw))
         .ok_or_else(|| CliError::Runtime(format!("{flag} cannot be blank")))?;
     if display.contains('@') {
         let normalized = normalize_email(Some(&display))
             .ok_or_else(|| CliError::Runtime(format!("{flag} must be an email or phone")))?;
-        if !valid_email(&normalized) {
-            return Err(CliError::Runtime(format!(
-                "{flag} must be a valid email address"
-            )));
+        if is_opaque_messaging_handle(&normalized) || valid_email(&normalized) {
+            return Ok((display, normalized));
         }
-        return Ok((display, normalized));
+        return Err(CliError::Runtime(format!(
+            "{flag} must be a valid email address or messaging handle"
+        )));
     }
     let normalized = normalize_phone(Some(&display))
         .ok_or_else(|| CliError::Runtime(format!("{flag} must be an email or phone")))?;
     Ok((display, normalized))
 }
 
+const AUTOMATED_DOMAINS: &[&str] = &[
+    "docusign.net",
+    "stripe.com",
+    "getskimmer.com",
+    "joinascend.com",
+];
+
+const AUTOMATED_EXACT_LOCALS: &[&str] = &[
+    "hello",
+    "info",
+    "alerts",
+    "alert",
+    "security",
+    "concierge",
+    "reservations",
+    "statements",
+    "news",
+    "updates",
+    "orders",
+    "shipping",
+    "notification",
+    "notifications",
+    "receipt",
+    "receipts",
+    "calendar",
+    "calendar-notification",
+    "mailer-daemon",
+    "support",
+    "billing",
+    "noreply",
+    "no-reply",
+    "donotreply",
+    "do-not-reply",
+];
+
+const AUTOMATED_LOCAL_SUBSTRINGS: &[&str] = &[
+    "invoice",
+    "do-not-reply",
+    "donotreply",
+    "noreply",
+    "no-reply",
+    "bounce",
+    "daemon",
+    "notifications",
+    "newsletter",
+    "confirm",
+    "fraud",
+    "servicing",
+    "support",
+    "billing",
+    "receipt",
+    "calendar",
+    "automated",
+    "mailer",
+];
+
 fn recommendation(group: &AuditGroup) -> &'static str {
     let Some(handle) = group.handle.as_deref() else {
         return "review";
     };
-    if !handle.contains('@') {
+    let lower = handle.trim().to_lowercase();
+    let Some((local, domain)) = lower.split_once('@') else {
+        return "review";
+    };
+    if matches!(domain, "g.us" | "broadcast") {
+        return "skip";
+    }
+    if matches!(domain, "lid" | "s.whatsapp.net") {
         return "review";
     }
-    let local = handle.split('@').next().unwrap_or_default();
-    let machine_local = matches!(
-        local,
-        "no-reply"
-            | "noreply"
-            | "notifications"
-            | "notification"
-            | "support"
-            | "billing"
-            | "receipts"
-            | "receipt"
-            | "mailer-daemon"
-            | "calendar-notification"
-            | "calendar"
-    ) || local.starts_with("no-reply+")
-        || local.starts_with("noreply+")
-        || local.starts_with("notifications+");
+    if AUTOMATED_DOMAINS
+        .iter()
+        .any(|d| domain == *d || domain.ends_with(&format!(".{d}")))
+    {
+        return "skip";
+    }
+    let base_local = local.split('+').next().unwrap_or(local);
+    let machine_local = AUTOMATED_EXACT_LOCALS.contains(&base_local)
+        || AUTOMATED_LOCAL_SUBSTRINGS
+            .iter()
+            .any(|needle| local.contains(needle));
     if machine_local {
         "skip"
     } else {
@@ -1098,5 +1165,83 @@ mod tests {
             )
             .unwrap();
         assert_eq!(linked, to);
+    }
+
+    #[test]
+    fn relink_accepts_opaque_messaging_handles() {
+        let mut conn = brain_schema::open_in_memory().unwrap();
+        let person = new_id();
+        conn.execute(
+            "INSERT INTO people (id, full_name) VALUES (?1, 'Maya Chen')",
+            params![person],
+        )
+        .unwrap();
+        add_interaction_with_participants(
+            &conn,
+            "WhatsApp DM",
+            &[
+                "Maya <262594334077110@lid>",
+                "Maya WA <61466621201@s.whatsapp.net>",
+            ],
+        );
+
+        repair_participants_relink(
+            &mut conn,
+            true,
+            ParticipantRelinkArgs {
+                handle: "262594334077110@lid",
+                person_id: &person,
+                from_person_id: None,
+                force: false,
+            },
+        )
+        .unwrap();
+        let linked: String = conn
+            .query_row(
+                "SELECT person_id FROM interaction_participants WHERE normalized_handle = '262594334077110@lid'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(linked, person);
+
+        let (_, wa_norm) =
+            normalized_repair_handle("61466621201@s.whatsapp.net", "--handle").unwrap();
+        assert_eq!(wa_norm, "61466621201@s.whatsapp.net");
+        let (_, group_norm) = normalized_repair_handle("120363012345@g.us", "--handle").unwrap();
+        assert_eq!(group_norm, "120363012345@g.us");
+    }
+
+    #[test]
+    fn recommendation_classifies_opaque_groups_and_bots() {
+        let rec = |handle: &str| {
+            recommendation(&AuditGroup {
+                handle: Some(handle.to_string()),
+                ..AuditGroup::default()
+            })
+        };
+        assert_eq!(rec("120363012345@g.us"), "skip");
+        assert_eq!(rec("status@broadcast"), "skip");
+        assert_eq!(rec("262594334077110@lid"), "review");
+        assert_eq!(rec("61466621201@s.whatsapp.net"), "review");
+        assert_eq!(rec("dse_na4@docusign.net"), "skip");
+        assert_eq!(rec("receipts@stripe.com"), "skip");
+        assert_eq!(rec("team@getskimmer.com"), "skip");
+        assert_eq!(rec("care@joinascend.com"), "skip");
+        assert_eq!(rec("hello@acme.com"), "skip");
+        assert_eq!(rec("info@acme.com"), "skip");
+        assert_eq!(rec("alerts@bank.com"), "skip");
+        assert_eq!(rec("security@bank.com"), "skip");
+        assert_eq!(rec("concierge@hotel.com"), "skip");
+        assert_eq!(rec("reservations@restaurant.com"), "skip");
+        assert_eq!(rec("statements@bank.com"), "skip");
+        assert_eq!(rec("billing-invoice@vendor.com"), "skip");
+        assert_eq!(rec("do-not-reply@vendor.com"), "skip");
+        assert_eq!(rec("newsletter@blog.com"), "skip");
+        assert_eq!(rec("news@blog.com"), "skip");
+        assert_eq!(rec("updates@service.com"), "skip");
+        assert_eq!(rec("orders@shop.com"), "skip");
+        assert_eq!(rec("shipping@shop.com"), "skip");
+        assert_eq!(rec("maya.chen@example.com"), "promote");
     }
 }
