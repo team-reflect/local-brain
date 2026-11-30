@@ -125,8 +125,8 @@ Chat conversations, daily report/todo retrieval, and model boundary settings.
    - vectors stored in `sqlite-vec` (`chunk_embeddings` + `chunk_vectors` vec0
      `float[256]`, cosine, `MAX_COSINE_DISTANCE = 0.6`)
    - prompt-aware native commands `embed_query` and `embed_chunks` (per-chunk model
-     locking so interactive queries interleave with backfill; vectors never cross IPC
-     back to JS; cooperative pacing on background backfill)
+     locking so interactive queries interleave with backfill; chunk vectors never cross
+     IPC back to JS; cooperative pacing on background backfill)
    - chunk text hashes skip unchanged work; a hash/model mismatch is excluded from
      semantic reads immediately, then replaced or pruned asynchronously
    - successful in-app writes trigger incremental catch-up; a cheap periodic status

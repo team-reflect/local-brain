@@ -945,7 +945,7 @@ fn retrieve_outcome<E: TextEmbedder>(
     let should_try_semantic = sort == "relevance"
         && !args.lexical_only
         && args.limit > 0
-        && brain_embed::supported()
+        && (embedder.is_some() || brain_embed::supported())
         && has_embeddings(conn).unwrap_or(false);
 
     if should_try_semantic {

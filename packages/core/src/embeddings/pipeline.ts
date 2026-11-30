@@ -50,7 +50,12 @@ export interface BackfillProgress {
 }
 
 export interface BackfillOptions {
-  modelId?: string
+  /**
+   * Model identifier used for pending-chunk discovery. Must match
+   * {@link EMBEDDING_MODEL_ID}, because native `embed_chunks` always persists
+   * vectors under the runtime's pinned model.
+   */
+  modelId?: typeof EMBEDDING_MODEL_ID
   onProgress?: (progress: BackfillProgress) => void
   /** Abort cooperatively between batches (e.g. semantic search was disabled). */
   isStale?: () => boolean
@@ -205,6 +210,11 @@ function isStaleEmbeddingError(error: unknown): boolean {
  */
 export async function backfillEmbeddings(options: BackfillOptions = {}): Promise<BackfillResult> {
   const modelId = options.modelId ?? EMBEDDING_MODEL_ID
+  if (modelId !== EMBEDDING_MODEL_ID) {
+    throw new Error(
+      `Unsupported embedding modelId "${String(modelId)}": native embed_chunks only persists "${EMBEDDING_MODEL_ID}"`,
+    )
+  }
   const identity = options.databaseIdentity ?? (await embedDatabaseIdentity())
   if (
     options.isStale?.() ||

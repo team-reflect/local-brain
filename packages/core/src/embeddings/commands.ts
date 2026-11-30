@@ -13,12 +13,24 @@ import { type EmbedStatus, embedStatusSchema } from './model'
  * `chunk_vectors` directly in Rust so batch vectors never cross IPC back to JS.
  */
 
+const chunkToEmbedSchema = z.object({
+  chunkId: z.string().min(1),
+  contentHash: z.string().min(1),
+  text: z.string(),
+})
+
 /** One content chunk to embed with the document prompt and persist natively. */
-export interface ChunkToEmbed {
-  chunkId: string
-  contentHash: string
-  text: string
-}
+export type ChunkToEmbed = z.infer<typeof chunkToEmbedSchema>
+
+const embedQueryPayloadSchema = z.object({
+  text: z.string(),
+})
+
+const embedChunksPayloadSchema = z.object({
+  expectedDatabasePath: z.string().min(1),
+  expectedGeneration: z.number().int().nonnegative(),
+  chunks: z.array(chunkToEmbedSchema),
+})
 
 const vectorSchema = z.array(z.number())
 const affectedSchema = z.number().int().nonnegative()
@@ -66,7 +78,8 @@ export function embedEnsure(): Promise<EmbedStatus> {
 
 /** Embed a search query with the query prompt → vector. Rejects unless `ready`. */
 export function embedQuery(text: string): Promise<number[]> {
-  return call('embed_query', { text }, vectorSchema)
+  const payload = embedQueryPayloadSchema.parse({ text })
+  return call('embed_query', payload, vectorSchema)
 }
 
 /**
@@ -78,11 +91,12 @@ export function embedChunks(
   identity: EmbeddingDatabaseIdentity,
   chunks: readonly ChunkToEmbed[],
 ): Promise<number> {
-  return call('embed_chunks', {
+  const payload = embedChunksPayloadSchema.parse({
     expectedDatabasePath: identity.databasePath,
     expectedGeneration: identity.generation,
     chunks,
-  }, affectedSchema)
+  })
+  return call('embed_chunks', payload, affectedSchema)
 }
 
 /** Drop embeddings for content chunks that no longer exist (pruning). */
