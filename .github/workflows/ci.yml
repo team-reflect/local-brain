@@ -91,19 +91,22 @@ jobs:
               esac
 
               case "$changed_path" in
-                Cargo.toml|Cargo.lock|apps/cli/*|crates/brain-schema/*|apps/desktop/src-tauri/*)
+                Cargo.toml|Cargo.lock|.cargo/config.toml|apps/cli/*|crates/brain-schema/*|\
+                crates/brain-embed/*|apps/desktop/src-tauri/*)
                   rust_fmt=true
                   ;;
               esac
 
               case "$changed_path" in
-                Cargo.toml|Cargo.lock|apps/cli/*|crates/brain-schema/*)
+                Cargo.toml|Cargo.lock|.cargo/config.toml|apps/cli/*|crates/brain-schema/*|\
+                crates/brain-embed/*)
                   rust_core=true
                   ;;
               esac
 
               case "$changed_path" in
-                Cargo.toml|Cargo.lock|crates/brain-schema/*|apps/desktop/src-tauri/*|\
+                Cargo.toml|Cargo.lock|.cargo/config.toml|crates/brain-schema/*|\
+                crates/brain-embed/*|apps/desktop/src-tauri/*|\
                 apps/desktop/scripts/build-sidecar.mjs|skills/brain/*|skills/brain-backfill/*|\
                 skills/brain-task-review/*)
                   rust_desktop=true
@@ -194,6 +197,12 @@ jobs:
         with:
           persist-credentials: false
 
+      # llama-cpp-sys-2 compiles llama.cpp with CMake and generates bindings with bindgen.
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake clang libclang-dev
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
@@ -205,10 +214,10 @@ jobs:
           cache-on-failure: true
 
       - name: Clippy
-        run: cargo clippy -p brain-schema -p brain-cli --all-targets -- -D warnings
+        run: cargo clippy -p brain-schema -p brain-embed -p brain-cli --all-targets -- -D warnings
 
       - name: Test
-        run: cargo test -p brain-schema -p brain-cli
+        run: cargo test -p brain-schema -p brain-embed -p brain-cli
 
   rust-desktop:
     name: Clippy / test (Rust desktop)
@@ -220,8 +229,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # Tauri v2 build dependencies (the crate links the WebView + GTK stack).
-      - name: Install Tauri system dependencies
+      # Tauri v2 (WebView + GTK) and llama-cpp-sys-2 (CMake + bindgen) build dependencies.
+      - name: Install Tauri and native build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -231,6 +240,9 @@ jobs:
             libxdo-dev \
             libssl-dev \
             build-essential \
+            cmake \
+            clang \
+            libclang-dev \
             curl wget file patchelf
 
       - name: Install Rust toolchain
@@ -242,18 +254,6 @@ jobs:
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
         with:
           cache-on-failure: true
-
-      # fastembed -> ort-sys downloads ONNX Runtime outside target/, so cache it separately.
-      - name: Cache ONNX Runtime binaries
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ~/.cache/ort.pyke.io
-          key: ort-bin-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            ort-bin-${{ runner.os }}-
-
-      - name: Ensure ort cache dir exists
-        run: mkdir -p ~/.cache/ort.pyke.io
 
       # tauri-build requires the sidecar to exist before the desktop crate compiles.
       # Check-only CI only needs the expected path, not a release-built CLI.

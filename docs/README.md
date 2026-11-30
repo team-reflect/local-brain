@@ -32,6 +32,8 @@ Numbered plans and build logs record the implementation history.
 - [MVP Plan](mvp-plan.md)
 - [macOS Distribution](macos-distribution.md)
 - [Implementation Plans](plans/00-overview.md)
+- [Technical Decisions — Local Embeddings (llama.cpp + EmbeddingGemma)](decisions/0001-llama-cpp-embeddings.md)
+- [Third-Party Notices: EmbeddingGemma](licenses/embeddinggemma.txt) and [llama.cpp](licenses/llama.cpp.txt)
 - [Open Questions](open-questions.md)
 
 ## Core Bet

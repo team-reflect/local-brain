@@ -1106,7 +1106,7 @@ struct SearchArgs {
 
 #[derive(Parser)]
 struct EmbedArgs {
-    /// Report embedding coverage without loading the ONNX model.
+    /// Report embedding coverage without loading the embedding model.
     #[arg(long, conflicts_with = "rebuild")]
     status: bool,
     /// Number of content chunks to embed per batch.
@@ -2100,6 +2100,12 @@ impl EnsureSourceArgs {
 }
 
 fn main() -> ExitCode {
+    // ggml registers every Metal buffer in a residency set and asserts at exit
+    // that none is left, but the embedding model lives for the whole process.
+    // Must run before any other thread starts.
+    #[cfg(target_os = "macos")]
+    std::env::set_var("GGML_METAL_NO_RESIDENCY", "1");
+
     let cli = Cli::parse();
     let json = cli.json;
     match run(cli) {
@@ -2661,7 +2667,7 @@ fn contract(storage: &db::StoragePaths, _json: bool) -> Result<(), CliError> {
             },
             "embed": {
                 "usage": "brain --json embed [--status] [--batch-size 64] [--limit <n>] [--rebuild]",
-                "returns": "incremental local ONNX embedding backfill summary (modelId, embedded, skipped, pruned, remaining, totalChunks, coveragePct, elapsedMs) or read-only --status summary",
+                "returns": "incremental local embedding backfill summary (modelId, embedded, skipped, pruned, remaining, totalChunks, coveragePct, elapsedMs) or read-only --status summary",
             },
             "retrieve": {
                 "usage": "brain --json retrieve [query] [--record-type <type>...] [--kind <interaction-kind>...] [--person <name-or-id>] [--project <name-or-id>] [--after <iso|date>] [--before <iso|date>] [--sort relevance|recency] [--limit 20] [--max-per-record <n>]",

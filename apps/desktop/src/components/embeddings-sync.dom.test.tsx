@@ -2,7 +2,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
+  EMBEDDING_MODEL_ID,
   type BrainInfo,
+  type ChunkToEmbed,
   type EmbeddingsStatus,
   type EmbedStatus,
   setBridge,
@@ -56,10 +58,10 @@ function isPendingChunkRowsQuery(sql: string): boolean {
   return !isCountQuery(sql) && sql.includes('from "content_chunks" as "cc"')
 }
 
-/** A bridge that reports `runtime` for the embedding commands, enabled + empty. */
+/** A bridge that reports `runtime` for the embedding commands, enabled + optional pending chunks. */
 function installStatusBridge(
   runtime: EmbedStatus,
-  options: { failEnsure?: boolean } = {},
+  options: { failEnsure?: boolean; pendingChunk?: boolean } = {},
 ): string[] {
   const commands: string[] = []
   setBridge({
@@ -82,6 +84,15 @@ function installStatusBridge(
             if (key === 'embeddings.enabled') return Promise.resolve([{ valueJson: 'true' }])
             return Promise.resolve([])
           }
+          if (options.pendingChunk) {
+            if (isTotalChunkCountQuery(sql)) return Promise.resolve([{ count: 1 }])
+            if (isPendingChunkCountQuery(sql)) return Promise.resolve([{ count: 1 }])
+            if (isOrphanEmbeddingCountQuery(sql)) return Promise.resolve([{ count: 0 }])
+            if (isOrphanEmbeddingRowsQuery(sql)) return Promise.resolve([])
+            if (isPendingChunkRowsQuery(sql)) {
+              return Promise.resolve([{ chunkId: 'c1', text: 'hello', storedHash: null }])
+            }
+          }
           if (/count/i.test(sql)) return Promise.resolve([{ count: 0 }]) // no chunks
           return Promise.resolve([]) // no pending chunks
         }
@@ -94,7 +105,7 @@ function installStatusBridge(
 }
 
 /**
- * A bridge whose runtime is `ready` with one pending chunk, but whose `embed_texts`
+ * A bridge whose runtime is `ready` with one pending chunk, but whose `embed_chunks`
  * rejects — i.e. the incremental backfill fails. Tracks commands and captures the
  * value written to the `embeddings.backfillError` setting via `db_execute`.
  */
@@ -111,9 +122,9 @@ function installFailingBackfillBridge() {
           return Promise.resolve({ databasePath: '/test/brain.sqlite', generation: 1 })
         case 'embed_status':
         case 'embed_ensure':
-          return Promise.resolve({ status: 'ready', model: 'all-MiniLM-L6-v2' })
-        case 'embed_texts':
-          return Promise.reject(new Error('onnx blew up'))
+          return Promise.resolve({ status: 'ready', model: EMBEDDING_MODEL_ID })
+        case 'embed_chunks':
+          return Promise.reject(new Error('llama runtime blew up'))
         case 'db_query': {
           const sql = String((args as { sql?: unknown }).sql ?? '')
           if (sql.includes('settings')) {
@@ -176,8 +187,9 @@ function installPendingBackfillBridge(
     failIdentityAttempts?: number
     failSettingsWrite?: boolean
     pendingInitially?: boolean
+    pendingCount?: number
     keepPendingAfterApply?: boolean
-    embedTexts?: (texts: string[]) => Promise<number[][]>
+    embedChunks?: (chunks: ChunkToEmbed[]) => Promise<number>
   } = {},
 ) {
   const commands: string[] = []
@@ -185,6 +197,12 @@ function installPendingBackfillBridge(
   let persistedError: string | null = null
   let persistedDay: string | null = options.lastDay ?? null
   let pending = options.pendingInitially ?? true
+  const pendingCount = options.pendingCount ?? 1
+  const pendingRows = Array.from({ length: pendingCount }, (_, index) => ({
+    chunkId: `c${index + 1}`,
+    text: `hello ${index + 1}`,
+    storedHash: null,
+  }))
   let identityFailuresRemaining = options.failIdentityAttempts ?? 0
   setBridge({
     invoke: (command, args) => {
@@ -199,18 +217,19 @@ function installPendingBackfillBridge(
           return Promise.resolve({ databasePath: '/test/brain.sqlite', generation: 1 })
         case 'embed_status':
         case 'embed_ensure':
-          return Promise.resolve({ status: 'ready', model: 'all-MiniLM-L6-v2' })
-        case 'embed_texts':
-          events.push('embed_texts')
-          if (options.embedTexts) {
-            return options.embedTexts((args as { texts: string[] }).texts ?? [])
+          return Promise.resolve({ status: 'ready', model: EMBEDDING_MODEL_ID })
+        case 'embed_chunks': {
+          events.push('embed_chunks')
+          const chunks = (args as { chunks?: ChunkToEmbed[] }).chunks ?? []
+          if (options.embedChunks) {
+            return options.embedChunks(chunks)
           }
-          return options.failEmbed
-            ? Promise.reject(new Error('onnx blew up'))
-            : Promise.resolve(((args as { texts: string[] }).texts ?? []).map(() => [0.1, 0.2, 0.3]))
-        case 'embed_apply':
+          if (options.failEmbed) {
+            return Promise.reject(new Error('llama runtime blew up'))
+          }
           if (!options.keepPendingAfterApply) pending = false
-          return Promise.resolve(1)
+          return Promise.resolve(chunks.length)
+        }
         case 'db_query': {
           const sql = String((args as { sql?: unknown }).sql ?? '')
           if (sql.includes('settings')) {
@@ -228,16 +247,14 @@ function installPendingBackfillBridge(
             }
             return Promise.resolve([])
           }
-          if (isTotalChunkCountQuery(sql)) return Promise.resolve([{ count: 1 }])
+          if (isTotalChunkCountQuery(sql)) return Promise.resolve([{ count: pendingCount }])
           if (isPendingChunkCountQuery(sql)) {
-            return Promise.resolve([{ count: pending ? 1 : 0 }])
+            return Promise.resolve([{ count: pending ? pendingCount : 0 }])
           }
           if (isOrphanEmbeddingCountQuery(sql)) return Promise.resolve([{ count: 0 }])
           if (isOrphanEmbeddingRowsQuery(sql)) return Promise.resolve([])
           if (isPendingChunkRowsQuery(sql)) {
-            return Promise.resolve(
-              pending ? [{ chunkId: 'c1', text: 'hello', storedHash: null }] : [],
-            )
+            return Promise.resolve(pending ? pendingRows : [])
           }
           return Promise.resolve([])
         }
@@ -253,6 +270,7 @@ function installPendingBackfillBridge(
             }
           }
           if (sql.includes('settings') && params[0] === 'embeddings.backfillError') {
+            events.push('set_backfill_error')
             persistedError = JSON.parse(String(params[1])) as string | null
           }
           if (sql.includes('settings') && params[0] === 'embeddings.lastBackfillAttemptDay') {
@@ -296,7 +314,7 @@ function installOrphanPruneBridge() {
           return Promise.resolve({ databasePath: '/test/brain.sqlite', generation: 1 })
         case 'embed_status':
         case 'embed_ensure':
-          return Promise.resolve({ status: 'ready', model: 'all-MiniLM-L6-v2' })
+          return Promise.resolve({ status: 'ready', model: EMBEDDING_MODEL_ID })
         case 'embed_delete':
           expect(args).toMatchObject({
             expectedDatabasePath: '/test/brain.sqlite',
@@ -305,8 +323,8 @@ function installOrphanPruneBridge() {
           })
           orphaned = false
           return Promise.resolve(1)
-        case 'embed_texts':
-          return Promise.resolve([])
+        case 'embed_chunks':
+          return Promise.resolve(0)
         case 'db_query': {
           const sql = String((args as { sql?: unknown }).sql ?? '')
           if (sql.includes('settings')) {
@@ -411,7 +429,7 @@ describe('EmbeddingsSync', () => {
   })
 
   it('does not auto-retry ensure when the runtime has failed', async () => {
-    const commands = installStatusBridge({ status: 'failed', message: 'onnx blew up' })
+    const commands = installStatusBridge({ status: 'failed', message: 'llama runtime blew up' })
     renderSync()
     // Wait until the status query has resolved and the effect has had a chance to run.
     await waitFor(() => expect(commands).toContain('embed_status'))
@@ -419,29 +437,38 @@ describe('EmbeddingsSync', () => {
     expect(commands).not.toContain('embed_ensure')
   })
 
+  it('does not auto-ensure or backfill when the runtime is unsupported', async () => {
+    const commands = installStatusBridge({ status: 'unsupported' }, { pendingChunk: true })
+    renderSync()
+    await waitFor(() => expect(commands).toContain('embed_status'))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(commands).not.toContain('embed_ensure')
+    expect(commands).not.toContain('embed_chunks')
+  })
+
   it('persists a backfill failure instead of swallowing it, and stops retrying', async () => {
     const bridge = installFailingBackfillBridge()
     renderSync()
 
     // The runtime is ready with a pending chunk, so the coordinator attempts a
-    // backfill — which fails inside `embed_texts`.
-    await waitFor(() => expect(bridge.commands).toContain('embed_texts'))
+    // backfill — which fails inside `embed_chunks`.
+    await waitFor(() => expect(bridge.commands).toContain('embed_chunks'))
 
     // The error must be persisted (surfaced) rather than swallowed.
-    await waitFor(() => expect(bridge.persistedError()).toBe('onnx blew up'))
+    await waitFor(() => expect(bridge.persistedError()).toBe('llama runtime blew up'))
     expect(bridge.persistedDay()).toBe(todayLocalDayKey())
 
     // And, like the failed runtime, the failing backfill must not be re-attempted
-    // on every poll: once the error is sticky, no further `embed_texts` calls fire.
-    const attempts = bridge.commands.filter((c) => c === 'embed_texts').length
+    // on every poll: once the error is sticky, no further `embed_chunks` calls fire.
+    const attempts = bridge.commands.filter((c) => c === 'embed_chunks').length
     await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
-    expect(bridge.commands.filter((c) => c === 'embed_texts').length).toBe(attempts)
+    expect(bridge.commands.filter((c) => c === 'embed_chunks').length).toBe(attempts)
   })
 
   it('runs automatic backfill when pending', async () => {
     const bridge = installPendingBackfillBridge()
     renderSync()
-    await waitFor(() => expect(bridge.commands).toContain('embed_texts'))
+    await waitFor(() => expect(bridge.commands).toContain('embed_chunks'))
     expect(bridge.persistedDay()).toBe(todayLocalDayKey())
   })
 
@@ -464,7 +491,7 @@ describe('EmbeddingsSync', () => {
     expect(bridge.orphanCountResults).toContain(1)
     expect(bridge.orphanCountResults.at(-1)).toBe(0)
     expect(bridge.maintenanceRuns()).toBe(1)
-    expect(bridge.commands).not.toContain('embed_texts')
+    expect(bridge.commands).not.toContain('embed_chunks')
 
     // Wait beyond the coordinator's success cooldown: the settled zero-orphan
     // status must cancel the scheduled retry rather than start a second pass.
@@ -485,7 +512,7 @@ describe('EmbeddingsSync', () => {
       })
       await act(() => vi.advanceTimersByTimeAsync(5_000))
       expect(bridge.commands.filter((command) => command === 'embed_database_identity')).toHaveLength(1)
-      expect(bridge.commands).not.toContain('embed_texts')
+      expect(bridge.commands).not.toContain('embed_chunks')
 
       // The outer failure is not persisted without an identity, but it also
       // does not permanently block catch-up. The coordinator retries only at
@@ -493,7 +520,7 @@ describe('EmbeddingsSync', () => {
       await act(() =>
         vi.advanceTimersByTimeAsync(EMBEDDINGS_CATCH_UP_REFETCH_MS - 5_000),
       )
-      await vi.waitFor(() => expect(bridge.commands).toContain('embed_texts'))
+      await vi.waitFor(() => expect(bridge.commands).toContain('embed_chunks'))
       expect(bridge.commands.filter((command) => command === 'embed_database_identity').length).toBeGreaterThan(1)
     } finally {
       view.unmount()
@@ -511,13 +538,13 @@ describe('EmbeddingsSync', () => {
     const attempts = bridge.commands.filter((command) => command === 'db_execute').length
     await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
     expect(bridge.commands.filter((command) => command === 'db_execute')).toHaveLength(attempts)
-    expect(bridge.commands).not.toContain('embed_texts')
+    expect(bridge.commands).not.toContain('embed_chunks')
   })
 
   it('catches up new pending chunks even when a backfill already ran today', async () => {
     const bridge = installPendingBackfillBridge({ lastDay: todayLocalDayKey() })
     renderSync()
-    await waitFor(() => expect(bridge.commands).toContain('embed_texts'))
+    await waitFor(() => expect(bridge.commands).toContain('embed_chunks'))
   })
 
   it('catches up immediately after a successful in-app mutation', async () => {
@@ -530,7 +557,7 @@ describe('EmbeddingsSync', () => {
     )
 
     await waitFor(() => expect(bridge.commands).toContain('embed_status'))
-    expect(bridge.commands).not.toContain('embed_texts')
+    expect(bridge.commands).not.toContain('embed_chunks')
 
     const mutation = client.getMutationCache().build(client, {
       mutationFn: async () => {
@@ -539,37 +566,38 @@ describe('EmbeddingsSync', () => {
     })
     await mutation.execute(undefined)
 
-    await waitFor(() => expect(bridge.commands).toContain('embed_texts'))
+    await waitFor(() => expect(bridge.commands).toContain('embed_chunks'))
   })
 
   it('records the last-attempt marker before automatic embedding starts', async () => {
     const bridge = installPendingBackfillBridge()
     renderSync()
-    await waitFor(() => expect(bridge.events).toContain('embed_texts'))
-    expect(bridge.events.slice(0, 2)).toEqual(['set_last_day', 'embed_texts'])
+    await waitFor(() => expect(bridge.events).toContain('embed_chunks'))
+    expect(bridge.events.slice(0, 2)).toEqual(['set_last_day', 'embed_chunks'])
   })
 
   it('throttles repeated successful passes while content keeps changing', async () => {
     const bridge = installPendingBackfillBridge({ keepPendingAfterApply: true })
     renderSync()
-    await waitFor(() => expect(bridge.commands).toContain('embed_texts'))
+    await waitFor(() => expect(bridge.commands).toContain('embed_chunks'))
 
-    const attempts = bridge.commands.filter((command) => command === 'embed_texts').length
+    const attempts = bridge.commands.filter((command) => command === 'embed_chunks').length
     await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
-    expect(bridge.commands.filter((command) => command === 'embed_texts')).toHaveLength(attempts)
+    expect(bridge.commands.filter((command) => command === 'embed_chunks')).toHaveLength(attempts)
   })
 
-  it('does not apply an in-flight batch after the coordinator unmounts', async () => {
+  it('aborts an in-flight multi-batch pass and skips retry timers after the coordinator unmounts', async () => {
     const retryTimerSpy = vi.spyOn(window, 'setTimeout')
     let finishEmbedding: (() => void) | null = null
     const bridge = installPendingBackfillBridge({
-      embedTexts: (texts) =>
+      pendingCount: 40,
+      embedChunks: (chunks) =>
         new Promise((resolve) => {
-          finishEmbedding = () => resolve(texts.map(() => [0.1, 0.2, 0.3]))
+          finishEmbedding = () => resolve(chunks.length)
         }),
     })
     const rendered = renderSync()
-    await waitFor(() => expect(bridge.commands).toContain('embed_texts'))
+    await waitFor(() => expect(bridge.commands).toContain('embed_chunks'))
 
     rendered.unmount()
     retryTimerSpy.mockClear()
@@ -579,17 +607,19 @@ describe('EmbeddingsSync', () => {
       await Promise.resolve()
     })
 
-    expect(bridge.commands).not.toContain('embed_apply')
+    expect(bridge.commands.filter((command) => command === 'embed_chunks')).toHaveLength(1)
+    expect(bridge.events).not.toContain('set_backfill_error')
     expect(retryTimerSpy).not.toHaveBeenCalled()
     retryTimerSpy.mockRestore()
   })
 
-  it('does not apply an in-flight batch after the active brain path changes', async () => {
+  it('aborts an in-flight multi-batch pass after the active brain path changes', async () => {
     let finishEmbedding: (() => void) | null = null
     const bridge = installPendingBackfillBridge({
-      embedTexts: (texts) =>
+      pendingCount: 40,
+      embedChunks: (chunks) =>
         new Promise((resolve) => {
-          finishEmbedding = () => resolve(texts.map(() => [0.1, 0.2, 0.3]))
+          finishEmbedding = () => resolve(chunks.length)
         }),
     })
     const client = new QueryClient({
@@ -597,7 +627,7 @@ describe('EmbeddingsSync', () => {
     })
     client.setQueryData(ACTIVE_BRAIN_KEY, brain('/test/brain.sqlite'))
     renderSync(client)
-    await waitFor(() => expect(bridge.commands).toContain('embed_texts'))
+    await waitFor(() => expect(bridge.commands).toContain('embed_chunks'))
 
     client.setQueryData(ACTIVE_BRAIN_KEY, brain('/test/other-brain.sqlite'))
     await act(async () => {
@@ -606,7 +636,8 @@ describe('EmbeddingsSync', () => {
       await Promise.resolve()
     })
 
-    expect(bridge.commands).not.toContain('embed_apply')
+    expect(bridge.commands.filter((command) => command === 'embed_chunks')).toHaveLength(1)
+    expect(bridge.events).not.toContain('set_backfill_error')
   })
 
   it('aborts an in-flight backfill when semantic search is disabled mid-pass', async () => {
@@ -615,7 +646,7 @@ describe('EmbeddingsSync', () => {
     // enabled flag from the query cache, so flipping the cache mid-run aborts the
     // pass — a captured render snapshot would let it run to completion.
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
-    const embedTextBatches: number[] = []
+    const embedChunkBatches: number[] = []
     let enabled = true
     // 40 pending chunks => two batches (EMBED_BATCH = 32, then 8).
     const pending = Array.from({ length: 40 }, (_, i) => ({
@@ -632,10 +663,10 @@ describe('EmbeddingsSync', () => {
             return Promise.resolve({ databasePath: '/test/brain.sqlite', generation: 1 })
           case 'embed_status':
           case 'embed_ensure':
-            return Promise.resolve({ status: 'ready', model: 'all-MiniLM-L6-v2' })
-          case 'embed_texts': {
-            const texts = (args as { texts: string[] }).texts
-            embedTextBatches.push(texts.length)
+            return Promise.resolve({ status: 'ready', model: EMBEDDING_MODEL_ID })
+          case 'embed_chunks': {
+            const chunks = (args as { chunks: ChunkToEmbed[] }).chunks
+            embedChunkBatches.push(chunks.length)
             // The first batch is now embedding; disable semantic search so the
             // NEXT between-batch `isStale` check aborts. Flip both the live cache
             // (drives `isStale`) and the bridge setting (so the post-abort refetch
@@ -644,7 +675,7 @@ describe('EmbeddingsSync', () => {
             client.setQueryData(EMBEDDINGS_STATUS_KEY, (old) =>
               old ? { ...(old as object), enabled: false } : old,
             )
-            return Promise.resolve(texts.map(() => [0.1, 0.2, 0.3]))
+            return Promise.resolve(chunks.length)
           }
           case 'db_query': {
             const sql = String((args as { sql?: unknown }).sql ?? '')
@@ -683,9 +714,9 @@ describe('EmbeddingsSync', () => {
     )
 
     // The first batch embeds, then the disable aborts before the second batch.
-    await waitFor(() => expect(embedTextBatches.length).toBeGreaterThan(0))
+    await waitFor(() => expect(embedChunkBatches.length).toBeGreaterThan(0))
     await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
     // Exactly one batch ran: the remaining pending chunks were never embedded.
-    expect(embedTextBatches).toEqual([32])
+    expect(embedChunkBatches).toEqual([32])
   })
 })

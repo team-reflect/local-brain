@@ -2,7 +2,7 @@
 // cannot enforce. These use the production migrations and core IPC bridge.
 
 import { describe, expect, it } from 'vitest'
-import { hardDeleteRecord } from '@local-brain/core'
+import { EMBEDDING_MODEL_ID, hardDeleteRecord } from '@local-brain/core'
 import { freshDatabase, installSqliteBridge } from './sqlite-harness.mjs'
 
 function insertEmbeddedChunk(database, { id, recordType, recordId }) {
@@ -13,9 +13,9 @@ function insertEmbeddedChunk(database, { id, recordType, recordId }) {
     .run(id, recordType, recordId, `${id} hard delete marker`)
   database
     .prepare(
-      "INSERT INTO chunk_embeddings (chunk_id, content_hash, model_id) VALUES (?, 'h', 'all-MiniLM-L6-v2')",
+      'INSERT INTO chunk_embeddings (chunk_id, content_hash, model_id) VALUES (?, ?, ?)',
     )
-    .run(id)
+    .run(id, 'h', EMBEDDING_MODEL_ID)
 }
 
 describe('hard-delete polymorphic reference regressions', () => {

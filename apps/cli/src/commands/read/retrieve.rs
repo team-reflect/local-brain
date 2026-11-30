@@ -874,7 +874,7 @@ struct RetrieveOutcome {
 /// Reusable hybrid retrieval returning the structured JSON response payload.
 ///
 /// Pass an already-loaded `LocalEmbedder` (for example from a long-lived
-/// `brain mcp` server) to avoid cold-loading ONNX per call, or `None` to
+/// `brain mcp` server) to avoid cold-loading the embedding model per call, or `None` to
 /// lazily load the local model only when embeddings exist in the database.
 pub fn retrieve_value(
     conn: &Connection,
@@ -945,14 +945,12 @@ fn retrieve_outcome<E: TextEmbedder>(
     let should_try_semantic = sort == "relevance"
         && !args.lexical_only
         && args.limit > 0
+        && (embedder.is_some() || brain_embed::supported())
         && has_embeddings(conn).unwrap_or(false);
 
     if should_try_semantic {
         let query_vector = match embedder {
-            Some(warm) => warm.embed_batch(&[query.to_string()]).and_then(|mut vecs| {
-                vecs.pop()
-                    .ok_or_else(|| brain_embed::EmbedError::Model("empty query vector".into()))
-            }),
+            Some(warm) => warm.embed_query(query),
             None if allow_lazy_load => {
                 LocalEmbedder::load_default().and_then(|mut loaded| loaded.embed_query(query))
             }
@@ -1836,9 +1834,15 @@ mod tests {
     }
 
     impl TextEmbedder for FixedQueryEmbedder {
-        fn embed_batch(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedError> {
+        fn embed_document(&mut self, _text: &str) -> Result<Vec<f32>, EmbedError> {
+            Err(EmbedError::Model(
+                "retrieve must call embed_query, not embed_document".into(),
+            ))
+        }
+
+        fn embed_query(&mut self, _text: &str) -> Result<Vec<f32>, EmbedError> {
             match &self.vector {
-                Ok(vec) => Ok(texts.iter().map(|_| vec.clone()).collect()),
+                Ok(vec) => Ok(vec.clone()),
                 Err(msg) => Err(EmbedError::Model(msg.clone())),
             }
         }

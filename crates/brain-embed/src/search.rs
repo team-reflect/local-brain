@@ -6,9 +6,10 @@ use rusqlite::{params, Connection};
 use crate::store::vector_json;
 use crate::{EmbedError, MODEL_ID, VECTOR_DIM};
 
-/// Cosine-distance cutoff for `all-MiniLM-L6-v2` (mirrors `@local-brain/core`).
-/// Neighbours farther than this are treated as noise rather than matches.
-pub const MAX_COSINE_DISTANCE: f64 = 0.7;
+/// Cosine-distance cutoff calibrated for 256-dim EmbeddingGemma (mirrors
+/// `@local-brain/core` and Reflect Open TDR 0006). Neighbours farther than
+/// this are treated as noise rather than matches.
+pub const MAX_COSINE_DISTANCE: f64 = 0.6;
 
 /// Standard Reciprocal Rank Fusion damping constant.
 pub const RRF_K: f64 = 60.0;

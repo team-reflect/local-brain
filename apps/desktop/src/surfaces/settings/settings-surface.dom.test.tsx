@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import type { CliAiDetection } from '@local-brain/core'
-import { setModelProvider } from '@local-brain/core'
+import { EMBEDDING_MODEL_ID, setModelProvider } from '@local-brain/core'
 import { SettingsSurface } from '.'
 import { installFakeBridge, renderWithProviders } from '../../test/utils'
 
@@ -224,10 +224,10 @@ describe('SettingsSurface (Plan 08)', () => {
       respond: (command) => {
         commands.push(command)
         if (command === 'embed_status') {
-          return { status: 'ready', model: 'all-MiniLM-L6-v2' }
+          return { status: 'ready', model: EMBEDDING_MODEL_ID }
         }
         if (command === 'embed_ensure') {
-          return { status: 'ready', model: 'all-MiniLM-L6-v2' }
+          return { status: 'ready', model: EMBEDDING_MODEL_ID }
         }
         return undefined
       },
@@ -264,7 +264,7 @@ describe('SettingsSurface (Plan 08)', () => {
     installFakeBridge({
       respond: (command) => {
         if (command === 'embed_status') {
-          return { status: 'ready', model: 'all-MiniLM-L6-v2' }
+          return { status: 'ready', model: EMBEDDING_MODEL_ID }
         }
         return undefined
       },
@@ -608,11 +608,49 @@ describe('SettingsSurface (Plan 08)', () => {
     expect(commands).toContain('skill_uninstall')
   })
 
+  it('shows the ~330 MB download note before semantic search is enabled', async () => {
+    installFakeBridge({
+      respond: (command) => {
+        if (command === 'embed_status') return { status: 'uninitialized' }
+        return undefined
+      },
+      query: () => [],
+    })
+
+    renderWithProviders(<SettingsSurface section="search" />)
+
+    expect(await screen.findByRole('button', { name: 'Enable semantic search' })).toBeDefined()
+    expect(screen.getByText(/downloads the model \(~330 MB\) once/)).toBeDefined()
+  })
+
+  it('shows an unsupported notice and hides controls on unsupported devices', async () => {
+    installFakeBridge({
+      respond: (command) => {
+        if (command === 'embed_status') return { status: 'unsupported' }
+        return undefined
+      },
+      query: (sql, params) => {
+        if (sql.includes('settings') && params[0] === 'embeddings.enabled') {
+          return [{ valueJson: 'true' }]
+        }
+        return []
+      },
+    })
+
+    renderWithProviders(<SettingsSurface section="search" />)
+
+    expect(await screen.findByText('Semantic search is not supported on this device.')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Enable semantic search' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Update index' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Rebuild index' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Disable' })).toBeNull()
+  })
+
   it('shows byte-level semantic model download progress', async () => {
     installFakeBridge({
       respond: (command) => {
         if (command === 'embed_status') {
-          return { status: 'loading', progress: { downloaded: 45_000_000, total: 90_000_000 } }
+          return { status: 'loading', progress: { downloaded: 165_000_000, total: 330_000_000 } }
         }
         return undefined
       },
@@ -634,10 +672,10 @@ describe('SettingsSurface (Plan 08)', () => {
       name: 'Semantic search model download',
     })
     expect(bar.getAttribute('aria-valuenow')).toBe('50')
-    expect(bar.getAttribute('aria-valuetext')).toBe('Downloading model, 50%, 45 MB of 90 MB')
+    expect(bar.getAttribute('aria-valuetext')).toBe('Downloading model, 50%, 165 MB of 330 MB')
     expect(screen.getByText('Downloading model')).toBeDefined()
     expect(screen.getByText('50%')).toBeDefined()
-    expect(screen.getByText('45 MB of 90 MB')).toBeDefined()
+    expect(screen.getByText('165 MB of 330 MB')).toBeDefined()
   })
 
   it('shows an indeterminate semantic model preparation state before byte counts arrive', async () => {
@@ -675,7 +713,7 @@ describe('SettingsSurface (Plan 08)', () => {
     installFakeBridge({
       respond: (command) => {
         if (command === 'embed_status') {
-          return { status: 'loading', progress: { downloaded: 90_000_000, total: 90_000_000 } }
+          return { status: 'loading', progress: { downloaded: 330_000_000, total: 330_000_000 } }
         }
         return undefined
       },
@@ -697,17 +735,17 @@ describe('SettingsSurface (Plan 08)', () => {
       name: 'Semantic search model download',
     })
     expect(bar.getAttribute('aria-valuenow')).toBe('100')
-    expect(bar.getAttribute('aria-valuetext')).toBe('Loading model, 100%, 90 MB downloaded')
+    expect(bar.getAttribute('aria-valuetext')).toBe('Loading model, 100%, 330 MB downloaded')
     expect(screen.getByText('Loading model...')).toBeDefined()
     expect(screen.getByText('100%')).toBeDefined()
-    expect(screen.getByText('90 MB downloaded')).toBeDefined()
+    expect(screen.getByText('330 MB downloaded')).toBeDefined()
   })
 
   it('does not show loading-model state before the final model bytes arrive', async () => {
     installFakeBridge({
       respond: (command) => {
         if (command === 'embed_status') {
-          return { status: 'loading', progress: { downloaded: 89_600_000, total: 90_000_000 } }
+          return { status: 'loading', progress: { downloaded: 329_000_000, total: 330_000_000 } }
         }
         return undefined
       },
@@ -742,7 +780,7 @@ describe('SettingsSurface (Plan 08)', () => {
           return { status: 'failed', message: 'download failed' }
         }
         if (command === 'embed_ensure') {
-          return { status: 'ready', model: 'all-MiniLM-L6-v2' }
+          return { status: 'ready', model: EMBEDDING_MODEL_ID }
         }
         return undefined
       },
@@ -780,7 +818,7 @@ describe('SettingsSurface (Plan 08)', () => {
       respond: (command) => {
         commands.push(command)
         if (command === 'embed_status' || command === 'embed_ensure') {
-          return { status: 'ready', model: 'all-MiniLM-L6-v2' }
+          return { status: 'ready', model: EMBEDDING_MODEL_ID }
         }
         return undefined
       },

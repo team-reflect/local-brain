@@ -1,65 +1,111 @@
-//! In-process ONNX embedding model loader (`fastembed::TextEmbedding`).
+//! High-level asymmetric embedding interface over [`crate::Model`].
 
 use std::path::{Path, PathBuf};
 
-use fastembed::{EmbeddingModel, InitOptions, TextEmbedding};
+use crate::cache::{default_primary_cache_dir, effective_cache_dir, remove_other_models};
+use crate::download::download_model_blocking;
+use crate::{supported, EmbedError, Model, MODEL_ID, VECTOR_DIM};
 
-use crate::cache::{has_complete_model_cache, resolve_default_cache_dir};
-use crate::{EmbedError, MODEL_ID, VECTOR_DIM};
-
-/// Trait abstracting batch text embedding so storage/pipeline logic can be unit
-/// tested deterministically without loading an ONNX model.
+/// Trait abstracting asymmetric document/query embedding so storage and
+/// retrieval pipelines can be unit tested deterministically without loading
+/// a real GGUF model.
 pub trait TextEmbedder {
-    /// Embed a slice of texts into [`VECTOR_DIM`]-dimensional vectors in the
-    /// same order as the input.
-    fn embed_batch(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedError>;
+    /// Embed a single indexed document chunk into a [`VECTOR_DIM`]-dimensional
+    /// unit vector.
+    fn embed_document(&mut self, text: &str) -> Result<Vec<f32>, EmbedError>;
+
+    /// Embed a single search query into a [`VECTOR_DIM`]-dimensional unit
+    /// vector.
+    fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, EmbedError>;
+
+    /// Embed a slice of document chunks in order.
+    fn embed_documents(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedError> {
+        texts.iter().map(|text| self.embed_document(text)).collect()
+    }
 }
 
-/// Local in-process `all-MiniLM-L6-v2` embedder backed by `fastembed`.
+/// Local in-process EmbeddingGemma 300M Q8_0 embedder backed by `llama-cpp-2`.
 pub struct LocalEmbedder {
-    model: TextEmbedding,
+    model: Model,
+    model_path: PathBuf,
     cache_dir: PathBuf,
 }
 
 impl LocalEmbedder {
-    /// Load the embedding model using [`resolve_default_cache_dir`].
+    /// Load the embedding model using [`effective_cache_dir`] over
+    /// [`default_primary_cache_dir`], downloading on demand if absent.
     pub fn load_default() -> Result<Self, EmbedError> {
-        let cache_dir = resolve_default_cache_dir();
-        Self::load_with_cache_dir(&cache_dir)
+        Self::load_default_with_progress(|_| {})
     }
 
-    /// Load the embedding model from an explicit hf-hub `cache_dir`.
-    ///
-    /// If `cache_dir` does not already contain the complete model cache, the
-    /// directory is created (when needed) and `fastembed` downloads the missing
-    /// files on demand.
-    pub fn load_with_cache_dir(cache_dir: &Path) -> Result<Self, EmbedError> {
-        if !has_complete_model_cache(cache_dir) {
-            std::fs::create_dir_all(cache_dir).map_err(|err| {
-                EmbedError::Io(format!(
-                    "failed to create model cache directory {}: {err}",
-                    cache_dir.display()
-                ))
-            })?;
+    /// Like [`Self::load_default`], reporting cumulative bytes on disk during
+    /// an on-demand download.
+    pub fn load_default_with_progress(progress: impl FnMut(u64)) -> Result<Self, EmbedError> {
+        if !supported() {
+            return Err(EmbedError::Unsupported(
+                "local embeddings are not supported on this platform or CPU".into(),
+            ));
         }
-        let model = TextEmbedding::try_new(
-            InitOptions::new(EmbeddingModel::AllMiniLML6V2).with_cache_dir(cache_dir.to_path_buf()),
-        )
-        .map_err(|err| EmbedError::Model(err.to_string()))?;
+        let primary = default_primary_cache_dir();
+        let hf_home_overridden = std::env::var("HF_HOME")
+            .ok()
+            .is_some_and(|value| !value.trim().is_empty());
+        let cache_dir = effective_cache_dir(&primary);
+        let path = download_model_blocking(&cache_dir, progress)?;
+        let embedder = Self::load_from_file(&path)?;
+        if !hf_home_overridden {
+            remove_other_models(&primary, &path);
+        }
+        Ok(embedder)
+    }
+
+    /// Load the embedding model from an explicit models directory, downloading
+    /// the pinned GGUF file if absent.
+    pub fn load_with_cache_dir(cache_dir: &Path) -> Result<Self, EmbedError> {
+        Self::load_with_cache_dir_and_progress(cache_dir, |_| {})
+    }
+
+    /// Like [`Self::load_with_cache_dir`], with a download progress callback.
+    pub fn load_with_cache_dir_and_progress(
+        cache_dir: &Path,
+        progress: impl FnMut(u64),
+    ) -> Result<Self, EmbedError> {
+        if !supported() {
+            return Err(EmbedError::Unsupported(
+                "local embeddings are not supported on this platform or CPU".into(),
+            ));
+        }
+        let path = download_model_blocking(cache_dir, progress)?;
+        Self::load_from_file(&path)
+    }
+
+    /// Load an already-present GGUF file directly without triggering a download.
+    pub fn load_from_file(path: &Path) -> Result<Self, EmbedError> {
+        if !supported() {
+            return Err(EmbedError::Unsupported(
+                "local embeddings are not supported on this platform or CPU".into(),
+            ));
+        }
+        let model = Model::load(path)?;
+        let cache_dir = path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(default_primary_cache_dir);
         Ok(Self {
             model,
-            cache_dir: cache_dir.to_path_buf(),
+            model_path: path.to_path_buf(),
+            cache_dir,
         })
     }
 
-    /// Wrap an already-constructed `TextEmbedding` instance.
-    pub fn from_text_embedding(model: TextEmbedding, cache_dir: PathBuf) -> Self {
-        Self { model, cache_dir }
-    }
-
-    /// The resolved hf-hub cache directory this model was loaded from.
+    /// The resolved models directory this model was loaded from.
     pub fn cache_dir(&self) -> &Path {
         &self.cache_dir
+    }
+
+    /// The exact GGUF file path this model was loaded from.
+    pub fn model_path(&self) -> &Path {
+        &self.model_path
     }
 
     /// The canonical model identifier recorded in `chunk_embeddings.model_id`.
@@ -67,45 +113,41 @@ impl LocalEmbedder {
         MODEL_ID
     }
 
-    /// Embed a batch of texts into [`VECTOR_DIM`]-dimensional vectors.
-    pub fn embed_texts(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedError> {
-        if texts.is_empty() {
-            return Ok(Vec::new());
+    /// Embed a single indexed document chunk into a [`VECTOR_DIM`]-dimensional
+    /// unit vector using the document prompt.
+    pub fn embed_document(&mut self, text: &str) -> Result<Vec<f32>, EmbedError> {
+        let vector = self.model.embed_document(text)?;
+        if vector.len() != VECTOR_DIM {
+            return Err(EmbedError::InvalidDimension {
+                chunk_id: "document".to_string(),
+                actual: vector.len(),
+                expected: VECTOR_DIM,
+            });
         }
-        let vectors = self
-            .model
-            .embed(texts, None)
-            .map_err(|err| EmbedError::Model(format!("embedding failed: {err}")))?;
-        if vectors.len() != texts.len() {
-            return Err(EmbedError::Model(format!(
-                "embedding model returned {} vectors for {} inputs",
-                vectors.len(),
-                texts.len()
-            )));
-        }
-        for (idx, vec) in vectors.iter().enumerate() {
-            if vec.len() != VECTOR_DIM {
-                return Err(EmbedError::InvalidDimension {
-                    chunk_id: format!("input[{idx}]"),
-                    actual: vec.len(),
-                    expected: VECTOR_DIM,
-                });
-            }
-        }
-        Ok(vectors)
+        Ok(vector)
     }
 
-    /// Embed a single search query string.
+    /// Embed a single search query into a [`VECTOR_DIM`]-dimensional unit
+    /// vector using the query prompt.
     pub fn embed_query(&mut self, query: &str) -> Result<Vec<f32>, EmbedError> {
-        let mut vectors = self.embed_texts(&[query.to_string()])?;
-        vectors
-            .pop()
-            .ok_or_else(|| EmbedError::Model("embedding model returned no query vector".into()))
+        let vector = self.model.embed_query(query)?;
+        if vector.len() != VECTOR_DIM {
+            return Err(EmbedError::InvalidDimension {
+                chunk_id: "query".to_string(),
+                actual: vector.len(),
+                expected: VECTOR_DIM,
+            });
+        }
+        Ok(vector)
     }
 }
 
 impl TextEmbedder for LocalEmbedder {
-    fn embed_batch(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedError> {
-        self.embed_texts(texts)
+    fn embed_document(&mut self, text: &str) -> Result<Vec<f32>, EmbedError> {
+        LocalEmbedder::embed_document(self, text)
+    }
+
+    fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, EmbedError> {
+        LocalEmbedder::embed_query(self, text)
     }
 }

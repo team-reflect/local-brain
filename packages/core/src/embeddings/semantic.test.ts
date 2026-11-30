@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { setBridge } from '../ipc/bridge'
 import type { RetrievedChunk } from '../retrieval/retrieve'
-import { EMBEDDING_MODEL_ID } from './model'
+import {
+  EMBEDDING_DIMENSIONS,
+  EMBEDDING_MODEL_ID,
+  embedStatusSchema,
+  isEmbedReady,
+  isEmbedUnsupported,
+} from './model'
 import { fuseRanked, semanticHits, MAX_COSINE_DISTANCE } from './semantic'
 
 function hit(chunkId: string, overrides: Partial<RetrievedChunk> = {}): RetrievedChunk {
@@ -19,6 +25,20 @@ function hit(chunkId: string, overrides: Partial<RetrievedChunk> = {}): Retrieve
     ...overrides,
   }
 }
+
+describe('embedding model contract', () => {
+  it('uses 256-dim EmbeddingGemma constants and a 0.6 cosine cutoff', () => {
+    expect(EMBEDDING_MODEL_ID).toBe('embeddinggemma-300m-q8_0-d256')
+    expect(EMBEDDING_DIMENSIONS).toBe(256)
+    expect(MAX_COSINE_DISTANCE).toBe(0.6)
+  })
+
+  it('parses the unsupported runtime status variant', () => {
+    const parsed = embedStatusSchema.parse({ status: 'unsupported' })
+    expect(isEmbedUnsupported(parsed)).toBe(true)
+    expect(isEmbedReady(parsed)).toBe(false)
+  })
+})
 
 describe('fuseRanked (RRF)', () => {
   it('ranks an item that places well in both lists above single-list items', () => {

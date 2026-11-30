@@ -410,20 +410,21 @@ export {
   type BrainInfo,
 } from './domains/brains'
 
-// Embeddings (local semantic search: sqlite-vec + fastembed, desktop runtime)
+// Embeddings (local semantic search: sqlite-vec + llama-cpp-2, desktop runtime)
 export {
   EMBEDDING_MODEL_ID,
   EMBEDDING_DIMENSIONS,
   embedStatusSchema,
   byteProgressSchema,
   isEmbedReady,
+  isEmbedUnsupported,
   embedStatus,
   embedDatabaseIdentity,
   embeddingDatabaseIdentitiesEqual,
   isEmbeddingDatabaseIdentityCurrent,
   embedEnsure,
-  embedTexts,
-  embedApply,
+  embedQuery,
+  embedChunks,
   embedDelete,
   embedClear,
   semanticHits,
@@ -448,7 +449,7 @@ export {
   EMBEDDINGS_LAST_BACKFILL_ATTEMPT_DAY_KEY,
   type EmbedStatus,
   type ByteProgress,
-  type EmbeddedChunkInput,
+  type ChunkToEmbed,
   type EmbeddingDatabaseIdentity,
   type SemanticHitOptions,
   type BackfillOptions,

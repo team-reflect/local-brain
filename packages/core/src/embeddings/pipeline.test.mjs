@@ -3,13 +3,14 @@
 // Uses the shared node:sqlite harness for the durable tables (content_chunks,
 // chunk_embeddings — the vec0 chunk_vectors table is stripped, since Node's
 // SQLite lacks sqlite-vec) and stubs the Rust embedding runtime at the bridge:
-// `embed_texts` returns dummy vectors, `embed_apply` writes chunk_embeddings.
+// `embed_chunks` embeds and writes chunk_embeddings directly in Rust.
 // This exercises the hash-skip incremental logic against real SQL while the
 // actual vector math/storage is covered by the Rust tests.
 
 import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  EMBEDDING_MODEL_ID,
   backfillEmbeddings,
   countPending,
   getBackfillError,
@@ -32,12 +33,15 @@ function toSqlParam(value) {
 }
 
 /** A bridge backed by `database` for db_* plus a stubbed embedding runtime. */
-function installComboBridge(database) {
+function installComboBridge(database, options = {}) {
   const counters = {
     embedded: 0,
+    batches: 0,
     generation: 1,
     switchAfterEmbed: false,
     switchAfterHashQuery: false,
+    runtimeStatus: options.runtimeStatus ?? { status: 'ready', model: EMBEDDING_MODEL_ID },
+    onEmbedChunks: options.onEmbedChunks ?? null,
   }
   setBridge({
     invoke(command, args) {
@@ -74,27 +78,29 @@ function installComboBridge(database) {
           }
         }
         case 'embed_status':
-          return Promise.resolve({ status: 'ready', model: 'all-MiniLM-L6-v2' })
+          return Promise.resolve(counters.runtimeStatus)
         case 'embed_database_identity':
         case 'active_database_identity':
           return Promise.resolve({
             databasePath: '/test/brain.sqlite',
             generation: counters.generation,
           })
-        case 'embed_texts':
-          if (counters.switchAfterEmbed) counters.generation += 1
-          return Promise.resolve(args.texts.map(() => new Array(384).fill(0)))
-        case 'embed_apply': {
+        case 'embed_chunks': {
+          counters.batches += 1
+          counters.onEmbedChunks?.(args.chunks)
+          if (counters.switchAfterEmbed) {
+            counters.generation += 1
+          }
           if (args.expectedGeneration !== counters.generation) {
             return Promise.reject({ kind: 'stale', message: 'active brain changed' })
           }
           for (const chunk of args.chunks) {
             database
               .prepare('DELETE FROM chunk_embeddings WHERE chunk_id = ? AND model_id = ?')
-              .run(chunk.chunkId, chunk.modelId)
+              .run(chunk.chunkId, EMBEDDING_MODEL_ID)
             database
               .prepare('INSERT INTO chunk_embeddings (chunk_id, content_hash, model_id) VALUES (?, ?, ?)')
-              .run(chunk.chunkId, chunk.contentHash, chunk.modelId)
+              .run(chunk.chunkId, chunk.contentHash, EMBEDDING_MODEL_ID)
             counters.embedded += 1
           }
           return Promise.resolve(args.chunks.length)
@@ -215,17 +221,113 @@ describe('embedding backfill pipeline', () => {
     const database = freshDatabase()
     installComboBridge(database)
     database
-      .prepare("INSERT INTO chunk_embeddings (chunk_id, content_hash, model_id) VALUES ('ghost', 'h', 'all-MiniLM-L6-v2')")
-      .run()
+      .prepare('INSERT INTO chunk_embeddings (chunk_id, content_hash, model_id) VALUES (?, ?, ?)')
+      .run('ghost', 'h', EMBEDDING_MODEL_ID)
     const pruned = await pruneOrphanEmbeddings()
     expect(pruned).toBe(1)
     const remaining = database.prepare('SELECT count(*) AS n FROM chunk_embeddings').get()
     expect(remaining.n).toBe(0)
   })
+
+  it('paces background backfill between batches and caps the sleep duration', async () => {
+    const database = freshDatabase()
+    for (let index = 0; index < 35; index += 1) {
+      const text = `chunk ${index}`
+      const hash = createHash('sha256').update(text).digest('hex')
+      database
+        .prepare(
+          'INSERT INTO content_chunks (id, record_type, record_id, chunk_index, text, content_hash) VALUES (?, ?, ?, ?, ?, ?)',
+        )
+        .run(`c-${index}`, 'document', 'doc-pace', index, text, hash)
+    }
+
+    let clock = 1_000
+    const batchElapsed = [420, 9_000]
+    let batchIndex = 0
+    installComboBridge(database, {
+      onEmbedChunks: () => {
+        clock += batchElapsed[batchIndex] ?? 0
+        batchIndex += 1
+      },
+    })
+
+    const slept = []
+    const result = await backfillEmbeddings({
+      pace: true,
+      now: () => clock,
+      sleep: async (ms) => {
+        slept.push(ms)
+      },
+    })
+
+    expect(result).toEqual({ status: 'completed', embedded: 35, pruned: 0 })
+    // Batch 1 took 420ms -> rest 420ms; batch 2 took 9000ms -> capped at 5000ms.
+    expect(slept).toEqual([420, 5_000])
+  })
+
+  it('does not sleep when pace is false and stops pacing when stale', async () => {
+    const database = freshDatabase()
+    for (let index = 0; index < 35; index += 1) {
+      const text = `chunk ${index}`
+      const hash = createHash('sha256').update(text).digest('hex')
+      database
+        .prepare(
+          'INSERT INTO content_chunks (id, record_type, record_id, chunk_index, text, content_hash) VALUES (?, ?, ?, ?, ?, ?)',
+        )
+        .run(`c-${index}`, 'document', 'doc-stale', index, text, hash)
+    }
+
+    let clock = 1_000
+    let stale = false
+    const slept = []
+    const counters = installComboBridge(database, {
+      onEmbedChunks: () => {
+        clock += 250
+      },
+    })
+
+    // First verify default (pace: false) never sleeps.
+    await backfillEmbeddings({
+      now: () => clock,
+      sleep: async (ms) => {
+        slept.push(ms)
+      },
+    })
+    expect(slept).toEqual([])
+    expect(counters.batches).toBe(2)
+
+    // Clear and re-run with pace: true where staleness flips during sleep.
+    database.prepare('DELETE FROM chunk_embeddings').run()
+    counters.batches = 0
+    const aborted = await backfillEmbeddings({
+      pace: true,
+      isStale: () => stale,
+      now: () => clock,
+      sleep: async (ms) => {
+        slept.push(ms)
+        stale = true
+      },
+    })
+
+    expect(aborted).toEqual({ status: 'aborted', embedded: 32, pruned: 0 })
+    expect(counters.batches).toBe(1)
+    expect(slept).toEqual([250])
+  })
 })
 
 describe('getEmbeddingsStatus', () => {
   afterEach(() => setBridge({ invoke: () => Promise.reject(new Error('no bridge')) }))
+
+  it('reports unsupported runtime cleanly with ready=false', async () => {
+    const database = freshDatabase()
+    installComboBridge(database, { runtimeStatus: { status: 'unsupported' } })
+    await setEmbeddingsEnabled(true)
+
+    const status = await getEmbeddingsStatus()
+    expect(status.runtime).toEqual({ status: 'unsupported' })
+    expect(status.ready).toBe(false)
+    expect(status.modelId).toBe(EMBEDDING_MODEL_ID)
+  })
 
   it('reports disabled by default with honest counts', async () => {
     const database = freshDatabase()
@@ -250,11 +352,11 @@ describe('getEmbeddingsStatus', () => {
 
     // A backfill that threw mid-pass records the failure; pending stays > 0, so
     // without this marker the status would keep claiming indexing is in flight.
-    await setBackfillError('embed_texts failed: onnx blew up')
-    expect(await getBackfillError()).toBe('embed_texts failed: onnx blew up')
+    await setBackfillError('embed_chunks failed: llama runtime blew up')
+    expect(await getBackfillError()).toBe('embed_chunks failed: llama runtime blew up')
 
     const failed = await getEmbeddingsStatus()
-    expect(failed.backfillError).toBe('embed_texts failed: onnx blew up')
+    expect(failed.backfillError).toBe('embed_chunks failed: llama runtime blew up')
     expect(failed.pending).toBe(3)
     expect(failed.ready).toBe(false)
 
@@ -294,8 +396,8 @@ describe('getEmbeddingsStatus', () => {
     installComboBridge(database)
     await setEmbeddingsEnabled(true)
     database
-      .prepare("INSERT INTO chunk_embeddings (chunk_id, content_hash, model_id) VALUES ('ghost-status', 'h', 'all-MiniLM-L6-v2')")
-      .run()
+      .prepare('INSERT INTO chunk_embeddings (chunk_id, content_hash, model_id) VALUES (?, ?, ?)')
+      .run('ghost-status', 'h', EMBEDDING_MODEL_ID)
 
     const status = await getEmbeddingsStatus()
     expect(status.pending).toBe(0)
@@ -310,8 +412,8 @@ describe('getEmbeddingsStatus', () => {
     await setEmbeddingsEnabled(true)
     await backfillEmbeddings()
     database
-      .prepare("INSERT INTO chunk_embeddings (chunk_id, content_hash, model_id) VALUES ('ghost', 'h', 'all-MiniLM-L6-v2')")
-      .run()
+      .prepare('INSERT INTO chunk_embeddings (chunk_id, content_hash, model_id) VALUES (?, ?, ?)')
+      .run('ghost', 'h', EMBEDDING_MODEL_ID)
 
     const status = await getEmbeddingsStatus()
     expect(status.pending).toBe(0)

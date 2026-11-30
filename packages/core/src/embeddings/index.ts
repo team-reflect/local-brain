@@ -4,6 +4,7 @@ export {
   embedStatusSchema,
   byteProgressSchema,
   isEmbedReady,
+  isEmbedUnsupported,
   type EmbedStatus,
   type ByteProgress,
 } from './model'
@@ -13,11 +14,11 @@ export {
   embeddingDatabaseIdentitiesEqual,
   isEmbeddingDatabaseIdentityCurrent,
   embedEnsure,
-  embedTexts,
-  embedApply,
+  embedQuery,
+  embedChunks,
   embedDelete,
   embedClear,
-  type EmbeddedChunkInput,
+  type ChunkToEmbed,
   type EmbeddingDatabaseIdentity,
 } from './commands'
 export {
