@@ -11,9 +11,10 @@
 
 mod write;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use brain_embed::{effective_cache_dir, MODEL_FILES, MODEL_REPO};
 use fastembed::{EmbeddingModel, InitOptions, TextEmbedding};
 use hf_hub::api::sync::ApiBuilder;
 use hf_hub::api::Progress;
@@ -24,24 +25,8 @@ use tauri::{AppHandle, Manager, State};
 use crate::db::{ActiveDatabaseIdentity, DbState};
 use crate::error::{AppError, AppResult};
 
+pub use brain_embed::MODEL_ID;
 pub use write::EmbeddedChunk;
-
-/// Identifier recorded per vector; changing the model bumps this and forces an
-/// embedding rebuild (the TS pipeline compares it per chunk).
-pub const MODEL_ID: &str = "all-MiniLM-L6-v2";
-
-/// The hf-hub repo and files fastembed resolves for `AllMiniLML6V2`. Mirrored
-/// here so the pre-download (the progress-reporting path) fills the exact cache
-/// `try_new` reads. If fastembed ever changes its file set, the only cost is
-/// that it downloads the difference itself — without progress.
-const MODEL_REPO: &str = "Qdrant/all-MiniLM-L6-v2-onnx";
-const MODEL_FILES: [&str; 5] = [
-    "model.onnx",
-    "tokenizer.json",
-    "config.json",
-    "special_tokens_map.json",
-    "tokenizer_config.json",
-];
 
 /// Byte counts for an active model download. Absent until the download starts;
 /// after the last byte it stays at 100% through the model-load phase.
@@ -194,28 +179,12 @@ impl Progress for DownloadProgress {
     fn finish(&mut self) {}
 }
 
-/// The hf-hub cache dir override, if any: `HF_HOME` wins when set (matching
-/// fastembed's own env resolution). Kept pure (takes the env value) so the
-/// download and the loader can both run it on the *same* base path and agree on
-/// where the files live — a split would re-download under `try_new`.
-fn resolve_cache_dir(hf_home: Option<String>, default: &Path) -> PathBuf {
-    hf_home
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| default.to_path_buf())
-}
-
-/// The effective model cache dir for this process: the `HF_HOME` override or the
-/// supplied app-data default. Used for BOTH the pre-download and `try_new`.
-fn effective_cache_dir(default: &Path) -> PathBuf {
-    resolve_cache_dir(std::env::var("HF_HOME").ok(), default)
-}
-
 /// Fetch whatever model files are missing from the cache, with byte progress.
 /// fastembed downloads these itself inside `try_new`, but silently; fetching
 /// them first through the same hf-hub cache gives the UI a progress bar and
 /// leaves `try_new` a pure cache hit. `cache_dir` is the already-resolved
-/// effective path (see `effective_cache_dir`), so both sides agree on location.
+/// effective path (see `brain_embed::effective_cache_dir`), so both sides agree
+/// on location.
 fn download_model_files(app: &AppHandle, cache_dir: &Path) -> Result<(), String> {
     let cache_dir = cache_dir.to_path_buf();
     let endpoint =
@@ -397,7 +366,7 @@ mod cache_dir {
     //! and non-empty, otherwise the default wins. A split here re-downloads the
     //! model under `try_new` after progress already showed it finished.
 
-    use super::resolve_cache_dir;
+    use brain_embed::resolve_cache_dir;
     use std::path::{Path, PathBuf};
 
     #[test]

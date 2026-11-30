@@ -9,6 +9,7 @@ name = "brain"
 path = "src/main.rs"
 
 [dependencies]
+brain-embed = { workspace = true }
 brain-schema = { workspace = true }
 rusqlite = { workspace = true }
 serde = { workspace = true }
