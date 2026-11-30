@@ -24,8 +24,7 @@ use serde_json::json;
 
 use commands::{
     add, embed as embed_cmd, graph as graph_cmd, maintenance, mcp, parse_evidence_refs,
-    parse_links, read, report,
-    resolve_optional_text, resolve_text, source,
+    parse_links, read, report, resolve_optional_text, resolve_text, source,
 };
 use error::CliError;
 use output::{diag, print_json};

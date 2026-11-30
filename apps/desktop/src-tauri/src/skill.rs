@@ -423,7 +423,7 @@ pub(crate) fn sync_brain_manifest_from_infos(infos: &[BrainInfo]) -> AppResult<b
     #[cfg(test)]
     {
         let _ = infos;
-        return Ok(false);
+        Ok(false)
     }
     #[cfg(not(test))]
     {
