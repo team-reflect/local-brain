@@ -1,0 +1,367 @@
+//! End-to-end stdio integration tests for `brain mcp`.
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+use serde_json::{json, Value};
+use tempfile::TempDir;
+
+const BIN: &str = env!("CARGO_BIN_EXE_brain");
+
+struct McpClient {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+    next_id: i64,
+}
+
+impl McpClient {
+    fn spawn_with_brain(brain_root: &Path) -> Self {
+        let mut child = Command::new(BIN)
+            .arg("--brain")
+            .arg(brain_root)
+            .arg("mcp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn brain mcp");
+        let stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        Self {
+            child,
+            stdin,
+            stdout,
+            next_id: 1,
+        }
+    }
+
+    fn spawn_with_home_manifest(home_dir: &Path) -> Self {
+        let mut child = Command::new(BIN)
+            .arg("mcp")
+            .env("HOME", home_dir)
+            .env_remove("BRAIN_ROOT")
+            .env_remove("BRAIN_DB")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn brain mcp via manifest");
+        let stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        Self {
+            child,
+            stdin,
+            stdout,
+            next_id: 1,
+        }
+    }
+
+    fn notify(&mut self, method: &str, params: Value) {
+        let msg = json!({
+            "jsonrpc": "2.0",
+            "method": method,
+            "params": params,
+        });
+        writeln!(self.stdin, "{msg}").unwrap();
+        self.stdin.flush().unwrap();
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        let id = self.next_id;
+        self.next_id += 1;
+        let msg = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        });
+        writeln!(self.stdin, "{msg}").unwrap();
+        self.stdin.flush().unwrap();
+
+        let mut line = String::new();
+        let n = self.stdout.read_line(&mut line).expect("read MCP response");
+        assert!(n > 0, "MCP server closed stdout unexpectedly");
+        let resp: Value = serde_json::from_str(line.trim()).expect("valid JSON-RPC response");
+        assert_eq!(resp["jsonrpc"], "2.0");
+        assert_eq!(resp["id"], id);
+        resp
+    }
+
+    fn call_tool(&mut self, name: &str, arguments: Value) -> Value {
+        let resp = self.request(
+            "tools/call",
+            json!({
+                "name": name,
+                "arguments": arguments,
+            }),
+        );
+        assert!(resp.get("error").is_none(), "unexpected RPC error: {resp}");
+        assert_eq!(
+            resp["result"]["isError"], false,
+            "tool {name} returned error: {resp}"
+        );
+        let text = resp["result"]["content"][0]["text"]
+            .as_str()
+            .expect("tool text content");
+        serde_json::from_str(text).expect("tool JSON text")
+    }
+
+    fn close(mut self) {
+        drop(self.stdin);
+        let status = self.child.wait().expect("wait on brain mcp");
+        assert!(status.success(), "brain mcp exited with {status}");
+    }
+}
+
+#[test]
+fn mcp_stdio_lifecycle_tools_and_resources() {
+    let dir = TempDir::new().unwrap();
+    let brain_root = dir.path().join("my-brain");
+
+    // Seed a project, person, and daily brief through the CLI.
+    let seed = |args: &[&str]| -> Value {
+        let out = Command::new(BIN)
+            .arg("--brain")
+            .arg(&brain_root)
+            .arg("--json")
+            .args(args)
+            .output()
+            .expect("run brain cli");
+        assert!(
+            out.status.success(),
+            "cli failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).expect("cli json")
+    };
+
+    let project = seed(&["add", "project", "--name", "House Renovation"]);
+    let project_id = project["id"].as_str().unwrap().to_string();
+    let person = seed(&[
+        "add",
+        "person",
+        "--full-name",
+        "Maya Chen",
+        "--email",
+        "maya@example.com",
+    ]);
+    let person_id = person["id"].as_str().unwrap().to_string();
+    seed(&[
+        "brief",
+        "set",
+        "--date",
+        "2026-06-20",
+        "--text",
+        "## Focus\nFinalize lab credentials and house lighting plan.",
+    ]);
+
+    let mut client = McpClient::spawn_with_brain(&brain_root);
+
+    // 1. initialize + notifications/initialized + ping
+    let init = client.request(
+        "initialize",
+        json!({
+            "protocolVersion": "2024-11-05",
+            "capabilities": {},
+            "clientInfo": { "name": "test-client", "version": "0.1.0" }
+        }),
+    );
+    assert_eq!(init["result"]["protocolVersion"], "2024-11-05");
+    assert_eq!(init["result"]["serverInfo"]["name"], "local-brain");
+    assert!(init["result"]["capabilities"]["tools"].is_object());
+    assert!(init["result"]["capabilities"]["resources"].is_object());
+
+    client.notify("notifications/initialized", json!({}));
+    let ping = client.request("ping", json!({}));
+    assert_eq!(ping["result"], json!({}));
+
+    // 2. tools/list
+    let tools_resp = client.request("tools/list", json!({}));
+    let tool_names: Vec<&str> = tools_resp["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    for expected in [
+        "brain_retrieve",
+        "brain_get_records",
+        "brain_search",
+        "brain_show",
+        "brain_today",
+        "brain_brief_get",
+        "brain_health",
+        "brain_tasks_list",
+        "brain_tasks_add",
+        "brain_tasks_update",
+        "brain_tasks_complete",
+        "brain_remember",
+    ] {
+        assert!(
+            tool_names.contains(&expected),
+            "missing MCP tool {expected} in {tool_names:?}"
+        );
+    }
+
+    // 3. brain_remember -> brain_retrieve -> brain_get_records
+    let mem = client.call_tool(
+        "brain_remember",
+        json!({
+            "kind": "preference",
+            "claim": "Maya prefers quiet espresso meetings on Tuesday mornings.",
+            "confidence": 0.9,
+            "links": [format!("person:{person_id}")]
+        }),
+    );
+    assert_eq!(mem["kind"], "memory");
+    let mem_id = mem["id"].as_str().unwrap().to_string();
+
+    let retrieved = client.call_tool(
+        "brain_retrieve",
+        json!({
+            "query": "quiet espresso meetings",
+            "recordTypes": ["memory"]
+        }),
+    );
+    assert_eq!(retrieved["count"], 1);
+    assert_eq!(
+        retrieved["hits"][0]["recordRef"],
+        format!("memory:{mem_id}")
+    );
+    let chunk_id = retrieved["hits"][0]["chunkId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let records = client.call_tool(
+        "brain_get_records",
+        json!({
+            "records": [format!("memory:{mem_id}")],
+            "chunkIds": [chunk_id],
+            "maxCharsPerRecord": 500
+        }),
+    );
+    assert_eq!(records["count"], 1);
+    assert_eq!(records["records"][0]["found"], true);
+    assert!(records["records"][0]["chunks"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("espresso"));
+
+    // 4. Tasks lifecycle over MCP
+    let added = client.call_tool(
+        "brain_tasks_add",
+        json!({
+            "title": "Review pendant lighting quote",
+            "description": "Compare brass vs matte black fixtures",
+            "priority": 1,
+            "project": "House Renovation",
+            "links": [format!("person:{person_id}")]
+        }),
+    );
+    let task_id = added["id"].as_str().unwrap().to_string();
+    assert_eq!(added["projectId"], project_id);
+
+    let listed = client.call_tool("brain_tasks_list", json!({ "project": "House Renovation" }));
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["tasks"][0]["title"], "Review pendant lighting quote");
+    assert_eq!(listed["tasks"][0]["people"][0]["name"], "Maya Chen");
+
+    client.call_tool(
+        "brain_tasks_update",
+        json!({ "id": task_id, "status": "waiting" }),
+    );
+    let shown_task = client.call_tool("brain_show", json!({ "kind": "task", "id": task_id }));
+    assert_eq!(shown_task["status"], "waiting");
+
+    let completed = client.call_tool("brain_tasks_complete", json!({ "id": task_id }));
+    assert_eq!(completed["status"], "done");
+
+    // 5. brain_search, brain_today, brain_brief_get, brain_health
+    let searched = client.call_tool("brain_search", json!({ "query": "Maya" }));
+    assert!(searched["count"].as_u64().unwrap() >= 1);
+
+    let today = client.call_tool("brain_today", json!({}));
+    assert_eq!(
+        today["latestDailyBrief"]["title"],
+        "Daily brief - 2026-06-20"
+    );
+    assert!(today["health"]["unembeddedChunks"].is_number());
+
+    let brief = client.call_tool("brain_brief_get", json!({ "date": "2026-06-20" }));
+    assert_eq!(brief["found"], true);
+    assert!(brief["content"]
+        .as_str()
+        .unwrap()
+        .contains("house lighting"));
+
+    let health = client.call_tool("brain_health", json!({}));
+    assert!(health["dbBytes"].as_u64().unwrap() > 0);
+    assert!(health["embeddings"]["totalChunks"].as_u64().unwrap() >= 2);
+
+    // 6. resources/list & resources/read
+    let res_list = client.request("resources/list", json!({}));
+    let uris: Vec<&str> = res_list["result"]["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["uri"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        uris,
+        vec!["brain://today", "brain://projects", "brain://health"]
+    );
+
+    for uri in ["brain://today", "brain://projects", "brain://health"] {
+        let res = client.request("resources/read", json!({ "uri": uri }));
+        assert!(res.get("error").is_none(), "resource {uri} failed: {res}");
+        let text = res["result"]["contents"][0]["text"].as_str().unwrap();
+        let parsed: Value = serde_json::from_str(text).unwrap();
+        assert!(parsed.is_object(), "resource {uri} must return JSON object");
+    }
+
+    client.close();
+}
+
+#[test]
+fn mcp_resolves_active_brain_from_brains_json_manifest() {
+    let dir = TempDir::new().unwrap();
+    let home_dir = dir.path().join("home");
+    let inactive_brain = dir.path().join("inactive-brain");
+    let active_brain = dir.path().join("active-brain");
+    std::fs::create_dir_all(home_dir.join(".agents/skills/brain")).unwrap();
+    std::fs::create_dir_all(&inactive_brain).unwrap();
+    std::fs::create_dir_all(&active_brain).unwrap();
+
+    let manifest = json!({
+        "version": 1,
+        "updatedAtMs": 1700000000000_u64,
+        "brains": [
+            {
+                "rootPath": inactive_brain.display().to_string(),
+                "isActive": false
+            },
+            {
+                "rootPath": active_brain.display().to_string(),
+                "isActive": true
+            }
+        ]
+    });
+    std::fs::write(
+        home_dir.join(".agents/skills/brain/brains.json"),
+        serde_json::to_string_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+
+    let mut client = McpClient::spawn_with_home_manifest(&home_dir);
+    let init = client.request("initialize", json!({ "protocolVersion": "2024-11-05" }));
+    assert_eq!(init["result"]["serverInfo"]["name"], "local-brain");
+    let health = client.call_tool("brain_health", json!({}));
+    assert!(health["dbBytes"].as_u64().unwrap() > 0);
+    client.close();
+
+    assert!(active_brain.join("brain.sqlite").is_file());
+    assert!(!inactive_brain.join("brain.sqlite").is_file());
+}

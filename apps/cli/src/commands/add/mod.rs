@@ -101,11 +101,30 @@ pub use cleanup::{
 pub use document::{add_document, AddDocumentArgs};
 pub use import_completion::{import_audit, import_finalize, ImportAuditArgs, ImportFinalizeArgs};
 pub use intelligence::{
-    add_ai_note, add_fact, add_transcript, attach_tag, enrich_organization, enrich_person,
-    ensure_tag, promote_fact, AddAiNoteArgs, AddFactArgs, AddTranscriptArgs,
-    EnrichOrganizationArgs, EnrichPersonArgs, PromoteFactArgs, TagAttachArgs, TagEnsureArgs,
+    add_ai_note, add_fact, add_transcript, attach_tag, brief_get, brief_set, enrich_organization,
+    enrich_person, ensure_tag, get_daily_brief_value, promote_fact, AddAiNoteArgs, AddFactArgs,
+    AddTranscriptArgs, EnrichOrganizationArgs, EnrichPersonArgs, PromoteFactArgs, SetBriefArgs,
+    TagAttachArgs, TagEnsureArgs,
 };
 pub use interaction::{add_interaction, AddInteractionArgs};
+
+pub(crate) fn insert_chunks(
+    conn: &Connection,
+    record_type: &str,
+    record_id: &str,
+    body: &str,
+) -> Result<usize, CliError> {
+    links::insert_chunks(conn, record_type, record_id, body)
+}
+
+pub(crate) fn insert_evidence_refs(
+    conn: &Connection,
+    subject_type: &str,
+    subject_id: &str,
+    evidence: &[crate::commands::EvidenceRef],
+) -> Result<(), CliError> {
+    links::insert_evidence_refs(conn, subject_type, subject_id, evidence)
+}
 pub use memory::{remember, RememberArgs};
 pub use organization::{add_organization, AddOrganizationArgs};
 pub use participants::{

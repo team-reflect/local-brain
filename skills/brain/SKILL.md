@@ -88,8 +88,12 @@ brain --json suggest list
 brain --json import audit --limit 100
 brain --json today
 brain --json report daily
+brain --json brief get
+brain --json brief set --text-file brief.md
+brain --json maintenance health
 brain --json tasks plan-day --limit 25
 brain --json graph --center self
+brain mcp
 ```
 
 For answer generation, use `brain retrieve` to find grounded chunks, then
@@ -100,19 +104,31 @@ full grounding path. The CLI does not synthesize answers for you.
 For a daily brief, use `brain --json report daily` as the complete context
 payload. It includes the self display name, task buckets, waiting items, recent
 interactions with excerpts and participants, recent changes, relationship
-context, active projects, counts, and generated date metadata. Generate the
-narrative outside Local Brain from that JSON; do not scrape the Tauri Today
-surface.
+context, active projects, `latestDailyBrief`, a compact `health` summary (stale
+sources, unembedded chunks, stale task count), counts, and generated date
+metadata. Generate the narrative outside Local Brain from that JSON; do not
+scrape the Tauri Today surface. Persist the generated brief with
+`brain --json brief set --text-file brief.md [--date YYYY-MM-DD]` so headless
+automations upsert the exact `daily_brief` record displayed on Desktop Today,
+and read it back with `brain --json brief get [--date YYYY-MM-DD]`.
+
+For MCP-capable clients, `brain mcp` runs a native stdio JSON-RPC 2.0 MCP server
+exposing `brain_retrieve`, `brain_get_records`, `brain_search`, `brain_show`,
+`brain_today`, `brain_brief_get`, `brain_health`, `brain_tasks_list`,
+`brain_tasks_add`, `brain_tasks_update`, `brain_tasks_complete`,
+`brain_remember`, and the `brain://today`, `brain://projects`, and
+`brain://health` resources. When `--brain` and `$BRAIN_ROOT` are unset, `brain
+mcp` resolves the active brain from `~/.agents/skills/brain/brains.json`.
 
 ## Staged Import
 
 Preferred import flow:
 
 ```bash
-brain --json import interaction ...
+brain --json import interaction ... [--strip-quoted-replies]
 brain --json import document --source <slug> --external-kind <kind> --external-id <id> ...
 brain --json import transcript --interaction <id> --text-file transcript.txt ...
-brain --json add ai-note --interaction <id> --text-file summary.md
+brain --json add ai-note --interaction <id> --text-file summary.md [--upsert]
 brain --json add fact --subject interaction:<id> --key decision --value-text "..." \
   --source-record interaction:<id> --evidence interaction:<id>~"short quote"
 brain --json promote fact <fact-id> --memory-kind decision
@@ -292,6 +308,12 @@ brain --json repair participants relink --handle wrong@example.com \
 
 # Read-only preview; use after quoted-history imports created duplicate chunks.
 brain --json repair chunks dedupe-exact --record interaction:<id>
+
+# Database health, AI note deduplication, stale task triage, and compaction.
+brain --json maintenance health
+brain --json maintenance dedupe-notes --dry-run
+brain --json maintenance stale-tasks --older-than-days 30 --dry-run
+brain --json maintenance vacuum
 ```
 
 Add `--force` only when the target is already linked in the same interaction and the
