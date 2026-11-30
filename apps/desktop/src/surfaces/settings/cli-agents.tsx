@@ -94,7 +94,7 @@ function CliInstallCard({
 
           {data.supported && !data.targetDirOnPath ? (
             <WarningBox title={`${data.installTargetDir} is not on PATH`}>
-              <code className="block overflow-hidden text-ellipsis whitespace-nowrap font-mono">
+              <code className="block overflow-hidden text-ellipsis whitespace-nowrap select-text font-mono">
                 {PATH_EXPORT}
               </code>
             </WarningBox>

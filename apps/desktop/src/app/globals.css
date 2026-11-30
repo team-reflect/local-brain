@@ -231,11 +231,25 @@
 
   /* The app frame never scrolls: the route surface owns vertical overflow.
      Without this, a trackpad gesture that reaches a pane boundary chains up to
-     <body> and the WebView elastically bounces the whole window on macOS. */
+     <body> and the WebView elastically bounces the whole window on macOS.
+     Disable default text selection across app chrome for a native macOS feel;
+     re-enable selection explicitly on inputs, prose, chat, and code blocks. */
   html,
   body {
     overflow: hidden;
     overscroll-behavior: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  input,
+  textarea,
+  [contenteditable='true'],
+  [contenteditable=''],
+  .lb-prose,
+  pre {
+    -webkit-user-select: text;
+    user-select: text;
   }
 
   body {

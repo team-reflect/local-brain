@@ -97,7 +97,7 @@ export function ChatMarkdown({
             <button
               type="button"
               title={source.recordRef}
-              className="mx-0.5 inline-flex items-center rounded-full border border-border/80 bg-secondary/70 px-2 py-0.5 align-baseline text-[11px] font-medium leading-4 text-foreground transition-colors hover:border-primary/40 hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="mx-0.5 inline-flex select-none items-center rounded-full border border-border/80 bg-secondary/70 px-2 py-0.5 align-baseline text-[11px] font-medium leading-4 text-foreground transition-colors hover:border-primary/40 hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               onClick={() => onOpenSource(source)}
             >
               {children}
@@ -105,7 +105,7 @@ export function ChatMarkdown({
           ) : (
             <span
               title={source.recordRef}
-              className="mx-0.5 inline-flex items-center rounded-full border border-border/60 bg-secondary/40 px-2 py-0.5 align-baseline text-[11px] font-medium leading-4 text-muted-foreground"
+              className="mx-0.5 inline-flex select-none items-center rounded-full border border-border/60 bg-secondary/40 px-2 py-0.5 align-baseline text-[11px] font-medium leading-4 text-muted-foreground"
             >
               {children}
             </span>
@@ -128,7 +128,7 @@ export function ChatMarkdown({
   )
 
   return (
-    <div className={cn('min-w-0 text-sm leading-6 text-foreground [overflow-wrap:anywhere]', className)}>
+    <div className={cn('min-w-0 select-text text-sm leading-6 text-foreground [overflow-wrap:anywhere]', className)}>
       <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={markdownComponents}>
         {citationMarkdown}
       </ReactMarkdown>

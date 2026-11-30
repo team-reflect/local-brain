@@ -135,7 +135,7 @@ export function AppShell(): ReactNode {
     <InspectorSheetProvider>
       <div className="flex h-full min-h-0">
         <WindowDragRegion />
-        <aside className="scrollbar-thin flex min-h-0 w-[216px] shrink-0 flex-col overflow-y-auto overscroll-contain border-r border-border bg-[hsl(var(--lb-sidebar))] py-4">
+        <aside className="scrollbar-thin flex min-h-0 w-[216px] shrink-0 flex-col overflow-y-auto overscroll-contain border-r border-border bg-[hsl(var(--lb-sidebar))] pt-4">
           <div aria-hidden className="h-9 shrink-0" />
           <nav className="flex flex-col gap-0.5 px-3 py-1.5">
             {NAV.map((item) => {
@@ -190,7 +190,7 @@ export function AppShell(): ReactNode {
           <div className="mt-auto" />
           <UpdateNotice />
           <SyncHealthPill />
-          <div className="flex items-start gap-1 border-t border-border/60 px-3 pt-2">
+          <div className="flex items-start gap-1 border-t border-border/60 px-3 py-2">
             <BrainSwitcher />
             <button
               type="button"

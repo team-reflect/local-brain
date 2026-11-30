@@ -424,4 +424,70 @@ describe('TodaySurface command center layout & interactions', () => {
     expect(screen.getByText('Waiting on electrician invoice')).not.toBeNull()
     expect(screen.getByText('Re: Texas Gas autopay confirmation')).not.toBeNull()
   })
+
+  it('aligns project-less task titles with dotted rows and top-aligns dots in Needs attention', async () => {
+    const pastIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString()
+
+    installFakeBridge({
+      query: (sql, params) => {
+        if (params[0] === 'model.aiProviders') return [{ valueJson: JSON.stringify([]) }]
+        if (isDailyBriefNoteQuery(sql)) return savedDailyBriefRows()
+        if (sql.includes('from "tasks"')) {
+          return [
+            {
+              id: 't-unassigned',
+              title: 'Export Limitless data before December 1',
+              description: null,
+              status: 'open',
+              priority: 1,
+              project_id: null,
+              project_name: null,
+              due_at: null,
+              scheduled_for: null,
+              completed_at: null,
+              origin_document_id: null,
+              origin_interaction_id: null,
+              source_record_type: null,
+              source_record_id: null,
+              created_at: pastIso,
+              updated_at: pastIso,
+              archived_at: null,
+            },
+            {
+              id: 't-house',
+              title: 'Buy remaining house items',
+              description: null,
+              status: 'open',
+              priority: 1,
+              project_id: 'p-house',
+              project_name: 'House',
+              due_at: null,
+              scheduled_for: null,
+              completed_at: null,
+              origin_document_id: null,
+              origin_interaction_id: null,
+              source_record_type: null,
+              source_record_id: null,
+              created_at: pastIso,
+              updated_at: pastIso,
+              archived_at: null,
+            },
+          ]
+        }
+        return []
+      },
+    })
+
+    renderWithProviders(<TodaySurface />)
+
+    const unassignedTitle = await screen.findByText('Export Limitless data before December 1')
+    const houseTitle = screen.getByText('Buy remaining house items')
+
+    const unassignedRow = unassignedTitle.parentElement
+    const houseRow = houseTitle.parentElement
+    expect(unassignedRow?.className).toContain('items-start')
+    expect(houseRow?.className).toContain('items-start')
+    expect(unassignedRow?.querySelector('[data-project-dot-spacer]')).not.toBeNull()
+    expect(houseRow?.querySelector('[title="House"]')).not.toBeNull()
+  })
 })

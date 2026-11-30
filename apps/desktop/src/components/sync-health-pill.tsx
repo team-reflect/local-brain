@@ -49,7 +49,7 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
   }
 
   return (
-    <div className={cn('px-3 pb-1.5', className)}>
+    <div className={cn('px-3 pb-2', className)}>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button
