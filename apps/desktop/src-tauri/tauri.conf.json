@@ -51,6 +51,9 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "externalBin": ["binaries/brain"]
+    "externalBin": ["binaries/brain"],
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    }
   }
 }
