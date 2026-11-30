@@ -404,6 +404,24 @@ fn maintenance_health_dedupe_stale_tasks_and_vacuum() {
     assert!(vac["beforeBytes"].as_u64().unwrap() > 0);
     assert!(vac["afterBytes"].as_u64().unwrap() > 0);
     assert!(vac["savedBytes"].is_u64());
+    let wal_len = std::fs::metadata(root.join("brain.sqlite-wal"))
+        .map(|m| m.len())
+        .unwrap_or(0);
+    assert_eq!(wal_len, 0, "vacuum should truncate brain.sqlite-wal");
+
+    // Re-running vacuum on an already-compacted WAL DB must not double size into `-wal`.
+    let vac2 = run_json(&root, &["maintenance", "vacuum"]);
+    assert!(
+        vac2["afterBytes"].as_u64().unwrap() <= vac2["beforeBytes"].as_u64().unwrap(),
+        "second vacuum must not inflate DB size: {vac2}"
+    );
+    let wal_len2 = std::fs::metadata(root.join("brain.sqlite-wal"))
+        .map(|m| m.len())
+        .unwrap_or(0);
+    assert_eq!(
+        wal_len2, 0,
+        "second vacuum should leave brain.sqlite-wal truncated"
+    );
 }
 
 #[test]
