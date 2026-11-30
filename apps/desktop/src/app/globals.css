@@ -62,9 +62,7 @@
 @utility lb-card-elevated {
   background-color: hsl(var(--card));
   border: 1px solid hsl(var(--border));
-  box-shadow:
-    0 1px 2px rgb(0 0 0 / 0.04),
-    inset 0 1px 0 hsl(var(--lb-ring-subtle));
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
 }
 
 @utility lb-inline-code {
@@ -131,7 +129,6 @@
   --lb-ink-3: 220 9% 44%;
   --lb-sidebar: 40 16% 96%;
   --lb-surface-elevated: 0 0% 100%;
-  --lb-ring-subtle: 220 13% 15% / 0.05;
   --lb-status-ok: 152 60% 38%;
   --lb-status-warn: 35 88% 44%;
   --lb-status-danger: 0 72% 51%;
@@ -176,7 +173,6 @@
   --lb-ink-3: 240 5% 60%;
   --lb-sidebar: 240 7% 5.5%;
   --lb-surface-elevated: 240 5% 12%;
-  --lb-ring-subtle: 0 0% 100% / 0.06;
   --lb-status-ok: 152 62% 52%;
   --lb-status-warn: 38 92% 56%;
   --lb-status-danger: 0 72% 58%;
