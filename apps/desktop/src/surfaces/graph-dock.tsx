@@ -129,7 +129,7 @@ export function GraphControlDock({
       className="pointer-events-none absolute inset-x-3 bottom-4 z-20 flex justify-center"
       data-testid="graph-control-dock"
     >
-      <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-1 rounded-2xl border border-border/80 bg-card/90 px-2 py-1.5 shadow-lg backdrop-blur-md xl:flex-nowrap">
+      <div className="lb-glass-popover pointer-events-auto flex max-w-full flex-wrap items-center gap-1 rounded-2xl px-2 py-1.5 xl:flex-nowrap">
         {/* Quick Focus Search */}
         <div className="relative flex w-44 shrink-0 items-center">
           <Search
@@ -152,7 +152,7 @@ export function GraphControlDock({
             onKeyDown={handleSearchKeyDown}
             placeholder="Focus person, org, or project…"
             aria-label="Focus person, org, or project"
-            className="h-7 w-full rounded-lg border border-border/70 bg-background/80 pl-8 pr-6 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/20"
+            className="lb-glass-input h-7 w-full rounded-lg pl-8 pr-6 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/20"
           />
           {query ? (
             <button
@@ -163,7 +163,7 @@ export function GraphControlDock({
                 inputRef.current?.focus()
               }}
               aria-label="Clear graph search"
-              className="absolute right-1.5 inline-flex size-4 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+              className="absolute right-1.5 inline-flex size-4 cursor-default select-none items-center justify-center rounded text-muted-foreground hover:text-foreground"
             >
               <X aria-hidden className="size-3" />
             </button>
@@ -173,7 +173,7 @@ export function GraphControlDock({
             <div
               role="listbox"
               aria-label="Matching graph nodes"
-              className="absolute bottom-full left-0 mb-2 w-72 overflow-hidden rounded-xl border border-border bg-popover/95 p-1 shadow-xl backdrop-blur-md"
+              className="lb-glass-popover absolute bottom-full left-0 mb-2 w-72 overflow-hidden rounded-xl p-1"
             >
               {matches.length === 0 ? (
                 <p className="px-2.5 py-2 text-xs text-muted-foreground">No visible matching nodes</p>
@@ -191,10 +191,10 @@ export function GraphControlDock({
                         selectMatch(node)
                       }}
                       className={cn(
-                        'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors',
+                        'flex w-full cursor-default select-none items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors',
                         active
-                          ? 'bg-secondary text-foreground'
-                          : 'text-foreground hover:bg-secondary/60',
+                          ? 'bg-foreground/[0.08] text-foreground'
+                          : 'text-foreground hover:bg-foreground/[0.05]',
                       )}
                     >
                       <span className="flex min-w-0 items-center gap-2">
@@ -263,10 +263,10 @@ export function GraphControlDock({
                 aria-label="Show unlinked"
                 onClick={onToggleUnlinked}
                 className={cn(
-                  'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors',
+                  'inline-flex h-7 cursor-default select-none items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.985]',
                   showUnlinked
-                    ? 'border-primary/40 bg-accent text-accent-foreground'
-                    : 'border-border/70 bg-background/60 text-muted-foreground hover:bg-secondary/70 hover:text-foreground',
+                    ? 'border-primary/35 bg-accent/80 text-accent-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                    : 'border-border/70 bg-background/45 text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground',
                 )}
               >
                 <span>Unlinked</span>
@@ -280,7 +280,7 @@ export function GraphControlDock({
 
         {/* Zoom controls */}
         <div
-          className="flex items-center gap-0.5 border-l border-border/80 pl-1.5"
+          className="flex items-center gap-0.5 border-l border-border/70 pl-1.5"
           role="group"
           aria-label="Graph zoom controls"
         >
@@ -289,7 +289,7 @@ export function GraphControlDock({
             onClick={onZoomOut}
             aria-label="Zoom out"
             title="Zoom out"
-            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            className="inline-flex size-7 cursor-default select-none items-center justify-center rounded-md text-muted-foreground transition-[color,background-color,transform] duration-100 hover:bg-foreground/[0.06] hover:text-foreground active:scale-[0.985]"
           >
             <Minus aria-hidden className="size-3.5" />
           </button>
@@ -304,7 +304,7 @@ export function GraphControlDock({
             onClick={onZoomIn}
             aria-label="Zoom in"
             title="Zoom in"
-            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            className="inline-flex size-7 cursor-default select-none items-center justify-center rounded-md text-muted-foreground transition-[color,background-color,transform] duration-100 hover:bg-foreground/[0.06] hover:text-foreground active:scale-[0.985]"
           >
             <Plus aria-hidden className="size-3.5" />
           </button>
@@ -313,7 +313,7 @@ export function GraphControlDock({
             onClick={onFit}
             aria-label="Fit graph"
             title="Fit graph"
-            className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            className="inline-flex h-7 cursor-default select-none items-center gap-1 rounded-md px-2 text-[11px] font-medium text-muted-foreground transition-[color,background-color,transform] duration-100 hover:bg-foreground/[0.06] hover:text-foreground active:scale-[0.985]"
           >
             <Maximize2 aria-hidden className="size-3" />
             <span>Fit</span>
@@ -346,10 +346,10 @@ function FilterPill({
       aria-label={ariaLabel}
       onClick={onClick}
       className={cn(
-        'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors',
+        'inline-flex h-7 cursor-default select-none items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.985]',
         active
-          ? 'border-border bg-secondary text-foreground shadow-2xs'
-          : 'border-transparent bg-transparent text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
+          ? 'border-border/80 bg-foreground/[0.08] text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]'
+          : 'border-transparent bg-transparent text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground',
       )}
     >
       <span

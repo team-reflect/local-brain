@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { FolderOpen, ListTodo, Search, TextSearch } from 'lucide-react'
+import { cn } from '../../lib/utils'
 import type { ChatSource } from './chat-sources'
 import {
   isToolPartPending,
@@ -28,18 +29,29 @@ function Spinner(): ReactNode {
   )
 }
 
-/** The chip shell: spinner while pending, icon when settled. */
+/** Cue-inspired frosted status/research chip: spinner while pending, icon when settled. */
 function ChipFrame({
   pending,
+  errored = false,
   icon,
   children,
 }: {
   pending: boolean
+  errored?: boolean
   icon: ReactNode
   children: ReactNode
 }): ReactNode {
   return (
-    <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+    <span
+      className={cn(
+        'inline-flex max-w-full select-none items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs leading-tight backdrop-blur-xs',
+        errored
+          ? 'border-destructive/25 bg-destructive/10 text-destructive'
+          : pending
+            ? 'border-primary/25 bg-accent/55 text-accent-foreground'
+            : 'border-border/75 bg-card/55 text-muted-foreground',
+      )}
+    >
       {pending ? <Spinner /> : icon}
       <span className="truncate">{children}</span>
     </span>
@@ -86,15 +98,16 @@ function SearchRecordsChip({
   onOpenSource?: (source: ChatSource) => void
 }): ReactNode {
   const pending = isToolPartPending(part)
+  const errored = !pending && part.state === 'output-error'
   const query = String(part.input?.['query'] ?? '').trim()
   const count = typeof part.output?.['count'] === 'number' ? part.output['count'] : null
 
   return (
     <div className="min-w-0">
-      <ChipFrame pending={pending} icon={<Search aria-hidden className="size-3.5" />}>
+      <ChipFrame pending={pending} errored={errored} icon={<Search aria-hidden className="size-3.5" />}>
         {query ? `Searched "${query}"` : `Browsed ${browseLabel(part.input)}`}
         {!pending && count !== null ? countSuffix(count, 'result') : ''}
-        {!pending && part.state === 'output-error' ? ` — ${part.errorText ?? 'error'}` : ''}
+        {errored ? ` — ${part.errorText ?? 'error'}` : ''}
       </ChipFrame>
       <ChatToolSources part={part} {...(onOpenSource ? { onOpenSource } : {})} />
     </div>
@@ -109,14 +122,15 @@ function GetRecordsChip({
   onOpenSource?: (source: ChatSource) => void
 }): ReactNode {
   const pending = isToolPartPending(part)
+  const errored = !pending && part.state === 'output-error'
   const count = typeof part.output?.['count'] === 'number' ? part.output['count'] : null
 
   return (
     <div className="min-w-0">
-      <ChipFrame pending={pending} icon={<TextSearch aria-hidden className="size-3.5" />}>
+      <ChipFrame pending={pending} errored={errored} icon={<TextSearch aria-hidden className="size-3.5" />}>
         Loaded records
         {!pending && count !== null ? countSuffix(count, 'record') : ''}
-        {!pending && part.state === 'output-error' ? ` — ${part.errorText ?? 'error'}` : ''}
+        {errored ? ` — ${part.errorText ?? 'error'}` : ''}
       </ChipFrame>
       <ChatToolSources part={part} {...(onOpenSource ? { onOpenSource } : {})} />
     </div>
@@ -131,15 +145,16 @@ function ListTasksChip({
   onOpenSource?: (source: ChatSource) => void
 }): ReactNode {
   const pending = isToolPartPending(part)
+  const errored = !pending && part.state === 'output-error'
   const statuses = stringArray(part.input?.['statuses'])
   const count = typeof part.output?.['count'] === 'number' ? part.output['count'] : null
 
   return (
     <div className="min-w-0">
-      <ChipFrame pending={pending} icon={<ListTodo aria-hidden className="size-3.5" />}>
+      <ChipFrame pending={pending} errored={errored} icon={<ListTodo aria-hidden className="size-3.5" />}>
         {statuses.length > 0 ? `Listed ${statuses.join(', ')} tasks` : 'Listed tasks'}
         {!pending && count !== null ? countSuffix(count, 'task') : ''}
-        {!pending && part.state === 'output-error' ? ` — ${part.errorText ?? 'error'}` : ''}
+        {errored ? ` — ${part.errorText ?? 'error'}` : ''}
       </ChipFrame>
       <ChatToolSources part={part} {...(onOpenSource ? { onOpenSource } : {})} />
     </div>
@@ -154,15 +169,16 @@ function ListProjectsChip({
   onOpenSource?: (source: ChatSource) => void
 }): ReactNode {
   const pending = isToolPartPending(part)
+  const errored = !pending && part.state === 'output-error'
   const statusFilter = part.input?.['status'] ? String(part.input['status']) : null
   const count = typeof part.output?.['count'] === 'number' ? part.output['count'] : null
 
   return (
     <div className="min-w-0">
-      <ChipFrame pending={pending} icon={<FolderOpen aria-hidden className="size-3.5" />}>
+      <ChipFrame pending={pending} errored={errored} icon={<FolderOpen aria-hidden className="size-3.5" />}>
         {statusFilter ? `Listed ${statusFilter} projects` : 'Listed projects'}
         {!pending && count !== null ? countSuffix(count, 'project') : ''}
-        {!pending && part.state === 'output-error' ? ` — ${part.errorText ?? 'error'}` : ''}
+        {errored ? ` — ${part.errorText ?? 'error'}` : ''}
       </ChipFrame>
       <ChatToolSources part={part} {...(onOpenSource ? { onOpenSource } : {})} />
     </div>

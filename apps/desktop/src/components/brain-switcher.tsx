@@ -15,7 +15,7 @@ import {
 } from './ui/dropdown-menu'
 
 const ITEM_CLASS =
-  'gap-2.5 px-2.5 py-1.5 text-sm text-foreground'
+  'cursor-default select-none gap-2.5 px-2.5 py-1.5 text-sm text-foreground'
 
 /**
  * The top-level brain picker — Local Brain's port of Reflect's graph switcher.
@@ -88,7 +88,7 @@ export function BrainSwitcher(): ReactNode {
             type="button"
             aria-busy={busy}
             aria-describedby={feedback ? feedbackId : undefined}
-            className="flex h-10 w-full items-center gap-2.5 rounded-md px-2 text-left transition-colors hover:bg-secondary/60"
+            className="flex h-9 w-full cursor-default select-none items-center gap-2.5 rounded-md px-2 text-left transition-colors hover:bg-foreground/[0.06] data-[state=open]:bg-foreground/[0.07]"
           >
             <BrainSwatch color={activeBrain?.color} className="size-[18px]" />
             <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
@@ -101,7 +101,7 @@ export function BrainSwitcher(): ReactNode {
           aria-label="Switch brain"
           side="top"
           sideOffset={4}
-          className="w-auto min-w-56 max-w-72"
+          className="lb-glass-popover w-auto min-w-56 max-w-72"
         >
           {menuOpen ? feedback : null}
           {others.map((brain) => (

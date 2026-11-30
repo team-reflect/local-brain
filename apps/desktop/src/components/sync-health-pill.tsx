@@ -49,14 +49,14 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
   }
 
   return (
-    <div className={cn('px-3 pb-1.5', className)}>
+    <div className={cn('px-2.5 pb-1.5', className)}>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button
             type="button"
             aria-label={`Sync health: ${pillLabel}`}
             data-health-state={attention.needsAttention ? 'attention' : 'healthy'}
-            className="flex h-8 w-full items-center gap-2 rounded-md border border-border/80 bg-background/60 px-2.5 text-left text-xs text-muted-foreground transition-colors hover:bg-secondary/70 hover:text-foreground"
+            className="flex h-8 w-full cursor-default select-none items-center gap-2 rounded-md border border-border/50 bg-foreground/[0.04] px-2.5 text-left text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.07] hover:text-foreground data-[state=open]:bg-foreground/[0.08] data-[state=open]:text-foreground"
           >
             <span
               aria-hidden
@@ -85,13 +85,13 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
           align="start"
           sideOffset={8}
           aria-label="Sync and brain health details"
-          className="w-80 gap-0 overflow-hidden p-0"
+          className="lb-glass-popover w-80 gap-0 overflow-hidden p-0"
         >
-          <div className="flex items-center justify-between border-b border-border px-3.5 py-2.5">
+          <div className="flex items-center justify-between border-b border-border/60 px-3.5 py-2.5">
             <span className="text-xs font-semibold text-foreground">Sync & brain health</span>
             <span
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-mono text-[10px] font-medium tabular-nums',
+                'inline-flex select-none items-center gap-1.5 rounded-full px-2 py-0.5 font-mono text-[10px] font-medium tabular-nums',
                 attention.needsAttention
                   ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
                   : 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
@@ -133,7 +133,7 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
                           {source.name}
                         </span>
                         {source.supersededBy ? (
-                          <span className="shrink-0 rounded bg-secondary px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
+                          <span className="shrink-0 rounded bg-foreground/[0.06] px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
                             legacy
                           </span>
                         ) : null}
@@ -150,7 +150,7 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
             )}
           </div>
 
-          <div className="flex flex-col gap-2 border-t border-border bg-secondary/35 px-3.5 py-2.5">
+          <div className="flex flex-col gap-2 border-t border-border/60 bg-foreground/[0.03] px-3.5 py-2.5">
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="text-muted-foreground">Embeddings</span>
               <span className="font-mono text-[11px] tabular-nums text-foreground">
@@ -160,7 +160,7 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
             {health.embeddings.totalChunks > 0 ? (
               <div
                 aria-hidden
-                className="h-1.5 w-full overflow-hidden rounded-full bg-secondary"
+                className="h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.08]"
               >
                 <div
                   className={cn(
@@ -179,7 +179,7 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
                 <button
                   type="button"
                   onClick={openStaleTasks}
-                  className="font-mono text-[11px] tabular-nums text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                  className="cursor-default select-none font-mono text-[11px] tabular-nums text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                 >
                   {health.staleOpenTasks} stale {health.staleOpenTasks === 1 ? 'task' : 'tasks'}
                 </button>
@@ -187,11 +187,11 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
             </div>
           </div>
 
-          <div className="border-t border-border p-1.5">
+          <div className="border-t border-border/60 p-1.5">
             <button
               type="button"
               onClick={openSemanticSearch}
-              className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary"
+              className="flex w-full cursor-default select-none items-center justify-between rounded-md px-2 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.07]"
             >
               <span>Semantic search</span>
               <ArrowUpRight aria-hidden className="size-3.5 text-muted-foreground" />

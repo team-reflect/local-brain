@@ -72,6 +72,8 @@ export function appMenuLayout(): AppSubmenuLayout[] {
       text: 'View',
       entries: [
         command('palette.open', 'Search...'),
+        command('view.toggleSidebar', 'Toggle Sidebar'),
+        separator(),
         command('go.today'),
         command('go.tasks'),
         command('go.network'),

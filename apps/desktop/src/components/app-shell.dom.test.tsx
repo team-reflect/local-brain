@@ -2,6 +2,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, type RenderResult } from '@testing-library/react'
 import type { BrainHealth, Task } from '@local-brain/core'
+import { registerAppCommands } from '../lib/commands/app-commands'
+import { resetCommands } from '../lib/commands/registry'
 import { UpdateProvider } from '../providers/update-provider'
 import type { Route } from '../routing/route'
 import { AppShell } from './app-shell'
@@ -176,6 +178,8 @@ vi.mock('./route-content', () => ({
 
 afterEach(() => {
   cleanup()
+  resetCommands()
+  localStorage.clear()
   vi.clearAllMocks()
   routerMocks.route = { kind: 'today' }
   routerMocks.entryKey = 'entry-1'
@@ -304,5 +308,47 @@ describe('AppShell', () => {
     expect(projects.querySelector('svg')?.classList.contains('lucide-folder-closed')).toBe(true)
     expect(screen.queryByRole('button', { name: /House/ })).toBeNull()
     expect(screen.getByRole('button', { name: 'Create project' })).toBeDefined()
+  })
+
+  it('collapses and expands the sidebar via the toolbar button and persists to localStorage', () => {
+    renderShell()
+
+    expect(screen.getByRole('complementary')).toBeDefined()
+    const hideButton = screen.getByRole('button', { name: 'Hide sidebar' })
+    expect(hideButton.getAttribute('aria-expanded')).toBe('true')
+    expect(hideButton.getAttribute('title')).toBe('Toggle sidebar (⌘\\)')
+
+    fireEvent.click(hideButton)
+
+    expect(screen.queryByRole('complementary')).toBeNull()
+    expect(localStorage.getItem('layout.sidebarCollapsed')).toBe('true')
+    const showButton = screen.getByRole('button', { name: 'Show sidebar' })
+    expect(showButton.getAttribute('aria-expanded')).toBe('false')
+
+    fireEvent.click(showButton)
+
+    expect(screen.getByRole('complementary')).toBeDefined()
+    expect(localStorage.getItem('layout.sidebarCollapsed')).toBe('false')
+    expect(screen.getByRole('button', { name: 'Hide sidebar' })).toBeDefined()
+  })
+
+  it('toggles the sidebar with the ⌘\\ keyboard shortcut and restores persisted state', () => {
+    registerAppCommands()
+    renderShell()
+
+    expect(screen.getByRole('complementary')).toBeDefined()
+    fireEvent.keyDown(window, { key: '\\', metaKey: true })
+
+    expect(screen.queryByRole('complementary')).toBeNull()
+    expect(localStorage.getItem('layout.sidebarCollapsed')).toBe('true')
+
+    cleanup()
+    renderShell()
+    expect(screen.queryByRole('complementary')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Show sidebar' })).toBeDefined()
+
+    fireEvent.keyDown(window, { key: '\\', metaKey: true })
+    expect(screen.getByRole('complementary')).toBeDefined()
+    expect(localStorage.getItem('layout.sidebarCollapsed')).toBe('false')
   })
 })

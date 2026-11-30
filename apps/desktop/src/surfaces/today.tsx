@@ -130,10 +130,10 @@ export function TodaySurface(): ReactNode {
   return (
     <TaskCompletionFeedbackProvider>
       <div className="mx-auto flex w-full max-w-[1260px] flex-col gap-6">
-        <header className="flex flex-col gap-4 border-b border-border pb-4 md:flex-row md:items-end md:justify-between">
+        <header className="flex flex-col gap-4 border-b border-border/70 pb-4 md:flex-row md:items-end md:justify-between">
           <div className="min-w-0">
             <p className={sectionLabel}>{todayLabel()}</p>
-            <h1 className="mt-1 text-2xl font-semibold tracking-tight text-balance text-foreground">
+            <h1 className="mt-1 text-2xl font-semibold tracking-[-0.02em] text-balance text-foreground">
               {greeting}
             </h1>
           </div>
@@ -147,13 +147,13 @@ export function TodaySurface(): ReactNode {
                 onChange={(event) => setQuickAsk(event.currentTarget.value)}
                 aria-label="Ask your brain"
                 placeholder="Ask your brain anything…"
-                className="h-9 w-full rounded-lg border border-input bg-card pr-9 pl-8 text-sm text-foreground shadow-2xs outline-none transition-colors placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/25"
+                className="lb-glass-input h-9 w-full rounded-xl pr-9 pl-8 text-sm text-foreground outline-none transition-[border-color,box-shadow,background-color] placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/25"
               />
               <button
                 type="submit"
                 aria-label="Ask"
                 disabled={!quickAsk.trim()}
-                className="absolute right-2 inline-flex items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
+                className="absolute right-2 inline-flex cursor-default select-none items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
               >
                 <kbd className={keycapClass}>↵</kbd>
               </button>
@@ -249,7 +249,7 @@ function NeedsAttentionCard(props: {
         <div className="flex items-center gap-2">
           <h2 className={sectionLabel}>Needs attention</h2>
           {props.totalCount > 0 ? (
-            <span className="lb-tabular rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
+            <span className="lb-tabular select-none rounded-full border border-border/75 bg-secondary/75 px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
               {props.totalCount}
             </span>
           ) : null}
@@ -257,7 +257,7 @@ function NeedsAttentionCard(props: {
         <button
           type="button"
           onClick={props.onViewAll}
-          className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+          className="inline-flex cursor-default select-none items-center gap-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
         >
           <span>View all</span>
           <ArrowRight aria-hidden className="size-3" />
@@ -282,7 +282,7 @@ function NeedsAttentionCard(props: {
                 return (
                   <li
                     key={task.id}
-                    className="group flex min-h-8 items-start gap-2 rounded-lg px-1.5 py-1 transition-colors hover:bg-secondary/60"
+                    className="group flex min-h-8 items-start gap-2 rounded-lg px-1.5 py-1 transition-colors hover:bg-foreground/[0.045]"
                   >
                     <span className="pt-0.5">
                       <TaskCompletionControl id={task.id} title={task.title} status={task.status} />
@@ -290,7 +290,7 @@ function NeedsAttentionCard(props: {
                     <button
                       type="button"
                       onClick={() => props.onOpenTask(task.id)}
-                      className="flex min-w-0 flex-1 items-start justify-between gap-2 text-left focus-visible:outline-none"
+                      className="flex min-w-0 flex-1 cursor-default select-none items-start justify-between gap-2 text-left focus-visible:outline-none"
                     >
                       <span className="flex min-w-0 items-center gap-1.5">
                         {projectColor && projectName ? (
@@ -317,7 +317,7 @@ function NeedsAttentionCard(props: {
             <button
               type="button"
               onClick={props.onViewAll}
-              className="mt-0.5 self-start px-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+              className="mt-0.5 cursor-default select-none self-start px-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
             >
               +{props.totalCount - props.tasks.length} more active{' '}
               {props.totalCount - props.tasks.length === 1 ? 'task' : 'tasks'}
@@ -344,7 +344,7 @@ function WaitingOnCard(props: {
           <Clock aria-hidden className="size-3.5 text-amber-600 dark:text-amber-400" />
           <h2 className={sectionLabel}>Waiting on</h2>
           {props.totalCount > 0 ? (
-            <span className="lb-tabular rounded-full bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] leading-none text-amber-700 dark:text-amber-300">
+            <span className="lb-tabular select-none rounded-full border border-amber-500/30 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] leading-none text-amber-700 dark:border-amber-400/25 dark:text-amber-300">
               {props.totalCount}
             </span>
           ) : null}
@@ -352,7 +352,7 @@ function WaitingOnCard(props: {
         <button
           type="button"
           onClick={props.onViewAll}
-          className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+          className="inline-flex cursor-default select-none items-center gap-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
         >
           <span>View all</span>
           <ArrowRight aria-hidden className="size-3" />
@@ -372,7 +372,7 @@ function WaitingOnCard(props: {
                 <button
                   type="button"
                   onClick={() => props.onOpenTask(task.id)}
-                  className="flex w-full items-center justify-between gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-secondary/60"
+                  className="flex w-full cursor-default select-none items-center justify-between gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-foreground/[0.045]"
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <Clock aria-hidden className="size-3 shrink-0 text-muted-foreground/80" />
@@ -426,7 +426,7 @@ function RecentActivityCard(props: {
                   <button
                     type="button"
                     onClick={() => props.onOpenInteraction(interaction.id)}
-                    className="flex w-full items-center justify-between gap-2.5 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-secondary/60"
+                    className="flex w-full cursor-default select-none items-center justify-between gap-2.5 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-foreground/[0.045]"
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       <InteractionChannelIcon kind={interaction.kind} />
@@ -469,14 +469,19 @@ function InteractionChannelIcon({ kind }: { kind: string }): ReactNode {
 function DueDatePill({ label, tone }: { label: string; tone: DueDateTone }): ReactNode {
   const toneClass =
     tone === 'danger'
-      ? 'bg-destructive/12 text-destructive'
+      ? 'border-destructive/25 bg-destructive/12 text-destructive dark:border-destructive/30 dark:bg-destructive/15'
       : tone === 'warning'
-        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+        ? 'border-amber-500/30 bg-amber-500/15 text-amber-700 dark:border-amber-400/25 dark:text-amber-300'
         : tone === 'soon'
-          ? 'bg-secondary text-foreground'
-          : 'text-muted-foreground'
+          ? 'border-border/75 bg-secondary/75 text-foreground'
+          : 'border-transparent text-muted-foreground'
   return (
-    <span className={cn('lb-tabular shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[10.5px] font-medium leading-none whitespace-nowrap', toneClass)}>
+    <span
+      className={cn(
+        'lb-tabular shrink-0 select-none rounded-full border px-1.5 py-0.5 font-mono text-[10.5px] font-medium leading-none whitespace-nowrap',
+        toneClass,
+      )}
+    >
       {label}
     </span>
   )
