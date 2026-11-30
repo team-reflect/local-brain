@@ -21,8 +21,8 @@ import {
   TaskCompletionFeedback,
   TaskCompletionFeedbackProvider,
 } from '../components/task-completion-feedback'
+import { ProjectDotSlot } from '../components/task-list'
 import { UpcomingSchedule } from '../components/upcoming-schedule'
-import { getProjectColor } from '../lib/project-colors'
 import {
   useDailyBriefNote,
   useGenerateDailyBrief,
@@ -243,6 +243,10 @@ function NeedsAttentionCard(props: {
   onOpenTask: (id: string) => void
   onViewAll: () => void
 }): ReactNode {
+  const hasAnyProject = props.tasks.some(
+    (task) => resolveProjectName(task, props.projectNames) !== null,
+  )
+
   return (
     <section aria-label="Needs attention" className="lb-card-elevated flex flex-col gap-2.5 rounded-xl p-4">
       <div className="flex items-center justify-between gap-2">
@@ -277,7 +281,6 @@ function NeedsAttentionCard(props: {
             <ul className="flex flex-col gap-0.5">
               {props.tasks.map((task) => {
                 const projectName = resolveProjectName(task, props.projectNames)
-                const projectColor = projectName ? getProjectColor(projectName) : null
                 const due = formatRelativeDueDate(task.dueAt, props.today, task.status === 'done')
                 return (
                   <li
@@ -292,10 +295,12 @@ function NeedsAttentionCard(props: {
                       onClick={() => props.onOpenTask(task.id)}
                       className="flex min-w-0 flex-1 items-start justify-between gap-2 text-left focus-visible:outline-none"
                     >
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        {projectColor && projectName ? (
-                          <span aria-hidden title={projectName} className={cn('mt-0.5 size-1.5 shrink-0 rounded-full', projectColor.dot)} />
-                        ) : null}
+                      <span className="flex min-w-0 items-start gap-1.5">
+                        <ProjectDotSlot
+                          projectName={projectName}
+                          reserveSlot={hasAnyProject}
+                          className="mt-[6px]"
+                        />
                         <span className="line-clamp-2 text-[13px] leading-snug text-foreground">
                           {task.title}
                         </span>
@@ -337,6 +342,10 @@ function WaitingOnCard(props: {
   onOpenTask: (id: string) => void
   onViewAll: () => void
 }): ReactNode {
+  const hasAnyProject = props.tasks.some(
+    (task) => resolveProjectName(task, props.projectNames) !== null,
+  )
+
   return (
     <section aria-label="Waiting on" className="lb-card-elevated flex flex-col gap-2 rounded-xl p-4">
       <div className="flex items-center justify-between gap-2">
@@ -365,7 +374,6 @@ function WaitingOnCard(props: {
         <ul className="flex flex-col gap-0.5">
           {props.tasks.map((task) => {
             const projectName = resolveProjectName(task, props.projectNames)
-            const projectColor = projectName ? getProjectColor(projectName) : null
             const due = formatRelativeDueDate(task.dueAt, props.today)
             return (
               <li key={task.id}>
@@ -376,9 +384,7 @@ function WaitingOnCard(props: {
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <Clock aria-hidden className="size-3 shrink-0 text-muted-foreground/80" />
-                    {projectColor && projectName ? (
-                      <span aria-hidden title={projectName} className={cn('size-1.5 shrink-0 rounded-full', projectColor.dot)} />
-                    ) : null}
+                    <ProjectDotSlot projectName={projectName} reserveSlot={hasAnyProject} />
                     <span className="truncate text-[13px] text-foreground">{task.title}</span>
                   </span>
                   {due ? (

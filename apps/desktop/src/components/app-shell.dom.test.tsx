@@ -246,7 +246,11 @@ describe('AppShell', () => {
 
     const sidebar = screen.getByRole('complementary')
     const healthButton = screen.getByRole('button', { name: /Sync health: Synced today/ })
+    const brainSwitcher = screen.getByTestId('brain-switcher')
     expect(healthButton.closest('aside')).toBe(sidebar)
+    expect(sidebar.className).toContain('pt-4')
+    expect(sidebar.className).not.toContain('py-4')
+    expect(brainSwitcher.parentElement?.className).toContain('py-2')
     expect(screen.getByTestId('route-content').getAttribute('data-inspector-ready')).toBe('true')
   })
 
