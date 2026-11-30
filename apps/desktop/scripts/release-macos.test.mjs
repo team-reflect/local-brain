@@ -2,12 +2,17 @@ import { expect, test, vi } from 'vitest'
 
 import {
   completeValidatedRelease,
-  createReleaseArgs,
+  computeDmgSizeMb,
+  createCodesignArgs,
   createFinalizeReleaseArgs,
+  createReleaseArgs,
+  createTauriBuildArgs,
   createUpdaterManifest,
   githubAssetName,
   missingUpdaterAssetUrls,
   releaseAssetUrlForTag,
+  resolveSigningCertificateEnv,
+  runHdiutil,
 } from './release-macos.mjs'
 
 const baseInput = {
@@ -237,4 +242,137 @@ test('release validation rejects updater URLs for the wrong repository or tag', 
       }),
     ).toEqual([brokenUrl])
   }
+})
+
+test('createTauriBuildArgs builds only the app bundle by default', () => {
+  expect(createTauriBuildArgs({ hasUpdater: false })).toEqual(['tauri', 'build', '--bundles', 'app'])
+})
+
+test('createTauriBuildArgs enables updater artifacts when an updater key is available', () => {
+  expect(createTauriBuildArgs({ hasUpdater: true })).toEqual([
+    'tauri',
+    'build',
+    '--bundles',
+    'app',
+    '--config',
+    JSON.stringify({ bundle: { createUpdaterArtifacts: true } }),
+  ])
+})
+
+test('computeDmgSizeMb doubles rounded-up MiB size and adds 32 MiB margin', () => {
+  expect(computeDmgSizeMb(1)).toBe(34)
+  expect(computeDmgSizeMb(1024)).toBe(34)
+  expect(computeDmgSizeMb(1025)).toBe(36)
+  expect(computeDmgSizeMb(102_400)).toBe(232)
+})
+
+test('computeDmgSizeMb rejects invalid or non-positive KiB values', () => {
+  for (const invalid of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, '1024', undefined]) {
+    expect(() => computeDmgSizeMb(invalid)).toThrow('invalid staging directory size in KiB')
+  }
+})
+
+test('createCodesignArgs omits --keychain when using the default login keychain', () => {
+  expect(
+    createCodesignArgs({
+      identity: 'Developer ID Application: Example Corp (ABCDE12345)',
+      keychain: null,
+      target: '/tmp/Local Brain.dmg',
+    }),
+  ).toEqual([
+    '--force',
+    '--sign',
+    'Developer ID Application: Example Corp (ABCDE12345)',
+    '--timestamp',
+    '/tmp/Local Brain.dmg',
+  ])
+})
+
+test('createCodesignArgs passes --keychain when signing from a temporary CI keychain', () => {
+  expect(
+    createCodesignArgs({
+      identity: 'Developer ID Application: Example Corp (ABCDE12345)',
+      keychain: '/tmp/local-brain-dmg/signing.keychain-db',
+      target: '/tmp/Local Brain.dmg',
+    }),
+  ).toEqual([
+    '--force',
+    '--sign',
+    'Developer ID Application: Example Corp (ABCDE12345)',
+    '--timestamp',
+    '--keychain',
+    '/tmp/local-brain-dmg/signing.keychain-db',
+    '/tmp/Local Brain.dmg',
+  ])
+})
+
+test('runHdiutil succeeds on the first attempt without delaying', async () => {
+  const execHdiutil = vi.fn(() => ({ status: 0 }))
+  const delay = vi.fn(async () => {})
+  const onLog = vi.fn()
+  const args = ['create', '-volname', 'Local Brain', '/tmp/writable.dmg']
+
+  await runHdiutil(args, { execHdiutil, delay, onLog })
+
+  expect(execHdiutil).toHaveBeenCalledTimes(1)
+  expect(execHdiutil).toHaveBeenCalledWith(args)
+  expect(delay).not.toHaveBeenCalled()
+  expect(onLog).not.toHaveBeenCalled()
+})
+
+test('runHdiutil retries transient failures with linear backoff and succeeds', async () => {
+  const execHdiutil = vi
+    .fn()
+    .mockReturnValueOnce({ status: 1 })
+    .mockReturnValueOnce({ status: 1 })
+    .mockReturnValueOnce({ status: 0 })
+  const delay = vi.fn(async () => {})
+  const onLog = vi.fn()
+  const args = ['convert', '/tmp/writable.dmg', '-format', 'UDZO', '-o', '/tmp/Local Brain.dmg']
+
+  await runHdiutil(args, { execHdiutil, delay, onLog })
+
+  expect(execHdiutil).toHaveBeenCalledTimes(3)
+  expect(delay.mock.calls).toEqual([[5000], [10000]])
+  expect(onLog).toHaveBeenCalledTimes(2)
+})
+
+test('runHdiutil throws after 3 failed attempts without delaying after the last failure', async () => {
+  const execHdiutil = vi.fn(() => ({ status: 16 }))
+  const delay = vi.fn(async () => {})
+  const onLog = vi.fn()
+
+  await expect(
+    runHdiutil(['create', '-volname', 'Local Brain', '/tmp/writable.dmg'], { execHdiutil, delay, onLog }),
+  ).rejects.toThrow('hdiutil create failed after 3 attempts (exit code 16)')
+
+  expect(execHdiutil).toHaveBeenCalledTimes(3)
+  expect(delay.mock.calls).toEqual([[5000], [10000]])
+  expect(onLog).toHaveBeenCalledTimes(2)
+})
+
+test('resolveSigningCertificateEnv returns null when both variables are unset or empty', () => {
+  expect(resolveSigningCertificateEnv({})).toBeNull()
+  expect(resolveSigningCertificateEnv({ APPLE_CERTIFICATE: '', APPLE_CERTIFICATE_PASSWORD: '' })).toBeNull()
+})
+
+test('resolveSigningCertificateEnv returns certificate and password when both are set', () => {
+  expect(
+    resolveSigningCertificateEnv({
+      APPLE_CERTIFICATE: 'base64-p12-payload',
+      APPLE_CERTIFICATE_PASSWORD: 'secret-password',
+    }),
+  ).toEqual({
+    certificate: 'base64-p12-payload',
+    password: 'secret-password',
+  })
+})
+
+test('resolveSigningCertificateEnv throws when only one certificate variable is set', () => {
+  expect(() => resolveSigningCertificateEnv({ APPLE_CERTIFICATE: 'base64-p12-payload' })).toThrow(
+    'APPLE_CERTIFICATE is set without APPLE_CERTIFICATE_PASSWORD',
+  )
+  expect(() => resolveSigningCertificateEnv({ APPLE_CERTIFICATE_PASSWORD: 'secret-password' })).toThrow(
+    'APPLE_CERTIFICATE_PASSWORD is set without APPLE_CERTIFICATE',
+  )
 })

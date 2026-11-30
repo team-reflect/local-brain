@@ -181,10 +181,29 @@ jobs:
             echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/apple-api-key.p8" >> "$GITHUB_ENV"
           fi
 
+      # Disable Spotlight indexing on the runner so it does not contend with
+      # hdiutil while creating and converting the DMG.
+      - name: Disable Spotlight indexing
+        run: |
+          set +e
+          set -uo pipefail
+          max_attempts=3
+          retry_delay_seconds=5
+          for attempt in $(seq 1 "$max_attempts"); do
+            if sudo mdutil -a -i off; then
+              exit 0
+            fi
+            echo "::warning::mdutil failed (attempt $attempt of $max_attempts)"
+            if [ "$attempt" -lt "$max_attempts" ]; then
+              sleep "$retry_delay_seconds"
+            fi
+          done
+          echo "::warning::Spotlight is still on for some volumes. The build continues."
+
       # Tauri imports APPLE_CERTIFICATE into a temporary keychain, signs and
-      # notarizes the .app, and signs the updater archive; the script then
-      # notarizes + staples the DMG, runs the Gatekeeper checks, writes
-      # latest.json, and creates the GitHub release.
+      # notarizes the .app, and signs the updater archive; release-macos.mjs
+      # then builds, signs, notarizes, and staples the DMG, runs Gatekeeper
+      # checks, writes latest.json, and creates the GitHub release.
       - name: Build, sign, notarize and publish
         env:
           GH_TOKEN: ${{ github.token }}
