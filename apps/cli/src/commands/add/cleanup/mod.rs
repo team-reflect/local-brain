@@ -3,6 +3,7 @@
 //! neutral and operate on the durable SQLite schema directly in one transaction.
 
 mod archive;
+mod chunks;
 pub(super) mod contacts;
 mod merge;
 mod unlink;
@@ -16,6 +17,7 @@ use super::text::normalize_optional;
 use crate::error::CliError;
 
 pub use archive::archive_record;
+pub use chunks::{repair_exact_chunks, RepairExactChunksArgs};
 pub use contacts::{
     person_email_add, person_email_remove, person_phone_add, person_phone_remove, rename_person,
     repair_person_phone_move,
@@ -33,13 +35,15 @@ pub struct MergePersonArgs<'a> {
 pub struct ArchiveArgs<'a> {
     pub kind: ArchiveKind,
     pub id: &'a str,
-    pub reason: &'a str,
+    pub reason: Option<&'a str>,
 }
 
 #[derive(Clone, Copy)]
 pub enum ArchiveKind {
     Person,
     Organization,
+    Interaction,
+    Document,
 }
 
 impl ArchiveKind {
@@ -47,6 +51,8 @@ impl ArchiveKind {
         match self {
             ArchiveKind::Person => "person",
             ArchiveKind::Organization => "organization",
+            ArchiveKind::Interaction => "interaction",
+            ArchiveKind::Document => "document",
         }
     }
 
@@ -54,6 +60,8 @@ impl ArchiveKind {
         match self {
             ArchiveKind::Person => "people",
             ArchiveKind::Organization => "organizations",
+            ArchiveKind::Interaction => "interactions",
+            ArchiveKind::Document => "documents",
         }
     }
 }
@@ -105,6 +113,36 @@ fn require_active_organization(conn: &Connection, organization_id: &str) -> Resu
     } else {
         Err(CliError::NotFound(format!(
             "organization {organization_id} not found"
+        )))
+    }
+}
+
+fn require_active_interaction(conn: &Connection, interaction_id: &str) -> Result<(), CliError> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM interactions WHERE id = ?1 AND archived_at IS NULL)",
+        params![interaction_id],
+        |row| row.get(0),
+    )?;
+    if exists {
+        Ok(())
+    } else {
+        Err(CliError::NotFound(format!(
+            "interaction {interaction_id} not found"
+        )))
+    }
+}
+
+fn require_active_document(conn: &Connection, document_id: &str) -> Result<(), CliError> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM documents WHERE id = ?1 AND archived_at IS NULL)",
+        params![document_id],
+        |row| row.get(0),
+    )?;
+    if exists {
+        Ok(())
+    } else {
+        Err(CliError::NotFound(format!(
+            "document {document_id} not found"
         )))
     }
 }

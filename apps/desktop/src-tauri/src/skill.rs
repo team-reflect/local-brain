@@ -420,8 +420,16 @@ pub(crate) fn sync_brain_manifest(db: &DbState, brains: &BrainState) -> AppResul
 }
 
 pub(crate) fn sync_brain_manifest_from_infos(infos: &[BrainInfo]) -> AppResult<bool> {
-    let paths = runtime_paths();
-    sync_brain_manifest_for_paths(&paths, infos)
+    #[cfg(test)]
+    {
+        let _ = infos;
+        Ok(false)
+    }
+    #[cfg(not(test))]
+    {
+        let paths = runtime_paths();
+        sync_brain_manifest_for_paths(&paths, infos)
+    }
 }
 
 fn sync_brain_manifest_for_paths(paths: &SkillPaths, infos: &[BrainInfo]) -> AppResult<bool> {

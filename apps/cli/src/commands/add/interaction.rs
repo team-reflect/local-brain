@@ -18,7 +18,7 @@ use crate::commands::LinkRef;
 use crate::error::CliError;
 use crate::id::new_id;
 use crate::output::print_json;
-use crate::text::{content_hash, normalize_text};
+use crate::text::{content_hash, normalize_text, strip_quoted_replies};
 
 pub struct AddInteractionArgs<'a> {
     pub title: Option<&'a str>,
@@ -43,6 +43,19 @@ pub struct AddInteractionArgs<'a> {
     /// `--replace-body` instead of only filling blank fields. A no-op when the
     /// stored body already matches, so a daily automation can pass it freely.
     pub refresh: bool,
+    /// Strip quoted email reply chains before storing/chunking body text.
+    pub strip_quoted_replies: bool,
+}
+
+fn prepare_interaction_body(raw: Option<&str>, strip_quoted: bool) -> Option<String> {
+    raw.map(|text| {
+        if strip_quoted {
+            strip_quoted_replies(text)
+        } else {
+            normalize_text(text)
+        }
+    })
+    .filter(|body| !body.is_empty())
 }
 
 #[derive(Debug, Deserialize)]
@@ -540,11 +553,7 @@ fn enrich_existing_interaction(
     enrich_duplicate_interaction(tx, existing, args)?;
     let mut chunk_count = 0;
     if enrichment.replace_body {
-        let body = args
-            .body
-            .as_deref()
-            .map(normalize_text)
-            .filter(|body| !body.is_empty())
+        let body = prepare_interaction_body(args.body.as_deref(), args.strip_quoted_replies)
             .ok_or_else(|| CliError::Runtime("--replace-body requires body text".into()))?;
         let hash = content_hash(&body);
         tx.execute(
@@ -930,11 +939,7 @@ pub fn add_interaction(
     json: bool,
     args: AddInteractionArgs,
 ) -> Result<(), CliError> {
-    let body = args
-        .body
-        .as_deref()
-        .map(normalize_text)
-        .filter(|body| !body.is_empty());
+    let body = prepare_interaction_body(args.body.as_deref(), args.strip_quoted_replies);
     let title = normalize_title(args.title);
     if title.is_none() && body.is_none() {
         return Err(CliError::Runtime(
@@ -1161,6 +1166,7 @@ mod tests {
             allow_duplicate,
             replace_body: false,
             refresh: false,
+            strip_quoted_replies: false,
         }
     }
 

@@ -278,6 +278,19 @@ export async function hardDeleteRecord(kind: DeletableKind, id: string): Promise
   ], identity)
 }
 
+export {
+  ACTIVE_SOURCE_WINDOW_DAYS,
+  MANUAL_SOURCE_SLUGS,
+  NON_RECURRING_SOURCE_SLUGS,
+  STALE_SOURCE_DAYS,
+  SUPERSEDED_SOURCE_SLUGS,
+  getBrainHealth,
+  type BrainHealth,
+  type BrainHealthEmbeddings,
+  type BrainHealthOptions,
+  type BrainHealthSource,
+} from './health'
+
 /**
  * Rebuild the FTS5 indexes from the durable content (documents, interactions,
  * content_chunks, assets, asset links, and asset_texts). Safe to run any time;

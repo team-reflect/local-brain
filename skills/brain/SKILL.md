@@ -80,39 +80,64 @@ brain path
 brain --json contract
 brain --json import-context --limit 200
 brain --json search "northwind kickoff"
-brain --json retrieve "northwind kickoff"
+brain --json retrieve "northwind kickoff" [--person "Alice Wyatt"] [--project "House"] [--max-per-record 1]
 brain --json retrieve --record-type interaction --kind email --sort recency --after 2026-06-01
 brain --json get-records interaction:<id> --chunk <chunk-id>
-brain --json show person <id>
+brain --json show person "Alice Wyatt"
+brain --json calendar [--after YYYY-MM-DD] [--before YYYY-MM-DD] [--query <substring>]
 brain --json suggest list
 brain --json import audit --limit 100
 brain --json today
 brain --json report daily
+brain --json brief get
+brain --json brief set --text-file brief.md
+brain --json maintenance health
 brain --json tasks plan-day --limit 25
 brain --json graph --center self
+brain mcp
 ```
 
-For answer generation, use `brain retrieve` to find grounded chunks, then
+For answer generation, use `brain retrieve` to find grounded chunks (with
+optional `--person`, `--project`, and `--max-per-record` filters), then
 `brain get-records <recordRef> --chunk <chunkId>` to load the record title, date,
 and bounded chunk text. Use `brain search` for quick lookup/navigation, not as the
-full grounding path. The CLI does not synthesize answers for you.
+full grounding path. `brain show` accepts either an exact ID or a case-insensitive
+name/prefix/substring for `person`, `organization`, and `project`. Use
+`brain calendar` for chronological upcoming events and meetings (including
+location, participants, and booking/lodging/flight metadata). The CLI does not
+synthesize answers for you.
 
 For a daily brief, use `brain --json report daily` as the complete context
 payload. It includes the self display name, task buckets, waiting items, recent
-interactions with excerpts and participants, recent changes, relationship
-context, active projects, counts, and generated date metadata. Generate the
-narrative outside Local Brain from that JSON; do not scrape the Tauri Today
-surface.
+interactions (up to now) with excerpts and participants, `upcomingEvents` (next
+14 days), recent changes, relationship context, active projects,
+`latestDailyBrief`, a compact `health` summary (active recurring stale sources,
+unembedded chunks, stale task count), counts, and generated date
+metadata. Generate the narrative outside Local Brain from that JSON; do not
+scrape the Tauri Today surface. Persist the generated brief with
+`brain --json brief set --text-file brief.md [--date YYYY-MM-DD]` so headless
+automations upsert the exact `daily_brief` record displayed on Desktop Today,
+and read it back with `brain --json brief get [--date YYYY-MM-DD]`.
+
+For MCP-capable clients, `brain mcp` runs a native stdio JSON-RPC 2.0 MCP server
+exposing `brain_retrieve` (with `person`, `project`, and `maxPerRecord`),
+`brain_get_records`, `brain_search`, `brain_show` (ID or name lookup),
+`brain_today`, `brain_calendar`, `brain_brief_get`, `brain_health`,
+`brain_tasks_list`, `brain_tasks_add`, `brain_tasks_update`,
+`brain_tasks_complete`, `brain_remember`, and the `brain://today`,
+`brain://projects`, and `brain://health` resources. When `--brain` and
+`$BRAIN_ROOT` are unset, `brain mcp` resolves the active brain from
+`~/.agents/skills/brain/brains.json`.
 
 ## Staged Import
 
 Preferred import flow:
 
 ```bash
-brain --json import interaction ...
+brain --json import interaction ... [--strip-quoted-replies]
 brain --json import document --source <slug> --external-kind <kind> --external-id <id> ...
 brain --json import transcript --interaction <id> --text-file transcript.txt ...
-brain --json add ai-note --interaction <id> --text-file summary.md
+brain --json add ai-note --interaction <id> --text-file summary.md [--upsert]
 brain --json add fact --subject interaction:<id> --key decision --value-text "..." \
   --source-record interaction:<id> --evidence interaction:<id>~"short quote"
 brain --json promote fact <fact-id> --memory-kind decision
@@ -282,6 +307,8 @@ brain --json merge person --from <duplicate-person-id> --to <canonical-person-id
 brain --json unlink person:<person-id> organization:<org-id> \
   --reason "org field was a location, not an employer"
 brain --json archive organization <org-id> --reason "mistaken organization import"
+brain --json archive interaction <interaction-id> [--reason "duplicate or noisy import"]
+brain --json archive document <document-id> [--reason "obsolete draft"]
 
 brain --json person rename <person-id> --full-name "Correct Name"
 brain --json person email add <person-id> --email correct@example.com
@@ -289,6 +316,18 @@ brain --json person phone add <person-id> --phone "+1 555 0100"
 
 brain --json repair participants relink --handle wrong@example.com \
   --person <right-person-id> --from-person <wrong-person-id>
+
+# Read-only preview; use after quoted-history imports created duplicate chunks.
+brain --json repair chunks dedupe-exact --record interaction:<id>
+
+# Database health, AI note deduplication, quote cleanup, task indexing, recency refresh, stale task triage, and compaction.
+brain --json maintenance health
+brain --json maintenance dedupe-notes --dry-run
+brain --json maintenance clean-quotes --dry-run
+brain --json maintenance index-tasks --dry-run
+brain --json maintenance refresh-recency --dry-run
+brain --json maintenance stale-tasks --older-than-days 30 --dry-run
+brain --json maintenance vacuum
 ```
 
 Add `--force` only when the target is already linked in the same interaction and the
@@ -304,6 +343,11 @@ self instead.
 Archive bad shells after unlinking active relationships that should not survive.
 Organization archive blocks while active current affiliations remain; use
 `unlink` first when the affiliation itself was wrong.
+
+`repair chunks dedupe-exact` changes only the rebuildable search projection. It
+keeps durable source bodies intact, repoints citations to the earliest exact-text
+chunk, and is preview-only unless `--apply` is passed. Close Local Brain and back
+up the whole brain folder before applying it; rerunning `--apply` is a no-op.
 
 ## Projects
 

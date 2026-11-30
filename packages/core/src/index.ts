@@ -117,8 +117,11 @@ export {
   type TaskAssignee,
 } from './domains/tasks/getters'
 export {
+  isOpenTaskStatus,
+  isTaskStale,
   isTaskStatus,
   OPEN_TASK_STATUSES,
+  STALE_TASK_DAYS,
   TASK_STATUSES,
   TERMINAL_TASK_STATUSES,
   type TaskStatus,
@@ -128,6 +131,9 @@ export {
   updateTask,
   completeTask,
   setTaskCompleted,
+  setTaskStatus,
+  bulkArchiveStaleTasks,
+  cancelTasks,
   archiveTask,
   type NewTask,
   type TaskPatch,
@@ -386,6 +392,7 @@ export {
   backfillEmbeddings,
   clearEmbeddings,
   countPending,
+  countOrphanEmbeddings,
   pruneOrphanEmbeddings,
   getEmbeddingsStatus,
   isEmbeddingsEnabled,
@@ -443,10 +450,20 @@ export {
   keychainDelete,
 } from './ipc/storage'
 
-// Destructive-operation maintenance (hard delete + derived-index rebuild)
+// Destructive-operation maintenance (hard delete + derived-index rebuild + brain health)
 export {
+  ACTIVE_SOURCE_WINDOW_DAYS,
+  MANUAL_SOURCE_SLUGS,
+  NON_RECURRING_SOURCE_SLUGS,
+  STALE_SOURCE_DAYS,
+  SUPERSEDED_SOURCE_SLUGS,
+  getBrainHealth,
   hardDeleteRecord,
   rebuildSearchIndexes,
+  type BrainHealth,
+  type BrainHealthEmbeddings,
+  type BrainHealthOptions,
+  type BrainHealthSource,
   type DeletableKind,
 } from './domains/maintenance'
 
@@ -604,7 +621,12 @@ export {
 export { seedDemoData, type SeedResult } from './seed/seed'
 
 // Chat AI: read-only tools and system prompt builder
-export { buildChatTools, type ChatTools } from './ai/chat/tools'
+export {
+  buildChatTools,
+  type BuildChatToolsOptions,
+  type ChatRecordDetailBudget,
+  type ChatTools,
+} from './ai/chat/tools'
 export { buildChatSystemPrompt, type ChatSystemPromptInput } from './ai/chat/system-prompt'
 export {
   loadChatBrainOverview,

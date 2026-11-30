@@ -46,6 +46,7 @@ import {
   type Task,
   type TaskPatch,
 } from '@local-brain/core'
+import { BRAIN_HEALTH_KEY } from './health'
 import { PALETTE_SEARCH_QUERY_KEY } from './search'
 
 /**
@@ -155,7 +156,7 @@ async function cancelTaskViews(queryClient: QueryClient, id: string): Promise<vo
   ])
 }
 
-async function invalidateTaskViews(queryClient: QueryClient, id?: string): Promise<void> {
+export async function invalidateTaskViews(queryClient: QueryClient, id?: string): Promise<void> {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: ['tasks'] }),
     ...(id ? [queryClient.invalidateQueries({ queryKey: ['task', id] })] : []),
@@ -163,6 +164,7 @@ async function invalidateTaskViews(queryClient: QueryClient, id?: string): Promi
       predicate: (query) => isTaskLinkedNeighborhoodKey(query.queryKey),
     }),
     queryClient.invalidateQueries({ queryKey: ['graph'] }),
+    queryClient.invalidateQueries({ queryKey: BRAIN_HEALTH_KEY }),
     queryClient.invalidateQueries({ queryKey: PALETTE_SEARCH_QUERY_KEY }),
   ])
 }

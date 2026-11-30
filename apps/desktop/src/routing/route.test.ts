@@ -10,6 +10,7 @@ import {
 const ROUTES: Route[] = [
   { kind: 'today' },
   { kind: 'tasks' },
+  { kind: 'tasks', view: 'stale' },
   { kind: 'network', tab: 'graph' },
   { kind: 'network', tab: 'people' },
   { kind: 'network', tab: 'organizations' },

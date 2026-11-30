@@ -1,139 +1,48 @@
-//! Embedding-table writes: `chunk_embeddings` rows + their vec0 vectors. Plain
-//! functions over a [`Connection`]; the command layer ([`super`]) wraps them in
-//! one identity-guarded transaction via `DbState::with_expected_connection_mut`.
-//!
-//! The chunk text is the durable unit (`content_chunks`); these rows are a
-//! rebuildable projection keyed by `content_chunks.id`. `chunk_embeddings.id` is
-//! the integer rowid the `chunk_vectors` vec0 table needs, since the content
-//! chunk id is TEXT.
+//! Embedding-table writes: `chunk_embeddings` rows + their vec0 vectors.
+//! Thin desktop adapter over [`brain_embed`], mapping [`EmbedError`] into the
+//! Tauri IPC [`AppError`] contract while the command layer ([`super`]) wraps
+//! each write in an identity-guarded transaction via
+//! `DbState::with_expected_connection_mut`.
 
-use rusqlite::{params, Connection, OptionalExtension};
-use serde::Deserialize;
+use brain_embed::EmbedError;
+use rusqlite::Connection;
 
 use crate::error::{AppError, AppResult};
 
-/// The expected vector width (all-MiniLM-L6-v2). vec0 also enforces this, but we
-/// reject early with a clear message rather than a generic constraint error.
-const VECTOR_DIM: usize = 384;
+pub use brain_embed::EmbeddedChunk;
 
-/// One freshly-embedded content chunk, built in TS (`@local-brain/core`). The
-/// pipeline only sends chunks it actually embedded (hash-skip lives there), so a
-/// vector is always present.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct EmbeddedChunk {
-    pub(super) chunk_id: String,
-    pub(super) content_hash: String,
-    pub(super) model_id: String,
-    pub(super) vector: Vec<f32>,
-}
-
-/// vec0 accepts a JSON-text vector; build it without a serde round-trip.
-fn vector_json(vector: &[f32]) -> String {
-    let mut out = String::with_capacity(vector.len() * 10 + 2);
-    out.push('[');
-    for (i, value) in vector.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        out.push_str(&value.to_string());
+fn map_embed_error(err: EmbedError) -> AppError {
+    match err {
+        EmbedError::InvalidDimension { .. } => AppError::parse(err.to_string()),
+        EmbedError::Stale(message) => AppError::stale(message),
+        EmbedError::Sqlite(sql_err) => AppError::io(sql_err.to_string()),
+        EmbedError::Model(message) | EmbedError::Io(message) => AppError::io(message),
     }
-    out.push(']');
-    out
 }
 
 /// Upsert each chunk's embedding: replace any prior `(chunk_id, model_id)` row
 /// and its vector, then insert the new pair. Returns how many were applied.
 pub(super) fn apply_chunks(conn: &Connection, chunks: &[EmbeddedChunk]) -> AppResult<usize> {
-    // Validate the entire payload before replacing any vectors. Embedding happens
-    // outside the DB lock, so a record edit can replace/delete a chunk while the
-    // model is running; applying that now-stale vector would make semantic search
-    // disagree with the durable chunk text.
-    for chunk in chunks {
-        if chunk.vector.len() != VECTOR_DIM {
-            return Err(AppError::parse(format!(
-                "embedding for chunk {} has {} dims, expected {VECTOR_DIM}",
-                chunk.chunk_id,
-                chunk.vector.len()
-            )));
-        }
-
-        let current_hash: Option<Option<String>> = conn
-            .prepare_cached("SELECT content_hash FROM content_chunks WHERE id = ?1")?
-            .query_row(params![chunk.chunk_id], |row| row.get(0))
-            .optional()?;
-        match current_hash {
-            Some(Some(hash)) if hash == chunk.content_hash => {}
-            Some(_) => {
-                return Err(AppError::stale(format!(
-                    "content chunk {} changed while its embedding was being generated",
-                    chunk.chunk_id
-                )));
-            }
-            None => {
-                return Err(AppError::stale(format!(
-                    "content chunk {} no longer exists",
-                    chunk.chunk_id
-                )));
-            }
-        }
-    }
-
-    let mut applied = 0;
-    for chunk in chunks {
-        // Replace any existing embedding for this chunk + model (re-embed path).
-        let existing: Option<i64> = conn
-            .prepare_cached(
-                "SELECT id FROM chunk_embeddings WHERE chunk_id = ?1 AND model_id = ?2",
-            )?
-            .query_row(params![chunk.chunk_id, chunk.model_id], |row| row.get(0))
-            .optional()?;
-        if let Some(id) = existing {
-            conn.prepare_cached("DELETE FROM chunk_vectors WHERE rowid = ?1")?
-                .execute(params![id])?;
-            conn.prepare_cached("DELETE FROM chunk_embeddings WHERE id = ?1")?
-                .execute(params![id])?;
-        }
-
-        conn.prepare_cached(
-            "INSERT INTO chunk_embeddings (chunk_id, content_hash, model_id) VALUES (?1, ?2, ?3)",
-        )?
-        .execute(params![chunk.chunk_id, chunk.content_hash, chunk.model_id])?;
-        let id = conn.last_insert_rowid();
-        conn.prepare_cached("INSERT INTO chunk_vectors(rowid, embedding) VALUES (?1, ?2)")?
-            .execute(params![id, vector_json(&chunk.vector)])?;
-        applied += 1;
-    }
-    Ok(applied)
+    brain_embed::apply_chunks(conn, chunks).map_err(map_embed_error)
 }
 
 /// Drop every embedding + vector for the given content-chunk ids (pruning rows
 /// whose source chunk no longer exists). Returns rows deleted.
 pub(super) fn delete_chunks(conn: &Connection, chunk_ids: &[String]) -> AppResult<usize> {
-    let mut deleted = 0;
-    for chunk_id in chunk_ids {
-        conn.prepare_cached(
-            "DELETE FROM chunk_vectors WHERE rowid IN \
-               (SELECT id FROM chunk_embeddings WHERE chunk_id = ?1)",
-        )?
-        .execute(params![chunk_id])?;
-        deleted += conn
-            .prepare_cached("DELETE FROM chunk_embeddings WHERE chunk_id = ?1")?
-            .execute(params![chunk_id])?;
-    }
-    Ok(deleted)
+    brain_embed::delete_chunks(conn, chunk_ids).map_err(map_embed_error)
 }
 
 /// Wipe the whole embedding projection (rebuild / model change). Returns the
 /// number of `chunk_embeddings` rows removed.
 pub(super) fn clear(conn: &Connection) -> AppResult<usize> {
-    conn.execute("DELETE FROM chunk_vectors", [])?;
-    Ok(conn.execute("DELETE FROM chunk_embeddings", [])?)
+    brain_embed::clear_embeddings(conn).map_err(map_embed_error)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use brain_embed::{MODEL_ID, VECTOR_DIM};
+    use rusqlite::params;
 
     fn unit_vector(seed: f32) -> Vec<f32> {
         let mut v = vec![0.0f32; VECTOR_DIM];
@@ -154,7 +63,7 @@ mod tests {
         EmbeddedChunk {
             chunk_id: id.to_string(),
             content_hash: hash.to_string(),
-            model_id: "all-MiniLM-L6-v2".to_string(),
+            model_id: MODEL_ID.to_string(),
             vector,
         }
     }
@@ -246,7 +155,10 @@ mod tests {
         let conn = db();
         source_chunk(&conn, "c1", "h1");
         let result = apply_chunks(&conn, &[chunk("c1", "h1", vec![1.0, 2.0, 3.0])]);
-        assert!(result.is_err(), "a non-384 vector must be rejected");
+        assert!(
+            matches!(result, Err(AppError::Parse { .. })),
+            "a non-384 vector must be rejected as Parse"
+        );
     }
 
     #[test]

@@ -59,6 +59,78 @@ pub fn resolve_storage(
     })
 }
 
+/// Resolve storage for `brain mcp`: tries `--db` -> `--brain` / `$BRAIN_ROOT` ->
+/// `$BRAIN_DB`, then falls back to `~/.agents/skills/brain/brains.json` (preferring
+/// the entry with `"isActive": true`, otherwise the first entry).
+pub fn resolve_storage_with_manifest_fallback(
+    brain_flag: Option<&Path>,
+    db_flag: Option<&Path>,
+) -> Result<StoragePaths, CliError> {
+    match resolve_storage(brain_flag, db_flag) {
+        Ok(paths) => Ok(paths),
+        Err(CliError::NoDatabase(_)) => {
+            if let Some(root) = resolve_active_brain_from_manifest() {
+                let paths = brain_schema::bootstrap_brain_root(&root)?;
+                return Ok(StoragePaths {
+                    root_path: Some(paths.root_path),
+                    database_path: paths.database_path,
+                    assets_path: Some(paths.assets_path),
+                });
+            }
+            Err(CliError::NoDatabase(
+                "no brain selected; pass --brain <dir>, set BRAIN_ROOT, or configure ~/.agents/skills/brain/brains.json"
+                    .to_string(),
+            ))
+        }
+        Err(err) => Err(err),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct ManifestEntry {
+    #[serde(alias = "rootPath", alias = "root_path")]
+    root_path: String,
+    #[serde(default, alias = "isActive", alias = "is_active")]
+    is_active: bool,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum BrainsManifest {
+    Wrapped { brains: Vec<ManifestEntry> },
+    List(Vec<ManifestEntry>),
+}
+
+fn resolve_active_brain_from_manifest() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|path| !path.as_os_str().is_empty())?;
+    let manifest_path = home
+        .join(".agents")
+        .join("skills")
+        .join("brain")
+        .join("brains.json");
+    resolve_active_brain_from_manifest_path(&manifest_path)
+}
+
+fn resolve_active_brain_from_manifest_path(manifest_path: &Path) -> Option<PathBuf> {
+    let raw = std::fs::read_to_string(manifest_path).ok()?;
+    let parsed: BrainsManifest = serde_json::from_str(&raw).ok()?;
+    let entries = match parsed {
+        BrainsManifest::Wrapped { brains } => brains,
+        BrainsManifest::List(brains) => brains,
+    };
+    let chosen = entries
+        .iter()
+        .find(|entry| entry.is_active && !entry.root_path.trim().is_empty())
+        .or_else(|| {
+            entries
+                .iter()
+                .find(|entry| !entry.root_path.trim().is_empty())
+        })?;
+    Some(PathBuf::from(chosen.root_path.trim()))
+}
+
 /// Open + migrate the database at `path`. Creates the file/parent dir if needed.
 pub fn open(path: &Path) -> Result<Connection, CliError> {
     if let Some(parent) = path.parent() {

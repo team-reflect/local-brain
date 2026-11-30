@@ -42,16 +42,21 @@ brain path
 brain --json import-context --limit 200
 brain --json search "revised budget"
 brain --json search "#travel"
-brain --json retrieve "revised budget"
+brain --json retrieve "revised budget" [--person "Alice Wyatt"] [--project "House"] [--max-per-record 1]
 brain --json retrieve --record-type interaction --kind email --sort recency --after 2026-06-01
 brain --json get-records interaction:<id> --chunk <chunk-id>
-brain --json show person <id>
+brain --json show person "Alice Wyatt"
+brain --json calendar [--after YYYY-MM-DD] [--before YYYY-MM-DD] [--limit 30] [--query <substring>]
 brain --json today
 brain --json report daily
+brain --json brief get [--date YYYY-MM-DD]
+brain --json brief set --text-file brief.md [--date YYYY-MM-DD]
+brain --json maintenance health
 brain --json tasks plan-day --limit 25
 brain --json graph --center self
 brain --json suggest list
 brain --json import audit --limit 100
+brain mcp
 ```
 
 Use `brain import-context` at the start of an import. It returns self identity,
@@ -60,11 +65,61 @@ watermarks, and counts.
 
 `brain today` and `brain report daily` return the AI-ready daily brief context in
 one call: generated timestamp, local date, self display name, task buckets,
-waiting items, recent write-time changes, relationship hints, active projects,
-counts, and recent interactions with source, participant, summary, and readable
-excerpt fields when imported source text is available. External agents can use
-`brain --json report daily` as the complete context payload for generating a
-narrative daily brief outside Tauri.
+waiting items, `upcomingEvents` (next 14 days, chronological ascending), recent
+write-time changes, relationship hints, active projects, `latestDailyBrief`, a
+compact `health` summary (active recurring stale sources, unembedded chunks,
+stale tasks, duplicate AI notes, unresolved participants), counts, and recent
+interactions (up to `now`) with source, participant, summary, and readable
+excerpt fields when imported source text is available. Use `brain calendar` to
+list upcoming events and meetings chronologically with structured booking,
+lodging, and flight metadata. External agents can use `brain --json report
+daily` as the complete context payload for generating a narrative daily brief
+outside Tauri, and persist it via `brain --json brief set --text-file brief.md`
+(keyed by `YYYY-MM-DD`, matching Desktop Today).
+
+`brain show <kind> <id-or-name>` resolves `person`, `organization`, and `project`
+by exact ID first, then case-insensitive exact name/preferred-name/email/domain,
+then prefix/substring match (preferring active records with most recent activity).
+
+## Native MCP Server
+
+Run `brain mcp` (with `--brain <dir>`, `$BRAIN_ROOT`, or falling back to the
+active entry in `~/.agents/skills/brain/brains.json`) to serve MCP JSON-RPC 2.0
+over stdin/stdout (all diagnostics go strictly to stderr). It exposes:
+
+- Tools: `brain_retrieve` (supports `person`, `project`, `maxPerRecord`),
+  `brain_get_records`, `brain_search`, `brain_show` (supports ID or name),
+  `brain_today`, `brain_calendar`, `brain_brief_get`, `brain_health`,
+  `brain_tasks_list`, `brain_tasks_add`, `brain_tasks_update`,
+  `brain_tasks_complete`, `brain_remember`.
+- Resources: `brain://today`, `brain://projects`, `brain://health`.
+
+## Maintenance Commands
+
+```bash
+brain --json maintenance health
+brain --json maintenance dedupe-notes [--dry-run] [--all-matching-titles]
+brain --json maintenance clean-quotes [--dry-run]
+brain --json maintenance index-tasks [--dry-run]
+brain --json maintenance refresh-recency [--dry-run]
+brain --json maintenance stale-tasks [--older-than-days 30] [--include-with-due] [--project <name>] [--archive --reason "..."] [--dry-run]
+brain --json maintenance vacuum
+```
+
+`brain maintenance clean-quotes` removes deeply quoted email reply noise chunks
+(and their embeddings/vectors) while preserving any chunk referenced by
+`evidence_refs`. `brain maintenance index-tasks` backfills `content_chunks` for
+active tasks that do not have chunks yet (new and updated tasks are automatically
+chunked on write). `brain maintenance refresh-recency` recalculates
+`people.last_interaction_at` from `MAX(COALESCE(i.occurred_at, i.created_at))`
+across non-archived past/current linked interactions.
+
+Use `brain --json add ai-note --upsert` to update an existing AI note in place
+when the anchor, kind, and title match (exact identical repeats are returned as
+no-op duplicates even without `--upsert`). Pass `--strip-quoted-replies` on
+`brain import interaction` or `brain add interaction` to remove nested email
+reply chains before chunking. `brain repair participants relink` also accepts
+opaque messaging handles (`@lid`, `@s.whatsapp.net`, `@g.us`, `@broadcast`).
 
 `brain search` mirrors the desktop palette's local lexical search for quick
 lookup/navigation. Ordinary text searches record names/titles, document and
@@ -332,6 +387,8 @@ brain --json merge person --from <duplicate-person-id> --to <canonical-person-id
 brain --json unlink person:<person-id> organization:<org-id> \
   --reason "org field contained a city, not an employer"
 brain --json archive organization <org-id> --reason "mistaken organization import"
+brain --json archive interaction <interaction-id> [--reason "duplicate import"]
+brain --json archive document <document-id> [--reason "obsolete draft"]
 
 brain --json person rename <person-id> --full-name "Juvy Lastname"
 brain --json person email add <person-id> --email juvy@example.com
@@ -344,6 +401,25 @@ the source. Source provenance stays attached to the archived source, and the
 target gets an explicit merge provenance event. It refuses to merge away the self
 person; merge duplicate shells into self instead. Always dry-run large cleanup
 merges first.
+
+Repair repeated searchable chunks left by historical quoted-thread imports without
+changing the imported body:
+
+```bash
+# Preview one record (default is read-only).
+brain --json repair chunks dedupe-exact --record interaction:<id>
+
+# After closing Local Brain and backing up the whole brain folder:
+brain --json repair chunks dedupe-exact --record interaction:<id> --apply
+
+# Omit --record to scan every projected record.
+brain --json repair chunks dedupe-exact --apply
+```
+
+The repair keeps the earliest byte-identical chunk, repoints evidence refs before
+deleting later copies, compacts later unique chunks without changing their ids, and
+removes duplicate embedding rows/vectors. Its JSON reports before/after duplicate
+counts and the number of citations affected. Re-running `--apply` is idempotent.
 
 Facts remain append-only by default. For low-level import facts that should be
 stable across reruns, include a source identity and pass `--refresh` only when the

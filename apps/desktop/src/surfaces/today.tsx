@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import { LoaderCircle, RefreshCw } from 'lucide-react'
 import { localDateString, type DailyBriefNote } from '@local-brain/core'
 import { Alert } from '../components/alert'
+import { BrainHealthStrip } from '../components/brain-health-strip'
 import { Button } from '../components/button'
 import { ChatMarkdown } from '../components/chat/chat-markdown'
 import { PageHead } from '../components/page-head'
@@ -19,6 +20,7 @@ import { metaText, sectionLabel } from '../lib/ui'
 import { cn } from '../lib/utils'
 import { useRouter } from '../routing/router'
 import {
+  useBrainHealth,
   useDailyBriefNote,
   useGenerateDailyBrief,
   useInteractions,
@@ -37,6 +39,7 @@ export function TodaySurface(): ReactNode {
   const tasks = useTasks()
   const interactions = useInteractions(5)
   const modelSettings = useModelSettings()
+  const health = useBrainHealth()
   const dailyBrief = useDailyBriefNote(today)
   const generateBrief = useGenerateDailyBrief(today)
   const taskGroups = groupTodayTasks(tasks.data ?? [], today)
@@ -81,6 +84,14 @@ export function TodaySurface(): ReactNode {
             </Button>
           )}
         />
+
+        {health.data ? (
+          <BrainHealthStrip
+            health={health.data}
+            onOpenStaleTasks={() => navigate({ kind: 'tasks', view: 'stale' })}
+            onOpenSemanticSearch={() => navigate({ kind: 'settings', section: 'search' })}
+          />
+        ) : null}
 
         <DailyBriefPanel
           note={dailyBrief.data ?? null}
@@ -211,6 +222,7 @@ function DailyBriefPanel({
   onConfigure: () => void
 }): ReactNode {
   const hasBrief = note !== null
+  const briefTimestamp = note?.generatedAt ?? note?.updatedAt ?? note?.createdAt ?? null
   const disabled = loading || generating || settingsLoading
   const headerAction = hasBrief ? (
     providersReady ? (
@@ -226,7 +238,13 @@ function DailyBriefPanel({
         {generating ? 'Generating' : 'Regenerate'}
       </Button>
     ) : (
-      <Button size="sm" variant="primary" disabled={settingsLoading} onClick={onConfigure}>
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={settingsLoading}
+        onClick={onConfigure}
+        className="h-auto px-0 underline-offset-4 hover:bg-transparent hover:underline"
+      >
         Add provider
       </Button>
     )
@@ -299,8 +317,10 @@ function DailyBriefPanel({
         )}
       </div>
 
-      {note?.generatedAt ? (
-        <p className={cn(metaText, '-mt-0.5 text-right text-[10px]')}>Generated {formatGeneratedAt(note.generatedAt)}</p>
+      {briefTimestamp ? (
+        <p className={cn(metaText, '-mt-0.5 text-right text-[10px]')}>
+          Generated {formatGeneratedAt(briefTimestamp)}
+        </p>
       ) : null}
     </section>
   )

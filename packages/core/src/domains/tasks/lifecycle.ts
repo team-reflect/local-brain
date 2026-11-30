@@ -17,9 +17,41 @@ export const OPEN_TASK_STATUSES = ['open', 'in_progress', 'waiting', 'blocked'] 
 /** Task statuses that no longer represent actionable work. */
 export const TERMINAL_TASK_STATUSES = ['done', 'cancelled'] as const satisfies readonly TaskStatus[]
 
+/** Undated open tasks not updated within this window are flagged as stale. */
+export const STALE_TASK_DAYS = 30
+
+const MS_PER_DAY = 86_400_000
 const TASK_STATUS_SET: ReadonlySet<string> = new Set(TASK_STATUSES)
+const OPEN_TASK_STATUS_SET: ReadonlySet<string> = new Set(OPEN_TASK_STATUSES)
 
 /** Return whether an external string is a canonical task lifecycle status. */
 export function isTaskStatus(value: string): value is TaskStatus {
   return TASK_STATUS_SET.has(value)
+}
+
+/** Return whether a task status represents open/actionable work. */
+export function isOpenTaskStatus(value: string): boolean {
+  return OPEN_TASK_STATUS_SET.has(value)
+}
+
+/**
+ * Return whether a task is stale: active (open/in_progress/waiting/blocked),
+ * unarchived, undated (`dueAt === null`), and not updated for more than
+ * {@link STALE_TASK_DAYS} days.
+ */
+export function isTaskStale(
+  task: {
+    status: string
+    dueAt: string | null
+    updatedAt: string
+    archivedAt?: string | null
+  },
+  now: Date = new Date(),
+): boolean {
+  if (task.archivedAt) return false
+  if (!isOpenTaskStatus(task.status)) return false
+  if (task.dueAt !== null) return false
+  const updatedMs = Date.parse(task.updatedAt)
+  if (Number.isNaN(updatedMs)) return false
+  return now.getTime() - updatedMs > STALE_TASK_DAYS * MS_PER_DAY
 }

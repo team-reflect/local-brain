@@ -1,18 +1,25 @@
-//! Reporting/automation commands: `brain today`, `brain report daily`,
-//! `brain tasks plan-day`, `brain changes`.
-//! These mirror the app's `reports/` endpoints so a daily automation produces
-//! the same structured context from the terminal as the Today surface shows.
+//! Daily brief, task planning, recent-changes, and import-context commands:
+//! - `brain today` / `brain report daily`
+//! - `brain tasks plan-day`
+//! - `brain changes`
+//! - `brain import-context`
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
-use super::{now_iso, today};
+use super::calendar::upcoming_events;
+use super::{
+    clip_text, emit, interaction_excerpt, interaction_participants, soon_cutoff,
+    INTERACTION_EXCERPT_CHARS,
+};
+use crate::commands::add::get_daily_brief_value;
+use crate::commands::maintenance::health_summary_for_today;
+use crate::commands::{now_iso, today};
 use crate::error::CliError;
-use crate::output::print_json;
 
-const INTERACTION_EXCERPT_CHARS: usize = 900;
 const RECENT_CHANGE_DAYS: i64 = 2;
 
 struct TaskRow {
@@ -55,7 +62,7 @@ fn fetch_open_tasks(conn: &Connection) -> Result<Vec<TaskRow>, CliError> {
     rows.collect::<Result<Vec<_>, _>>().map_err(CliError::from)
 }
 
-/// Load all task assignees (role='assignee') in one query, keyed by task_id.
+/// Load all task assignees (`role = 'assignee'`) in one query, keyed by `task_id`.
 fn fetch_task_assignees(conn: &Connection) -> Result<HashMap<String, Vec<Value>>, CliError> {
     let mut stmt = conn.prepare(
         "SELECT tp.task_id, tp.person_id, p.full_name
@@ -121,58 +128,6 @@ fn task_json(task: &TaskRow, bucket: &str, assignees: &[Value]) -> Value {
     })
 }
 
-/// Soon cutoff = today + `days`, computed by SQLite to avoid date math here.
-fn soon_cutoff(conn: &Connection, days: i64) -> Result<String, CliError> {
-    Ok(conn.query_row(
-        "SELECT date('now', ?1)",
-        params![format!("+{days} days")],
-        |row| row.get(0),
-    )?)
-}
-
-fn compact_text(value: &str) -> String {
-    value.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn clip_text(value: Option<String>, limit: usize) -> Option<String> {
-    let compact = compact_text(value.as_deref()?);
-    if compact.is_empty() {
-        return None;
-    }
-    if compact.len() <= limit {
-        return Some(compact);
-    }
-    let mut clipped = compact
-        .chars()
-        .take(limit.saturating_sub(1))
-        .collect::<String>();
-    clipped = clipped.trim_end().to_string();
-    clipped.push('…');
-    Some(clipped)
-}
-
-fn interaction_excerpt(
-    conn: &Connection,
-    interaction_id: &str,
-    body_preview: Option<String>,
-) -> Result<Option<String>, CliError> {
-    let mut stmt = conn.prepare(
-        "SELECT text FROM content_chunks
-         WHERE record_type = 'interaction' AND record_id = ?1
-         ORDER BY chunk_index ASC LIMIT 2",
-    )?;
-    let chunks = stmt
-        .query_map(params![interaction_id], |row| row.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(stmt);
-    let text = if chunks.is_empty() {
-        body_preview
-    } else {
-        Some(chunks.join("\n\n"))
-    };
-    Ok(clip_text(text, INTERACTION_EXCERPT_CHARS))
-}
-
 fn source_value(row: Option<(Option<String>, Option<String>, Option<String>)>) -> Option<Value> {
     let (name, slug, external_kind) = row?;
     if name.is_none() && slug.is_none() && external_kind.is_none() {
@@ -228,39 +183,13 @@ fn interaction_source(conn: &Connection, interaction_id: &str) -> Result<Option<
     Ok(source_value(provenance))
 }
 
-fn interaction_participants(
-    conn: &Connection,
-    interaction_id: &str,
-) -> Result<Vec<Value>, CliError> {
-    let mut stmt = conn.prepare(
-        "SELECT ip.person_id,
-                COALESCE(p.full_name, ip.display_name, ip.handle, 'Unknown participant') AS name,
-                ip.role,
-                ip.handle
-         FROM interaction_participants ip
-         LEFT JOIN people p ON p.id = ip.person_id
-         WHERE ip.interaction_id = ?1
-         ORDER BY ip.created_at ASC
-         LIMIT 8",
-    )?;
-    let rows = stmt.query_map(params![interaction_id], |row| {
-        Ok(json!({
-            "id": row.get::<_, Option<String>>(0)?,
-            "name": row.get::<_, String>(1)?,
-            "role": row.get::<_, Option<String>>(2)?,
-            "handle": row.get::<_, Option<String>>(3)?,
-        }))
-    })?;
-    rows.collect::<rusqlite::Result<_>>()
-        .map_err(CliError::from)
-}
-
 fn recent_interactions(conn: &Connection, limit: i64) -> Result<Vec<Value>, CliError> {
     let mut stmt = conn.prepare(
         "SELECT id, title, kind, occurred_at, summary, substr(body_text, 1, 1200)
          FROM interactions
          WHERE archived_at IS NULL
-         ORDER BY occurred_at DESC, updated_at DESC
+           AND COALESCE(occurred_at, created_at) <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         ORDER BY COALESCE(occurred_at, created_at) DESC, updated_at DESC
          LIMIT ?1",
     )?;
     let rows = stmt
@@ -315,12 +244,6 @@ fn relationship_context(conn: &Connection, limit: i64) -> Result<Vec<Value>, Cli
                      AND i.occurred_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-365 days')
                     THEN i.id
                   END) AS recent_interactions,
-                  CAST(julianday('now') - julianday(MAX(CASE
-                    WHEN i.archived_at IS NULL
-                     AND i.occurred_at IS NOT NULL
-                     AND i.occurred_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                    THEN i.occurred_at
-                  END)) AS INTEGER) AS days_since_last,
                   COUNT(DISTINCT CASE
                     WHEN t.archived_at IS NULL
                      AND t.status NOT IN ('done', 'cancelled', 'canceled')
@@ -333,6 +256,16 @@ fn relationship_context(conn: &Connection, limit: i64) -> Result<Vec<Value>, Cli
            LEFT JOIN tasks t ON t.id = tp.task_id
            WHERE p.archived_at IS NULL AND p.is_self = 0
            GROUP BY p.id
+         ),
+         with_recency AS (
+           SELECT id,
+                  full_name,
+                  headline,
+                  last_interaction_at,
+                  recent_interactions,
+                  open_tasks,
+                  CAST(julianday('now') - julianday(last_interaction_at) AS INTEGER) AS days_since_last
+           FROM signals
          ),
          scores AS (
            SELECT id,
@@ -350,7 +283,7 @@ fn relationship_context(conn: &Connection, limit: i64) -> Result<Vec<Value>, Cli
                         ELSE 0
                       END
                     + min(open_tasks, 2) AS score
-           FROM signals
+           FROM with_recency
          )
          SELECT id,
                 full_name,
@@ -463,8 +396,9 @@ fn active_projects(conn: &Connection, limit: i64) -> Result<Vec<Value>, CliError
         .map_err(CliError::from)
 }
 
-/// Build the daily brief value shared by `brain today` and `brain report daily`.
-fn daily_brief(conn: &Connection) -> Result<Value, CliError> {
+/// Build the daily brief value shared by `brain today`, `brain report daily`,
+/// and `brain mcp`.
+pub fn daily_brief_value(conn: &Connection, db_path: Option<&Path>) -> Result<Value, CliError> {
     let generated_at = now_iso(conn)?;
     let today = today(conn)?;
     let cutoff = soon_cutoff(conn, 7)?;
@@ -494,11 +428,14 @@ fn daily_brief(conn: &Connection) -> Result<Value, CliError> {
         }
     }
     let interactions = recent_interactions(conn, 5)?;
+    let upcoming = upcoming_events(conn, 20)?;
     let recent_changes =
         recent_changes_since(conn, &recent_change_since, Some(&recent_change_until), 12)?;
     let relationships = relationship_context(conn, 8)?;
     let user_name = self_user_name(conn)?;
     let active_projects = active_projects(conn, 12)?;
+    let latest_daily_brief = get_daily_brief_value(conn, None)?;
+    let health = health_summary_for_today(conn, db_path)?;
     Ok(json!({
         "generatedAt": generated_at,
         "date": today,
@@ -506,27 +443,31 @@ fn daily_brief(conn: &Connection) -> Result<Value, CliError> {
         "tasks": { "overdue": overdue, "today": due_today, "soon": soon, "open": open },
         "waitingItems": waiting_items,
         "recentInteractions": interactions,
+        "upcomingEvents": upcoming,
         "recentChanges": recent_changes,
         "relationshipContext": relationships,
         "activeProjects": active_projects,
+        "latestDailyBrief": latest_daily_brief,
+        "health": health,
         "counts": {
             "openTasks": tasks.len(),
             "overdueTasks": overdue.len(),
             "dueToday": due_today.len(),
             "waitingItems": waiting_items.len(),
             "recentInteractions": interactions.len(),
+            "upcomingEvents": upcoming.len(),
             "recentChanges": recent_changes.len(),
         },
     }))
 }
 
 pub fn today_brief(conn: &Connection, json: bool) -> Result<(), CliError> {
-    let brief = daily_brief(conn)?;
+    let brief = daily_brief_value(conn, None)?;
     emit(json, &brief)
 }
 
 pub fn report_daily(conn: &Connection, json: bool) -> Result<(), CliError> {
-    let brief = daily_brief(conn)?;
+    let brief = daily_brief_value(conn, None)?;
     emit(json, &brief)
 }
 
@@ -549,9 +490,9 @@ pub fn plan_day(conn: &Connection, json: bool, limit: usize) -> Result<(), CliEr
             .then(a.priority.unwrap_or(99).cmp(&b.priority.unwrap_or(99)))
             .then(
                 a.due_at
-                    .clone()
-                    .unwrap_or_else(|| "~".into())
-                    .cmp(&b.due_at.clone().unwrap_or_else(|| "~".into())),
+                    .as_deref()
+                    .unwrap_or("~")
+                    .cmp(b.due_at.as_deref().unwrap_or("~")),
             )
     });
     let plan: Vec<Value> = tasks
@@ -735,13 +676,4 @@ pub fn import_context(conn: &Connection, json: bool, limit: usize) -> Result<(),
             "counts": counts,
         }),
     )
-}
-
-/// Emit a brief either as JSON (stdout data) or a compact human summary.
-fn emit(json: bool, value: &Value) -> Result<(), CliError> {
-    if json {
-        return print_json(value);
-    }
-    println!("{}", serde_json::to_string_pretty(value)?);
-    Ok(())
 }

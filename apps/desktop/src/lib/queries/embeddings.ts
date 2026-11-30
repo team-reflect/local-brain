@@ -17,6 +17,7 @@ import {
 import { runExclusiveBackfill } from '../embeddings-coordinator'
 import { errorMessage } from '../utils'
 import { ACTIVE_BRAIN_KEY } from './brains'
+import { BRAIN_HEALTH_KEY } from './health'
 
 /**
  * Semantic-search settings hooks (Reflect-embeddings port). The status query
@@ -65,7 +66,7 @@ export function embeddingsRefetchInterval(data: EmbeddingsStatus | undefined): n
   if (data.runtime.status === 'failed' || data.backfillError) return false
   // Actively working: model still loading or an incremental pass is draining.
   if (data.runtime.status === 'loading') return ACTIVE_REFETCH_MS
-  if (activeBackfills > 0 && data.pending > 0) return ACTIVE_REFETCH_MS
+  if (activeBackfills > 0 && (data.pending > 0 || data.orphaned > 0)) return ACTIVE_REFETCH_MS
   // Keep a low-frequency heartbeat even after a successful pass. In-app
   // mutations invalidate this query immediately; the heartbeat is the durable
   // catch-up path for CLI/external writers that cannot signal React Query.
@@ -249,7 +250,12 @@ export function useRebuildEmbeddings() {
     // the index wiped on disk. An onSuccess-only refresh would let Settings keep
     // showing a full/healthy index while the vectors are actually empty until the
     // next poll; on settle the UI reflects the wipe + sticky error immediately.
-    onSettled: () => queryClient.invalidateQueries({ queryKey: EMBEDDINGS_STATUS_KEY }),
+    onSettled: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: EMBEDDINGS_STATUS_KEY }),
+        queryClient.invalidateQueries({ queryKey: BRAIN_HEALTH_KEY }),
+      ])
+    },
   })
 }
 
@@ -271,6 +277,11 @@ export function useBackfillEmbeddingsNow() {
       void queryClient.invalidateQueries({ queryKey: EMBEDDINGS_STATUS_KEY })
       return promise
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: EMBEDDINGS_STATUS_KEY }),
+    onSettled: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: EMBEDDINGS_STATUS_KEY }),
+        queryClient.invalidateQueries({ queryKey: BRAIN_HEALTH_KEY }),
+      ])
+    },
   })
 }

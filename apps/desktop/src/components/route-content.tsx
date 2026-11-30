@@ -18,7 +18,7 @@ export function RouteContent({ route }: { route: Route }): ReactNode {
     case 'today':
       return <TodaySurface />
     case 'tasks':
-      return <TasksSurface />
+      return <TasksSurface initialView={route.view} />
     case 'network':
       return <NetworkSurface tab={route.tab} />
     case 'projects':

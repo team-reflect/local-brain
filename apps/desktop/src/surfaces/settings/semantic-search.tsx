@@ -2,7 +2,8 @@ import type { ReactNode } from 'react'
 import { Button } from '../../components/button'
 import { SettingsField } from '../../components/settings/field'
 import { SettingsSection } from '../../components/settings/section'
-import { cn } from '../../lib/utils'
+import { Progress } from '../../components/ui/progress'
+import { cn, errorMessage } from '../../lib/utils'
 import {
   useBackfillEmbeddingsNow,
   useEmbeddingsStatus,
@@ -20,9 +21,14 @@ export function SemanticSearchSettings(): ReactNode {
   const status = query.data
   const runtime = status?.runtime
   const busy = setEnabled.isPending || backfill.isPending || rebuild.isPending
+  const actionError = backfill.error ?? rebuild.error ?? setEnabled.error
 
-  const indexedPct =
-    status && status.totalChunks > 0 ? Math.round((status.indexed / status.totalChunks) * 100) : 0
+  const coveragePct =
+    status && status.totalChunks > 0
+      ? Math.round((status.indexed / status.totalChunks) * 100)
+      : status
+        ? 100
+        : 0
 
   return (
     <SettingsSection id="search">
@@ -40,6 +46,12 @@ export function SemanticSearchSettings(): ReactNode {
                 Turning this on downloads the model (~90 MB) once, then indexes your existing
                 records.
               </p>
+              {status.totalChunks > 0 ? (
+                <p className="mt-1 font-mono text-[11px] tabular-nums text-muted-foreground">
+                  {status.indexed} / {status.totalChunks} chunks embedded ({coveragePct}%) ·{' '}
+                  {status.pending} pending
+                </p>
+              ) : null}
             </div>
           ) : null}
 
@@ -63,13 +75,37 @@ export function SemanticSearchSettings(): ReactNode {
 
           {status?.enabled && runtime?.status !== 'failed' && status.backfillError ? (
             <div className="rounded-md border border-destructive/40 bg-destructive/5 px-4 py-3 text-xs text-destructive">
-              Indexing stopped after an error: {status.backfillError}. Use “Rebuild index” to try
-              again.
+              Indexing stopped after an error: {status.backfillError}. Use “Update index” or
+              “Rebuild index” to try again.
+            </div>
+          ) : null}
+
+          {actionError && !status?.backfillError ? (
+            <div
+              role="alert"
+              className="rounded-md border border-destructive/40 bg-destructive/5 px-4 py-3 text-xs text-destructive"
+            >
+              {errorMessage(actionError)}
             </div>
           ) : null}
 
           {status?.enabled && (runtime?.status === 'ready' || runtime?.status === 'uninitialized') ? (
             <div className="rounded-md border border-border bg-background px-4 py-3">
+              {status.totalChunks > 0 ? (
+                <div className="mb-3 flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-muted-foreground">Coverage</span>
+                    <span className="font-mono tabular-nums text-foreground">
+                      {status.indexed} / {status.totalChunks} chunks embedded ({coveragePct}%)
+                    </span>
+                  </div>
+                  <Progress
+                    value={coveragePct}
+                    aria-label="Semantic index coverage"
+                    aria-valuetext={`${status.indexed} of ${status.totalChunks} chunks embedded (${coveragePct}%)`}
+                  />
+                </div>
+              ) : null}
               <dl className="grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1.5 text-xs">
                 <dt className="text-muted-foreground">Status</dt>
                 <dd
@@ -86,20 +122,32 @@ export function SemanticSearchSettings(): ReactNode {
                     ? 'error'
                     : status.ready
                       ? 'ready'
-                      : status.pending > 0
-                        ? 'indexing'
-                        : 'preparing'}
+                      : status.orphaned > 0
+                        ? 'maintaining'
+                        : status.pending > 0
+                          ? 'indexing'
+                          : 'preparing'}
                 </dd>
                 <dt className="text-muted-foreground">Model</dt>
                 <dd className="font-mono text-foreground">{status.modelId}</dd>
-                <dt className="text-muted-foreground">Indexed</dt>
-                <dd className="font-mono text-foreground">
-                  {status.indexed} / {status.totalChunks} chunks ({indexedPct}%)
-                </dd>
-                {status.pending > 0 ? (
+                {status.totalChunks === 0 ? (
                   <>
-                    <dt className="text-muted-foreground">Pending</dt>
-                    <dd className="font-mono text-foreground">{status.pending} to embed</dd>
+                    <dt className="text-muted-foreground">Coverage</dt>
+                    <dd className="font-mono tabular-nums text-foreground">
+                      0 / 0 chunks embedded (100%)
+                    </dd>
+                  </>
+                ) : null}
+                <dt className="text-muted-foreground">Pending</dt>
+                <dd className="font-mono tabular-nums text-foreground">
+                  {status.pending > 0 ? `${status.pending} to embed` : '0 (up to date)'}
+                </dd>
+                {status.orphaned > 0 ? (
+                  <>
+                    <dt className="text-muted-foreground">Orphaned</dt>
+                    <dd className="font-mono tabular-nums text-foreground">
+                      {status.orphaned} to prune
+                    </dd>
                   </>
                 ) : null}
                 <dt className="text-muted-foreground">Last backfill</dt>
@@ -111,7 +159,7 @@ export function SemanticSearchSettings(): ReactNode {
           ) : null}
 
           {status?.enabled && runtime?.status !== 'failed' ? (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button variant="primary" disabled={busy} onClick={() => backfill.mutate()}>
                 {backfill.isPending ? 'Updating…' : 'Update index'}
               </Button>
