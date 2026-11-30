@@ -9,6 +9,7 @@ import { BrainSettings } from './brain'
 import { CliAgentsSettings } from './cli-agents'
 import { DestructiveSettings } from './destructive-settings'
 import { SemanticSearchSettings } from './semantic-search'
+import { SyncAutomationSettings } from './sync-automation'
 
 /**
  * The Settings surface: a sticky section rail beside a single scrollable column
@@ -21,15 +22,16 @@ import { SemanticSearchSettings } from './semantic-search'
  */
 export function SettingsSurface({ section }: { section: string | undefined }): ReactNode {
   const rootRef = useRef<HTMLDivElement>(null)
+  const validSection = isSettingsSectionId(section) ? section : undefined
 
   useEffect(() => {
-    if (!isSettingsSectionId(section)) return
+    if (!validSection) return
     const anchor = rootRef.current
     if (!anchor) return
     // Wait a frame so the column has laid out before measuring the jump target.
-    const frame = requestAnimationFrame(() => scrollToSettingsSection(anchor, section))
+    const frame = requestAnimationFrame(() => scrollToSettingsSection(anchor, validSection))
     return () => cancelAnimationFrame(frame)
-  }, [section])
+  }, [validSection])
 
   return (
     <div
@@ -37,11 +39,15 @@ export function SettingsSurface({ section }: { section: string | undefined }): R
       aria-label="Settings"
       className="mx-auto grid max-w-5xl grid-cols-[11rem_minmax(0,1fr)] gap-x-8 pb-10"
     >
-      <SettingsNavigator className="sticky top-0 h-fit self-start py-1" />
+      <SettingsNavigator
+        initialSection={validSection}
+        className="sticky top-0 h-fit self-start py-1"
+      />
       <div className="flex min-w-0 flex-col gap-8">
         <AboutSettings />
         <AppearanceSettings />
         <BrainSettings />
+        <SyncAutomationSettings />
         <AiProvidersSettings />
         <SemanticSearchSettings />
         <CliAgentsSettings />

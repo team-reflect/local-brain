@@ -17,7 +17,7 @@ export const SECTION_JUMP_OFFSET_PX = 24
 export function findScrollContainer(node: HTMLElement): HTMLElement | null {
   for (let parent = node.parentElement; parent !== null; parent = parent.parentElement) {
     const { overflowY } = getComputedStyle(parent)
-    if (overflowY === 'auto' || overflowY === 'scroll') {
+    if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
       return parent
     }
   }
@@ -37,11 +37,14 @@ export function scrollToSettingsSection(anchor: HTMLElement, id: SettingsSection
     return
   }
   const offset = target.getBoundingClientRect().top - container.getBoundingClientRect().top
-  const behavior: ScrollBehavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ? 'auto'
-    : 'smooth'
-  container.scrollTo({
-    top: Math.max(0, container.scrollTop + offset - SECTION_JUMP_OFFSET_PX),
-    behavior,
-  })
+  const prefersReducedMotion =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const behavior: ScrollBehavior = prefersReducedMotion ? 'auto' : 'smooth'
+  const top = Math.max(0, container.scrollTop + offset - SECTION_JUMP_OFFSET_PX)
+  if (typeof container.scrollTo === 'function') {
+    container.scrollTo({ top, behavior })
+  } else {
+    container.scrollTop = top
+  }
 }

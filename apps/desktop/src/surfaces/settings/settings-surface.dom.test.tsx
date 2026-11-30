@@ -757,4 +757,73 @@ describe('SettingsSurface (Plan 08)', () => {
     )
     expect(commands).not.toContain('embed_clear')
   })
+
+  it('renders Sync & automation with source lanes, Fresh/Stale pills, and local agent OS readiness', async () => {
+    const now = Date.now()
+    const recentIso = new Date(now - 2 * 60 * 60 * 1000).toISOString()
+    const staleIso = new Date(now - 5 * 24 * 60 * 60 * 1000).toISOString()
+
+    installFakeBridge({
+      respond: (command) => {
+        if (command === 'cli_status') {
+          return {
+            supported: true,
+            bundledPath: '/Applications/Local Brain.app/Contents/MacOS/brain',
+            bundledVersion: 'brain 0.1.0',
+            installTargetPath: '/Users/alex/.local/bin/brain',
+            installTargetDir: '/Users/alex/.local/bin',
+            targetDirOnPath: true,
+            installedPath: '/Applications/Local Brain.app/Contents/MacOS/brain',
+            installedVersion: 'brain 0.1.0',
+            installState: 'current',
+          }
+        }
+        return undefined
+      },
+      query: (sql) => {
+        if (sql.includes('from "sources"')) {
+          return [
+            { id: 's-gmail', slug: 'gmail_gws', name: 'Gmail' },
+            { id: 's-cal', slug: 'google_calendar', name: 'Calendar' },
+            { id: 's-wa', slug: 'whatsapp', name: 'WhatsApp' },
+          ]
+        }
+        if (sql.includes('from "external_identities"') && sql.includes('inner join "interactions"')) {
+          return [
+            { source_id: 's-gmail', count: 120, latest_at: recentIso },
+            { source_id: 's-cal', count: 45, latest_at: recentIso },
+            { source_id: 's-wa', count: 310, latest_at: staleIso },
+          ]
+        }
+        if (sql.includes('from "content_chunks" as "cc"') && sql.includes('inner join "chunk_embeddings"')) {
+          return [{ count: 96 }]
+        }
+        if (sql.includes('from "content_chunks"')) {
+          return [{ count: 100 }]
+        }
+        if (sql.includes('from "tasks"')) {
+          return [{ count: 4 }]
+        }
+        if (sql.includes('from "ai_notes"')) {
+          return [{ latest_brief_at: recentIso }]
+        }
+        return []
+      },
+    })
+
+    renderWithProviders(<SettingsSurface section="sync" />)
+
+    expect(screen.getByRole('button', { name: 'Sync & automation' })).toBeDefined()
+    expect(screen.getByRole('heading', { name: 'Sync & automation' })).toBeDefined()
+
+    expect(await screen.findByText('WhatsApp')).toBeDefined()
+    expect(screen.getByText('Gmail')).toBeDefined()
+    expect(screen.getByText('Calendar')).toBeDefined()
+    expect(screen.getByText('Stale')).toBeDefined()
+    expect(screen.getAllByText('Fresh').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByText('96% indexed')).toBeDefined()
+    expect(screen.getByText('96 / 100 chunks')).toBeDefined()
+    expect(screen.getByText(/5d behind/)).toBeDefined()
+    expect(screen.getByText(/4 stale open tasks/)).toBeDefined()
+  })
 })
