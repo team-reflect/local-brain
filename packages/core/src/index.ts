@@ -465,7 +465,18 @@ export {
   listSettings,
   setSetting,
   deleteSetting,
+  CHAT_MODEL_SELECTION_KEY,
+  CHAT_SYSTEM_PROMPT_KEY,
+  CHAT_SYSTEM_PROMPT_MAX_LENGTH,
+  chatModelSelectionSchema,
+  chatSystemPromptSchema,
+  normalizeChatSystemPrompt,
+  getChatSettings,
+  setChatModelSelection,
+  setChatSystemPrompt,
   type SettingEntry,
+  type ChatModelSelection,
+  type ChatSettings,
 } from './domains/settings'
 export {
   DEFAULT_MODEL_SETTINGS,

@@ -5,13 +5,19 @@ import {
   cliStatus,
   cliUninstall,
   databasePath,
+  getChatSettings,
   getModelSettings,
   hardDeleteRecord,
+  normalizeChatSystemPrompt,
   rebuildSearchIndexes,
+  setChatModelSelection,
+  setChatSystemPrompt,
   skillInstall,
   skillStatus,
   skillUninstall,
   updateModelSettings,
+  type ChatModelSelection,
+  type ChatSettings,
   type DeletableKind,
   type ModelSettingsPatch,
 } from '@local-brain/core'
@@ -68,6 +74,49 @@ export function useUninstallSkill() {
 
 export function useModelSettings() {
   return useQuery({ queryKey: ['model-settings'], queryFn: getModelSettings })
+}
+
+export function useChatSettings() {
+  return useQuery({ queryKey: ['chat-settings'], queryFn: getChatSettings })
+}
+
+export function useSetChatModelSelection() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (selection: ChatModelSelection | null) => setChatModelSelection(selection),
+    onMutate: async (selection) => {
+      await queryClient.cancelQueries({ queryKey: ['chat-settings'] })
+      const previous = queryClient.getQueryData<ChatSettings>(['chat-settings'])
+      queryClient.setQueryData<ChatSettings>(['chat-settings'], (current) => ({
+        modelSelection: selection,
+        systemPrompt: current?.systemPrompt ?? '',
+      }))
+      return { previous }
+    },
+    onError: (_error, _selection, context) => {
+      if (context?.previous !== undefined) {
+        queryClient.setQueryData(['chat-settings'], context.previous)
+      }
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ['chat-settings'] })
+    },
+  })
+}
+
+export function useSetChatSystemPrompt() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (systemPrompt: string) => setChatSystemPrompt(systemPrompt),
+    onSuccess: (_data, systemPrompt) => {
+      const normalized = normalizeChatSystemPrompt(systemPrompt)
+      queryClient.setQueryData<ChatSettings>(['chat-settings'], (current) => ({
+        modelSelection: current?.modelSelection ?? null,
+        systemPrompt: normalized,
+      }))
+      void queryClient.invalidateQueries({ queryKey: ['chat-settings'] })
+    },
+  })
 }
 
 export function useCliAiDetection() {

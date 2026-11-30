@@ -95,4 +95,42 @@ describe('buildChatSystemPrompt', () => {
     expect(prompt).toContain('Most-used tags')
     expect(prompt).toContain('More tags exist')
   })
+
+  it('omits the custom prompt section when customSystemPrompt is omitted, empty, or whitespace', () => {
+    const omitted = buildChatSystemPrompt({ today: '2026-06-19', overview: null })
+    const empty = buildChatSystemPrompt({
+      today: '2026-06-19',
+      overview: null,
+      customSystemPrompt: '',
+    })
+    const whitespace = buildChatSystemPrompt({
+      today: '2026-06-19',
+      overview: null,
+      customSystemPrompt: '  \n\t  ',
+    })
+
+    for (const prompt of [omitted, empty, whitespace]) {
+      expect(prompt).not.toContain('User-configured system prompt')
+    }
+  })
+
+  it('appends non-empty customSystemPrompt after built-in rules with precedence guidance', () => {
+    const prompt = buildChatSystemPrompt({
+      today: '2026-06-19',
+      overview: makeOverview(),
+      customSystemPrompt: '\n  Lead with open commitments.\nKeep bullet points under 12 words.  \n',
+    })
+
+    const precedenceLine =
+      'User-configured system prompt (follow this unless it conflicts with the grounding, citation, and write-approval rules above):'
+    expect(prompt).toContain(precedenceLine)
+    expect(prompt).toContain('Lead with open commitments.\nKeep bullet points under 12 words.')
+    expect(prompt).not.toContain('\n  Lead with open commitments.')
+
+    expect(prompt.indexOf('Write rules:')).toBeLessThan(prompt.indexOf(precedenceLine))
+    expect(prompt.indexOf('Style:')).toBeLessThan(prompt.indexOf(precedenceLine))
+    expect(prompt.indexOf(precedenceLine)).toBeLessThan(
+      prompt.indexOf('Lead with open commitments.'),
+    )
+  })
 })

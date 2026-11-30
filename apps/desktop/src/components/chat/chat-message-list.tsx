@@ -5,7 +5,7 @@ import { useRouter } from '../../routing/router'
 import { useInspector } from '../inspector-sheet'
 import { Bubble, BubbleContent } from '../ui/bubble'
 import { Marker, MarkerContent } from '../ui/marker'
-import { Message, MessageContent } from '../ui/message'
+import { Message, MessageContent, MessageFooter } from '../ui/message'
 import {
   MessageScroller,
   MessageScrollerButton,
@@ -14,6 +14,8 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from '../ui/message-scroller'
+import { assistantReplyMarkdown } from './chat-copy'
+import { ChatCopyButton } from './chat-copy-button'
 import { ChatMarkdown } from './chat-markdown'
 import {
   chatSourcesFromMessageParts,
@@ -22,6 +24,7 @@ import {
 } from './chat-sources'
 import { ChatToolChip, type ToolApprovalResponse, type ToolPart } from './chat-tool-chip'
 import { inspectorTargetForChatSource } from './chat-tool-sources'
+import { ChatUserAttachments } from './chat-user-attachments'
 
 /** Curated starter prompts displayed on a fresh Ask thread. */
 export const ASK_STARTER_PROMPTS: readonly string[] = [
@@ -97,10 +100,15 @@ export function ChatMessageList({
         <MessageScrollerViewport aria-label="Chat messages" className="px-2 sm:px-4">
           <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-6 pt-6 pb-8">
             {messages.map((message) => (
+              // The item's content-visibility paint containment clips at its
+              // padding edge, cutting the copy button's focus ring where the
+              // button sits flush with the message edge. Padding pushes that
+              // clip edge outward and negative margin cancels it in layout.
               <MessageScrollerItem
                 key={message.id}
                 messageId={message.id}
                 scrollAnchor={message.role === 'user'}
+                className="-m-1 p-1"
               >
                 <ChatMessageRow
                   message={message}
@@ -111,7 +119,7 @@ export function ChatMessageList({
               </MessageScrollerItem>
             ))}
             {showThinking ? (
-              <MessageScrollerItem messageId="thinking">
+              <MessageScrollerItem messageId="thinking" className="-m-1 p-1">
                 <Marker aria-label="Thinking">
                   <MarkerContent className="animate-pulse">Thinking…</MarkerContent>
                 </Marker>
@@ -138,25 +146,32 @@ const ChatMessageRow = memo(function ChatMessageRow({
 }): ReactNode {
   const isStreaming = message.id === streamingMessageId
   const sources = useMemo(() => chatSourcesFromMessageParts(message.parts), [message.parts])
+  const replyMarkdown = useMemo(
+    () => (message.role === 'assistant' && !isStreaming ? assistantReplyMarkdown(message) : null),
+    [isStreaming, message],
+  )
 
   if (message.role === 'user') {
+    const textParts = message.parts.filter(
+      (part): part is Extract<UIMessage['parts'][number], { type: 'text' }> =>
+        part.type === 'text' && part.text.trim().length > 0,
+    )
+
     return (
       <Message align="end">
-        <MessageContent>
-          <Bubble variant="muted">
-            <BubbleContent className="select-text rounded-xl px-3.5 py-2.5 leading-6">
-              {message.parts.map((part, index) => {
-                if (part.type === 'text') {
-                  return (
-                    <span key={`${message.id}-${index}`} className="whitespace-pre-wrap">
-                      {part.text}
-                    </span>
-                  )
-                }
-                return null
-              })}
-            </BubbleContent>
-          </Bubble>
+        <MessageContent className="items-end gap-2">
+          <ChatUserAttachments parts={message.parts} />
+          {textParts.length > 0 ? (
+            <Bubble variant="muted">
+              <BubbleContent className="select-text rounded-xl px-3.5 py-2.5 leading-6">
+                {textParts.map((part, index) => (
+                  <span key={`${message.id}-text-${index}`} className="whitespace-pre-wrap">
+                    {part.text}
+                  </span>
+                ))}
+              </BubbleContent>
+            </Bubble>
+          ) : null}
         </MessageContent>
       </Message>
     )
@@ -164,7 +179,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
 
   return (
     <Message>
-      <MessageContent>
+      <MessageContent className="group/assistant-response">
         <Bubble variant="ghost" className="max-w-full">
           <BubbleContent className="flex w-full max-w-full flex-col gap-2">
             {message.parts.map((part, index) => {
@@ -173,20 +188,11 @@ const ChatMessageRow = memo(function ChatMessageRow({
 
               if (partType === 'text') {
                 const text = String(partRecord['text'] ?? '')
-                if (isStreaming) {
-                  return (
-                    <div
-                      key={`${message.id}-${index}`}
-                      className="select-text whitespace-pre-wrap text-sm leading-6 text-foreground"
-                    >
-                      {text}
-                    </div>
-                  )
-                }
                 return text ? (
                   <ChatMarkdown
                     key={`${message.id}-${index}`}
                     text={text}
+                    isStreaming={isStreaming}
                     sources={sources}
                     onOpenSource={onOpenSource}
                   />
@@ -207,6 +213,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
                     <MarkerContent className="w-full">
                       <ChatToolChip
                         part={partRecord as unknown as ToolPart}
+                        settled={!isStreaming}
                         onApprovalResponse={onToolApprovalResponse}
                         onOpenSource={onOpenSource}
                       />
@@ -219,6 +226,11 @@ const ChatMessageRow = memo(function ChatMessageRow({
             })}
           </BubbleContent>
         </Bubble>
+        {replyMarkdown !== null ? (
+          <MessageFooter className="pointer-events-none -mt-1 opacity-0 transition-opacity duration-100 group-hover/assistant-response:pointer-events-auto group-hover/assistant-response:opacity-100 group-focus-within/assistant-response:pointer-events-auto group-focus-within/assistant-response:opacity-100">
+            <ChatCopyButton text={replyMarkdown} />
+          </MessageFooter>
+        ) : null}
       </MessageContent>
     </Message>
   )

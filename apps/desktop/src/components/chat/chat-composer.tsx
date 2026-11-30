@@ -1,11 +1,5 @@
-import {
-  useEffect,
-  useRef,
-  type FormEvent,
-  type KeyboardEvent,
-  type ReactNode,
-} from 'react'
-import { ArrowUp, Check, ChevronDown } from 'lucide-react'
+import type { ClipboardEvent, FormEvent, KeyboardEvent, ReactNode } from 'react'
+import { ArrowUp, Check, ChevronDown, Square, X } from 'lucide-react'
 import {
   AI_PROVIDERS,
   resolveActiveCliProvider,
@@ -22,6 +16,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu'
+import { imageFilesFrom, type ChatAttachment } from '../../lib/ai/chat-attachments'
 import type { LanguageModelSelection } from '../../lib/ai/provider'
 
 export const CHAT_COMPOSER_PLACEHOLDER =
@@ -135,6 +130,26 @@ export function modelSelectionForValue(
   return option ? { provider: option.provider, model: option.model } : null
 }
 
+export interface ChatComposerProps {
+  draft: string
+  modelOptions: readonly ChatModelOption[]
+  pending: boolean
+  selectedModelValue: string | null
+  setDraft: (draft: string) => void
+  setSelectedModelValue: (value: string) => void
+  onSubmit: (event: FormEvent) => void | Promise<void>
+  streaming?: boolean
+  onStop?: () => void
+  attachments?: readonly ChatAttachment[]
+  onAttachImages?: (files: File[]) => void | Promise<void>
+  onRemoveAttachment?: (id: string) => void
+}
+
+/**
+ * Chat message composer supporting CSS-autosized multiline input, IME-safe
+ * Enter submission, image paste previews, model selection, and Escape/button
+ * streaming stop controls.
+ */
 export function ChatComposer({
   draft,
   modelOptions,
@@ -143,30 +158,38 @@ export function ChatComposer({
   setDraft,
   setSelectedModelValue,
   onSubmit,
-}: {
-  draft: string
-  modelOptions: readonly ChatModelOption[]
-  pending: boolean
-  selectedModelValue: string | null
-  setDraft: (draft: string) => void
-  setSelectedModelValue: (value: string) => void
-  onSubmit: (event: FormEvent) => Promise<void>
-}): ReactNode {
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
-
-  useEffect(() => {
-    const textarea = textareaRef.current
-    if (!textarea) return
-
-    textarea.style.height = 'auto'
-    textarea.style.height = `${textarea.scrollHeight}px`
-  }, [draft])
+  streaming = false,
+  onStop,
+  attachments = [],
+  onAttachImages,
+  onRemoveAttachment,
+}: ChatComposerProps): ReactNode {
+  const canStop = streaming && Boolean(onStop)
+  const empty = draft.trim().length === 0 && attachments.length === 0
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+      return
+    }
+    if (event.key === 'Escape' && streaming && onStop) {
+      event.preventDefault()
+      onStop()
+      return
+    }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
-      event.currentTarget.form?.requestSubmit()
+      if (!empty && !pending && !streaming) {
+        event.currentTarget.form?.requestSubmit()
+      }
     }
+  }
+
+  function onPaste(event: ClipboardEvent<HTMLTextAreaElement>): void {
+    if (!onAttachImages) return
+    const files = imageFilesFrom(event.clipboardData)
+    if (files.length === 0) return
+    event.preventDefault()
+    void onAttachImages(files)
   }
 
   const optionGroups = modelOptions.reduce<ChatModelOption[][]>((groups, option) => {
@@ -181,15 +204,43 @@ export function ChatComposer({
   const selectedOption =
     modelOptions.find((option) => option.value === selectedModelValue) ?? modelOptions[0] ?? null
 
-  const empty = draft.trim().length === 0
   return (
     <form onSubmit={onSubmit} className="flex-none pt-3 pb-2">
       <div className="lb-glass-input mx-auto w-full max-w-3xl rounded-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_4px_20px_rgba(0,0,0,0.06)] backdrop-blur-md transition-[border-color,box-shadow,background-color] focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20">
+        {attachments.length > 0 ? (
+          <div
+            aria-label="Attached images"
+            className="flex flex-wrap items-center gap-2 px-3.5 pt-3"
+          >
+            {attachments.map((attachment) => (
+              <div
+                key={attachment.id}
+                className="relative size-14 shrink-0 rounded-lg border border-border bg-secondary/40"
+              >
+                <img
+                  src={attachment.dataUrl}
+                  alt={attachment.name}
+                  className="size-full rounded-lg object-cover"
+                />
+                {onRemoveAttachment ? (
+                  <button
+                    type="button"
+                    aria-label={`Remove ${attachment.name}`}
+                    onClick={() => onRemoveAttachment(attachment.id)}
+                    className="absolute -top-1.5 -right-1.5 inline-flex size-5 items-center justify-center rounded-full border border-border bg-card text-muted-foreground shadow-2xs transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                  >
+                    <X aria-hidden className="size-3" />
+                  </button>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        ) : null}
         <textarea
-          ref={textareaRef}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={onKeyDown}
+          onPaste={onPaste}
           rows={2}
           // eslint-disable-next-line jsx-a11y/no-autofocus
           autoFocus
@@ -239,17 +290,29 @@ export function ChatComposer({
           ) : null}
           <div className="flex-1" />
           <span className="hidden text-[11px] text-muted-foreground/80 select-none sm:inline">
-            ↵ Send · ⇧↵ New line
+            {canStop ? 'Esc Stop' : '↵ Send · ⇧↵ New line'}
           </span>
-          <Button
-            type="submit"
-            variant="primary"
-            disabled={empty || pending}
-            aria-label="Send"
-            className="size-8 shrink-0 rounded-xl px-0"
-          >
-            <ArrowUp aria-hidden className="size-4" />
-          </Button>
+          {canStop ? (
+            <Button
+              type="button"
+              variant="primary"
+              aria-label="Stop"
+              onClick={onStop}
+              className="size-8 shrink-0 rounded-xl px-0"
+            >
+              <Square aria-hidden className="size-3 fill-current" />
+            </Button>
+          ) : (
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={empty || pending}
+              aria-label="Send"
+              className="size-8 shrink-0 rounded-xl px-0"
+            >
+              <ArrowUp aria-hidden className="size-4" />
+            </Button>
+          )}
         </div>
       </div>
     </form>

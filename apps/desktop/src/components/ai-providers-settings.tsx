@@ -20,6 +20,7 @@ import {
 import { cn } from '../lib/utils'
 import { Badge } from './badge'
 import { Button } from './button'
+import { ChatInstructionsField } from './chat-instructions-field'
 import { SettingsField } from './settings/field'
 import { SettingsSection } from './settings/section'
 import { Input } from './ui/input'
@@ -27,8 +28,9 @@ import { NativeSelect } from './ui/native-select'
 
 /**
  * Settings → AI: displays auto-detected Claude and Codex CLI status, lets the
- * user choose a preferred CLI, and provides optional per-CLI model and binary
- * path overrides. No API keys or OS keychain secrets are stored.
+ * user choose a preferred CLI, configure optional per-CLI model/binary path
+ * overrides, and set custom Chat instructions. No API keys or OS keychain
+ * secrets are stored.
  */
 export function AiProvidersSettings(): ReactNode {
   const settings = useModelSettings()
@@ -127,6 +129,8 @@ export function AiProvidersSettings(): ReactNode {
           </NativeSelect>
         </div>
       </SettingsField>
+
+      <ChatInstructionsField />
 
       <SettingsField
         legend="Model overrides"

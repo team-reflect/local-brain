@@ -5,19 +5,23 @@ import { EmbeddingsSync } from './components/embeddings-sync'
 import { Loading } from './components/loading'
 import { useActiveBrain } from './lib/queries'
 import { errorMessage } from './lib/utils'
+import { ChatSessionProvider } from './providers/chat-session'
 import { RouterProvider } from './routing/router'
 
 /**
- * The workspace for one open brain: mount the typed router and the desktop shell.
- * Keyed by the active brain path in {@link App} so switching brains starts a fresh
- * router history and clean state. `EmbeddingsSync` is a headless coordinator that
- * keeps semantic-search vectors current when the feature is enabled.
+ * The workspace for one open brain: mount the typed router, brain-scoped chat
+ * session, and desktop shell. Keyed by the active brain path in {@link App} so
+ * switching brains starts a fresh router history and aborts any in-flight chat
+ * turn. `EmbeddingsSync` is a headless coordinator that keeps semantic-search
+ * vectors current when the feature is enabled.
  */
 function BrainWorkspace(): ReactNode {
   return (
     <RouterProvider>
-      <EmbeddingsSync />
-      <AppShell />
+      <ChatSessionProvider>
+        <EmbeddingsSync />
+        <AppShell />
+      </ChatSessionProvider>
     </RouterProvider>
   )
 }
