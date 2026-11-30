@@ -191,6 +191,7 @@ fn mcp_stdio_lifecycle_tools_and_resources() {
         "brain_search",
         "brain_show",
         "brain_today",
+        "brain_calendar",
         "brain_brief_get",
         "brain_health",
         "brain_tasks_list",
@@ -250,7 +251,7 @@ fn mcp_stdio_lifecycle_tools_and_resources() {
         .unwrap()
         .contains("espresso"));
 
-    // 4. Tasks lifecycle over MCP
+    // 4. Tasks lifecycle over MCP (task is immediately chunked and retrievable!)
     let added = client.call_tool(
         "brain_tasks_add",
         json!({
@@ -263,6 +264,67 @@ fn mcp_stdio_lifecycle_tools_and_resources() {
     );
     let task_id = added["id"].as_str().unwrap().to_string();
     assert_eq!(added["projectId"], project_id);
+
+    // Retrieve task filtered by person AND project over MCP
+    let task_retrieved = client.call_tool(
+        "brain_retrieve",
+        json!({
+            "query": "matte black fixtures",
+            "person": "Maya Chen",
+            "project": "House Renovation",
+            "maxPerRecord": 1
+        }),
+    );
+    assert_eq!(task_retrieved["count"], 1);
+    assert_eq!(
+        task_retrieved["hits"][0]["recordRef"],
+        format!("task:{task_id}")
+    );
+
+    // brain_show resolves person and project by name
+    let shown_person =
+        client.call_tool("brain_show", json!({ "kind": "person", "id": "maya chen" }));
+    assert_eq!(shown_person["id"], person_id);
+    let shown_project = client.call_tool(
+        "brain_show",
+        json!({ "kind": "project", "id": "House Renovation" }),
+    );
+    assert_eq!(shown_project["id"], project_id);
+
+    // brain_calendar returns upcoming events chronologically
+    let event_json = json!({
+        "details": { "subtype": "appointment", "venueName": "Lighting Showroom" },
+        "booking": { "confirmationReference": "SHOW-42" }
+    })
+    .to_string();
+    let cal_event = seed(&[
+        "add",
+        "interaction",
+        "--kind",
+        "event",
+        "--title",
+        "Lighting showroom visit",
+        "--occurred-at",
+        "2026-12-05T15:00:00Z",
+        "--location",
+        "Austin Design District",
+        "--event-json",
+        &event_json,
+        "--text",
+        "Showroom appointment for brass pendant review.",
+    ]);
+    let cal_event_id = cal_event["id"].as_str().unwrap().to_string();
+    let calendar = client.call_tool(
+        "brain_calendar",
+        json!({
+            "after": "2026-12-01",
+            "before": "2026-12-15",
+            "query": "showroom"
+        }),
+    );
+    assert_eq!(calendar["count"], 1);
+    assert_eq!(calendar["events"][0]["id"], cal_event_id);
+    assert_eq!(calendar["events"][0]["confirmationCode"], "SHOW-42");
 
     let listed = client.call_tool("brain_tasks_list", json!({ "project": "House Renovation" }));
     assert_eq!(listed["count"], 1);
@@ -279,9 +341,19 @@ fn mcp_stdio_lifecycle_tools_and_resources() {
     let completed = client.call_tool("brain_tasks_complete", json!({ "id": task_id }));
     assert_eq!(completed["status"], "done");
 
-    // 5. brain_search, brain_today, brain_brief_get, brain_health
-    let searched = client.call_tool("brain_search", json!({ "query": "Maya" }));
-    assert!(searched["count"].as_u64().unwrap() >= 1);
+    // 5. brain_search (exact person name outranks daily note), brain_today, brain_brief_get, brain_health
+    seed(&[
+        "add",
+        "document",
+        "--title",
+        "Daily note mentioning Maya Chen",
+        "--text",
+        "Maya Chen Maya Chen caught up on project status.",
+    ]);
+    let searched = client.call_tool("brain_search", json!({ "query": "Maya Chen" }));
+    assert!(searched["count"].as_u64().unwrap() >= 2);
+    assert_eq!(searched["results"][0]["kind"], "person");
+    assert_eq!(searched["results"][0]["id"], person_id);
 
     let today = client.call_tool("brain_today", json!({}));
     assert_eq!(

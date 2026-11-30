@@ -10,11 +10,16 @@ use std::path::Path;
 use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 
-use super::add::{get_daily_brief_value, insert_chunks, insert_evidence_refs};
+use super::add::{
+    get_daily_brief_value, insert_chunks, insert_evidence_refs, replace_chunks, task_chunk_body,
+};
 use super::maintenance::health_value;
-use super::read::{retrieve_value, RetrieveArgs};
+use super::read::{
+    entity_name_match_score, resolve_organization_id_for_show, resolve_person_id_for_show,
+    resolve_project_id_for_show, retrieve_value, RetrieveArgs,
+};
 use super::record_ref::record_table;
-use super::report::daily_brief_value;
+use super::report::{calendar_value, daily_brief_value, CalendarArgs};
 use super::{
     now_iso, parse_evidence_refs, parse_links, to_like_pattern, to_like_pattern_lower,
     to_match_query, LinkKind, LinkRef,
@@ -350,7 +355,7 @@ fn tool_definitions() -> Value {
     json!([
         {
             "name": "brain_retrieve",
-            "description": "Grounded chunk-level recall over universal content_chunks. Pass a query or structural filters (recordTypes, kinds, after, before).",
+            "description": "Grounded chunk-level recall over universal content_chunks. Pass a query or structural filters (recordTypes, kinds, person, project, after, before).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -358,17 +363,20 @@ fn tool_definitions() -> Value {
                     "recordTypes": {
                         "type": "array",
                         "items": { "type": "string" },
-                        "description": "Filter by record types (e.g. interaction, document, memory, ai_note, person, project)."
+                        "description": "Filter by record types (e.g. interaction, document, memory, ai_note, person, project, task)."
                     },
                     "kinds": {
                         "type": "array",
                         "items": { "type": "string" },
                         "description": "Filter interaction-backed chunks by interaction kind (e.g. email, meeting, message, event)."
                     },
+                    "person": { "type": "string", "description": "Filter to records linked to this person (ID, full name, preferred name, or email)." },
+                    "project": { "type": "string", "description": "Filter to records linked to this project (ID or name)." },
                     "after": { "type": "string", "description": "Only records on/after this ISO timestamp or YYYY-MM-DD date." },
                     "before": { "type": "string", "description": "Only records on/before this ISO timestamp or YYYY-MM-DD date." },
                     "sort": { "type": "string", "enum": ["relevance", "recency"], "default": "relevance" },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 },
+                    "maxPerRecord": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Max chunks returned per distinct record (defaults to 1 when limit <= 10, else 2)." },
                     "lexicalOnly": { "type": "boolean", "default": false, "description": "Skip semantic vector search and run FTS5 lexical retrieval only." }
                 }
             }
@@ -413,7 +421,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "brain_show",
-            "description": "Show detailed fields for a single Local Brain record by kind and ID.",
+            "description": "Show detailed fields for a single Local Brain record by kind and ID (or name for person, organization, and project).",
             "inputSchema": {
                 "type": "object",
                 "required": ["kind", "id"],
@@ -422,16 +430,29 @@ fn tool_definitions() -> Value {
                         "type": "string",
                         "enum": ["person", "organization", "project", "task", "document", "interaction"]
                     },
-                    "id": { "type": "string" }
+                    "id": { "type": "string", "description": "Record ID, or case-insensitive name/prefix/substring for person, organization, or project." }
                 }
             }
         },
         {
             "name": "brain_today",
-            "description": "Actionable daily snapshot: overdue/today/soon/waiting tasks, recent high-signal interactions, latest daily brief, and brain health summary.",
+            "description": "Actionable daily snapshot: overdue/today/soon/waiting tasks, upcoming events, recent high-signal interactions (<= now), latest daily brief, and brain health summary.",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
+            }
+        },
+        {
+            "name": "brain_calendar",
+            "description": "Chronological ascending events and meetings with location, start/end, participants, summary/excerpt, and structured booking/lodging/flight metadata.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "after": { "type": "string", "description": "Start date or ISO timestamp (defaults to today)." },
+                    "before": { "type": "string", "description": "End date or ISO timestamp (defaults to +14 days)." },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 200, "default": 30 },
+                    "query": { "type": "string", "description": "Optional substring filter across title, location, summary, details, and participants." }
+                }
             }
         },
         {
@@ -563,6 +584,7 @@ fn handle_tool_call(
         "brain_search" => tool_search(conn, args),
         "brain_show" => tool_show(conn, args),
         "brain_today" => daily_brief_value(conn, Some(db_path)),
+        "brain_calendar" => tool_calendar(conn, args),
         "brain_brief_get" => tool_brief_get(conn, args),
         "brain_health" => health_value(conn, Some(db_path)),
         "brain_tasks_list" => tool_tasks_list(conn, args),
@@ -672,10 +694,16 @@ fn tool_retrieve(
     let query = opt_str(args, "query");
     let record_types = str_array(args, "recordTypes")?;
     let kinds = str_array(args, "kinds")?;
+    let person = opt_str(args, "person");
+    let project = opt_str(args, "project");
     let after = opt_str(args, "after");
     let before = opt_str(args, "before");
     let sort = opt_str(args, "sort").unwrap_or("relevance");
     let limit = opt_usize(args, "limit", 20).clamp(1, 100);
+    let max_per_record = args
+        .get("maxPerRecord")
+        .and_then(Value::as_u64)
+        .map(|n| (n as usize).clamp(1, 50));
     let lexical_only = args
         .get("lexicalOnly")
         .and_then(Value::as_bool)
@@ -696,13 +724,32 @@ fn tool_retrieve(
             query,
             record_types: record_type_refs,
             kinds: kind_refs,
+            person,
+            project,
             after,
             before,
             sort,
             limit,
+            max_per_record,
             lexical_only,
         },
         warm,
+    )
+}
+
+fn tool_calendar(conn: &Connection, args: &Map<String, Value>) -> Result<Value, CliError> {
+    let after = opt_str(args, "after");
+    let before = opt_str(args, "before");
+    let limit = opt_usize(args, "limit", 30).clamp(1, 200);
+    let query = opt_str(args, "query");
+    calendar_value(
+        conn,
+        CalendarArgs {
+            after,
+            before,
+            limit,
+            query,
+        },
     )
 }
 
@@ -888,51 +935,88 @@ fn tool_search(conn: &Connection, args: &Map<String, Value>) -> Result<Value, Cl
     let mut hits: Vec<(f64, Value)> = Vec::new();
 
     if let Some(like) = like.as_deref() {
-        for (sql, kind) in [
-            (
-                "SELECT id, full_name, headline, julianday('now') - julianday(COALESCE(last_interaction_at, updated_at))
+        let query_lower = query.trim().to_lowercase();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT id, full_name, preferred_name, headline,
+                        julianday('now') - julianday(COALESCE(last_interaction_at, updated_at))
                  FROM people
                  WHERE archived_at IS NULL
                    AND (full_name LIKE ?1 ESCAPE '\\' OR COALESCE(preferred_name,'') LIKE ?1 ESCAPE '\\'
                         OR COALESCE(primary_email,'') LIKE ?1 ESCAPE '\\' OR COALESCE(headline,'') LIKE ?1 ESCAPE '\\')
-                 LIMIT ?2",
-                "person",
-            ),
+                 ORDER BY (lower(full_name) = ?2 OR lower(COALESCE(preferred_name,'')) = ?2) DESC,
+                          length(full_name) ASC,
+                          COALESCE(last_interaction_at, updated_at) DESC
+                 LIMIT ?3",
+            )?;
+            for row in stmt.query_map(params![like, &query_lower, limit as i64], |row| {
+                let title: String = row.get(1)?;
+                let preferred: Option<String> = row.get(2)?;
+                let age: Option<f64> = row.get(4)?;
+                let base = entity_name_match_score(query, &title, preferred.as_deref());
+                let score = combined_score(base, age);
+                Ok((
+                    score,
+                    json!({
+                        "kind": "person",
+                        "id": row.get::<_, String>(0)?,
+                        "title": title,
+                        "subtitle": row.get::<_, Option<String>>(3)?,
+                        "score": score,
+                    }),
+                ))
+            })? {
+                hits.push(row?);
+            }
+        }
+        for (sql, kind, is_entity) in [
             (
                 "SELECT id, name, headline, julianday('now') - julianday(updated_at)
                  FROM organizations
                  WHERE archived_at IS NULL
                    AND (name LIKE ?1 ESCAPE '\\' OR COALESCE(domain,'') LIKE ?1 ESCAPE '\\' OR COALESCE(headline,'') LIKE ?1 ESCAPE '\\')
-                 LIMIT ?2",
+                 ORDER BY (lower(name) = ?2) DESC, length(name) ASC, updated_at DESC
+                 LIMIT ?3",
                 "organization",
+                true,
             ),
             (
                 "SELECT id, name, status, julianday('now') - julianday(updated_at)
                  FROM projects
                  WHERE archived_at IS NULL
                    AND (name LIKE ?1 ESCAPE '\\' OR COALESCE(summary,'') LIKE ?1 ESCAPE '\\')
-                 LIMIT ?2",
+                 ORDER BY (lower(name) = ?2) DESC, length(name) ASC, updated_at DESC
+                 LIMIT ?3",
                 "project",
+                true,
             ),
             (
                 "SELECT id, title, status, julianday('now') - julianday(updated_at)
                  FROM tasks
                  WHERE archived_at IS NULL
                    AND (title LIKE ?1 ESCAPE '\\' OR COALESCE(description,'') LIKE ?1 ESCAPE '\\')
-                 LIMIT ?2",
+                 ORDER BY (lower(title) = ?2) DESC, updated_at DESC
+                 LIMIT ?3",
                 "task",
+                false,
             ),
         ] {
             let mut stmt = conn.prepare(sql)?;
-            for row in stmt.query_map(params![like, limit as i64], |row| {
+            for row in stmt.query_map(params![like, &query_lower, limit as i64], |row| {
+                let title: String = row.get(1)?;
                 let age: Option<f64> = row.get(3)?;
-                let score = combined_score(0.6, age);
+                let base = if is_entity {
+                    entity_name_match_score(query, &title, None)
+                } else {
+                    0.6
+                };
+                let score = combined_score(base, age);
                 Ok((
                     score,
                     json!({
                         "kind": kind,
                         "id": row.get::<_, String>(0)?,
-                        "title": row.get::<_, String>(1)?,
+                        "title": title,
                         "subtitle": row.get::<_, Option<String>>(2)?,
                         "score": score,
                     }),
@@ -1074,77 +1158,86 @@ fn tool_show(conn: &Connection, args: &Map<String, Value>) -> Result<Value, CliE
     let kind = req_str(args, "kind")?;
     let id = req_str(args, "id")?;
     let record: Option<Value> = match kind {
-        "person" => conn
-            .query_row(
-                "SELECT p.id, p.full_name, p.preferred_name, p.headline, p.primary_email,
-                        p.primary_phone, p.location, p.summary, p.notes,
-                        rs.relationship_strength, rs.last_interaction_at
-                 FROM people p
-                 LEFT JOIN relationship_strengths rs ON rs.person_id = p.id
-                 WHERE p.id = ?1 AND p.archived_at IS NULL",
-                params![id],
-                |row| {
-                    Ok(json!({
-                        "kind": "person",
-                        "id": row.get::<_, String>(0)?,
-                        "fullName": row.get::<_, String>(1)?,
-                        "preferredName": row.get::<_, Option<String>>(2)?,
-                        "headline": row.get::<_, Option<String>>(3)?,
-                        "primaryEmail": row.get::<_, Option<String>>(4)?,
-                        "primaryPhone": row.get::<_, Option<String>>(5)?,
-                        "location": row.get::<_, Option<String>>(6)?,
-                        "summary": row.get::<_, Option<String>>(7)?,
-                        "notes": row.get::<_, Option<String>>(8)?,
-                        "relationshipStrength": row.get::<_, Option<i64>>(9)?,
-                        "lastInteractionAt": row.get::<_, Option<String>>(10)?,
-                    }))
-                },
-            )
-            .optional()?,
-        "organization" => conn
-            .query_row(
-                "SELECT id, name, kind, domain, headline, website, industry, location, summary, notes
-                 FROM organizations
-                 WHERE id = ?1 AND archived_at IS NULL",
-                params![id],
-                |row| {
-                    Ok(json!({
-                        "kind": "organization",
-                        "id": row.get::<_, String>(0)?,
-                        "name": row.get::<_, String>(1)?,
-                        "orgKind": row.get::<_, Option<String>>(2)?,
-                        "domain": row.get::<_, Option<String>>(3)?,
-                        "headline": row.get::<_, Option<String>>(4)?,
-                        "website": row.get::<_, Option<String>>(5)?,
-                        "industry": row.get::<_, Option<String>>(6)?,
-                        "location": row.get::<_, Option<String>>(7)?,
-                        "summary": row.get::<_, Option<String>>(8)?,
-                        "notes": row.get::<_, Option<String>>(9)?,
-                    }))
-                },
-            )
-            .optional()?,
-        "project" => conn
-            .query_row(
-                "SELECT id, name, status, kind, summary, notes, started_on, target_date
-                 FROM projects
-                 WHERE id = ?1 AND archived_at IS NULL",
-                params![id],
-                |row| {
-                    Ok(json!({
-                        "kind": "project",
-                        "id": row.get::<_, String>(0)?,
-                        "name": row.get::<_, String>(1)?,
-                        "status": row.get::<_, String>(2)?,
-                        "projectKind": row.get::<_, Option<String>>(3)?,
-                        "summary": row.get::<_, Option<String>>(4)?,
-                        "notes": row.get::<_, Option<String>>(5)?,
-                        "startedOn": row.get::<_, Option<String>>(6)?,
-                        "targetDate": row.get::<_, Option<String>>(7)?,
-                    }))
-                },
-            )
-            .optional()?,
+        "person" => match resolve_person_id_for_show(conn, id)? {
+            Some(resolved_id) => conn
+                .query_row(
+                    "SELECT p.id, p.full_name, p.preferred_name, p.headline, p.primary_email,
+                            p.primary_phone, p.location, p.summary, p.notes,
+                            rs.relationship_strength, rs.last_interaction_at
+                     FROM people p
+                     LEFT JOIN relationship_strengths rs ON rs.person_id = p.id
+                     WHERE p.id = ?1 AND p.archived_at IS NULL",
+                    params![resolved_id],
+                    |row| {
+                        Ok(json!({
+                            "kind": "person",
+                            "id": row.get::<_, String>(0)?,
+                            "fullName": row.get::<_, String>(1)?,
+                            "preferredName": row.get::<_, Option<String>>(2)?,
+                            "headline": row.get::<_, Option<String>>(3)?,
+                            "primaryEmail": row.get::<_, Option<String>>(4)?,
+                            "primaryPhone": row.get::<_, Option<String>>(5)?,
+                            "location": row.get::<_, Option<String>>(6)?,
+                            "summary": row.get::<_, Option<String>>(7)?,
+                            "notes": row.get::<_, Option<String>>(8)?,
+                            "relationshipStrength": row.get::<_, Option<i64>>(9)?,
+                            "lastInteractionAt": row.get::<_, Option<String>>(10)?,
+                        }))
+                    },
+                )
+                .optional()?,
+            None => None,
+        },
+        "organization" => match resolve_organization_id_for_show(conn, id)? {
+            Some(resolved_id) => conn
+                .query_row(
+                    "SELECT id, name, kind, domain, headline, website, industry, location, summary, notes
+                     FROM organizations
+                     WHERE id = ?1 AND archived_at IS NULL",
+                    params![resolved_id],
+                    |row| {
+                        Ok(json!({
+                            "kind": "organization",
+                            "id": row.get::<_, String>(0)?,
+                            "name": row.get::<_, String>(1)?,
+                            "orgKind": row.get::<_, Option<String>>(2)?,
+                            "domain": row.get::<_, Option<String>>(3)?,
+                            "headline": row.get::<_, Option<String>>(4)?,
+                            "website": row.get::<_, Option<String>>(5)?,
+                            "industry": row.get::<_, Option<String>>(6)?,
+                            "location": row.get::<_, Option<String>>(7)?,
+                            "summary": row.get::<_, Option<String>>(8)?,
+                            "notes": row.get::<_, Option<String>>(9)?,
+                        }))
+                    },
+                )
+                .optional()?,
+            None => None,
+        },
+        "project" => match resolve_project_id_for_show(conn, id)? {
+            Some(resolved_id) => conn
+                .query_row(
+                    "SELECT id, name, status, kind, summary, notes, started_on, target_date
+                     FROM projects
+                     WHERE id = ?1 AND archived_at IS NULL",
+                    params![resolved_id],
+                    |row| {
+                        Ok(json!({
+                            "kind": "project",
+                            "id": row.get::<_, String>(0)?,
+                            "name": row.get::<_, String>(1)?,
+                            "status": row.get::<_, String>(2)?,
+                            "projectKind": row.get::<_, Option<String>>(3)?,
+                            "summary": row.get::<_, Option<String>>(4)?,
+                            "notes": row.get::<_, Option<String>>(5)?,
+                            "startedOn": row.get::<_, Option<String>>(6)?,
+                            "targetDate": row.get::<_, Option<String>>(7)?,
+                        }))
+                    },
+                )
+                .optional()?,
+            None => None,
+        },
         "task" => conn
             .query_row(
                 "SELECT t.id, t.title, t.description, t.status, t.priority, t.project_id,
@@ -1485,6 +1578,10 @@ fn tool_tasks_add(conn: &mut Connection, args: &Map<String, Value>) -> Result<Va
         ],
     )?;
     apply_task_links(&tx, &id, &links)?;
+    let chunk_body = task_chunk_body(title, description);
+    if !chunk_body.is_empty() {
+        insert_chunks(&tx, "task", &id, &chunk_body)?;
+    }
     insert_evidence_refs(&tx, "task", &id, &evidence)?;
     tx.commit()?;
 
@@ -1589,6 +1686,17 @@ fn tool_tasks_update(conn: &mut Connection, args: &Map<String, Value>) -> Result
     );
     tx.execute(&sql, params_from_iter(vals))?;
     apply_task_links(&tx, id, &links)?;
+    let (cur_title, cur_desc): (String, Option<String>) = tx.query_row(
+        "SELECT title, description FROM tasks WHERE id = ?1",
+        params![id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    replace_chunks(
+        &tx,
+        "task",
+        id,
+        &task_chunk_body(&cur_title, cur_desc.as_deref()),
+    )?;
     insert_evidence_refs(&tx, "task", id, &evidence)?;
     tx.commit()?;
 

@@ -42,10 +42,11 @@ brain path
 brain --json import-context --limit 200
 brain --json search "revised budget"
 brain --json search "#travel"
-brain --json retrieve "revised budget"
+brain --json retrieve "revised budget" [--person "Alice Wyatt"] [--project "House"] [--max-per-record 1]
 brain --json retrieve --record-type interaction --kind email --sort recency --after 2026-06-01
 brain --json get-records interaction:<id> --chunk <chunk-id>
-brain --json show person <id>
+brain --json show person "Alice Wyatt"
+brain --json calendar [--after YYYY-MM-DD] [--before YYYY-MM-DD] [--limit 30] [--query <substring>]
 brain --json today
 brain --json report daily
 brain --json brief get [--date YYYY-MM-DD]
@@ -64,14 +65,21 @@ watermarks, and counts.
 
 `brain today` and `brain report daily` return the AI-ready daily brief context in
 one call: generated timestamp, local date, self display name, task buckets,
-waiting items, recent write-time changes, relationship hints, active projects,
-`latestDailyBrief`, a compact `health` summary (stale sources, unembedded chunks,
+waiting items, `upcomingEvents` (next 14 days, chronological ascending), recent
+write-time changes, relationship hints, active projects, `latestDailyBrief`, a
+compact `health` summary (active recurring stale sources, unembedded chunks,
 stale tasks, duplicate AI notes, unresolved participants), counts, and recent
-interactions with source, participant, summary, and readable excerpt fields when
-imported source text is available. External agents can use `brain --json report
+interactions (up to `now`) with source, participant, summary, and readable
+excerpt fields when imported source text is available. Use `brain calendar` to
+list upcoming events and meetings chronologically with structured booking,
+lodging, and flight metadata. External agents can use `brain --json report
 daily` as the complete context payload for generating a narrative daily brief
 outside Tauri, and persist it via `brain --json brief set --text-file brief.md`
 (keyed by `YYYY-MM-DD`, matching Desktop Today).
+
+`brain show <kind> <id-or-name>` resolves `person`, `organization`, and `project`
+by exact ID first, then case-insensitive exact name/preferred-name/email/domain,
+then prefix/substring match (preferring active records with most recent activity).
 
 ## Native MCP Server
 
@@ -79,10 +87,11 @@ Run `brain mcp` (with `--brain <dir>`, `$BRAIN_ROOT`, or falling back to the
 active entry in `~/.agents/skills/brain/brains.json`) to serve MCP JSON-RPC 2.0
 over stdin/stdout (all diagnostics go strictly to stderr). It exposes:
 
-- Tools: `brain_retrieve`, `brain_get_records`, `brain_search`, `brain_show`,
-  `brain_today`, `brain_brief_get`, `brain_health`, `brain_tasks_list`,
-  `brain_tasks_add`, `brain_tasks_update`, `brain_tasks_complete`,
-  `brain_remember`.
+- Tools: `brain_retrieve` (supports `person`, `project`, `maxPerRecord`),
+  `brain_get_records`, `brain_search`, `brain_show` (supports ID or name),
+  `brain_today`, `brain_calendar`, `brain_brief_get`, `brain_health`,
+  `brain_tasks_list`, `brain_tasks_add`, `brain_tasks_update`,
+  `brain_tasks_complete`, `brain_remember`.
 - Resources: `brain://today`, `brain://projects`, `brain://health`.
 
 ## Maintenance Commands
@@ -90,9 +99,17 @@ over stdin/stdout (all diagnostics go strictly to stderr). It exposes:
 ```bash
 brain --json maintenance health
 brain --json maintenance dedupe-notes [--dry-run] [--all-matching-titles]
+brain --json maintenance clean-quotes [--dry-run]
+brain --json maintenance index-tasks [--dry-run]
 brain --json maintenance stale-tasks [--older-than-days 30] [--include-with-due] [--project <name>] [--archive --reason "..."] [--dry-run]
 brain --json maintenance vacuum
 ```
+
+`brain maintenance clean-quotes` removes deeply quoted email reply noise chunks
+(and their embeddings/vectors) while preserving any chunk referenced by
+`evidence_refs`. `brain maintenance index-tasks` backfills `content_chunks` for
+active tasks that do not have chunks yet (new and updated tasks are automatically
+chunked on write).
 
 Use `brain --json add ai-note --upsert` to update an existing AI note in place
 when the anchor, kind, and title match (exact identical repeats are returned as

@@ -6,12 +6,12 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 use super::add::get_daily_brief_value;
 use super::maintenance::health_summary_for_today;
-use super::{now_iso, today};
+use super::{now_iso, to_like_pattern_lower, today};
 use crate::error::CliError;
 use crate::output::print_json;
 
@@ -263,7 +263,8 @@ fn recent_interactions(conn: &Connection, limit: i64) -> Result<Vec<Value>, CliE
         "SELECT id, title, kind, occurred_at, summary, substr(body_text, 1, 1200)
          FROM interactions
          WHERE archived_at IS NULL
-         ORDER BY occurred_at DESC, updated_at DESC
+           AND COALESCE(occurred_at, created_at) <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         ORDER BY COALESCE(occurred_at, created_at) DESC, updated_at DESC
          LIMIT ?1",
     )?;
     let rows = stmt
@@ -297,6 +298,384 @@ fn recent_interactions(conn: &Connection, limit: i64) -> Result<Vec<Value>, CliE
         }));
     }
     Ok(interactions)
+}
+
+fn inclusive_date_upper_bound(value: &str) -> String {
+    if value.len() == 10
+        && value.as_bytes().get(4) == Some(&b'-')
+        && value.as_bytes().get(7) == Some(&b'-')
+    {
+        format!("{value}T23:59:59.999Z")
+    } else {
+        value.to_string()
+    }
+}
+
+fn upcoming_events(conn: &Connection, limit: i64) -> Result<Vec<Value>, CliError> {
+    struct UpcomingRow {
+        id: String,
+        kind: String,
+        title: Option<String>,
+        occurred_at: Option<String>,
+        ended_at: Option<String>,
+        location: Option<String>,
+        event_subtype: Option<String>,
+        confirmation_code: Option<String>,
+    }
+
+    let mut stmt = conn.prepare(
+        "SELECT i.id,
+                i.kind,
+                i.title,
+                i.occurred_at,
+                i.ended_at,
+                i.location,
+                ied.subtype,
+                ieb.confirmation_reference
+         FROM interactions i
+         LEFT JOIN interaction_event_details ied ON ied.interaction_id = i.id
+         LEFT JOIN interaction_event_bookings ieb ON ieb.interaction_id = i.id
+         WHERE i.archived_at IS NULL
+           AND i.kind IN ('event', 'meeting')
+           AND i.occurred_at IS NOT NULL
+           AND i.occurred_at >= date('now')
+           AND i.occurred_at <= date('now', '+14 days') || 'T23:59:59.999Z'
+         ORDER BY i.occurred_at ASC, i.id ASC
+         LIMIT ?1",
+    )?;
+    let rows = stmt
+        .query_map(params![limit], |row| {
+            Ok(UpcomingRow {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                title: row.get(2)?,
+                occurred_at: row.get(3)?,
+                ended_at: row.get(4)?,
+                location: row.get(5)?,
+                event_subtype: row.get(6)?,
+                confirmation_code: row.get(7)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(stmt);
+
+    let mut events = Vec::with_capacity(rows.len());
+    for row in rows {
+        let participants = interaction_participants(conn, &row.id)?;
+        events.push(json!({
+            "id": row.id,
+            "kind": row.kind,
+            "title": row.title,
+            "occurredAt": row.occurred_at,
+            "endedAt": row.ended_at,
+            "location": row.location,
+            "participants": participants,
+            "eventSubtype": row.event_subtype,
+            "confirmationCode": row.confirmation_code,
+        }));
+    }
+    Ok(events)
+}
+
+#[derive(Default)]
+pub struct CalendarArgs<'a> {
+    pub after: Option<&'a str>,
+    pub before: Option<&'a str>,
+    pub limit: usize,
+    pub query: Option<&'a str>,
+}
+
+fn event_lodging_stay(conn: &Connection, interaction_id: &str) -> Result<Option<Value>, CliError> {
+    conn.query_row(
+        "SELECT property_name, check_in_local_at, check_out_local_at, nights, room_count, arrival_notes
+         FROM interaction_event_lodging_stays
+         WHERE interaction_id = ?1",
+        params![interaction_id],
+        |row| {
+            Ok(json!({
+                "propertyName": row.get::<_, Option<String>>(0)?,
+                "checkInLocalAt": row.get::<_, Option<String>>(1)?,
+                "checkOutLocalAt": row.get::<_, Option<String>>(2)?,
+                "nights": row.get::<_, Option<i64>>(3)?,
+                "roomCount": row.get::<_, Option<i64>>(4)?,
+                "arrivalNotes": row.get::<_, Option<String>>(5)?,
+            }))
+        },
+    )
+    .optional()
+    .map_err(CliError::from)
+}
+
+fn event_flight_segments(conn: &Connection, interaction_id: &str) -> Result<Vec<Value>, CliError> {
+    let mut stmt = conn.prepare(
+        "SELECT segment_index, carrier_name, carrier_code, flight_number, service_class,
+                origin_code, origin_name, destination_code, destination_name,
+                departure_local_at, arrival_local_at, departure_at, arrival_at,
+                duration_minutes, confirmation_reference
+         FROM interaction_event_flight_segments
+         WHERE interaction_id = ?1
+         ORDER BY segment_index ASC",
+    )?;
+    let rows = stmt.query_map(params![interaction_id], |row| {
+        Ok(json!({
+            "segmentIndex": row.get::<_, i64>(0)?,
+            "carrierName": row.get::<_, Option<String>>(1)?,
+            "carrierCode": row.get::<_, Option<String>>(2)?,
+            "flightNumber": row.get::<_, Option<String>>(3)?,
+            "serviceClass": row.get::<_, Option<String>>(4)?,
+            "originCode": row.get::<_, Option<String>>(5)?,
+            "originName": row.get::<_, Option<String>>(6)?,
+            "destinationCode": row.get::<_, Option<String>>(7)?,
+            "destinationName": row.get::<_, Option<String>>(8)?,
+            "departureLocalAt": row.get::<_, Option<String>>(9)?,
+            "arrivalLocalAt": row.get::<_, Option<String>>(10)?,
+            "departureAt": row.get::<_, Option<String>>(11)?,
+            "arrivalAt": row.get::<_, Option<String>>(12)?,
+            "durationMinutes": row.get::<_, Option<i64>>(13)?,
+            "confirmationReference": row.get::<_, Option<String>>(14)?,
+        }))
+    })?;
+    rows.collect::<rusqlite::Result<_>>()
+        .map_err(CliError::from)
+}
+
+/// Chronological ascending calendar/events payload shared by `brain calendar`
+/// and `brain_calendar` MCP.
+pub fn calendar_value(conn: &Connection, args: CalendarArgs<'_>) -> Result<Value, CliError> {
+    let after = match args.after.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(v) => v.to_string(),
+        None => today(conn)?,
+    };
+    let before = match args.before.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(v) => v.to_string(),
+        None => soon_cutoff(conn, 14)?,
+    };
+    let before_bound = inclusive_date_upper_bound(&before);
+    let limit = if args.limit == 0 { 30 } else { args.limit };
+    let query = args.query.map(str::trim).filter(|s| !s.is_empty());
+
+    struct CalRow {
+        id: String,
+        kind: String,
+        title: Option<String>,
+        occurred_at: Option<String>,
+        ended_at: Option<String>,
+        location: Option<String>,
+        original_url: Option<String>,
+        summary: Option<String>,
+        body_preview: Option<String>,
+        details_subtype: Option<String>,
+        details_status: Option<String>,
+        details_start_local: Option<String>,
+        details_start_tz: Option<String>,
+        details_end_local: Option<String>,
+        details_end_tz: Option<String>,
+        details_is_all_day: Option<i64>,
+        details_venue: Option<String>,
+        details_address: Option<String>,
+        details_provider: Option<String>,
+        booking_type: Option<String>,
+        booking_confirmation: Option<String>,
+        booking_channel: Option<String>,
+        booking_provider: Option<String>,
+        booking_party_count: Option<i64>,
+        booking_guest_count: Option<i64>,
+    }
+
+    let mut sql = String::from(
+        "SELECT i.id,
+                i.kind,
+                i.title,
+                i.occurred_at,
+                i.ended_at,
+                i.location,
+                i.original_url,
+                i.summary,
+                substr(i.body_text, 1, 1200),
+                ied.subtype,
+                ied.status,
+                ied.start_local_at,
+                ied.start_timezone,
+                ied.end_local_at,
+                ied.end_timezone,
+                ied.is_all_day,
+                ied.venue_name,
+                ied.address,
+                ied.provider_name,
+                ieb.booking_type,
+                ieb.confirmation_reference,
+                ieb.booking_channel,
+                ieb.provider_name,
+                ieb.party_count,
+                ieb.guest_count
+         FROM interactions i
+         LEFT JOIN interaction_event_details ied ON ied.interaction_id = i.id
+         LEFT JOIN interaction_event_bookings ieb ON ieb.interaction_id = i.id
+         LEFT JOIN interaction_event_lodging_stays iel ON iel.interaction_id = i.id
+         WHERE i.archived_at IS NULL
+           AND i.kind IN ('event', 'meeting')
+           AND i.occurred_at IS NOT NULL
+           AND i.occurred_at >= ?
+           AND i.occurred_at <= ?",
+    );
+    let mut query_params = vec![SqlValue::from(after.clone()), SqlValue::from(before_bound)];
+    if let Some(like) = query.and_then(to_like_pattern_lower) {
+        sql.push_str(
+            " AND (
+                lower(COALESCE(i.title, '')) LIKE ? ESCAPE '\\'
+                OR lower(COALESCE(i.location, '')) LIKE ? ESCAPE '\\'
+                OR lower(COALESCE(i.summary, '')) LIKE ? ESCAPE '\\'
+                OR lower(COALESCE(i.body_text, '')) LIKE ? ESCAPE '\\'
+                OR lower(COALESCE(ied.venue_name, '')) LIKE ? ESCAPE '\\'
+                OR lower(COALESCE(ied.address, '')) LIKE ? ESCAPE '\\'
+                OR lower(COALESCE(iel.property_name, '')) LIKE ? ESCAPE '\\'
+                OR lower(COALESCE(ieb.confirmation_reference, '')) LIKE ? ESCAPE '\\'
+                OR EXISTS (
+                  SELECT 1 FROM interaction_participants ip
+                  LEFT JOIN people p ON p.id = ip.person_id
+                  WHERE ip.interaction_id = i.id
+                    AND (
+                      lower(COALESCE(p.full_name, '')) LIKE ? ESCAPE '\\'
+                      OR lower(COALESCE(ip.display_name, '')) LIKE ? ESCAPE '\\'
+                    )
+                )
+              )",
+        );
+        for _ in 0..10 {
+            query_params.push(SqlValue::from(like.clone()));
+        }
+    }
+    sql.push_str(" ORDER BY i.occurred_at ASC, i.id ASC LIMIT ?");
+    query_params.push(SqlValue::from(limit as i64));
+
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt
+        .query_map(params_from_iter(query_params), |row| {
+            Ok(CalRow {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                title: row.get(2)?,
+                occurred_at: row.get(3)?,
+                ended_at: row.get(4)?,
+                location: row.get(5)?,
+                original_url: row.get(6)?,
+                summary: row.get(7)?,
+                body_preview: row.get(8)?,
+                details_subtype: row.get(9)?,
+                details_status: row.get(10)?,
+                details_start_local: row.get(11)?,
+                details_start_tz: row.get(12)?,
+                details_end_local: row.get(13)?,
+                details_end_tz: row.get(14)?,
+                details_is_all_day: row.get(15)?,
+                details_venue: row.get(16)?,
+                details_address: row.get(17)?,
+                details_provider: row.get(18)?,
+                booking_type: row.get(19)?,
+                booking_confirmation: row.get(20)?,
+                booking_channel: row.get(21)?,
+                booking_provider: row.get(22)?,
+                booking_party_count: row.get(23)?,
+                booking_guest_count: row.get(24)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(stmt);
+
+    let mut events = Vec::with_capacity(rows.len());
+    for row in rows {
+        let participants = interaction_participants(conn, &row.id)?;
+        let excerpt = interaction_excerpt(conn, &row.id, row.body_preview)?;
+        let lodging_stay = event_lodging_stay(conn, &row.id)?;
+        let flight_segments = event_flight_segments(conn, &row.id)?;
+        let event_details = row.details_subtype.as_ref().map(|subtype| {
+            json!({
+                "subtype": subtype,
+                "status": row.details_status,
+                "startLocalAt": row.details_start_local,
+                "startTimezone": row.details_start_tz,
+                "endLocalAt": row.details_end_local,
+                "endTimezone": row.details_end_tz,
+                "isAllDay": row.details_is_all_day.map(|v| v != 0),
+                "venueName": row.details_venue,
+                "address": row.details_address,
+                "providerName": row.details_provider,
+            })
+        });
+        let has_booking = row.booking_type.is_some()
+            || row.booking_confirmation.is_some()
+            || row.booking_channel.is_some()
+            || row.booking_provider.is_some()
+            || row.booking_party_count.is_some()
+            || row.booking_guest_count.is_some();
+        let booking = has_booking.then(|| {
+            json!({
+                "bookingType": row.booking_type,
+                "confirmationReference": row.booking_confirmation,
+                "bookingChannel": row.booking_channel,
+                "providerName": row.booking_provider,
+                "partyCount": row.booking_party_count,
+                "guestCount": row.booking_guest_count,
+            })
+        });
+        events.push(json!({
+            "id": row.id,
+            "kind": row.kind,
+            "title": row.title,
+            "occurredAt": row.occurred_at,
+            "endedAt": row.ended_at,
+            "location": row.location,
+            "originalUrl": row.original_url,
+            "participants": participants,
+            "summary": clip_text(row.summary, INTERACTION_EXCERPT_CHARS),
+            "excerpt": excerpt,
+            "eventSubtype": row.details_subtype,
+            "confirmationCode": row.booking_confirmation,
+            "eventDetails": event_details,
+            "booking": booking,
+            "lodgingStay": lodging_stay,
+            "flightSegments": flight_segments,
+        }));
+    }
+
+    Ok(json!({
+        "after": after,
+        "before": before,
+        "query": query,
+        "count": events.len(),
+        "events": events,
+    }))
+}
+
+pub fn calendar(
+    conn: &Connection,
+    json_output: bool,
+    args: CalendarArgs<'_>,
+) -> Result<(), CliError> {
+    let value = calendar_value(conn, args)?;
+    if json_output {
+        return print_json(&value);
+    }
+    let Some(events) = value["events"].as_array() else {
+        println!("(no events)");
+        return Ok(());
+    };
+    if events.is_empty() {
+        println!("(no events)");
+        return Ok(());
+    }
+    for event in events {
+        let when = event["occurredAt"].as_str().unwrap_or("");
+        let kind = event["kind"].as_str().unwrap_or("");
+        let title = event["title"].as_str().unwrap_or("(untitled)");
+        let loc = event["location"].as_str().unwrap_or("");
+        if loc.is_empty() {
+            println!("{when}  [{kind}]  {title}");
+        } else {
+            println!("{when}  [{kind}]  {title}  @ {loc}");
+        }
+    }
+    Ok(())
 }
 
 fn relationship_context(conn: &Connection, limit: i64) -> Result<Vec<Value>, CliError> {
@@ -498,6 +877,7 @@ pub fn daily_brief_value(conn: &Connection, db_path: Option<&Path>) -> Result<Va
         }
     }
     let interactions = recent_interactions(conn, 5)?;
+    let upcoming = upcoming_events(conn, 20)?;
     let recent_changes =
         recent_changes_since(conn, &recent_change_since, Some(&recent_change_until), 12)?;
     let relationships = relationship_context(conn, 8)?;
@@ -512,6 +892,7 @@ pub fn daily_brief_value(conn: &Connection, db_path: Option<&Path>) -> Result<Va
         "tasks": { "overdue": overdue, "today": due_today, "soon": soon, "open": open },
         "waitingItems": waiting_items,
         "recentInteractions": interactions,
+        "upcomingEvents": upcoming,
         "recentChanges": recent_changes,
         "relationshipContext": relationships,
         "activeProjects": active_projects,
@@ -523,6 +904,7 @@ pub fn daily_brief_value(conn: &Connection, db_path: Option<&Path>) -> Result<Va
             "dueToday": due_today.len(),
             "waitingItems": waiting_items.len(),
             "recentInteractions": interactions.len(),
+            "upcomingEvents": upcoming.len(),
             "recentChanges": recent_changes.len(),
         },
     }))

@@ -146,8 +146,10 @@ enum Command {
     /// Load bounded context for records found by retrieve.
     #[command(name = "get-records")]
     GetRecords(GetRecordsArgs),
-    /// Today's brief: tasks and recent interactions.
+    /// Today's brief: tasks, upcoming events, and recent interactions.
     Today,
+    /// Chronological upcoming events and meetings.
+    Calendar(CalendarArgs),
     /// Get or set the daily narrative brief AI note.
     Brief {
         #[command(subcommand)]
@@ -1117,6 +1119,12 @@ struct RetrieveArgs {
     /// Restrict interaction-backed chunks to these interaction kinds, e.g. email.
     #[arg(long = "kind")]
     kinds: Vec<String>,
+    /// Restrict to records linked to this person (ID, full name, preferred name, or email).
+    #[arg(long)]
+    person: Option<String>,
+    /// Restrict to records linked to this project (ID or name).
+    #[arg(long)]
+    project: Option<String>,
     /// Only records on/after this ISO timestamp or YYYY-MM-DD date.
     #[arg(long)]
     after: Option<String>,
@@ -1128,9 +1136,28 @@ struct RetrieveArgs {
     sort: String,
     #[arg(long, default_value_t = 20)]
     limit: usize,
+    /// Maximum chunks returned from any single record (defaults to 1 when limit <= 10, else 2).
+    #[arg(long = "max-per-record")]
+    max_per_record: Option<usize>,
     /// Force lexical FTS5-only retrieval without running semantic vector search.
     #[arg(long)]
     lexical_only: bool,
+}
+
+#[derive(Parser)]
+struct CalendarArgs {
+    /// Start date or ISO timestamp (defaults to today).
+    #[arg(long)]
+    after: Option<String>,
+    /// End date or ISO timestamp (defaults to +14 days).
+    #[arg(long)]
+    before: Option<String>,
+    /// Maximum number of events to return.
+    #[arg(long, default_value_t = 30)]
+    limit: usize,
+    /// Optional substring filter across title, location, summary, details, and participants.
+    #[arg(long)]
+    query: Option<String>,
 }
 
 #[derive(Parser)]
@@ -1218,8 +1245,21 @@ enum MaintenanceCommand {
     /// List or archive stale active tasks.
     #[command(name = "stale-tasks")]
     StaleTasks(MaintenanceStaleTasksArgs),
+    /// Remove deeply quoted email reply noise chunks (preserving evidence-cited chunks).
+    #[command(name = "clean-quotes")]
+    CleanQuotes(MaintenanceDryRunArgs),
+    /// Backfill content_chunks for active tasks that have no chunks yet.
+    #[command(name = "index-tasks")]
+    IndexTasks(MaintenanceDryRunArgs),
     /// Checkpoint WAL, VACUUM, and optimize the SQLite database.
     Vacuum,
+}
+
+#[derive(Parser)]
+struct MaintenanceDryRunArgs {
+    /// Preview changes without mutating the database.
+    #[arg(long)]
+    dry_run: bool,
 }
 
 #[derive(Parser)]
@@ -1935,11 +1975,25 @@ impl RetrieveArgs {
             query: self.query.as_deref(),
             record_types: self.record_types.iter().map(String::as_str).collect(),
             kinds: self.kinds.iter().map(String::as_str).collect(),
+            person: self.person.as_deref(),
+            project: self.project.as_deref(),
             after: self.after.as_deref(),
             before: self.before.as_deref(),
             sort: &self.sort,
             limit: self.limit,
+            max_per_record: self.max_per_record,
             lexical_only: self.lexical_only,
+        }
+    }
+}
+
+impl CalendarArgs {
+    fn to_command(&self) -> report::CalendarArgs<'_> {
+        report::CalendarArgs {
+            after: self.after.as_deref(),
+            before: self.before.as_deref(),
+            limit: self.limit,
+            query: self.query.as_deref(),
         }
     }
 }
@@ -2329,6 +2383,10 @@ fn run(cli: Cli) -> Result<(), CliError> {
             let conn = db::open_existing(&db_path)?;
             report::today_brief(&conn, json)
         }
+        Command::Calendar(a) => {
+            let conn = db::open_existing(&db_path)?;
+            report::calendar(&conn, json, a.to_command())
+        }
         Command::Brief { what } => match what {
             BriefCommand::Get(a) => {
                 let conn = db::open_existing(&db_path)?;
@@ -2379,6 +2437,14 @@ fn run(cli: Cli) -> Result<(), CliError> {
                         dry_run: a.dry_run,
                     },
                 )
+            }
+            MaintenanceCommand::CleanQuotes(a) => {
+                let mut conn = db::open_existing(&db_path)?;
+                maintenance::clean_quotes(&mut conn, json, a.dry_run)
+            }
+            MaintenanceCommand::IndexTasks(a) => {
+                let mut conn = db::open_existing(&db_path)?;
+                maintenance::index_tasks(&mut conn, json, a.dry_run)
             }
             MaintenanceCommand::Vacuum => {
                 let mut conn = db::open_existing(&db_path)?;
@@ -2562,9 +2628,9 @@ fn contract(storage: &db::StoragePaths, _json: bool) -> Result<(), CliError> {
                 "returns": "incremental local ONNX embedding backfill summary (modelId, embedded, skipped, pruned, remaining, totalChunks, coveragePct, elapsedMs) or read-only --status summary",
             },
             "retrieve": {
-                "usage": "brain --json retrieve [query] [--record-type <type>...] [--kind <interaction-kind>...] [--after <iso|date>] [--before <iso|date>] [--sort relevance|recency] [--limit 20]",
+                "usage": "brain --json retrieve [query] [--record-type <type>...] [--kind <interaction-kind>...] [--person <name-or-id>] [--project <name-or-id>] [--after <iso|date>] [--before <iso|date>] [--sort relevance|recency] [--limit 20] [--max-per-record <n>]",
                 "returns": "chunk-oriented hits with recordType, recordId, recordRef, chunkId, chunkIndex, title, date, snippet, score, mode (hybrid|lexical|browse), and semanticAvailable. Pass --lexical-only to force FTS5-only retrieval.",
-                "use": "Agent grounding path over universal content_chunks. To list recent records, omit query and pass filters such as --record-type interaction --kind email --sort recency --after YYYY-MM-DD.",
+                "use": "Agent grounding path over universal content_chunks. Supports per-record diversity capping, quote-normalized deduplication, stopword-aware relaxed lexical fallback, and --person/--project filtering. To list recent records, omit query and pass filters such as --record-type interaction --kind email --sort recency --after YYYY-MM-DD.",
             },
             "getRecords": {
                 "usage": "brain --json get-records <recordType:id>... [--chunk <chunk-id>...] [--max-chars 4000]",
@@ -2572,8 +2638,8 @@ fn contract(storage: &db::StoragePaths, _json: bool) -> Result<(), CliError> {
                 "use": "Call after retrieve. Pass chunk ids from retrieve to focus the returned context around matching chunks.",
             },
             "show": {
-                "usage": "brain --json show <person|organization|project|task> <id>",
-                "returns": "core typed fields for one visible/top-level record. This is not the universal agent grounding path.",
+                "usage": "brain --json show <person|organization|project|task|asset> <id-or-name>",
+                "returns": "core typed fields for one visible/top-level record. For person, organization, and project, accepts exact ID or case-insensitive name/prefix/substring lookup. This is not the universal agent grounding path.",
             },
             "addPerson": {
                 "usage": "brain --json add person --full-name <name> [--email <email>...] [--phone <phone>...] [--source <slug> --external-id <id>]",
@@ -2731,8 +2797,8 @@ fn contract(storage: &db::StoragePaths, _json: bool) -> Result<(), CliError> {
                 "purpose": "Read or upsert the daily_brief AI note keyed by YYYY-MM-DD so headless automations update the exact record shown on Desktop Today.",
             },
             "maintenance": {
-                "usage": "brain --json maintenance health | dedupe-notes [--dry-run] [--all-matching-titles] | stale-tasks [--older-than-days 30] [--include-with-due] [--project <name>] [--archive --reason <text>] [--dry-run] | vacuum",
-                "purpose": "Inspect DB health, source freshness, embedding coverage, remove duplicate AI notes, triage stale tasks, and reclaim SQLite space.",
+                "usage": "brain --json maintenance health | dedupe-notes [--dry-run] [--all-matching-titles] | stale-tasks [--older-than-days 30] [--include-with-due] [--project <name>] [--archive --reason <text>] [--dry-run] | clean-quotes [--dry-run] | index-tasks [--dry-run] | vacuum",
+                "purpose": "Inspect DB health, source freshness, embedding coverage, remove duplicate AI notes or deeply quoted email noise chunks, backfill task chunks, triage stale tasks, and reclaim SQLite space.",
             },
             "mcp": {
                 "usage": "brain [--brain <dir>] mcp",
@@ -2761,7 +2827,11 @@ fn contract(storage: &db::StoragePaths, _json: bool) -> Result<(), CliError> {
             },
             "today": {
                 "usage": "brain --json today",
-                "returns": "AI-ready daily brief context: generatedAt, date, userName, task buckets, waitingItems, recentInteractions, recentChanges, relationshipContext, activeProjects, and counts",
+                "returns": "AI-ready daily brief context: generatedAt, date, userName, task buckets, waitingItems, recentInteractions (<= now), upcomingEvents (next 14 days), recentChanges, relationshipContext, activeProjects, latestDailyBrief, health, and counts",
+            },
+            "calendar": {
+                "usage": "brain --json calendar [--after YYYY-MM-DD] [--before YYYY-MM-DD] [--limit 30] [--query <substring>]",
+                "returns": "chronological ascending events and meetings with location, start/end, participants, summary/excerpt, and structured booking/lodging/flight metadata",
             },
             "reportDaily": {
                 "usage": "brain --json report daily",
