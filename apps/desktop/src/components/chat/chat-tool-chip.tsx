@@ -44,7 +44,7 @@ function ChipFrame({
   return (
     <span
       className={cn(
-        'inline-flex max-w-full select-none items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs leading-tight backdrop-blur-xs',
+        'inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs leading-tight backdrop-blur-xs',
         errored
           ? 'border-destructive/25 bg-destructive/10 text-destructive'
           : pending
@@ -53,7 +53,7 @@ function ChipFrame({
       )}
     >
       {pending ? <Spinner /> : icon}
-      <span className="truncate">{children}</span>
+      <span className="truncate" data-selectable="true">{children}</span>
     </span>
   )
 }

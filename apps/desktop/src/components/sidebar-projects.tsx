@@ -13,20 +13,35 @@ export interface SidebarProjectsProps {
   route: Route
   /** Map of project id to open-task count, rendered as a quiet right-aligned pill. */
   openTaskCounts?: ReadonlyMap<string, number>
+  /** Optional controlled expansion state (preserved when the parent hides the sidebar). */
+  open?: boolean
+  /** Called when the user toggles the projects disclosure in controlled mode. */
+  onOpenChange?: (open: boolean) => void
 }
 
 export function SidebarProjects({
   activeSection,
   route,
   openTaskCounts,
+  open: controlledOpen,
+  onOpenChange,
 }: SidebarProjectsProps): ReactNode {
   const { navigate } = useRouter()
   const projects = useProjects()
-  const [open, setOpen] = useState(true)
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(true)
   const [createOpen, setCreateOpen] = useState(false)
+  const open = controlledOpen ?? uncontrolledOpen
   const active = activeSection === 'projects'
   const ProjectsIcon = open ? FolderOpen : FolderClosed
   const ExpandIcon = open ? ChevronDown : ChevronRight
+
+  function toggleOpen(): void {
+    const next = !open
+    if (controlledOpen === undefined) {
+      setUncontrolledOpen(next)
+    }
+    onOpenChange?.(next)
+  }
 
   function openProject(project: Project): void {
     navigate({ kind: 'project', id: project.id })
@@ -55,7 +70,7 @@ export function SidebarProjects({
           type="button"
           aria-label={open ? 'Collapse projects' : 'Expand projects'}
           aria-expanded={open}
-          onClick={() => setOpen((current) => !current)}
+          onClick={toggleOpen}
           className="inline-flex size-6 shrink-0 cursor-default select-none items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground"
         >
           <ExpandIcon className="size-3.5" />

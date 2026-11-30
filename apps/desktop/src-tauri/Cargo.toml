@@ -1,6 +1,6 @@
 [package]
 name = "local-brain-desktop"
-version = "0.1.22"
+version = "0.1.25"
 edition = "2021"
 description = "Local Brain desktop app (Tauri 2 shell)"
 
@@ -31,6 +31,7 @@ time = { version = "0.3.49", features = ["formatting"] }
 # (fastembed downloads silently inside `try_new`).
 fastembed = { workspace = true }
 hf-hub = { workspace = true }
+tempfile = { workspace = true }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"
@@ -41,6 +42,3 @@ tauri-plugin-process = "2"
 # `window.set_effects(None)` is a no-op on macOS and repeated `set_effects`
 # calls stack NSVisualEffectView subviews without clearing first.
 window-vibrancy = "0.6"
-
-[dev-dependencies]
-tempfile = { workspace = true }

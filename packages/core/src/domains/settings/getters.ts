@@ -2,9 +2,9 @@ import { db } from '../../db/client'
 
 /**
  * The `settings` table is a typed key/value store: `value_json` holds a JSON
- * document per key. Product policy (model boundary, storage path)
+ * document per key. Product policy (CLI AI preferences, embeddings settings)
  * reads/writes through these helpers and the typed accessors in `model.ts`.
- * Provider *secrets* never live here — those belong in the OS keychain (Plan 08).
+ * Secrets never belong in the `settings` table.
  */
 
 export async function getSettingRaw(key: string): Promise<unknown> {

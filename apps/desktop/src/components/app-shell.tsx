@@ -91,6 +91,7 @@ export function AppShell(): ReactNode {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [taskCreateOpen, setTaskCreateOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => readSidebarCollapsed())
+  const [projectsOpen, setProjectsOpen] = useState(true)
   const mainRef = useRef<HTMLElement>(null)
   const previousEntryKeyRef = useRef(entryKey)
   const scrollPositionsRef = useRef(new Map<string, { left: number; top: number }>())
@@ -163,8 +164,8 @@ export function AppShell(): ReactNode {
       <div className={cn('relative flex h-full min-h-0', hasMacosTitleBarOverlay && 'lb-window-rim')}>
         <WindowDragRegion />
         {!sidebarCollapsed ? (
-          <aside className="lb-sidebar-surface flex min-h-0 w-[216px] shrink-0 select-none flex-col">
-            <div aria-hidden className="h-12 shrink-0" />
+          <aside className="lb-sidebar-surface flex min-h-0 w-[216px] shrink-0 select-none flex-col pt-4">
+            <div aria-hidden className="h-8 shrink-0" />
             <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 py-1">
               <nav className="flex flex-col gap-0.5">
                 {NAV.map((item) => {
@@ -213,14 +214,16 @@ export function AppShell(): ReactNode {
                     activeSection={activeSection}
                     route={route}
                     openTaskCounts={openTaskCountsByProject}
+                    open={projectsOpen}
+                    onOpenChange={setProjectsOpen}
                   />
                 </div>
               </nav>
             </div>
-            <div className="shrink-0 pb-3 pt-1">
+            <div className="shrink-0 pt-1">
               <UpdateNotice />
               <SyncHealthPill />
-              <div className="flex items-start gap-1 border-t border-border/50 px-2.5 pt-2">
+              <div className="flex items-start gap-1 border-t border-border/50 px-2.5 py-2">
                 <BrainSwitcher />
                 <button
                   type="button"

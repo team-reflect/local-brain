@@ -144,7 +144,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
       <Message align="end">
         <MessageContent>
           <Bubble variant="muted">
-            <BubbleContent className="rounded-xl px-3.5 py-2.5 leading-6">
+            <BubbleContent className="select-text rounded-xl px-3.5 py-2.5 leading-6">
               {message.parts.map((part, index) => {
                 if (part.type === 'text') {
                   return (
@@ -177,7 +177,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
                   return (
                     <div
                       key={`${message.id}-${index}`}
-                      className="whitespace-pre-wrap text-sm leading-6 text-foreground"
+                      className="select-text whitespace-pre-wrap text-sm leading-6 text-foreground"
                     >
                       {text}
                     </div>

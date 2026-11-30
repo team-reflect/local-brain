@@ -23,15 +23,14 @@ export function EmptyState({
     <div
       className={cn(
         'flex flex-col items-center justify-center gap-1.5 px-6 py-10 text-center',
-        variant === 'panel' &&
-          'rounded-xl border border-dashed border-border/80 bg-card/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xs',
+        variant === 'panel' && 'lb-empty-panel rounded-xl border border-dashed border-border/80',
         className,
       )}
     >
       {icon ? (
         <div
           aria-hidden
-          className="mb-1.5 flex size-10 items-center justify-center rounded-xl border border-border/80 bg-card/65 text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_2px_8px_rgba(0,0,0,0.06)] backdrop-blur-sm"
+          className="lb-empty-medallion mb-1.5 flex size-10 items-center justify-center rounded-xl border border-border/80 text-muted-foreground"
         >
           {icon}
         </div>
