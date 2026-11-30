@@ -208,12 +208,10 @@ describe('ChatSurface', () => {
   it('lets the chat composer choose another configured provider model', async () => {
     await renderReadyChat()
 
-    const modelSelect = screen.getByLabelText('Model') as HTMLSelectElement
-    const mini = Array.from(modelSelect.options).find((option) => option.text === 'GPT-5.4 mini')
-    expect(mini).toBeDefined()
-    if (!mini) throw new Error('Expected GPT-5.4 mini to be available.')
-
-    fireEvent.change(modelSelect, { target: { value: mini.value } })
+    const trigger = screen.getByRole('button', { name: 'Model' })
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+    const mini = await screen.findByRole('menuitem', { name: 'GPT-5.4 mini' })
+    fireEvent.click(mini)
 
     await waitFor(() =>
       expect(transportMocks.options?.modelSelection).toEqual({
@@ -1073,8 +1071,8 @@ describe('ChatSurface', () => {
 
     await renderReadyChat()
 
-    const modelSelect = screen.getByLabelText('Model') as HTMLSelectElement
-    expect(modelSelect.value).not.toBe('')
+    const modelTrigger = screen.getByRole('button', { name: 'Model' })
+    expect(modelTrigger.textContent?.trim()).not.toBe('')
     expect(transportMocks.options?.modelSelection).toEqual({
       configId: 'provider-1',
       modelId: 'gpt-5.6',

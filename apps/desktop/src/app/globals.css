@@ -282,6 +282,10 @@
     background-image: none;
   }
 
+  select.appearance-none::picker-icon {
+    display: none;
+  }
+
   /* Compact inline code inside editorial prose (briefs, notes, chat) without
      awkward horizontal spacing inside parentheses. */
   .lb-prose :not(pre) > code {

@@ -5,7 +5,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
-import { ArrowUp } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown } from 'lucide-react'
 import {
   AI_PROVIDERS,
   defaultAiProvider,
@@ -14,7 +14,14 @@ import {
   type AiProvidersState,
 } from '@local-brain/core'
 import { Button } from '../button'
-import { NativeSelect } from '../ui/native-select'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '../ui/dropdown-menu'
 import type { LanguageModelSelection } from '../../lib/ai/provider'
 
 export const CHAT_COMPOSER_PLACEHOLDER =
@@ -145,9 +152,8 @@ export function ChatComposer({
     return [...groups, [option]]
   }, [])
 
-  const effectiveSelectedValue = modelOptions.some((option) => option.value === selectedModelValue)
-    ? (selectedModelValue ?? '')
-    : (modelOptions[0]?.value ?? '')
+  const selectedOption =
+    modelOptions.find((option) => option.value === selectedModelValue) ?? modelOptions[0] ?? null
 
   const empty = draft.trim().length === 0
   return (
@@ -167,24 +173,43 @@ export function ChatComposer({
           className="field-sizing-content max-h-48 min-h-[60px] w-full resize-none overflow-y-auto bg-transparent px-4 pt-3.5 text-sm leading-6 text-foreground outline-none placeholder:text-muted-foreground"
         />
         <div className="flex items-center gap-2 px-3 pb-2.5">
-          {modelOptions.length > 0 ? (
-            <NativeSelect
-              aria-label="Model"
-              value={effectiveSelectedValue}
-              disabled={pending}
-              onChange={(event) => setSelectedModelValue(event.target.value)}
-              className="h-8 w-auto max-w-56 rounded-md border-border/60 bg-secondary/50 py-1 pl-2.5 text-xs font-medium text-muted-foreground shadow-none hover:bg-secondary hover:text-foreground"
-            >
-              {optionGroups.map((group) => (
-                <optgroup key={group[0]?.configId} label={group[0]?.groupLabel}>
-                  {group.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </NativeSelect>
+          {selectedOption ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="Model"
+                  disabled={pending}
+                  className="inline-flex h-8 max-w-56 items-center gap-1.5 rounded-md border border-border/60 bg-secondary/50 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+                >
+                  <span className="truncate">{selectedOption.label}</span>
+                  <ChevronDown aria-hidden className="size-3.5 shrink-0 opacity-75" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" side="top" className="w-56">
+                {optionGroups.map((group, groupIndex) => (
+                  <div key={group[0]?.configId ?? groupIndex}>
+                    {groupIndex > 0 ? <DropdownMenuSeparator /> : null}
+                    <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
+                      {group[0]?.groupLabel}
+                    </DropdownMenuLabel>
+                    {group.map((option) => {
+                      const active = option.value === selectedOption.value
+                      return (
+                        <DropdownMenuItem
+                          key={option.value}
+                          onSelect={() => setSelectedModelValue(option.value)}
+                          className="flex items-center justify-between gap-2 text-xs"
+                        >
+                          <span className="truncate">{option.label}</span>
+                          {active ? <Check aria-hidden className="size-3.5 shrink-0 text-primary" /> : null}
+                        </DropdownMenuItem>
+                      )
+                    })}
+                  </div>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
           ) : null}
           <div className="flex-1" />
           <span className="hidden text-[11px] text-muted-foreground/80 select-none sm:inline">

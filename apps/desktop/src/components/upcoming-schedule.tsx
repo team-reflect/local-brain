@@ -20,6 +20,14 @@ interface EventDayGroup {
   events: UpcomingEvent[]
 }
 
+function isAllDayEvent(event: UpcomingEvent): boolean {
+  if (event.isAllDay) return true
+  if (/^\d{4}-\d{2}-\d{2}$/.test(event.occurredAt.trim())) return true
+  // Legacy calendar imports sometimes store all-day events at midnight UTC without isAllDay set.
+  if (event.durationSeconds !== null && event.durationSeconds >= 23 * 3600) return true
+  return false
+}
+
 /**
  * Detect overlapping timed events on the same local calendar day.
  * All-day events are excluded because they do not block specific time slots.
@@ -29,7 +37,7 @@ export function detectEventConflicts(events: readonly UpcomingEvent[]): Set<stri
   const byDay = new Map<string, Array<{ id: string; startMs: number; endMs: number }>>()
 
   for (const event of events) {
-    if (event.isAllDay) continue
+    if (isAllDayEvent(event)) continue
     const startMs = Date.parse(event.occurredAt)
     if (Number.isNaN(startMs)) continue
 
@@ -88,9 +96,19 @@ export function groupUpcomingEventsByDay(
       dayKey,
       headerLabel: formatDayEyebrow(dayKey),
       dayBadge: dayKey === today ? 'Today' : dayKey === tomorrow ? 'Tomorrow' : null,
-      events: dayEvents,
+      events: [...dayEvents].sort((a, b) => {
+        const aAllDay = isAllDayEvent(a)
+        const bAllDay = isAllDayEvent(b)
+        if (aAllDay !== bAllDay) return aAllDay ? -1 : 1
+        const aMs = Date.parse(a.occurredAt)
+        const bMs = Date.parse(b.occurredAt)
+        if (!Number.isNaN(aMs) && !Number.isNaN(bMs) && aMs !== bMs) return aMs - bMs
+        return (a.title ?? '').localeCompare(b.title ?? '')
+      }),
     }))
 }
+
+const INITIAL_VISIBLE_DAYS = 3
 
 /**
  * Compact executive schedule strip for Today. Supports switching between 7-day
@@ -99,6 +117,7 @@ export function groupUpcomingEventsByDay(
  */
 export function UpcomingSchedule(): ReactNode {
   const [days, setDays] = useState<ScheduleWindow>(7)
+  const [showAllDays, setShowAllDays] = useState(false)
   const { openInspector } = useInspector()
   const query = useUpcomingEvents(days)
   const today = localDateString()
@@ -106,6 +125,12 @@ export function UpcomingSchedule(): ReactNode {
   const events = query.data ?? []
   const conflicts = useMemo(() => detectEventConflicts(events), [events])
   const groups = useMemo(() => groupUpcomingEventsByDay(events, today), [events, today])
+  const visibleGroups = showAllDays ? groups : groups.slice(0, INITIAL_VISIBLE_DAYS)
+  const hiddenDayCount = Math.max(0, groups.length - visibleGroups.length)
+  const hiddenEventCount = useMemo(
+    () => groups.slice(INITIAL_VISIBLE_DAYS).reduce((sum, g) => sum + g.events.length, 0),
+    [groups],
+  )
 
   return (
     <section aria-label="Upcoming schedule" className="flex flex-col gap-2">
@@ -160,9 +185,10 @@ export function UpcomingSchedule(): ReactNode {
             No upcoming events in the next {days} days.
           </p>
         ) : (
-          <div className="divide-y divide-border/70">
-            {groups.map((group) => (
-              <div key={group.dayKey} className="px-3.5 py-2.5">
+          <>
+            <div className="divide-y divide-border/70">
+              {visibleGroups.map((group) => (
+                <div key={group.dayKey} className="px-3.5 py-2.5">
                 <div className="mb-1.5 flex items-center gap-2 px-1">
                   <span className="lb-tabular font-mono text-[10.5px] font-semibold tracking-wider text-muted-foreground">
                     {group.headerLabel}
@@ -243,7 +269,21 @@ export function UpcomingSchedule(): ReactNode {
                 </ul>
               </div>
             ))}
-          </div>
+            </div>
+            {hiddenDayCount > 0 || showAllDays ? (
+              <div className="border-t border-border/70 px-3.5 py-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowAllDays((prev) => !prev)}
+                  className="text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  {showAllDays
+                    ? 'Show fewer days'
+                    : `Show ${hiddenEventCount} more ${hiddenEventCount === 1 ? 'event' : 'events'} across ${hiddenDayCount} ${hiddenDayCount === 1 ? 'day' : 'days'}`}
+                </button>
+              </div>
+            ) : null}
+          </>
         )}
       </div>
     </section>
@@ -268,8 +308,7 @@ function formatDayEyebrow(dayKey: string): string {
 }
 
 function formatEventTime(event: UpcomingEvent): string {
-  if (event.isAllDay) return 'All day'
-  if (/^\d{4}-\d{2}-\d{2}$/.test(event.occurredAt.trim())) return 'All day'
+  if (isAllDayEvent(event)) return 'All day'
   const date = new Date(event.occurredAt)
   if (Number.isNaN(date.getTime())) return '—'
   return date.toLocaleTimeString(undefined, {

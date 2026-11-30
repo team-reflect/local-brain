@@ -126,12 +126,12 @@ export function GraphControlDock({
 
   return (
     <div
-      className="pointer-events-none absolute inset-x-4 bottom-4 z-20 flex justify-center"
+      className="pointer-events-none absolute inset-x-3 bottom-4 z-20 flex justify-center"
       data-testid="graph-control-dock"
     >
-      <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-1.5 rounded-2xl border border-border/80 bg-card/85 px-2.5 py-2 shadow-lg backdrop-blur-md">
+      <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-1 rounded-2xl border border-border/80 bg-card/90 px-2 py-1.5 shadow-lg backdrop-blur-md xl:flex-nowrap">
         {/* Quick Focus Search */}
-        <div className="relative flex min-w-[13rem] flex-1 items-center sm:w-56 sm:flex-initial">
+        <div className="relative flex w-44 shrink-0 items-center">
           <Search
             aria-hidden
             className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"

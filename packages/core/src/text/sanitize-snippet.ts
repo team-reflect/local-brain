@@ -53,7 +53,10 @@ export function sanitizeSnippet(
 
   if (options.maxLength !== undefined && options.maxLength > 0 && text.length > options.maxLength) {
     if (options.maxLength === 1) return '…'
-    text = `${text.slice(0, options.maxLength - 1).trimEnd()}…`
+    const slice = text.slice(0, options.maxLength - 1)
+    const lastSpace = slice.lastIndexOf(' ')
+    const boundary = lastSpace >= Math.floor((options.maxLength - 1) * 0.6) ? slice.slice(0, lastSpace) : slice
+    text = `${boundary.trimEnd()}…`
   }
 
   return text

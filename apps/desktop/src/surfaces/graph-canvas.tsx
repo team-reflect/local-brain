@@ -63,7 +63,11 @@ export function GraphCanvas({
   onPointerEnd,
 }: GraphCanvasProps): ReactNode {
   const labelBudget = maxVisibleLabelsForScale(viewport.scale)
-  const labelFontSize = Math.max(9.5, Math.min(12.5, 11.5 / Math.pow(viewport.scale, 0.35)))
+  // Scale SVG text proportionally to large graph viewBoxes so top constellation
+  // labels remain legible (~11px on screen) at default 100% zoom.
+  const viewBoxScale = Math.max(1, Math.min(2.1, layout.width / 1000))
+  const labelFontSize =
+    Math.max(10, Math.min(13, 12 / Math.pow(viewport.scale, 0.35))) * viewBoxScale
 
   return (
     <svg

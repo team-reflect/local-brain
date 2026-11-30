@@ -41,7 +41,7 @@ export function LinkedRecords({
           const subtitle = hint(record.subtitle)
           const canOpen = onOpenRecord !== undefined || route !== null
           return (
-            <li key={`${record.kind}:${record.id}`} className="group flex items-center gap-1">
+            <li key={`${record.kind}:${record.id}`} className="group flex min-w-0 items-center gap-1">
               <button
                 type="button"
                 disabled={!canOpen}
@@ -56,11 +56,11 @@ export function LinkedRecords({
                       }
                     : undefined
                 }
-                className="flex flex-1 items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-sm enabled:hover:bg-secondary/60 disabled:cursor-default"
+                className="flex min-w-0 flex-1 items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-sm enabled:hover:bg-secondary/60 disabled:cursor-default"
               >
-                <span className="truncate text-foreground">{record.title}</span>
+                <span className="min-w-0 flex-1 truncate text-foreground">{record.title}</span>
                 {subtitle ? (
-                  <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                  <span className="lb-tabular shrink-0 font-mono text-[11px] text-muted-foreground">
                     {subtitle}
                   </span>
                 ) : null}

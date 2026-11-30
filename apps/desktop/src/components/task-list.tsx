@@ -179,7 +179,7 @@ export function TaskBucketSection({
     <section
       aria-label={title}
       className={cn(
-        'overflow-hidden rounded-xl border bg-card',
+        'shrink-0 overflow-hidden rounded-xl border bg-card',
         tone === 'danger' ? 'border-destructive/25' : 'border-border',
       )}
     >
@@ -235,14 +235,14 @@ export function TaskRowsTable({
   onArchive,
 }: TaskRowsTableProps): ReactNode {
   return (
-    <table className="w-full border-collapse text-sm">
+    <table className="w-full table-fixed border-collapse text-sm">
       <thead>
         <tr className="border-b border-border/80 bg-secondary/25 text-left">
-          <th className="w-9 py-2 pr-0 pl-3" aria-label="Complete" />
+          <th className="w-10 py-2 pr-0 pl-3" aria-label="Complete" />
           <th className={cn('px-3 py-2', sectionLabel)}>Task</th>
-          <th className={cn('w-36 px-3 py-2', sectionLabel)}>Project</th>
-          {showStatusColumn ? <th className={cn('w-28 px-3 py-2', sectionLabel)}>Status</th> : null}
-          <th className={cn('w-32 px-3 py-2', sectionLabel)}>
+          <th className={cn('w-32 px-3 py-2', sectionLabel)}>Project</th>
+          {showStatusColumn ? <th className={cn('w-24 px-3 py-2', sectionLabel)}>Status</th> : null}
+          <th className={cn('w-28 px-3 py-2', sectionLabel)}>
             {dateColumnMode === 'updated' ? 'Updated' : 'Due'}
           </th>
           <th className="w-28 px-3 py-2 text-right" aria-label="Actions" />
