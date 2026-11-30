@@ -8,10 +8,10 @@ import {
 import { ArrowUp, Check, ChevronDown } from 'lucide-react'
 import {
   AI_PROVIDERS,
-  defaultAiProvider,
-  type AiProviderConfig,
-  type AiProviderInfo,
-  type AiProvidersState,
+  resolveActiveCliProvider,
+  type AiProviderId,
+  type CliAiDetection,
+  type ModelSettings,
 } from '@local-brain/core'
 import { Button } from '../button'
 import {
@@ -28,77 +28,103 @@ export const CHAT_COMPOSER_PLACEHOLDER =
   'Ask anything across your emails, notes, calendar, tasks, and people…'
 
 export interface ChatModelOption {
-  configId: string
+  provider: AiProviderId
+  model: string | null
   groupLabel: string
   label: string
-  modelId: string
+  triggerLabel: string
   value: string
-  catalog: boolean
 }
 
-function modelValue(configId: string, modelId: string): string {
-  return `${encodeURIComponent(configId)}:${encodeURIComponent(modelId)}`
+function modelValue(provider: AiProviderId, model: string | null): string {
+  return model === null ? `${provider}:` : `${provider}:${encodeURIComponent(model)}`
 }
 
-function lookupProviderInfo(providerId: string): AiProviderInfo | null {
-  return AI_PROVIDERS.find((candidate) => candidate.id === providerId) ?? null
-}
-
-function providerGroupLabel(
-  config: AiProviderConfig,
-  providerLabel: string,
-  providers: readonly AiProviderConfig[],
-): string {
-  const duplicated = providers.filter((entry) => entry.provider === config.provider).length > 1
-  return duplicated && config.keyHint ? `${providerLabel} (${config.keyHint})` : providerLabel
+function shortProviderLabel(provider: AiProviderId): string {
+  return provider === 'claude' ? 'Claude' : 'Codex'
 }
 
 /**
- * Build selectable chat model options from configured providers, gracefully
- * skipping unrecognized provider IDs or empty/missing saved model names.
+ * Build selectable chat model options from detected available CLIs, including
+ * each CLI's subscription default, its curated models, and any custom saved
+ * model override.
  */
-export function buildChatModelOptions(settings: AiProvidersState | undefined): ChatModelOption[] {
-  if (!settings) return []
+export function buildChatModelOptions(
+  detection: CliAiDetection | undefined,
+  settings?: ModelSettings,
+): ChatModelOption[] {
+  if (!detection) return []
 
-  return settings.providers.flatMap((config) => {
-    const provider = lookupProviderInfo(config.provider)
-    if (!provider) return []
-    const groupLabel = providerGroupLabel(config, provider.label, settings.providers)
-    return provider.models.map((model) => ({
-      configId: config.id,
-      groupLabel,
-      label: model.label,
-      modelId: model.id,
-      value: modelValue(config.id, model.id),
-      catalog: true,
-    }))
+  return AI_PROVIDERS.flatMap((provider) => {
+    if (!detection[provider.id].available) return []
+
+    const shortLabel = shortProviderLabel(provider.id)
+    const options: ChatModelOption[] = [
+      {
+        provider: provider.id,
+        model: null,
+        groupLabel: provider.label,
+        label: 'Default',
+        triggerLabel: provider.label,
+        value: modelValue(provider.id, null),
+      },
+      ...provider.models.map((model) => ({
+        provider: provider.id,
+        model: model.id,
+        groupLabel: provider.label,
+        label: model.label,
+        triggerLabel: `${shortLabel} · ${model.label}`,
+        value: modelValue(provider.id, model.id),
+      })),
+    ]
+
+    const configuredModel = settings?.models[provider.id]?.trim() ?? ''
+    if (
+      configuredModel.length > 0 &&
+      !provider.models.some((model) => model.id === configuredModel)
+    ) {
+      options.push({
+        provider: provider.id,
+        model: configuredModel,
+        groupLabel: provider.label,
+        label: configuredModel,
+        triggerLabel: `${shortLabel} · ${configuredModel}`,
+        value: modelValue(provider.id, configuredModel),
+      })
+    }
+
+    return options
   })
 }
 
 /**
- * Pick the active default model value, falling back cleanly to the configured
- * provider's first curated model whenever the saved model is missing,
- * deprecated, or invalid.
+ * Pick the active default model value matching the resolved CLI provider and
+ * configured model override, falling back to that provider's default option.
  */
 export function defaultModelValue(
-  settings: AiProvidersState | undefined,
+  settings: ModelSettings | undefined,
+  detection: CliAiDetection | undefined,
   options: readonly ChatModelOption[],
 ): string | null {
-  if (!settings || options.length === 0) return null
-  const configured = defaultAiProvider(settings)
-  if (!configured) return options[0]?.value ?? null
-  const trimmedModel = configured.model.trim()
-  if (trimmedModel.length > 0) {
-    const exactMatch = options.find(
-      (option) => option.configId === configured.id && option.modelId === trimmedModel,
-    )
-    if (exactMatch) return exactMatch.value
+  if (options.length === 0) return null
+
+  if (settings && detection) {
+    const resolved = resolveActiveCliProvider(settings, detection)
+    if (resolved.ok) {
+      const exactMatch = options.find(
+        (option) =>
+          option.provider === resolved.provider && option.model === resolved.model,
+      )
+      if (exactMatch) return exactMatch.value
+
+      const providerDefault = options.find(
+        (option) => option.provider === resolved.provider && option.model === null,
+      )
+      if (providerDefault) return providerDefault.value
+    }
   }
-  return (
-    options.find((option) => option.configId === configured.id)?.value ??
-    options[0]?.value ??
-    null
-  )
+
+  return options[0]?.value ?? null
 }
 
 export function modelSelectionForValue(
@@ -106,7 +132,7 @@ export function modelSelectionForValue(
   value: string | null,
 ): LanguageModelSelection | null {
   const option = options.find((candidate) => candidate.value === value) ?? options[0] ?? null
-  return option ? { configId: option.configId, modelId: option.modelId } : null
+  return option ? { provider: option.provider, model: option.model } : null
 }
 
 export function ChatComposer({
@@ -145,7 +171,7 @@ export function ChatComposer({
 
   const optionGroups = modelOptions.reduce<ChatModelOption[][]>((groups, option) => {
     const last = groups[groups.length - 1]
-    if (last?.[0]?.configId === option.configId) {
+    if (last?.[0]?.provider === option.provider) {
       last.push(option)
       return groups
     }
@@ -182,13 +208,13 @@ export function ChatComposer({
                   disabled={pending}
                   className="inline-flex h-8 max-w-56 items-center gap-1.5 rounded-md border border-border/60 bg-secondary/50 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
                 >
-                  <span className="truncate">{selectedOption.label}</span>
+                  <span className="truncate">{selectedOption.triggerLabel}</span>
                   <ChevronDown aria-hidden className="size-3.5 shrink-0 opacity-75" />
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" side="top" className="w-56">
                 {optionGroups.map((group, groupIndex) => (
-                  <div key={group[0]?.configId ?? groupIndex}>
+                  <div key={group[0]?.provider ?? groupIndex}>
                     {groupIndex > 0 ? <DropdownMenuSeparator /> : null}
                     <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
                       {group[0]?.groupLabel}

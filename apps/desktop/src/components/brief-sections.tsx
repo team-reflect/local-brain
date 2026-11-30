@@ -270,7 +270,7 @@ export function DailyBriefPanel({
         onClick={onConfigure}
         className="h-auto px-0 text-[11px] font-medium text-muted-foreground underline-offset-4 hover:bg-transparent hover:text-foreground hover:underline"
       >
-        Add provider
+        Configure AI
       </Button>
     )
   ) : null
@@ -282,7 +282,7 @@ export function DailyBriefPanel({
     </Button>
   ) : (
     <Button size="sm" variant="primary" disabled={settingsLoading} onClick={onConfigure}>
-      Add provider
+      Configure AI
     </Button>
   )
 

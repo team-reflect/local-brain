@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
+import type { CliAiDetection } from '@local-brain/core'
 import { InspectorSheetProvider } from '../components/inspector-sheet'
 import { TodaySurface } from './today'
 import { useRouter } from '../routing/router'
@@ -41,28 +42,46 @@ function isDailyBriefNoteQuery(sql: string): boolean {
   return sql.includes('select * from "ai_notes"')
 }
 
+function makeDetection(available: boolean): CliAiDetection {
+  return {
+    claude: {
+      id: 'claude',
+      installed: available,
+      authenticated: available,
+      available,
+      binaryPath: available ? '/opt/homebrew/bin/claude' : null,
+      version: available ? 'claude 2.1.0' : null,
+      authSummary: available ? 'Claude Max (claude.ai)' : null,
+      detail: available ? null : 'Install Claude Code CLI and run `claude auth login`.',
+    },
+    codex: {
+      id: 'codex',
+      installed: false,
+      authenticated: false,
+      available: false,
+      binaryPath: null,
+      version: null,
+      authSummary: null,
+      detail: 'Install Codex CLI and run `codex login`.',
+    },
+  }
+}
+
 function installTodayBridge({
   hasBrief,
   briefContent,
+  cliAvailable = true,
 }: {
   hasBrief: boolean
   briefContent?: string
+  cliAvailable?: boolean
 }): void {
   installFakeBridge({
-    query: (sql, params) => {
-      const firstParam = params[0]
-      if (firstParam === 'model.aiProviders') {
-        return [
-          {
-            valueJson: JSON.stringify([
-              { id: 'provider-1', provider: 'openai', model: 'gpt-5.5', keyHint: '12345' },
-            ]),
-          },
-        ]
-      }
-      if (firstParam === 'model.defaultAiProviderId') {
-        return [{ valueJson: JSON.stringify('provider-1') }]
-      }
+    respond: (command) => {
+      if (command === 'cli_ai_detect') return makeDetection(cliAvailable)
+      return undefined
+    },
+    query: (sql) => {
       if (isDailyBriefNoteQuery(sql)) {
         return hasBrief ? savedDailyBriefRows(briefContent) : []
       }
@@ -144,12 +163,11 @@ describe('TodaySurface daily brief', () => {
   it('shows only a retryable error when the brief cannot be loaded', async () => {
     let briefAttempts = 0
     installFakeBridge({
-      query: (sql, params) => {
-        const firstParam = params[0]
-        if (firstParam === 'model.aiProviders') {
-          return [{ valueJson: JSON.stringify([]) }]
-        }
-        if (firstParam === 'model.defaultAiProviderId') return []
+      respond: (command) => {
+        if (command === 'cli_ai_detect') return makeDetection(false)
+        return undefined
+      },
+      query: (sql) => {
         if (isDailyBriefNoteQuery(sql)) {
           briefAttempts += 1
           return briefAttempts === 1
@@ -173,20 +191,11 @@ describe('TodaySurface daily brief', () => {
   it('keeps a stale brief visible when refreshing it fails', async () => {
     let briefAttempts = 0
     installFakeBridge({
-      query: (sql, params) => {
-        const firstParam = params[0]
-        if (firstParam === 'model.aiProviders') {
-          return [
-            {
-              valueJson: JSON.stringify([
-                { id: 'provider-1', provider: 'openai', model: 'gpt-5.5', keyHint: '12345' },
-              ]),
-            },
-          ]
-        }
-        if (firstParam === 'model.defaultAiProviderId') {
-          return [{ valueJson: JSON.stringify('provider-1') }]
-        }
+      respond: (command) => {
+        if (command === 'cli_ai_detect') return makeDetection(true)
+        return undefined
+      },
+      query: (sql) => {
         if (isDailyBriefNoteQuery(sql)) {
           briefAttempts += 1
           return briefAttempts === 1
@@ -207,14 +216,13 @@ describe('TodaySurface daily brief', () => {
     expect(briefAttempts).toBe(2)
   })
 
-  it('renders CLI-written daily briefs without desktop providers or auto-regeneration', async () => {
+  it('renders CLI-written daily briefs without desktop AI CLI or auto-regeneration and offers Configure AI', async () => {
     installFakeBridge({
-      query: (sql, params) => {
-        const firstParam = params[0]
-        if (firstParam === 'model.aiProviders') {
-          return [{ valueJson: JSON.stringify([]) }]
-        }
-        if (firstParam === 'model.defaultAiProviderId') return []
+      respond: (command) => {
+        if (command === 'cli_ai_detect') return makeDetection(false)
+        return undefined
+      },
+      query: (sql) => {
         if (isDailyBriefNoteQuery(sql)) {
           return [
             {
@@ -246,6 +254,15 @@ describe('TodaySurface daily brief', () => {
     expect(await screen.findByText('CLI synthesis:')).not.toBeNull()
     expect(screen.getByText('Reply to Maya before noon.')).not.toBeNull()
     expect(screen.getByText(/^Updated /)).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Configure AI' })).not.toBeNull()
+    expect(aiMocks.generateTodayDailyBrief).not.toHaveBeenCalled()
+  })
+
+  it('shows Configure AI when no brief exists and no local AI CLI is ready', async () => {
+    installTodayBridge({ hasBrief: false, cliAvailable: false })
+    renderWithProviders(<TodaySurface />)
+
+    expect(await screen.findByRole('button', { name: 'Configure AI' })).not.toBeNull()
     expect(aiMocks.generateTodayDailyBrief).not.toHaveBeenCalled()
   })
 })
@@ -263,8 +280,11 @@ describe('TodaySurface command center layout & interactions', () => {
 
   it('greets by first name, omits BrainHealthStrip, and routes Quick Ask to /chat?q=...', async () => {
     installFakeBridge({
-      query: (sql, params) => {
-        if (params[0] === 'model.aiProviders') return [{ valueJson: JSON.stringify([]) }]
+      respond: (command) => {
+        if (command === 'cli_ai_detect') return makeDetection(false)
+        return undefined
+      },
+      query: (sql) => {
         if (isDailyBriefNoteQuery(sql)) return savedDailyBriefRows()
         if (sql.includes('from "people"') && sql.includes('"is_self" = ?')) {
           return [{ id: 'self-1', full_name: 'Alex MacCaw', preferred_name: null, is_self: 1 }]
@@ -303,8 +323,11 @@ describe('TodaySurface command center layout & interactions', () => {
     const pastIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString()
 
     installFakeBridge({
-      query: (sql, params) => {
-        if (params[0] === 'model.aiProviders') return [{ valueJson: JSON.stringify([]) }]
+      respond: (command) => {
+        if (command === 'cli_ai_detect') return makeDetection(false)
+        return undefined
+      },
+      query: (sql) => {
         if (isDailyBriefNoteQuery(sql)) return savedDailyBriefRows()
         if (sql.includes('left join "interaction_event_details"')) {
           return [

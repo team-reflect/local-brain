@@ -30,10 +30,8 @@ time = { version = "0.3.49", features = ["formatting"] }
 # (fastembed downloads silently inside `try_new`).
 fastembed = { workspace = true }
 hf-hub = { workspace = true }
+tempfile = { workspace = true }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
-
-[dev-dependencies]
-tempfile = { workspace = true }

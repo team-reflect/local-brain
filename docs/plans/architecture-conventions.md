@@ -9,7 +9,8 @@ base while preserving Local Brain's SQLite-first product model.
 - Binary asset bytes live as ordinary files under an app-managed `assets/` directory
   in the same brain root.
 - Rust owns database connections, migrations, transactions, SQLite extension loading,
-  keychain access, file-system access, and native packaging concerns.
+  local AI CLI detection and execution (`claude` / `codex`), file-system access, and
+  native packaging concerns.
 - TypeScript owns product policy, orchestration, retrieval, AI context assembly, and UI
   view models.
 - TypeScript accesses SQLite through a Kysely-over-Tauri-IPC bridge.
@@ -299,6 +300,10 @@ rebuilds, and lexical fallback if unavailable.
 
 ## Chat Safety And Context
 
+- Chat runs through the Vercel AI SDK (`ai`, `@ai-sdk/react`) backed by a custom
+  CLI-backed `LanguageModelV3` over Tauri IPC (`cli_ai_detect`, `cli_ai_start`,
+  `cli_ai_cancel`), using auto-detected local Claude CLI (`claude`) or Codex CLI
+  (`codex`) subscriptions without API keys or a hosted proxy.
 - Capture one brain identity at the start of a Chat turn. Pre/post-check reads so a
   switch discards in-flight results; pin conversation writes, generated titles, native
   mutations, and approvals to the captured path + generation.
@@ -365,11 +370,15 @@ Settings owns:
 
 - the active brain's identity: name, color, location, and schema version, plus
   the list of known brains (switch / forget / create / open)
-- AI providers
+- AI CLI preferences: detected Claude CLI (`claude`) and Codex CLI (`codex`) status,
+  preferred CLI (`auto`, `claude`, `codex`), optional per-CLI model override (blank uses
+  the CLI default), and optional custom binary path override
 - semantic search
 - external-model boundary configuration
 
-Provider keys belong in the OS keychain, not regular settings rows.
+Local Brain does not store AI provider API keys or manage provider secrets in the OS
+keychain; authentication stays with the user's locally signed-in `claude` or `codex`
+CLI session.
 
 Git, sync, backup, and export mechanics should not leak into launch UI. Future sync
 and backup/export flows are possible, but SQLite remains the source of truth for

@@ -1,124 +1,115 @@
 import {
-  AI_PROVIDERS,
-  aiKeySecretName,
-  apiKeyHint,
-  createConfiguredProvider,
+  aiProvider,
+  cliAiDetect,
   createModelExtractor,
-  defaultAiProvider,
   getModelSettings,
   installExtractionPipeline,
-  keychainGet,
-  keychainSet,
+  resolveActiveCliProvider,
   setModelProvider,
-  updateAiProvidersState,
-  type AiProviderConfig,
-  type AiProviderId,
+  type CliAiDetection,
+  type ModelCompletion,
+  type ModelProvider,
+  type ModelRequest,
+  type ModelSettings,
+  type ModelUsage,
+  type ResolvedCliProvider,
 } from '@local-brain/core'
+import { runCliAiOnce } from './cli-language-model'
 
 /**
- * Wire the BYOK model boundary for the desktop (Plans 06 + 08).
+ * Wire the local CLI model boundary for the desktop (Plans 06 + 08).
  *
- * The default provider is read from settings and its key from the OS keychain.
- * Local development can still use provider-specific VITE_* API key env vars as
- * no-persist escape hatches. With no configured provider/key, the extractor
- * no-ops.
- *
- * The model-backed extractor is registered regardless; it is a safe no-op until
- * a provider exists. Call after the Tauri bridge is installed.
+ * Local Brain auto-detects locally installed and signed-in Claude (`claude`)
+ * and Codex (`codex`) CLIs and routes background extraction through the active
+ * CLI with no API keys or keychain secrets. When no CLI is available, the
+ * model-backed extractor remains registered as a safe no-op.
  */
-/**
- * Resolve the active provider with one precedence shared by startup and live
- * refresh: provider-specific env vars win, then the configured keychain secret.
- */
-function envKeyFor(provider: AiProviderId): string | undefined {
-  const keys: Record<AiProviderId, string | undefined> = {
-    openai: import.meta.env['VITE_OPENAI_API_KEY'],
-    anthropic: import.meta.env['VITE_ANTHROPIC_API_KEY'],
-    google: import.meta.env['VITE_GOOGLE_API_KEY'],
-  }
-  const key = keys[provider]?.trim()
-  return key ? key : undefined
-}
 
-function envOnlyConfig(): { config: AiProviderConfig; key: string } | null {
-  for (const provider of AI_PROVIDERS) {
-    const key = envKeyFor(provider.id)
-    if (key) {
-      return {
-        key,
-        config: {
-          id: `env:${provider.id}`,
-          provider: provider.id,
-          model: provider.models[0].id,
-          keyHint: '',
-        },
-      }
+function serializeModelRequest(request: ModelRequest): { system: string | null; prompt: string } {
+  const systemParts: string[] = []
+  if (request.system.trim()) systemParts.push(request.system.trim())
+
+  const conversation = request.messages.filter((message) => {
+    if (message.role === 'system') {
+      const trimmed = message.content.trim()
+      if (trimmed) systemParts.push(trimmed)
+      return false
     }
-  }
-  return null
-}
-
-async function legacyAnthropicConfig(): Promise<{ config: AiProviderConfig; key: string } | null> {
-  let key: string | null
-  try {
-    key = await keychainGet('anthropic')
-  } catch {
-    return null
-  }
-  if (!key) return null
-
-  const provider = AI_PROVIDERS.find((candidate) => candidate.id === 'anthropic')!
-  const config: AiProviderConfig = {
-    id: 'legacy:anthropic',
-    provider: 'anthropic',
-    model: provider.models[0].id,
-    keyHint: apiKeyHint(key),
-  }
-
-  try {
-    await keychainSet(aiKeySecretName(config.id), key)
-    const migrated = await updateAiProvidersState((state) =>
-      state.providers.length === 0 ? { providers: [config], defaultProviderId: config.id } : state,
-    )
-    if (!migrated.providers.some((providerConfig) => providerConfig.id === config.id)) return null
-  } catch {
-    // Even if migration cannot persist, keep the legacy key working this session.
-  }
-
-  return { config, key }
-}
-
-async function resolveProvider(): Promise<{ config: AiProviderConfig; key: string } | null> {
-  const settings = await getModelSettings()
-  const config = defaultAiProvider({
-    providers: settings.providers,
-    defaultProviderId: settings.defaultProviderId,
+    return true
   })
-  if (!config) return envOnlyConfig() ?? (await legacyAnthropicConfig())
 
-  const envKey = envKeyFor(config.provider)
-  if (envKey) return { config, key: envKey }
+  const system = systemParts.length > 0 ? systemParts.join('\n\n') : null
+  if (conversation.length === 1 && conversation[0]?.role === 'user') {
+    return { system, prompt: conversation[0].content }
+  }
 
+  const prompt = conversation
+    .map((message) => `${message.role === 'assistant' ? 'Assistant' : 'User'}:\n${message.content}`)
+    .join('\n\n')
+
+  return { system, prompt }
+}
+
+function createCliExtractionProvider(
+  resolved: Extract<ResolvedCliProvider, { ok: true }>,
+): ModelProvider {
+  const info = aiProvider(resolved.provider)
+  return {
+    id: resolved.provider,
+    label: info.label,
+    model: resolved.model ?? 'default',
+    isAvailable: () => true,
+    async generate(request: ModelRequest): Promise<ModelCompletion> {
+      const { system, prompt } = serializeModelRequest(request)
+      const result = await runCliAiOnce({
+        provider: resolved.provider,
+        binaryPath: resolved.binaryPath,
+        model: resolved.model,
+        system,
+        prompt,
+      })
+      const usage: ModelUsage = {}
+      if (typeof result.inputTokens === 'number') usage.inputTokens = result.inputTokens
+      if (typeof result.outputTokens === 'number') usage.outputTokens = result.outputTokens
+
+      return {
+        text: result.text,
+        model: result.model ?? resolved.label,
+        ...(usage.inputTokens !== undefined || usage.outputTokens !== undefined ? { usage } : {}),
+      }
+    },
+  }
+}
+
+async function resolveCliProvider(precomputed?: {
+  settings: ModelSettings
+  detection: CliAiDetection
+}): Promise<ModelProvider | null> {
   try {
-    const key = await keychainGet(aiKeySecretName(config.id))
-    return key ? { config, key } : null
+    const settings = precomputed?.settings ?? (await getModelSettings())
+    const detection =
+      precomputed?.detection ??
+      (await cliAiDetect({
+        claudePath: settings.binaryPaths.claude,
+        codexPath: settings.binaryPaths.codex,
+      }))
+    const resolved = resolveActiveCliProvider(settings, detection)
+    return resolved.ok ? createCliExtractionProvider(resolved) : null
   } catch {
     return null
   }
 }
 
-function applyProvider(resolved: { config: AiProviderConfig; key: string } | null): void {
-  setModelProvider(
-    resolved ? createConfiguredProvider(resolved.config, resolved.key.trim(), globalThis.fetch) : null,
-  )
-}
-
+/** Register the extraction pipeline and detect an active local CLI provider. */
 export async function installModel(): Promise<void> {
   installExtractionPipeline(createModelExtractor())
-  applyProvider(await resolveProvider())
+  setModelProvider(await resolveCliProvider())
 }
 
-/** Re-read the key (same precedence as startup) and (de)register the provider live. */
-export async function refreshModelProvider(): Promise<void> {
-  applyProvider(await resolveProvider())
+/** Re-detect local CLIs and (de)register the extraction model provider live. */
+export async function refreshModelProvider(precomputed?: {
+  settings: ModelSettings
+  detection: CliAiDetection
+}): Promise<void> {
+  setModelProvider(await resolveCliProvider(precomputed))
 }

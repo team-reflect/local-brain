@@ -24,9 +24,9 @@ import {
 import { UpcomingSchedule } from '../components/upcoming-schedule'
 import { getProjectColor } from '../lib/project-colors'
 import {
+  useCliAiDetection,
   useDailyBriefNote,
   useGenerateDailyBrief,
-  useModelSettings,
   useProjects,
   useRecentInteractions,
   useSelf,
@@ -63,7 +63,7 @@ export function TodaySurface(): ReactNode {
   const tasks = useTasks()
   const projects = useProjects()
   const recentInteractions = useRecentInteractions(RECENT_INTERACTIONS_LIMIT)
-  const modelSettings = useModelSettings()
+  const cliDetection = useCliAiDetection()
   const dailyBrief = useDailyBriefNote(today)
   const generateBrief = useGenerateDailyBrief(today)
 
@@ -84,7 +84,9 @@ export function TodaySurface(): ReactNode {
 
   const firstName = extractFirstName(self.data?.preferredName, self.data?.fullName)
   const greeting = `${timeOfDayGreeting()}, ${firstName}`
-  const providersReady = Boolean(modelSettings.data && modelSettings.data.providers.length > 0)
+  const providersReady = Boolean(
+    cliDetection.data && (cliDetection.data.claude.available || cliDetection.data.codex.available),
+  )
 
   useEffect(() => {
     if (
@@ -172,7 +174,7 @@ export function TodaySurface(): ReactNode {
               error={generateBrief.error}
               loadError={dailyBrief.error}
               providersReady={providersReady}
-              settingsLoading={modelSettings.isPending}
+              settingsLoading={cliDetection.isPending}
               onGenerate={() => generateBrief.mutate()}
               onRetry={() => void dailyBrief.refetch()}
               onConfigure={() => navigate({ kind: 'settings', section: 'ai-providers' })}

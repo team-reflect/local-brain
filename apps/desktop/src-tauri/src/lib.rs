@@ -1,19 +1,19 @@
 //! The Local Brain desktop shell (Tauri 2). Rust owns the durable SQLite
-//! connection, the brain registry, the embedding runtime, and the keychain; the
-//! React frontend reaches them only through the `#[tauri::command]` handlers
-//! registered in [`run`]. The same `brain-schema` crate backs both this shell
-//! and the `brain` CLI sidecar, so the desktop writer and CLI reader never skew
-//! on schema or SQLite version.
+//! connection, the brain registry, the embedding runtime, and the local CLI AI
+//! runner; the React frontend reaches them only through the `#[tauri::command]`
+//! handlers registered in [`run`]. The same `brain-schema` crate backs both this
+//! shell and the `brain` CLI sidecar, so the desktop writer and CLI reader never
+//! skew on schema or SQLite version.
 
 mod brains;
 mod cli;
+mod cli_ai;
 mod commands;
 mod db;
 mod devtools;
 mod embed;
 mod error;
 mod fs;
-mod keychain;
 mod skill;
 
 pub use error::{AppError, AppResult};
@@ -57,6 +57,7 @@ pub fn run() {
         .manage(db_state)
         .manage(brains)
         .manage(embed::EmbedState::default())
+        .manage(cli_ai::CliAiState::default())
         .invoke_handler(tauri::generate_handler![
             commands::app_version,
             commands::database_path,
@@ -64,6 +65,9 @@ pub fn run() {
             cli::cli_status,
             cli::cli_install,
             cli::cli_uninstall,
+            cli_ai::cli_ai_detect,
+            cli_ai::cli_ai_start,
+            cli_ai::cli_ai_cancel,
             skill::skill_status,
             skill::skill_install,
             skill::skill_uninstall,
@@ -88,10 +92,6 @@ pub fn run() {
             embed::embed_clear,
             fs::read_text_file,
             fs::read_text_folder,
-            keychain::keychain_set,
-            keychain::keychain_get,
-            keychain::keychain_has,
-            keychain::keychain_delete,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Local Brain application");

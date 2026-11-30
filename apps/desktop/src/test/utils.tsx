@@ -49,6 +49,29 @@ export function installFakeBridge(options: FakeBridgeOptions = {}): void {
           return Promise.resolve({ databasePath: '/test/brain.sqlite', generation: 1 })
         case 'app_version':
           return Promise.resolve({ name: 'Local Brain', version: '0.1.0', platform: 'test' })
+        case 'cli_ai_detect':
+          return Promise.resolve({
+            claude: {
+              id: 'claude',
+              installed: false,
+              authenticated: false,
+              available: false,
+              binaryPath: null,
+              version: null,
+              authSummary: null,
+              detail: 'Install Claude Code CLI and run `claude auth login`.',
+            },
+            codex: {
+              id: 'codex',
+              installed: false,
+              authenticated: false,
+              available: false,
+              binaryPath: null,
+              version: null,
+              authSummary: null,
+              detail: 'Install Codex CLI and run `codex login`.',
+            },
+          })
         case 'cli_status':
           return Promise.resolve({
             supported: true,
