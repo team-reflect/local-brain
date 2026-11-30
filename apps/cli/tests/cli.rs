@@ -239,7 +239,7 @@ fn contract_reports_agent_cli_contract() {
     );
     assert_eq!(
         contract["commands"]["retrieve"]["usage"],
-        "brain --json retrieve [query] [--record-type <type>...] [--kind <interaction-kind>...] [--after <iso|date>] [--before <iso|date>] [--sort relevance|recency] [--limit 20]"
+        "brain --json retrieve [query] [--record-type <type>...] [--kind <interaction-kind>...] [--person <name-or-id>] [--project <name-or-id>] [--after <iso|date>] [--before <iso|date>] [--sort relevance|recency] [--limit 20] [--max-per-record <n>]"
     );
     assert_eq!(
         contract["commands"]["getRecords"]["usage"],
@@ -7945,19 +7945,27 @@ fn repair_chunks_dedupe_exact_previews_preserves_evidence_and_is_idempotent() {
 fn repair_chunks_dedupe_exact_scans_an_existing_record_without_chunks() {
     let dir = TempDir::new().unwrap();
     let db = db_path(&dir);
-    let task = run_json(
+    let interaction = run_json(
         &db,
-        &["--json", "add", "task", "--title", "No projected body"],
+        &[
+            "--json",
+            "add",
+            "interaction",
+            "--kind",
+            "note",
+            "--title",
+            "No projected body",
+        ],
     );
-    let task_id = task["id"].as_str().unwrap();
-    let task_ref = format!("task:{task_id}");
+    let interaction_id = interaction["id"].as_str().unwrap();
+    let record_ref = format!("interaction:{interaction_id}");
 
     let conn = Connection::open(&db).unwrap();
     let chunks: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM content_chunks
-             WHERE record_type = 'task' AND record_id = ?1",
-            [task_id],
+             WHERE record_type = 'interaction' AND record_id = ?1",
+            [interaction_id],
             |row| row.get(0),
         )
         .unwrap();
@@ -7972,7 +7980,7 @@ fn repair_chunks_dedupe_exact_scans_an_existing_record_without_chunks() {
             "chunks",
             "dedupe-exact",
             "--record",
-            &task_ref,
+            &record_ref,
         ],
     );
     assert_eq!(preview["mode"], "preview");
@@ -7984,7 +7992,7 @@ fn repair_chunks_dedupe_exact_scans_an_existing_record_without_chunks() {
 
     let text_preview = run(
         &db,
-        &["repair", "chunks", "dedupe-exact", "--record", &task_ref],
+        &["repair", "chunks", "dedupe-exact", "--record", &record_ref],
     );
     assert!(text_preview.status.success());
     let stdout = String::from_utf8_lossy(&text_preview.stdout);
@@ -8002,7 +8010,7 @@ fn repair_chunks_dedupe_exact_scans_an_existing_record_without_chunks() {
             "chunks",
             "dedupe-exact",
             "--record",
-            &task_ref,
+            &record_ref,
             "--apply",
         ],
     );

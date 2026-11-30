@@ -6,12 +6,23 @@
 use rusqlite::{params, types::Value as SqlValue, Connection, OptionalExtension};
 use serde_json::json;
 
-use super::links::insert_evidence_refs;
+use super::links::{insert_chunks, insert_evidence_refs, replace_chunks};
 use super::text::{normalize_optional, normalize_title};
 use crate::commands::{now_iso, EvidenceRef, LinkKind, LinkRef};
 use crate::error::CliError;
 use crate::id::new_id;
 use crate::output::print_json;
+
+/// Format a task's searchable text projection (`title` plus optional
+/// `description`) for universal `content_chunks`.
+pub(crate) fn task_chunk_body(title: &str, description: Option<&str>) -> String {
+    let title = title.trim();
+    match description.map(str::trim).filter(|d| !d.is_empty()) {
+        Some(desc) if !title.is_empty() => format!("{title}\n\n{desc}"),
+        Some(desc) => desc.to_string(),
+        None => title.to_string(),
+    }
+}
 
 pub struct AddTaskArgs<'a> {
     pub title: &'a str,
@@ -59,6 +70,10 @@ pub fn add_task(conn: &mut Connection, json: bool, args: AddTaskArgs) -> Result<
     }
     for link in &args.links {
         insert_task_link(&tx, &id, link)?;
+    }
+    let chunk_body = task_chunk_body(args.title, None);
+    if !chunk_body.is_empty() {
+        insert_chunks(&tx, "task", &id, &chunk_body)?;
     }
     insert_evidence_refs(&tx, "task", &id, &args.evidence)?;
     tx.commit()?;
@@ -249,6 +264,17 @@ pub fn update_task(
     for link in &args.links {
         insert_task_link(&tx, args.id, link)?;
     }
+    let (cur_title, cur_desc): (String, Option<String>) = tx.query_row(
+        "SELECT title, description FROM tasks WHERE id = ?1",
+        params![args.id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    replace_chunks(
+        &tx,
+        "task",
+        args.id,
+        &task_chunk_body(&cur_title, cur_desc.as_deref()),
+    )?;
     insert_evidence_refs(&tx, "task", args.id, &args.evidence)?;
     tx.commit()?;
 

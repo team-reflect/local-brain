@@ -80,10 +80,11 @@ brain path
 brain --json contract
 brain --json import-context --limit 200
 brain --json search "northwind kickoff"
-brain --json retrieve "northwind kickoff"
+brain --json retrieve "northwind kickoff" [--person "Alice Wyatt"] [--project "House"] [--max-per-record 1]
 brain --json retrieve --record-type interaction --kind email --sort recency --after 2026-06-01
 brain --json get-records interaction:<id> --chunk <chunk-id>
-brain --json show person <id>
+brain --json show person "Alice Wyatt"
+brain --json calendar [--after YYYY-MM-DD] [--before YYYY-MM-DD] [--query <substring>]
 brain --json suggest list
 brain --json import audit --limit 100
 brain --json today
@@ -96,16 +97,22 @@ brain --json graph --center self
 brain mcp
 ```
 
-For answer generation, use `brain retrieve` to find grounded chunks, then
+For answer generation, use `brain retrieve` to find grounded chunks (with
+optional `--person`, `--project`, and `--max-per-record` filters), then
 `brain get-records <recordRef> --chunk <chunkId>` to load the record title, date,
 and bounded chunk text. Use `brain search` for quick lookup/navigation, not as the
-full grounding path. The CLI does not synthesize answers for you.
+full grounding path. `brain show` accepts either an exact ID or a case-insensitive
+name/prefix/substring for `person`, `organization`, and `project`. Use
+`brain calendar` for chronological upcoming events and meetings (including
+location, participants, and booking/lodging/flight metadata). The CLI does not
+synthesize answers for you.
 
 For a daily brief, use `brain --json report daily` as the complete context
 payload. It includes the self display name, task buckets, waiting items, recent
-interactions with excerpts and participants, recent changes, relationship
-context, active projects, `latestDailyBrief`, a compact `health` summary (stale
-sources, unembedded chunks, stale task count), counts, and generated date
+interactions (up to now) with excerpts and participants, `upcomingEvents` (next
+14 days), recent changes, relationship context, active projects,
+`latestDailyBrief`, a compact `health` summary (active recurring stale sources,
+unembedded chunks, stale task count), counts, and generated date
 metadata. Generate the narrative outside Local Brain from that JSON; do not
 scrape the Tauri Today surface. Persist the generated brief with
 `brain --json brief set --text-file brief.md [--date YYYY-MM-DD]` so headless
@@ -113,12 +120,14 @@ automations upsert the exact `daily_brief` record displayed on Desktop Today,
 and read it back with `brain --json brief get [--date YYYY-MM-DD]`.
 
 For MCP-capable clients, `brain mcp` runs a native stdio JSON-RPC 2.0 MCP server
-exposing `brain_retrieve`, `brain_get_records`, `brain_search`, `brain_show`,
-`brain_today`, `brain_brief_get`, `brain_health`, `brain_tasks_list`,
-`brain_tasks_add`, `brain_tasks_update`, `brain_tasks_complete`,
-`brain_remember`, and the `brain://today`, `brain://projects`, and
-`brain://health` resources. When `--brain` and `$BRAIN_ROOT` are unset, `brain
-mcp` resolves the active brain from `~/.agents/skills/brain/brains.json`.
+exposing `brain_retrieve` (with `person`, `project`, and `maxPerRecord`),
+`brain_get_records`, `brain_search`, `brain_show` (ID or name lookup),
+`brain_today`, `brain_calendar`, `brain_brief_get`, `brain_health`,
+`brain_tasks_list`, `brain_tasks_add`, `brain_tasks_update`,
+`brain_tasks_complete`, `brain_remember`, and the `brain://today`,
+`brain://projects`, and `brain://health` resources. When `--brain` and
+`$BRAIN_ROOT` are unset, `brain mcp` resolves the active brain from
+`~/.agents/skills/brain/brains.json`.
 
 ## Staged Import
 
@@ -309,9 +318,11 @@ brain --json repair participants relink --handle wrong@example.com \
 # Read-only preview; use after quoted-history imports created duplicate chunks.
 brain --json repair chunks dedupe-exact --record interaction:<id>
 
-# Database health, AI note deduplication, stale task triage, and compaction.
+# Database health, AI note deduplication, quote cleanup, task indexing, stale task triage, and compaction.
 brain --json maintenance health
 brain --json maintenance dedupe-notes --dry-run
+brain --json maintenance clean-quotes --dry-run
+brain --json maintenance index-tasks --dry-run
 brain --json maintenance stale-tasks --older-than-days 30 --dry-run
 brain --json maintenance vacuum
 ```

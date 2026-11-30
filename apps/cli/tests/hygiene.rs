@@ -405,3 +405,449 @@ fn maintenance_health_dedupe_stale_tasks_and_vacuum() {
     assert!(vac["afterBytes"].as_u64().unwrap() > 0);
     assert!(vac["savedBytes"].is_u64());
 }
+
+#[test]
+fn search_ranks_exact_person_above_daily_notes_and_show_resolves_by_name() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("brain");
+
+    let person = run_json(
+        &root,
+        &[
+            "add",
+            "person",
+            "--full-name",
+            "Alice Wyatt",
+            "--email",
+            "alice@example.com",
+            "--headline",
+            "Partner",
+        ],
+    );
+    let person_id = person["id"].as_str().unwrap();
+
+    let org = run_json(
+        &root,
+        &[
+            "add",
+            "organization",
+            "--name",
+            "Picardo Health",
+            "--domain",
+            "picardo.health",
+        ],
+    );
+    let org_id = org["id"].as_str().unwrap();
+
+    let project = run_json(&root, &["add", "project", "--name", "House Renovation"]);
+    let project_id = project["id"].as_str().unwrap();
+
+    // Seed several recent documents that repeatedly mention "Alice Wyatt"
+    for idx in 1..=3 {
+        run_json(
+            &root,
+            &[
+                "add",
+                "document",
+                "--title",
+                &format!("Daily Note {idx} - Alice Wyatt"),
+                "--text",
+                "Alice Wyatt Alice Wyatt discussed weekend plans with Alice Wyatt.",
+            ],
+        );
+    }
+
+    let searched = run_json(&root, &["search", "Alice Wyatt", "--limit", "10"]);
+    let results = searched["results"].as_array().unwrap();
+    assert!(!results.is_empty());
+    assert_eq!(
+        results[0]["kind"], "person",
+        "exact person name match must rank #1 over daily notes: {results:?}"
+    );
+    assert_eq!(results[0]["id"], person_id);
+
+    // `brain show` resolves person, organization, and project by name (exact and prefix/substring)
+    let shown_person = run_json(&root, &["show", "person", "alice wyatt"]);
+    assert_eq!(shown_person["id"], person_id);
+    assert_eq!(shown_person["title"], "Alice Wyatt");
+
+    let shown_person_prefix = run_json(&root, &["show", "person", "Alice"]);
+    assert_eq!(shown_person_prefix["id"], person_id);
+
+    let shown_org = run_json(&root, &["show", "organization", "picardo health"]);
+    assert_eq!(shown_org["id"], org_id);
+
+    let shown_proj = run_json(&root, &["show", "project", "House"]);
+    assert_eq!(shown_proj["id"], project_id);
+}
+
+#[test]
+fn today_filters_future_recent_interactions_includes_upcoming_events_and_calendar_works() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("brain");
+
+    let past = run_json(
+        &root,
+        &[
+            "add",
+            "interaction",
+            "--kind",
+            "email",
+            "--title",
+            "Past contractor email",
+            "--occurred-at",
+            "2026-01-15T10:00:00Z",
+            "--text",
+            "Contractor sent the invoice.",
+        ],
+    );
+    let past_id = past["id"].as_str().unwrap().to_string();
+
+    // Seed future events relative to SQLite `now` so test is never date-sensitive.
+    let conn = Connection::open(root.join("brain.sqlite")).unwrap();
+    let in_2_days: String = conn
+        .query_row("SELECT date('now', '+2 days') || 'T14:00:00Z'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let in_5_days: String = conn
+        .query_row("SELECT date('now', '+5 days') || 'T09:00:00Z'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let far_future: String = conn
+        .query_row("SELECT date('now', '+120 days') || 'T08:00:00Z'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let after_day: String = conn
+        .query_row("SELECT date('now')", [], |r| r.get(0))
+        .unwrap();
+    let before_day: String = conn
+        .query_row("SELECT date('now', '+10 days')", [], |r| r.get(0))
+        .unwrap();
+    drop(conn);
+
+    // Far-future workout should NOT appear in recentInteractions or next-14-day upcomingEvents.
+    let workout = run_json(
+        &root,
+        &[
+            "add",
+            "interaction",
+            "--kind",
+            "event",
+            "--title",
+            "Future 2027 Workout",
+            "--occurred-at",
+            &far_future,
+            "--text",
+            "Scheduled future workout.",
+        ],
+    );
+    let workout_id = workout["id"].as_str().unwrap().to_string();
+
+    let meeting = run_json(
+        &root,
+        &[
+            "add",
+            "interaction",
+            "--kind",
+            "meeting",
+            "--title",
+            "Architect site walk",
+            "--occurred-at",
+            &in_2_days,
+            "--location",
+            "701 W Elizabeth St",
+            "--text",
+            "Review kitchen layout on site.",
+        ],
+    );
+    let meeting_id = meeting["id"].as_str().unwrap().to_string();
+
+    let event_json = serde_json::json!({
+        "details": { "subtype": "lodging", "venueName": "Louma Country Hut" },
+        "booking": { "bookingType": "lodging", "confirmationReference": "LOUMA-789" },
+        "lodgingStay": { "propertyName": "Louma Country Hut", "nights": 3 }
+    })
+    .to_string();
+    let stay = run_json(
+        &root,
+        &[
+            "add",
+            "interaction",
+            "--kind",
+            "event",
+            "--title",
+            "Stay at Louma",
+            "--occurred-at",
+            &in_5_days,
+            "--location",
+            "Dorset",
+            "--event-json",
+            &event_json,
+            "--text",
+            "Confirmation LOUMA-789 for weekend stay.",
+        ],
+    );
+    let stay_id = stay["id"].as_str().unwrap().to_string();
+
+    let today = run_json(&root, &["today"]);
+    let recent = today["recentInteractions"].as_array().unwrap();
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0]["id"], past_id);
+    assert!(
+        !recent.iter().any(|r| r["id"] == workout_id),
+        "future events must never leak into recentInteractions"
+    );
+
+    let upcoming = today["upcomingEvents"].as_array().unwrap();
+    assert_eq!(upcoming.len(), 2);
+    assert_eq!(upcoming[0]["id"], meeting_id);
+    assert_eq!(upcoming[1]["id"], stay_id);
+    assert_eq!(upcoming[1]["eventSubtype"], "lodging");
+    assert_eq!(upcoming[1]["confirmationCode"], "LOUMA-789");
+    assert_eq!(today["counts"]["upcomingEvents"], 2);
+
+    // `brain calendar` returns chronological ascending events with structured booking/lodging metadata.
+    let cal = run_json(
+        &root,
+        &[
+            "calendar",
+            "--after",
+            &after_day,
+            "--before",
+            &before_day,
+            "--limit",
+            "10",
+        ],
+    );
+    assert_eq!(cal["count"], 2);
+    assert_eq!(cal["events"][0]["id"], meeting_id);
+    assert_eq!(cal["events"][1]["id"], stay_id);
+    assert_eq!(
+        cal["events"][1]["booking"]["confirmationReference"],
+        "LOUMA-789"
+    );
+    assert_eq!(
+        cal["events"][1]["lodgingStay"]["propertyName"],
+        "Louma Country Hut"
+    );
+
+    // `--query` filters calendar events.
+    let cal_filtered = run_json(&root, &["calendar", "--query", "louma"]);
+    assert_eq!(cal_filtered["count"], 1);
+    assert_eq!(cal_filtered["events"][0]["id"], stay_id);
+}
+
+#[test]
+fn stale_sources_ignores_non_recurring_and_superseded_lanes() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("brain");
+
+    // Initialize DB via doctor, then seed sources with controlled timestamps.
+    run_json(&root, &["doctor"]);
+    let conn = Connection::open(root.join("brain.sqlite")).unwrap();
+    let stale_ts: String = conn
+        .query_row(
+            "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-10 days')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let fresh_ts: String = conn
+        .query_row(
+            "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hours')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+
+    for slug in [
+        "manual",
+        "daily_review",
+        "google_drive",
+        "gmail",
+        "gmail_gws",
+        "gmail_plugin",
+        "gmail_picardo",
+        "reflect_notes",
+        "reflect",
+        "whatsapp",
+    ] {
+        conn.execute(
+            "INSERT OR IGNORE INTO sources (id, slug, name) VALUES (?1, ?2, ?2)",
+            params![format!("src-{slug}"), slug],
+        )
+        .unwrap();
+    }
+
+    let seed_ext = |slug: &str, idx: i64, ts: &str| {
+        let iid = format!("int-{slug}-{idx}");
+        conn.execute(
+            "INSERT INTO interactions (id, kind, title, occurred_at, created_at)
+             VALUES (?1, 'email', ?1, ?2, ?2)",
+            params![iid, ts],
+        )
+        .unwrap();
+        let sid: String = conn
+            .query_row(
+                "SELECT id FROM sources WHERE slug = ?1",
+                params![slug],
+                |r| r.get(0),
+            )
+            .unwrap();
+        conn.execute(
+            "INSERT INTO external_identities (id, entity_type, entity_id, source_id, kind, external_id)
+             VALUES (?1, 'interaction', ?2, ?3, 'message', ?2)",
+            params![format!("ei-{iid}"), iid, sid],
+        )
+        .unwrap();
+    };
+
+    // Non-recurring sources are stale -> must NOT trigger staleSources.
+    seed_ext("manual", 1, &stale_ts);
+    seed_ext("daily_review", 1, &stale_ts);
+    seed_ext("google_drive", 1, &stale_ts);
+
+    // Retired sources are stale, while their successors are fresh -> must NOT trigger staleSources.
+    seed_ext("gmail", 1, &stale_ts);
+    seed_ext("gmail_gws", 1, &fresh_ts);
+    seed_ext("gmail_plugin", 1, &stale_ts);
+    seed_ext("gmail_picardo", 1, &fresh_ts);
+    seed_ext("reflect_notes", 1, &stale_ts);
+    seed_ext("reflect", 1, &fresh_ts);
+
+    // Active recurring lane `whatsapp` IS >2 days stale -> MUST be the ONLY staleSource!
+    seed_ext("whatsapp", 1, &stale_ts);
+    drop(conn);
+
+    let health = run_json(&root, &["maintenance", "health"]);
+    let sources = health["sources"].as_array().unwrap();
+    let find_src = |slug: &str| {
+        sources
+            .iter()
+            .find(|s| s["slug"].as_str() == Some(slug))
+            .unwrap()
+    };
+    assert_eq!(find_src("manual")["active"], false);
+    assert_eq!(find_src("daily_review")["active"], false);
+    assert_eq!(find_src("google_drive")["active"], false);
+    assert_eq!(find_src("gmail")["active"], false);
+    assert_eq!(find_src("gmail")["supersededBy"], "gmail_gws");
+    assert_eq!(find_src("gmail_plugin")["active"], false);
+    assert_eq!(find_src("gmail_plugin")["supersededBy"], "gmail_picardo");
+    assert_eq!(find_src("reflect_notes")["active"], false);
+    assert_eq!(find_src("reflect_notes")["supersededBy"], "reflect");
+    assert_eq!(find_src("whatsapp")["active"], true);
+    assert!(find_src("whatsapp")["supersededBy"].is_null());
+
+    let today = run_json(&root, &["today"]);
+    assert_eq!(today["health"]["staleSourceCount"], 1);
+    assert_eq!(today["health"]["staleSources"][0]["slug"], "whatsapp");
+}
+
+#[test]
+fn task_chunking_index_tasks_and_clean_quotes_maintenance() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("brain");
+
+    // 1. Adding a task immediately chunks it so `brain retrieve` finds it.
+    let task = run_json(
+        &root,
+        &[
+            "add",
+            "task",
+            "--title",
+            "Send Kyle a picture of the ADU lock",
+        ],
+    );
+    let task_id = task["id"].as_str().unwrap();
+
+    let retrieved = run_json(
+        &root,
+        &["retrieve", "ADU lock picture", "--record-type", "task"],
+    );
+    assert_eq!(retrieved["count"], 1);
+    assert_eq!(retrieved["hits"][0]["recordId"], task_id);
+
+    // 2. Backfilling legacy tasks that lack chunks via `maintenance index-tasks`.
+    {
+        let conn = Connection::open(root.join("brain.sqlite")).unwrap();
+        conn.execute(
+            "INSERT INTO tasks (id, title, description, status)
+             VALUES ('t-legacy', 'Order brass hinges', 'Need 6 matte brass hinges for pantry door', 'open')",
+            [],
+        )
+        .unwrap();
+    }
+    let idx_dry = run_json(&root, &["maintenance", "index-tasks", "--dry-run"]);
+    assert_eq!(idx_dry["dryRun"], true);
+    assert_eq!(idx_dry["indexedTasks"], 1);
+    assert_eq!(idx_dry["chunksCreated"], 1);
+
+    let idx_apply = run_json(&root, &["maintenance", "index-tasks"]);
+    assert_eq!(idx_apply["dryRun"], false);
+    assert_eq!(idx_apply["indexedTasks"], 1);
+    assert_eq!(idx_apply["chunksCreated"], 1);
+
+    let legacy_hit = run_json(
+        &root,
+        &["retrieve", "matte brass hinges", "--record-type", "task"],
+    );
+    assert_eq!(legacy_hit["count"], 1);
+    assert_eq!(legacy_hit["hits"][0]["recordId"], "t-legacy");
+
+    // 3. `maintenance clean-quotes` deletes deeply quoted email noise chunks
+    //    while skipping chunks referenced by `evidence_refs`.
+    {
+        let conn = Connection::open(root.join("brain.sqlite")).unwrap();
+        conn.execute(
+            "INSERT INTO interactions (id, kind, title, body_text)
+             VALUES ('i-email', 'email', 'Re: Floor plan', 'Fresh reply')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO content_chunks (id, record_type, record_id, chunk_index, text, content_hash)
+             VALUES
+               ('c-fresh', 'interaction', 'i-email', 0, 'Fresh reply confirming dimensions.', 'h0'),
+               ('c-noise', 'interaction', 'i-email', 1, '>>>> old line 1\n>>>> old line 2\n>>>> old line 3', 'h1'),
+               ('c-cited-noise', 'interaction', 'i-email', 2, '>>>>>>>> cited quoted chain\n>>>>>>>> line 2', 'h2')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO evidence_refs (id, subject_type, subject_id, chunk_id)
+             VALUES ('ev-1', 'task', ?1, 'c-cited-noise')",
+            params![task_id],
+        )
+        .unwrap();
+    }
+
+    let clean_dry = run_json(&root, &["maintenance", "clean-quotes", "--dry-run"]);
+    assert_eq!(clean_dry["dryRun"], true);
+    assert_eq!(clean_dry["cleanedChunks"], 1);
+    assert_eq!(clean_dry["affectedRecords"], 1);
+    assert_eq!(clean_dry["skippedWithEvidence"], 1);
+
+    let clean_apply = run_json(&root, &["maintenance", "clean-quotes"]);
+    assert_eq!(clean_apply["dryRun"], false);
+    assert_eq!(clean_apply["cleanedChunks"], 1);
+    assert_eq!(clean_apply["affectedRecords"], 1);
+    assert_eq!(clean_apply["skippedWithEvidence"], 1);
+
+    let conn = Connection::open(root.join("brain.sqlite")).unwrap();
+    let remaining: Vec<String> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id FROM content_chunks WHERE record_id = 'i-email' ORDER BY chunk_index",
+            )
+            .unwrap();
+        stmt.query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    assert_eq!(remaining, vec!["c-fresh", "c-cited-noise"]);
+}

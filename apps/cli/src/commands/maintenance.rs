@@ -2,19 +2,44 @@
 //! - `brain maintenance health`
 //! - `brain maintenance dedupe-notes`
 //! - `brain maintenance stale-tasks`
+//! - `brain maintenance clean-quotes`
+//! - `brain maintenance index-tasks`
 //! - `brain maintenance vacuum`
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use rusqlite::{params, types::Value as SqlValue, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
+use crate::commands::add::{insert_chunks, task_chunk_body};
 use crate::commands::now_iso;
 use crate::error::CliError;
 use crate::id::new_id;
 use crate::output::print_json;
-use crate::text::normalize_text;
+use crate::text::{chunk_text, normalize_text};
+
+/// Non-recurring / internal sources that should never trigger `staleSources`
+/// alerts even when no new records have arrived recently.
+const NON_RECURRING_SOURCES: &[&str] = &[
+    "manual",
+    "agent",
+    "file",
+    "ai_extraction",
+    "public_web",
+    "daily_review",
+    "daily_import_review",
+    "google_drive",
+];
+
+/// Retired/legacy source slugs and their active successor lanes. When a
+/// successor exists and is fresher, the legacy slug is marked inactive with
+/// `supersededBy` so `staleSources` does not raise false alarms.
+const SUPERSEDED_SOURCE_LANES: &[(&str, &[&str])] = &[
+    ("gmail", &["gmail_gws"]),
+    ("gmail_plugin", &["gmail_picardo"]),
+    ("reflect_notes", &["reflect"]),
+];
 
 pub struct DedupeNotesArgs {
     pub dry_run: bool,
@@ -73,7 +98,14 @@ pub fn health_value(conn: &Connection, db_path: Option<&Path>) -> Result<Value, 
         "contentChunks": count("SELECT COUNT(*) FROM content_chunks")?,
     });
 
-    let sources: Vec<Value> = {
+    struct RawSourceRow {
+        slug: String,
+        count: i64,
+        latest_at: Option<String>,
+        days_stale: Option<f64>,
+    }
+
+    let raw_sources: Vec<RawSourceRow> = {
         let mut stmt = conn.prepare(
             "SELECT s.slug,
                     COUNT(*) AS cnt,
@@ -97,20 +129,55 @@ pub fn health_value(conn: &Connection, db_path: Option<&Path>) -> Result<Value, 
              ORDER BY latest_at DESC, s.slug ASC",
         )?;
         let rows = stmt.query_map([], |row| {
-            let slug: String = row.get(0)?;
-            let cnt: i64 = row.get(1)?;
-            let latest_at: Option<String> = row.get(2)?;
             let raw_days: Option<f64> = row.get(3)?;
-            let days_stale = raw_days.map(|d| round1(d.max(0.0)));
-            Ok(json!({
-                "slug": slug,
-                "count": cnt,
-                "latestAt": latest_at,
-                "daysStale": days_stale,
-            }))
+            Ok(RawSourceRow {
+                slug: row.get(0)?,
+                count: row.get(1)?,
+                latest_at: row.get(2)?,
+                days_stale: raw_days.map(|d| round1(d.max(0.0))),
+            })
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
+
+    let by_slug: HashMap<&str, (&Option<String>, Option<f64>)> = raw_sources
+        .iter()
+        .map(|row| (row.slug.as_str(), (&row.latest_at, row.days_stale)))
+        .collect();
+
+    let sources: Vec<Value> = raw_sources
+        .iter()
+        .map(|row| {
+            let superseded_by: Option<String> = SUPERSEDED_SOURCE_LANES
+                .iter()
+                .find(|(legacy, _)| *legacy == row.slug.as_str())
+                .and_then(|(_, successors)| {
+                    successors.iter().find_map(|&succ| {
+                        let (succ_latest, succ_days) = by_slug.get(succ)?;
+                        let is_fresher = match (*succ_days, row.days_stale) {
+                            (Some(sd), Some(od)) => sd < od,
+                            (Some(_), None) => true,
+                            _ => succ_latest.as_deref() > row.latest_at.as_deref(),
+                        };
+                        if is_fresher || succ_latest.as_deref() > row.latest_at.as_deref() {
+                            Some(succ.to_string())
+                        } else {
+                            None
+                        }
+                    })
+                });
+            let active =
+                !NON_RECURRING_SOURCES.contains(&row.slug.as_str()) && superseded_by.is_none();
+            json!({
+                "slug": row.slug,
+                "count": row.count,
+                "latestAt": row.latest_at,
+                "daysStale": row.days_stale,
+                "active": active,
+                "supersededBy": superseded_by,
+            })
+        })
+        .collect();
 
     let total_chunks = count("SELECT COUNT(*) FROM content_chunks")? as u64;
     let embedded_chunks = count(
@@ -197,10 +264,9 @@ pub fn health_summary_for_today(
         .into_iter()
         .flatten()
         .filter(|src| {
-            let slug = src["slug"].as_str().unwrap_or("");
-            let is_automated_source = !matches!(slug, "manual" | "agent" | "file");
+            let is_active = src["active"].as_bool().unwrap_or(false);
             let days_stale = src["daysStale"].as_f64().unwrap_or(0.0);
-            is_automated_source && days_stale > 2.0
+            is_active && days_stale > 2.0
         })
         .cloned()
         .collect();
@@ -571,6 +637,318 @@ pub fn stale_tasks(
                 );
             }
         }
+        Ok(())
+    }
+}
+
+fn is_boilerplate_email_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if trimmed.len() >= 3
+        && trimmed
+            .chars()
+            .all(|ch| matches!(ch, '-' | '_' | '=' | '*' | ' '))
+    {
+        return true;
+    }
+    let lower = trimmed.to_lowercase();
+    lower.starts_with("sent from my ")
+        || lower.starts_with("get outlook for ")
+        || lower == "--"
+        || lower.starts_with("on ") && (lower.ends_with("wrote:") || lower.ends_with("wrote :"))
+        || lower.contains("original message")
+            && (trimmed.starts_with("--") || trimmed.starts_with("__"))
+        || lower.starts_with("from:")
+        || lower.starts_with("sent:")
+        || lower.starts_with("date:")
+        || lower.starts_with("to:")
+        || lower.starts_with("cc:")
+        || lower.starts_with("subject:")
+}
+
+fn looks_like_quote_header_or_chain(lines: &[&str]) -> bool {
+    for (idx, raw) in lines.iter().enumerate() {
+        let trimmed = raw.trim();
+        let lower = trimmed.to_lowercase();
+        if trimmed.starts_with('>') {
+            return true;
+        }
+        if (trimmed.starts_with("--") || trimmed.starts_with("__"))
+            && lower.contains("original message")
+        {
+            return true;
+        }
+        if lower.starts_with("on ")
+            && (trimmed.contains(',') || trimmed.chars().any(|c| c.is_ascii_digit()))
+        {
+            if lower.ends_with("wrote:") || lower.ends_with("wrote :") {
+                return true;
+            }
+            if idx + 1 < lines.len() {
+                let next = lines[idx + 1].trim().to_lowercase();
+                if next.ends_with("wrote:") || next.ends_with("wrote :") {
+                    return true;
+                }
+            }
+        }
+        if lower.starts_with("from:") {
+            let end = (idx + 6).min(lines.len());
+            let mut has_sent_or_date = false;
+            let mut has_to_or_subject = false;
+            for look in &lines[idx + 1..end] {
+                let l = look.trim().to_lowercase();
+                if l.is_empty() {
+                    break;
+                }
+                if l.starts_with("sent:") || l.starts_with("date:") {
+                    has_sent_or_date = true;
+                }
+                if l.starts_with("to:") || l.starts_with("subject:") {
+                    has_to_or_subject = true;
+                }
+            }
+            if has_sent_or_date && has_to_or_subject {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Return true when an email content chunk is mostly quoted reply noise:
+/// either >50% of non-empty lines begin with `>`, or it contains a quoted reply
+/// chain/header and stripping quoted replies collapses it to empty/boilerplate.
+pub(crate) fn is_quote_noise_chunk(text: &str) -> bool {
+    let normalized = normalize_text(text);
+    let non_empty: Vec<&str> = normalized
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    if non_empty.is_empty() {
+        return true;
+    }
+
+    let quoted_lines = non_empty.iter().filter(|l| l.starts_with('>')).count();
+    if quoted_lines * 2 > non_empty.len() {
+        return true;
+    }
+
+    let lines: Vec<&str> = normalized.lines().collect();
+    if !looks_like_quote_header_or_chain(&lines) {
+        return false;
+    }
+
+    // Walk forward until a quote/reply boundary starts, skipping `>` lines and
+    // header/boilerplate lines, and check if any real non-boilerplate content remains.
+    let mut fresh_alnum = 0usize;
+    let mut idx = 0;
+    while idx < lines.len() {
+        let trimmed = lines[idx].trim();
+        let lower = trimmed.to_lowercase();
+        if trimmed.is_empty() || trimmed.starts_with('>') {
+            idx += 1;
+            continue;
+        }
+        if (trimmed.starts_with("--") || trimmed.starts_with("__"))
+            && lower.contains("original message")
+        {
+            break;
+        }
+        if lower.starts_with("on ")
+            && (trimmed.contains(',') || trimmed.chars().any(|c| c.is_ascii_digit()))
+        {
+            if lower.ends_with("wrote:") || lower.ends_with("wrote :") {
+                break;
+            }
+            if idx + 1 < lines.len() {
+                let next = lines[idx + 1].trim().to_lowercase();
+                if next.ends_with("wrote:") || next.ends_with("wrote :") {
+                    break;
+                }
+            }
+        }
+        if lower.starts_with("from:") {
+            let end = (idx + 6).min(lines.len());
+            let mut has_sent_or_date = false;
+            let mut has_to_or_subject = false;
+            for look in &lines[idx + 1..end] {
+                let l = look.trim().to_lowercase();
+                if l.is_empty() {
+                    break;
+                }
+                if l.starts_with("sent:") || l.starts_with("date:") {
+                    has_sent_or_date = true;
+                }
+                if l.starts_with("to:") || l.starts_with("subject:") {
+                    has_to_or_subject = true;
+                }
+            }
+            if has_sent_or_date && has_to_or_subject {
+                break;
+            }
+        }
+        if !is_boilerplate_email_line(trimmed) {
+            fresh_alnum += trimmed.chars().filter(|c| c.is_alphanumeric()).count();
+        }
+        idx += 1;
+    }
+
+    fresh_alnum == 0
+}
+
+pub fn clean_quotes(
+    conn: &mut Connection,
+    json_output: bool,
+    dry_run: bool,
+) -> Result<(), CliError> {
+    struct CandidateChunk {
+        chunk_id: String,
+        record_id: String,
+        text: String,
+        has_evidence: bool,
+    }
+
+    let candidates: Vec<CandidateChunk> = {
+        let mut stmt = conn.prepare(
+            "SELECT cc.id,
+                    cc.record_id,
+                    cc.text,
+                    EXISTS (SELECT 1 FROM evidence_refs er WHERE er.chunk_id = cc.id) AS has_evidence
+             FROM content_chunks cc
+             JOIN interactions i ON i.id = cc.record_id
+             WHERE cc.record_type = 'interaction'
+               AND i.kind = 'email'
+               AND i.archived_at IS NULL
+             ORDER BY cc.record_id ASC, cc.chunk_index ASC",
+        )?;
+        let iter = stmt.query_map([], |row| {
+            Ok(CandidateChunk {
+                chunk_id: row.get(0)?,
+                record_id: row.get(1)?,
+                text: row.get(2)?,
+                has_evidence: row.get::<_, i64>(3)? != 0,
+            })
+        })?;
+        iter.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+
+    let mut to_delete: Vec<String> = Vec::new();
+    let mut affected_records: HashSet<String> = HashSet::new();
+    let mut skipped_with_evidence = 0usize;
+
+    for chunk in candidates {
+        if !is_quote_noise_chunk(&chunk.text) {
+            continue;
+        }
+        if chunk.has_evidence {
+            skipped_with_evidence += 1;
+            continue;
+        }
+        affected_records.insert(chunk.record_id);
+        to_delete.push(chunk.chunk_id);
+    }
+
+    if !dry_run && !to_delete.is_empty() {
+        let tx = conn.transaction()?;
+        for chunk_id in &to_delete {
+            tx.execute(
+                "DELETE FROM chunk_vectors
+                 WHERE rowid IN (SELECT id FROM chunk_embeddings WHERE chunk_id = ?1)",
+                params![chunk_id],
+            )?;
+            tx.execute(
+                "DELETE FROM chunk_embeddings WHERE chunk_id = ?1",
+                params![chunk_id],
+            )?;
+            tx.execute(
+                "DELETE FROM content_chunks WHERE id = ?1",
+                params![chunk_id],
+            )?;
+        }
+        tx.commit()?;
+    }
+
+    let report = json!({
+        "dryRun": dry_run,
+        "cleanedChunks": to_delete.len(),
+        "affectedRecords": affected_records.len(),
+        "skippedWithEvidence": skipped_with_evidence,
+    });
+    if json_output {
+        print_json(&report)
+    } else {
+        let mode = if dry_run { "dry-run" } else { "applied" };
+        println!(
+            "clean-quotes ({mode}): {} chunk(s) across {} record(s), {} skipped with evidence",
+            to_delete.len(),
+            affected_records.len(),
+            skipped_with_evidence,
+        );
+        Ok(())
+    }
+}
+
+pub fn index_tasks(
+    conn: &mut Connection,
+    json_output: bool,
+    dry_run: bool,
+) -> Result<(), CliError> {
+    let missing: Vec<(String, String, Option<String>)> = {
+        let mut stmt = conn.prepare(
+            "SELECT t.id, t.title, t.description
+             FROM tasks t
+             WHERE t.archived_at IS NULL
+               AND NOT EXISTS (
+                 SELECT 1 FROM content_chunks cc
+                 WHERE cc.record_type = 'task' AND cc.record_id = t.id
+               )
+             ORDER BY t.created_at ASC, t.id ASC",
+        )?;
+        let iter = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        iter.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+
+    let mut indexed_tasks = 0usize;
+    let mut chunks_created = 0usize;
+
+    if dry_run {
+        for (_id, title, description) in &missing {
+            let body = task_chunk_body(title, description.as_deref());
+            let count = chunk_text(&body).len();
+            if count > 0 {
+                indexed_tasks += 1;
+                chunks_created += count;
+            }
+        }
+    } else if !missing.is_empty() {
+        let tx = conn.transaction()?;
+        for (id, title, description) in &missing {
+            let body = task_chunk_body(title, description.as_deref());
+            if body.is_empty() {
+                continue;
+            }
+            let count = insert_chunks(&tx, "task", id, &body)?;
+            if count > 0 {
+                indexed_tasks += 1;
+                chunks_created += count;
+            }
+        }
+        tx.commit()?;
+    }
+
+    let report = json!({
+        "dryRun": dry_run,
+        "indexedTasks": indexed_tasks,
+        "chunksCreated": chunks_created,
+    });
+    if json_output {
+        print_json(&report)
+    } else {
+        let mode = if dry_run { "dry-run" } else { "applied" };
+        println!("index-tasks ({mode}): {indexed_tasks} task(s), {chunks_created} chunk(s)");
         Ok(())
     }
 }

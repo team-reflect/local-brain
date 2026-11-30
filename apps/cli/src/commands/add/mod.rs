@@ -117,6 +117,19 @@ pub(crate) fn insert_chunks(
     links::insert_chunks(conn, record_type, record_id, body)
 }
 
+pub(crate) fn replace_chunks(
+    conn: &Connection,
+    record_type: &str,
+    record_id: &str,
+    body: &str,
+) -> Result<usize, CliError> {
+    links::replace_chunks(conn, record_type, record_id, body)
+}
+
+pub(crate) fn task_chunk_body(title: &str, description: Option<&str>) -> String {
+    task::task_chunk_body(title, description)
+}
+
 pub(crate) fn insert_evidence_refs(
     conn: &Connection,
     subject_type: &str,

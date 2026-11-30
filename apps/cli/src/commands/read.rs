@@ -23,12 +23,59 @@ fn lexical_score(bm25: f64) -> f64 {
 
 const RECENCY_HALF_LIFE_DAYS: f64 = 90.0;
 const NAME_HIT_SCORE: f64 = 0.6;
+const ENTITY_EXACT_NAME_SCORE: f64 = 0.96;
+const ENTITY_PREFIX_NAME_SCORE: f64 = 0.86;
+const ENTITY_SUBSTRING_NAME_SCORE: f64 = 0.72;
 const TAG_HIT_SCORE: f64 = 0.58;
 const DEFAULT_RECORD_DETAIL_CHARS: usize = 4000;
 const MAX_RECORD_DETAIL_CHARS: usize = 12000;
 const HYBRID_CANDIDATE_MULTIPLIER: usize = 4;
 const MIN_VEC0_K: usize = 24;
 const MAX_VEC0_K: usize = 4096;
+
+/// Score an entity name match (`people`, `organizations`, `projects`) so exact
+/// case-insensitive matches outrank incidental mentions in daily notes.
+pub(crate) fn entity_name_match_score(
+    query: &str,
+    name: &str,
+    preferred_name: Option<&str>,
+) -> f64 {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return NAME_HIT_SCORE;
+    }
+    let mut best = NAME_HIT_SCORE;
+    for candidate in std::iter::once(name).chain(preferred_name) {
+        let c = candidate.trim().to_lowercase();
+        if c.is_empty() {
+            continue;
+        }
+        if c == q {
+            best = best.max(ENTITY_EXACT_NAME_SCORE);
+        } else if c.starts_with(&q) {
+            best = best.max(ENTITY_PREFIX_NAME_SCORE);
+        } else if c.contains(&q) {
+            best = best.max(ENTITY_SUBSTRING_NAME_SCORE);
+        }
+    }
+    best
+}
+
+fn like_prefix_lower(raw: &str) -> Option<String> {
+    let needle = raw.trim().to_lowercase();
+    if needle.is_empty() {
+        return None;
+    }
+    let mut pattern = String::with_capacity(needle.len() + 1);
+    for ch in needle.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            pattern.push('\\');
+        }
+        pattern.push(ch);
+    }
+    pattern.push('%');
+    Some(pattern)
+}
 fn recency_score(age_days: Option<f64>) -> f64 {
     match age_days {
         Some(age) if age.is_finite() => 0.5_f64.powf(age.max(0.0) / RECENCY_HALF_LIFE_DAYS),
@@ -392,11 +439,63 @@ pub fn search(conn: &Connection, json: bool, query: &str, limit: usize) -> Resul
     }
 
     if let Some(like) = like.as_deref() {
-        for (table, name_col, kind) in [
-            ("people", "full_name", "person"),
-            ("organizations", "name", "organization"),
-            ("projects", "name", "project"),
-            ("tasks", "title", "task"),
+        let query_lower = parsed.text.trim().to_lowercase();
+        // People: match full_name, preferred_name, or primary_email; rank exact/prefix/substring matches high.
+        {
+            let tag_filter = tag_filter_sql("person", "people.id", &parsed.tag_filters);
+            let sql = format!(
+                "SELECT people.id,
+                        people.full_name,
+                        people.preferred_name,
+                        julianday('now') - julianday(COALESCE(people.last_interaction_at, people.updated_at))
+                 FROM people
+                 WHERE archived_at IS NULL
+                   AND (
+                     full_name LIKE ? ESCAPE '\\'
+                     OR COALESCE(preferred_name, '') LIKE ? ESCAPE '\\'
+                     OR COALESCE(primary_email, '') LIKE ? ESCAPE '\\'
+                   )
+                   {}
+                 ORDER BY (lower(full_name) = ? OR lower(COALESCE(preferred_name, '')) = ?) DESC,
+                          length(full_name) ASC,
+                          COALESCE(last_interaction_at, updated_at) DESC
+                 LIMIT ?",
+                tag_filter.sql
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let mut query_params = vec![
+                SqlValue::from(like.to_string()),
+                SqlValue::from(like.to_string()),
+                SqlValue::from(like.to_string()),
+            ];
+            query_params.extend(tag_filter.params);
+            query_params.push(SqlValue::from(query_lower.clone()));
+            query_params.push(SqlValue::from(query_lower.clone()));
+            query_params.push(SqlValue::from(limit as i64));
+            let rows = stmt.query_map(params_from_iter(query_params), |row| {
+                let title = row
+                    .get::<_, Option<String>>(1)?
+                    .unwrap_or_else(|| "(untitled)".into());
+                let preferred = row.get::<_, Option<String>>(2)?;
+                let base_score =
+                    entity_name_match_score(&parsed.text, &title, preferred.as_deref());
+                Ok(json!({
+                    "kind": "person",
+                    "id": row.get::<_, String>(0)?,
+                    "title": title,
+                    "snippet": Value::Null,
+                    "score": combined_search_score(base_score, row.get::<_, Option<f64>>(3)?),
+                }))
+            })?;
+            for row in rows {
+                hits.push(row?);
+            }
+        }
+
+        for (table, name_col, kind, is_entity) in [
+            ("organizations", "name", "organization", true),
+            ("projects", "name", "project", true),
+            ("tasks", "title", "task", false),
         ] {
             let record_id = format!("{table}.id");
             let tag_filter = tag_filter_sql(kind, &record_id, &parsed.tag_filters);
@@ -407,20 +506,30 @@ pub fn search(conn: &Connection, json: bool, query: &str, limit: usize) -> Resul
                  WHERE archived_at IS NULL
                    AND {name_col} LIKE ? ESCAPE '\\'
                    {}
+                 ORDER BY (lower({name_col}) = ?) DESC, length({name_col}) ASC, {record_date} DESC
                  LIMIT ?",
                 tag_filter.sql
             );
             let mut stmt = conn.prepare(&sql)?;
             let mut query_params = vec![SqlValue::from(like.to_string())];
             query_params.extend(tag_filter.params);
+            query_params.push(SqlValue::from(query_lower.clone()));
             query_params.push(SqlValue::from(limit as i64));
             let rows = stmt.query_map(params_from_iter(query_params), |row| {
+                let title = row
+                    .get::<_, Option<String>>(1)?
+                    .unwrap_or_else(|| "(untitled)".into());
+                let base_score = if is_entity {
+                    entity_name_match_score(&parsed.text, &title, None)
+                } else {
+                    NAME_HIT_SCORE
+                };
                 Ok(json!({
                     "kind": kind,
                     "id": row.get::<_, String>(0)?,
-                    "title": row.get::<_, Option<String>>(1)?.unwrap_or_else(|| "(untitled)".into()),
+                    "title": title,
                     "snippet": Value::Null,
-                    "score": combined_search_score(NAME_HIT_SCORE, row.get::<_, Option<f64>>(2)?),
+                    "score": combined_search_score(base_score, row.get::<_, Option<f64>>(2)?),
                 }))
             })?;
             for row in rows {
@@ -617,10 +726,13 @@ pub struct RetrieveArgs<'a> {
     pub query: Option<&'a str>,
     pub record_types: Vec<&'a str>,
     pub kinds: Vec<&'a str>,
+    pub person: Option<&'a str>,
+    pub project: Option<&'a str>,
     pub after: Option<&'a str>,
     pub before: Option<&'a str>,
     pub sort: &'a str,
     pub limit: usize,
+    pub max_per_record: Option<usize>,
     pub lexical_only: bool,
 }
 
@@ -730,7 +842,202 @@ fn inclusive_upper_bound(value: &str) -> String {
     }
 }
 
-fn retrieval_filter(args: &RetrieveArgs<'_>) -> Result<RetrievalFilter, CliError> {
+const RETRIEVAL_STOPWORDS: &[&str] = &[
+    "a", "an", "the", "and", "or", "of", "to", "in", "on", "for", "with", "about", "from", "by",
+    "at", "is", "are", "was", "were", "be", "did", "do", "does", "have", "has", "had", "my", "me",
+    "i", "we", "our", "you", "your", "what", "when", "where", "who", "which", "how", "that",
+    "this", "these", "those", "it", "its", "text", "email", "message", "note", "find", "search",
+    "show", "get", "link", "number",
+];
+
+fn is_retrieval_stopword(token: &str) -> bool {
+    RETRIEVAL_STOPWORDS.contains(&token)
+}
+
+fn extract_content_terms(query: &str) -> Vec<String> {
+    let lower = query.to_lowercase();
+    let mut terms: Vec<String> = Vec::new();
+    for raw in lower.split(|c: char| !c.is_alphanumeric()) {
+        if raw.is_empty() || is_retrieval_stopword(raw) {
+            continue;
+        }
+        let term = raw.to_string();
+        if !terms.contains(&term) {
+            terms.push(term);
+        }
+    }
+    terms
+}
+
+fn effective_max_per_record(max_per_record: Option<usize>, limit: usize) -> usize {
+    match max_per_record {
+        Some(n) => n.max(1),
+        None => {
+            if limit <= 10 {
+                1
+            } else {
+                2
+            }
+        }
+    }
+}
+
+fn term_present_in(haystack_lower: &str, term: &str) -> bool {
+    if haystack_lower.is_empty() || term.is_empty() {
+        return false;
+    }
+    let prefix_ok = term.chars().count() >= 3;
+    haystack_lower
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|tok| !tok.is_empty() && (tok == term || (prefix_ok && tok.starts_with(term))))
+}
+
+fn title_and_participant_bonus(
+    content_terms: &[String],
+    title: Option<&str>,
+    participants: Option<&str>,
+) -> f64 {
+    if content_terms.is_empty() {
+        return 0.0;
+    }
+    let title_lower = title.unwrap_or("").to_lowercase();
+    let part_lower = participants.unwrap_or("").to_lowercase();
+    let mut title_hits = 0usize;
+    let mut part_hits = 0usize;
+    for term in content_terms {
+        if !title_lower.is_empty() && term_present_in(&title_lower, term) {
+            title_hits += 1;
+        }
+        if !part_lower.is_empty() && term_present_in(&part_lower, term) {
+            part_hits += 1;
+        }
+    }
+    let denom = content_terms.len() as f64;
+    let t_bonus = 0.25 * (title_hits as f64 / denom);
+    let p_bonus = 0.15 * (part_hits as f64 / denom);
+    (t_bonus + p_bonus).min(0.30)
+}
+
+fn resolve_person_ids_for_filter(conn: &Connection, raw: &str) -> Result<Vec<String>, CliError> {
+    let key = raw.trim();
+    if key.is_empty() {
+        return Ok(Vec::new());
+    }
+    // 1. Exact ID match
+    if let Some(id) = conn
+        .query_row(
+            "SELECT id FROM people WHERE id = ?1 AND archived_at IS NULL LIMIT 1",
+            params![key],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+    {
+        return Ok(vec![id]);
+    }
+    // 2. Case-insensitive exact match on full_name, preferred_name, primary_email, or person_emails
+    let lower = key.to_lowercase();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT p.id
+             FROM people p
+             WHERE p.archived_at IS NULL
+               AND (
+                 lower(p.full_name) = ?1
+                 OR lower(COALESCE(p.preferred_name, '')) = ?1
+                 OR lower(COALESCE(p.primary_email, '')) = ?1
+                 OR EXISTS (
+                   SELECT 1 FROM person_emails pe
+                   WHERE pe.person_id = p.id AND pe.normalized_email = ?1
+                 )
+               )
+             ORDER BY COALESCE(p.last_interaction_at, p.updated_at) DESC, p.id ASC",
+        )?;
+        let exact: Vec<String> = stmt
+            .query_map(params![&lower], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        if !exact.is_empty() {
+            return Ok(exact);
+        }
+    }
+    // 3. Prefix/substring match on full_name, preferred_name, or primary_email
+    if let Some(like) = to_like_pattern_lower(key) {
+        let mut stmt = conn.prepare(
+            "SELECT p.id
+             FROM people p
+             WHERE p.archived_at IS NULL
+               AND (
+                 lower(p.full_name) LIKE ?1 ESCAPE '\\'
+                 OR lower(COALESCE(p.preferred_name, '')) LIKE ?1 ESCAPE '\\'
+                 OR lower(COALESCE(p.primary_email, '')) LIKE ?1 ESCAPE '\\'
+               )
+             ORDER BY COALESCE(p.last_interaction_at, p.updated_at) DESC, p.id ASC
+             LIMIT 10",
+        )?;
+        let matches: Vec<String> = stmt
+            .query_map(params![&like], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        return Ok(matches);
+    }
+    Ok(Vec::new())
+}
+
+fn resolve_project_ids_for_filter(conn: &Connection, raw: &str) -> Result<Vec<String>, CliError> {
+    let key = raw.trim();
+    if key.is_empty() {
+        return Ok(Vec::new());
+    }
+    // 1. Exact ID match
+    if let Some(id) = conn
+        .query_row(
+            "SELECT id FROM projects WHERE id = ?1 AND archived_at IS NULL LIMIT 1",
+            params![key],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+    {
+        return Ok(vec![id]);
+    }
+    // 2. Case-insensitive exact match on name
+    let lower = key.to_lowercase();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT id
+             FROM projects
+             WHERE archived_at IS NULL AND lower(name) = ?1
+             ORDER BY (status = 'active') DESC, updated_at DESC, id ASC",
+        )?;
+        let exact: Vec<String> = stmt
+            .query_map(params![&lower], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        if !exact.is_empty() {
+            return Ok(exact);
+        }
+    }
+    // 3. Case-insensitive substring match on name
+    if let Some(like) = to_like_pattern_lower(key) {
+        let mut stmt = conn.prepare(
+            "SELECT id
+             FROM projects
+             WHERE archived_at IS NULL AND lower(name) LIKE ?1 ESCAPE '\\'
+             ORDER BY (status = 'active') DESC, updated_at DESC, id ASC
+             LIMIT 10",
+        )?;
+        let matches: Vec<String> = stmt
+            .query_map(params![&like], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        return Ok(matches);
+    }
+    Ok(Vec::new())
+}
+
+fn push_ids(params: &mut Vec<SqlValue>, ids: &[String]) {
+    params.extend(ids.iter().cloned().map(SqlValue::from));
+}
+
+fn retrieval_filter(
+    conn: &Connection,
+    args: &RetrieveArgs<'_>,
+) -> Result<RetrievalFilter, CliError> {
     let mut clauses = Vec::new();
     let mut params = Vec::new();
 
@@ -772,6 +1079,109 @@ fn retrieval_filter(args: &RetrieveArgs<'_>) -> Result<RetrievalFilter, CliError
         );
     }
 
+    if let Some(person_raw) = args.person.map(str::trim).filter(|s| !s.is_empty()) {
+        let person_ids = resolve_person_ids_for_filter(conn, person_raw)?;
+        if person_ids.is_empty() {
+            clauses.push("1 = 0".to_string());
+        } else {
+            let ph = std::iter::repeat_n("?", person_ids.len())
+                .collect::<Vec<_>>()
+                .join(", ");
+            clauses.push(format!(
+                "(
+                    (cc.record_type = 'person' AND cc.record_id IN ({ph}))
+                    OR (cc.record_type = 'interaction' AND EXISTS (
+                        SELECT 1 FROM interaction_participants ip
+                        WHERE ip.interaction_id = cc.record_id AND ip.person_id IN ({ph})
+                    ))
+                    OR (cc.record_type = 'interaction_transcript' AND EXISTS (
+                        SELECT 1 FROM interaction_participants ip
+                        WHERE ip.interaction_id = tr.interaction_id AND ip.person_id IN ({ph})
+                    ))
+                    OR (cc.record_type = 'document' AND EXISTS (
+                        SELECT 1 FROM document_people dp
+                        WHERE dp.document_id = cc.record_id AND dp.person_id IN ({ph})
+                    ))
+                    OR (cc.record_type = 'task' AND EXISTS (
+                        SELECT 1 FROM task_people tp
+                        WHERE tp.task_id = cc.record_id AND tp.person_id IN ({ph})
+                    ))
+                    OR (cc.record_type = 'memory' AND EXISTS (
+                        SELECT 1 FROM memory_links ml
+                        WHERE ml.memory_id = cc.record_id AND ml.record_type = 'person' AND ml.record_id IN ({ph})
+                    ))
+                    OR (cc.record_type = 'extracted_fact' AND ef.subject_type = 'person' AND ef.subject_id IN ({ph}))
+                    OR (cc.record_type = 'project' AND EXISTS (
+                        SELECT 1 FROM project_people pp
+                        WHERE pp.project_id = cc.record_id AND pp.person_id IN ({ph})
+                    ))
+                    OR (cc.record_type = 'ai_note' AND (
+                        (an.subject_type = 'person' AND an.subject_id IN ({ph}))
+                        OR (an.interaction_id IS NOT NULL AND EXISTS (
+                            SELECT 1 FROM interaction_participants ip
+                            WHERE ip.interaction_id = an.interaction_id AND ip.person_id IN ({ph})
+                        ))
+                        OR (an.document_id IS NOT NULL AND EXISTS (
+                            SELECT 1 FROM document_people dp
+                            WHERE dp.document_id = an.document_id AND dp.person_id IN ({ph})
+                        ))
+                    ))
+                )"
+            ));
+            for _ in 0..11 {
+                push_ids(&mut params, &person_ids);
+            }
+        }
+    }
+
+    if let Some(project_raw) = args.project.map(str::trim).filter(|s| !s.is_empty()) {
+        let project_ids = resolve_project_ids_for_filter(conn, project_raw)?;
+        if project_ids.is_empty() {
+            clauses.push("1 = 0".to_string());
+        } else {
+            let ph = std::iter::repeat_n("?", project_ids.len())
+                .collect::<Vec<_>>()
+                .join(", ");
+            clauses.push(format!(
+                "(
+                    (cc.record_type = 'project' AND cc.record_id IN ({ph}))
+                    OR (cc.record_type = 'interaction' AND EXISTS (
+                        SELECT 1 FROM project_interactions pi
+                        WHERE pi.interaction_id = cc.record_id AND pi.project_id IN ({ph})
+                    ))
+                    OR (cc.record_type = 'interaction_transcript' AND EXISTS (
+                        SELECT 1 FROM project_interactions pi
+                        WHERE pi.interaction_id = tr.interaction_id AND pi.project_id IN ({ph})
+                    ))
+                    OR (cc.record_type = 'document' AND EXISTS (
+                        SELECT 1 FROM project_documents pd
+                        WHERE pd.document_id = cc.record_id AND pd.project_id IN ({ph})
+                    ))
+                    OR (cc.record_type = 'task' AND t.project_id IN ({ph}))
+                    OR (cc.record_type = 'memory' AND EXISTS (
+                        SELECT 1 FROM memory_links ml
+                        WHERE ml.memory_id = cc.record_id AND ml.record_type = 'project' AND ml.record_id IN ({ph})
+                    ))
+                    OR (cc.record_type = 'extracted_fact' AND ef.subject_type = 'project' AND ef.subject_id IN ({ph}))
+                    OR (cc.record_type = 'ai_note' AND (
+                        (an.subject_type = 'project' AND an.subject_id IN ({ph}))
+                        OR (an.interaction_id IS NOT NULL AND EXISTS (
+                            SELECT 1 FROM project_interactions pi
+                            WHERE pi.interaction_id = an.interaction_id AND pi.project_id IN ({ph})
+                        ))
+                        OR (an.document_id IS NOT NULL AND EXISTS (
+                            SELECT 1 FROM project_documents pd
+                            WHERE pd.document_id = an.document_id AND pd.project_id IN ({ph})
+                        ))
+                    ))
+                )"
+            ));
+            for _ in 0..10 {
+                push_ids(&mut params, &project_ids);
+            }
+        }
+    }
+
     if let Some(after) = args.after {
         clauses.push(format!("{CHUNK_RECORD_DATE} >= ?"));
         params.push(SqlValue::from(after.to_string()));
@@ -805,22 +1215,78 @@ fn retrieve_hit_json(hit: &RetrievedChunkRow) -> Value {
 }
 
 /// Normalize chunk text for content-level deduplication across distinct chunk
-/// ids (mirrors `normalizedEvidenceText` in `@local-brain/core`).
+/// ids. Strips repeated `>` quote markers, `*`/`_` markdown emphasis, and
+/// collapses whitespace so deeply quoted reply variations collapse cleanly.
 fn normalized_evidence_text(text: &str) -> String {
     let nfkc: String = text.nfkc().collect();
-    nfkc.to_lowercase()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    let cleaned: String = nfkc
+        .to_lowercase()
+        .chars()
+        .filter_map(|ch| match ch {
+            '>' => Some(' '),
+            '*' | '_' => None,
+            other => Some(other),
+        })
+        .collect();
+    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Deduplicate hits by non-empty `content_hash` and quote-normalized text while
+/// enforcing a per-record `(record_type, record_id)` diversity cap.
+fn select_diverse_hits(
+    hits: Vec<RetrievedChunkRow>,
+    limit: usize,
+    max_per_record: usize,
+) -> Vec<RetrievedChunkRow> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let per_record_cap = max_per_record.max(1);
+    let mut seen_hashes: HashSet<String> = HashSet::new();
+    let mut seen_texts: HashSet<String> = HashSet::new();
+    let mut per_record_counts: HashMap<(String, String), usize> = HashMap::new();
+    let mut selected: Vec<RetrievedChunkRow> = Vec::with_capacity(limit.min(hits.len()));
+
+    for hit in hits {
+        let rec_key = (hit.record_type.clone(), hit.record_id.clone());
+        if per_record_counts.get(&rec_key).copied().unwrap_or(0) >= per_record_cap {
+            continue;
+        }
+        let content_hash = hit
+            .content_hash
+            .as_deref()
+            .map(str::trim)
+            .filter(|h| !h.is_empty());
+        let normalized = normalized_evidence_text(&hit.text);
+        if content_hash.is_some_and(|h| seen_hashes.contains(h))
+            || (!normalized.is_empty() && seen_texts.contains(&normalized))
+        {
+            continue;
+        }
+        if let Some(h) = content_hash {
+            seen_hashes.insert(h.to_string());
+        }
+        if !normalized.is_empty() {
+            seen_texts.insert(normalized);
+        }
+        *per_record_counts.entry(rec_key).or_insert(0) += 1;
+        selected.push(hit);
+        if selected.len() >= limit {
+            break;
+        }
+    }
+
+    selected
 }
 
 /// Fuse lexical FTS5 and semantic `vec0` ranked lists via Reciprocal Rank
 /// Fusion (`1.0 / (60.0 + rank)`), deduplicating by `chunk_id`, non-empty
-/// `content_hash`, and normalized text.
+/// `content_hash`, quote-normalized text, and enforcing per-record diversity.
 fn fuse_rrf(
     lexical: Vec<RetrievedChunkRow>,
     semantic: Vec<RetrievedChunkRow>,
     limit: usize,
+    max_per_record: usize,
 ) -> Vec<RetrievedChunkRow> {
     if limit == 0 {
         return Vec::new();
@@ -885,37 +1351,14 @@ fn fuse_rrf(
             .then_with(|| a.hit.chunk_id.cmp(&b.hit.chunk_id))
     });
 
-    let mut seen_hashes: HashSet<String> = HashSet::new();
-    let mut seen_texts: HashSet<String> = HashSet::new();
-    let mut selected: Vec<RetrievedChunkRow> = Vec::with_capacity(limit.min(entries.len()));
-
-    for mut entry in entries {
-        let content_hash = entry
-            .hit
-            .content_hash
-            .as_deref()
-            .map(str::trim)
-            .filter(|h| !h.is_empty());
-        let normalized = normalized_evidence_text(&entry.hit.text);
-        if content_hash.is_some_and(|h| seen_hashes.contains(h))
-            || (!normalized.is_empty() && seen_texts.contains(&normalized))
-        {
-            continue;
-        }
-        if let Some(h) = content_hash {
-            seen_hashes.insert(h.to_string());
-        }
-        if !normalized.is_empty() {
-            seen_texts.insert(normalized);
-        }
-        entry.hit.score = entry.rrf;
-        selected.push(entry.hit);
-        if selected.len() >= limit {
-            break;
-        }
-    }
-
-    selected
+    let ranked: Vec<RetrievedChunkRow> = entries
+        .into_iter()
+        .map(|mut entry| {
+            entry.hit.score = entry.rrf;
+            entry.hit
+        })
+        .collect();
+    select_diverse_hits(ranked, limit, max_per_record)
 }
 
 struct RetrieveOutcome {
@@ -952,14 +1395,16 @@ fn retrieve_outcome<E: TextEmbedder>(
     allow_lazy_load: bool,
 ) -> Result<RetrieveOutcome, CliError> {
     let query = args.query.unwrap_or("").trim();
-    let match_query = to_match_query(query, true);
+    let has_query_tokens = to_match_query(query, false).is_some();
     let has_filter = !args.record_types.is_empty()
         || !args.kinds.is_empty()
+        || args.person.map(str::trim).is_some_and(|s| !s.is_empty())
+        || args.project.map(str::trim).is_some_and(|s| !s.is_empty())
         || args.after.is_some()
         || args.before.is_some();
-    if match_query.is_none() && !has_filter {
+    if !has_query_tokens && !has_filter {
         return Err(CliError::Runtime(
-            "provide a query or at least one filter (--record-type, --kind, --after, --before)"
+            "provide a query or at least one filter (--record-type, --kind, --person, --project, --after, --before)"
                 .into(),
         ));
     }
@@ -970,8 +1415,9 @@ fn retrieve_outcome<E: TextEmbedder>(
         other => return Err(CliError::Runtime(format!("unsupported --sort '{other}'"))),
     };
 
-    let filter = retrieval_filter(&args)?;
-    let Some(match_query) = match_query else {
+    let max_per_record = effective_max_per_record(args.max_per_record, args.limit);
+    let filter = retrieval_filter(conn, &args)?;
+    if !has_query_tokens {
         let hits = retrieve_browse(conn, query, &filter, args.limit)?;
         return Ok(RetrieveOutcome {
             query: query.to_string(),
@@ -979,7 +1425,7 @@ fn retrieve_outcome<E: TextEmbedder>(
             semantic_available: false,
             hits,
         });
-    };
+    }
 
     let should_try_semantic = sort == "relevance"
         && !args.lexical_only
@@ -1012,12 +1458,13 @@ fn retrieve_outcome<E: TextEmbedder>(
                         let lexical_hits = retrieve_lexical(
                             conn,
                             query,
-                            &match_query,
                             &filter,
                             sort,
                             candidate_limit,
+                            max_per_record,
                         )?;
-                        let fused = fuse_rrf(lexical_hits, semantic_hits, args.limit);
+                        let fused =
+                            fuse_rrf(lexical_hits, semantic_hits, args.limit, max_per_record);
                         return Ok(RetrieveOutcome {
                             query: query.to_string(),
                             mode: "hybrid",
@@ -1044,7 +1491,7 @@ fn retrieve_outcome<E: TextEmbedder>(
         }
     }
 
-    let hits = retrieve_lexical(conn, query, &match_query, &filter, sort, args.limit)?;
+    let hits = retrieve_lexical(conn, query, &filter, sort, args.limit, max_per_record)?;
     Ok(RetrieveOutcome {
         query: query.to_string(),
         mode: "lexical",
@@ -1172,26 +1619,23 @@ fn retrieve_semantic(
     }
 }
 
-fn retrieve_lexical(
+struct RawLexicalRow {
+    row: RetrievedChunkRow,
+    age_days: Option<f64>,
+    participants: Option<String>,
+}
+
+fn query_lexical_fts(
     conn: &Connection,
-    _query: &str,
     match_query: &str,
     filter: &RetrievalFilter,
     sort: &str,
-    limit: usize,
-) -> Result<Vec<RetrievedChunkRow>, CliError> {
-    if limit == 0 {
-        return Ok(Vec::new());
-    }
+    query_limit: usize,
+) -> Result<Vec<RawLexicalRow>, CliError> {
     let order_by = if sort == "recency" {
         format!("{CHUNK_RECORD_DATE} DESC")
     } else {
         "bm25(content_chunks_fts)".to_string()
-    };
-    let query_limit = if sort == "recency" {
-        limit
-    } else {
-        limit.saturating_mul(4).min(1000).max(limit)
     };
     let sql = format!(
         "SELECT cc.id,
@@ -1204,7 +1648,22 @@ fn retrieve_lexical(
                 {CHUNK_RECORD_TITLE} AS title,
                 {CHUNK_RECORD_DATE} AS record_date,
                 bm25(content_chunks_fts),
-                julianday('now') - julianday({CHUNK_RECORD_DATE})
+                julianday('now') - julianday({CHUNK_RECORD_DATE}),
+                CASE
+                  WHEN cc.record_type = 'interaction' THEN (
+                    SELECT group_concat(COALESCE(pp.full_name, ip.display_name), ' ')
+                    FROM interaction_participants ip
+                    LEFT JOIN people pp ON pp.id = ip.person_id
+                    WHERE ip.interaction_id = cc.record_id
+                  )
+                  WHEN cc.record_type = 'interaction_transcript' THEN (
+                    SELECT group_concat(COALESCE(pp.full_name, ip.display_name), ' ')
+                    FROM interaction_participants ip
+                    LEFT JOIN people pp ON pp.id = ip.person_id
+                    WHERE ip.interaction_id = tr.interaction_id
+                  )
+                  ELSE NULL
+                END AS participant_names
          FROM content_chunks_fts
          JOIN content_chunks cc ON cc.rowid = content_chunks_fts.rowid
          {CHUNK_RECORD_JOINS}
@@ -1223,30 +1682,174 @@ fn retrieve_lexical(
         let bm25 = row.get::<_, f64>(9)?;
         let age_days = row.get::<_, Option<f64>>(10)?;
         let lex = lexical_score(bm25);
-        Ok(RetrievedChunkRow {
-            chunk_id: row.get(0)?,
-            text: row.get(1)?,
-            content_hash: row.get(2)?,
-            snippet: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
-            record_type: row.get(4)?,
-            record_id: row.get(5)?,
-            chunk_index: row.get(6)?,
-            record_title: row.get(7)?,
-            record_date: row.get(8)?,
-            score: combined_search_score(lex, age_days),
-            lexical_score: lex,
+        Ok(RawLexicalRow {
+            row: RetrievedChunkRow {
+                chunk_id: row.get(0)?,
+                text: row.get(1)?,
+                content_hash: row.get(2)?,
+                snippet: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                record_type: row.get(4)?,
+                record_id: row.get(5)?,
+                chunk_index: row.get(6)?,
+                record_title: row.get(7)?,
+                record_date: row.get(8)?,
+                score: combined_search_score(lex, age_days),
+                lexical_score: lex,
+            },
+            age_days,
+            participants: row.get(11)?,
         })
     })?;
-    let mut hits = rows.collect::<Result<Vec<_>, _>>()?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(CliError::from)
+}
+
+fn build_relaxed_or_query(content_terms: &[String]) -> String {
+    content_terms
+        .iter()
+        .map(|term| {
+            if term.chars().count() >= 3 {
+                format!("{term}*")
+            } else {
+                term.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" OR ")
+}
+
+fn retrieve_lexical(
+    conn: &Connection,
+    query: &str,
+    filter: &RetrievalFilter,
+    sort: &str,
+    limit: usize,
+    max_per_record: usize,
+) -> Result<Vec<RetrievedChunkRow>, CliError> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let content_terms = extract_content_terms(query);
+    let strict_mq = if !content_terms.is_empty() {
+        to_match_query(&content_terms.join(" "), false)
+    } else {
+        to_match_query(query, false)
+    };
+    let Some(strict_mq) = strict_mq else {
+        return Ok(Vec::new());
+    };
+
+    let strict_query_limit = limit.saturating_mul(8).clamp(40, 1000);
+    let strict_raw = query_lexical_fts(conn, &strict_mq, filter, sort, strict_query_limit)?;
+
+    let mut strict_hits: Vec<RetrievedChunkRow> = Vec::with_capacity(strict_raw.len());
+    let mut seen_chunk_ids: HashSet<String> = HashSet::new();
+    let mut strict_records: HashSet<(String, String)> = HashSet::new();
+
+    for mut item in strict_raw {
+        let title_bonus = title_and_participant_bonus(
+            &content_terms,
+            item.row.record_title.as_deref(),
+            item.participants.as_deref(),
+        );
+        // On multi-term queries, put strict (all-terms-present) hits on the same
+        // scoring scale as full-coverage relaxed hits so a strict body match
+        // always competes cleanly against partial relaxed hits.
+        let base_score = if content_terms.len() >= 2 {
+            item.row.lexical_score + recency_score(item.age_days) * 0.2
+        } else {
+            combined_search_score(item.row.lexical_score, item.age_days)
+        };
+        item.row.score = base_score + title_bonus;
+        seen_chunk_ids.insert(item.row.chunk_id.clone());
+        strict_records.insert((item.row.record_type.clone(), item.row.record_id.clone()));
+        strict_hits.push(item.row);
+    }
+
+    let mut combined_hits = strict_hits;
+
+    // Stopword-aware relaxed OR fallback when strict AND returns fewer than
+    // `limit` distinct records and there are >= 2 non-stopword content terms.
+    if strict_records.len() < limit && content_terms.len() >= 2 {
+        let relaxed_mq = build_relaxed_or_query(&content_terms);
+        let relaxed_query_limit = limit.saturating_mul(10).clamp(60, 1000);
+        let relaxed_raw = query_lexical_fts(conn, &relaxed_mq, filter, sort, relaxed_query_limit)?;
+
+        let mut multi_term_hits: Vec<RetrievedChunkRow> = Vec::new();
+        let mut single_term_hits: Vec<RetrievedChunkRow> = Vec::new();
+        let mut multi_records: HashSet<(String, String)> = strict_records.clone();
+
+        for mut item in relaxed_raw {
+            if seen_chunk_ids.contains(&item.row.chunk_id) {
+                continue;
+            }
+            let combined_text = format!(
+                "{} {} {}",
+                item.row.text,
+                item.row.record_title.as_deref().unwrap_or(""),
+                item.participants.as_deref().unwrap_or("")
+            )
+            .to_lowercase();
+            let matched_terms = content_terms
+                .iter()
+                .filter(|term| term_present_in(&combined_text, term))
+                .count();
+            if matched_terms == 0 {
+                continue;
+            }
+            let term_coverage = matched_terms as f64 / content_terms.len() as f64;
+            let title_bonus = title_and_participant_bonus(
+                &content_terms,
+                item.row.record_title.as_deref(),
+                item.participants.as_deref(),
+            );
+            item.row.score = term_coverage * item.row.lexical_score
+                + recency_score(item.age_days) * 0.2
+                + title_bonus;
+            seen_chunk_ids.insert(item.row.chunk_id.clone());
+            if matched_terms >= 2 {
+                multi_records.insert((item.row.record_type.clone(), item.row.record_id.clone()));
+                multi_term_hits.push(item.row);
+            } else {
+                single_term_hits.push(item.row);
+            }
+        }
+
+        combined_hits.extend(multi_term_hits);
+        if content_terms.len() < 3 || multi_records.len() < limit {
+            combined_hits.extend(single_term_hits);
+        }
+    } else if combined_hits.is_empty() && content_terms.is_empty() {
+        // Query contained only stopwords; fall back to OR over raw tokens so it
+        // still returns something rather than empty.
+        if let Some(fallback_mq) = to_match_query(query, true) {
+            let fallback_raw =
+                query_lexical_fts(conn, &fallback_mq, filter, sort, strict_query_limit)?;
+            combined_hits.extend(fallback_raw.into_iter().map(|item| item.row));
+        }
+    }
+
     if sort == "relevance" {
-        hits.sort_by(|a, b| {
+        combined_hits.sort_by(|a, b| {
             b.score
                 .partial_cmp(&a.score)
                 .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.chunk_id.cmp(&b.chunk_id))
+        });
+    } else {
+        combined_hits.sort_by(|a, b| {
+            b.record_date
+                .as_deref()
+                .unwrap_or("")
+                .cmp(a.record_date.as_deref().unwrap_or(""))
+                .then_with(|| {
+                    b.score
+                        .partial_cmp(&a.score)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
         });
     }
-    hits.truncate(limit);
-    Ok(hits)
+
+    Ok(select_diverse_hits(combined_hits, limit, max_per_record))
 }
 
 fn retrieve_browse(
@@ -1555,37 +2158,278 @@ fn fit_chunks(rows: Vec<(String, i64, String)>, max_chars: usize) -> (Vec<Value>
     (chunks, false)
 }
 
-/// `brain show <kind> <id>` — a record's core fields plus its linked neighborhood.
+/// Resolve a person by exact ID, then case-insensitive exact full_name /
+/// preferred_name / email, then prefix/substring match (preferring active
+/// records with most recent activity).
+pub(crate) fn resolve_person_id_for_show(
+    conn: &Connection,
+    id_or_name: &str,
+) -> Result<Option<String>, CliError> {
+    let key = id_or_name.trim();
+    if key.is_empty() {
+        return Ok(None);
+    }
+    if let Some(id) = conn
+        .query_row(
+            "SELECT id FROM people WHERE id = ?1 LIMIT 1",
+            params![key],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+    {
+        return Ok(Some(id));
+    }
+    let lower = key.to_lowercase();
+    if let Some(id) = conn
+        .query_row(
+            "SELECT p.id
+             FROM people p
+             WHERE p.archived_at IS NULL
+               AND (
+                 lower(p.full_name) = ?1
+                 OR lower(COALESCE(p.preferred_name, '')) = ?1
+                 OR lower(COALESCE(p.primary_email, '')) = ?1
+               )
+             ORDER BY (lower(p.full_name) = ?1) DESC,
+                      COALESCE(p.last_interaction_at, p.updated_at) DESC,
+                      p.updated_at DESC,
+                      p.id ASC
+             LIMIT 1",
+            params![&lower],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+    {
+        return Ok(Some(id));
+    }
+    if let Some(prefix) = like_prefix_lower(key) {
+        if let Some(id) = conn
+            .query_row(
+                "SELECT p.id
+                 FROM people p
+                 WHERE p.archived_at IS NULL
+                   AND (
+                     lower(p.full_name) LIKE ?1 ESCAPE '\\'
+                     OR lower(COALESCE(p.preferred_name, '')) LIKE ?1 ESCAPE '\\'
+                   )
+                 ORDER BY COALESCE(p.last_interaction_at, p.updated_at) DESC,
+                          p.updated_at DESC,
+                          p.id ASC
+                 LIMIT 1",
+                params![&prefix],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+        {
+            return Ok(Some(id));
+        }
+    }
+    if let Some(like) = to_like_pattern_lower(key) {
+        if let Some(id) = conn
+            .query_row(
+                "SELECT p.id
+                 FROM people p
+                 WHERE p.archived_at IS NULL
+                   AND (
+                     lower(p.full_name) LIKE ?1 ESCAPE '\\'
+                     OR lower(COALESCE(p.preferred_name, '')) LIKE ?1 ESCAPE '\\'
+                   )
+                 ORDER BY COALESCE(p.last_interaction_at, p.updated_at) DESC,
+                          p.updated_at DESC,
+                          p.id ASC
+                 LIMIT 1",
+                params![&like],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+        {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
+}
+
+/// Resolve an organization by exact ID, then case-insensitive exact name/domain,
+/// then prefix/substring match (preferring active records with most recent activity).
+pub(crate) fn resolve_organization_id_for_show(
+    conn: &Connection,
+    id_or_name: &str,
+) -> Result<Option<String>, CliError> {
+    let key = id_or_name.trim();
+    if key.is_empty() {
+        return Ok(None);
+    }
+    if let Some(id) = conn
+        .query_row(
+            "SELECT id FROM organizations WHERE id = ?1 LIMIT 1",
+            params![key],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+    {
+        return Ok(Some(id));
+    }
+    let lower = key.to_lowercase();
+    if let Some(id) = conn
+        .query_row(
+            "SELECT id
+             FROM organizations
+             WHERE archived_at IS NULL
+               AND (lower(name) = ?1 OR lower(COALESCE(domain, '')) = ?1)
+             ORDER BY (lower(name) = ?1) DESC, updated_at DESC, id ASC
+             LIMIT 1",
+            params![&lower],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+    {
+        return Ok(Some(id));
+    }
+    if let Some(prefix) = like_prefix_lower(key) {
+        if let Some(id) = conn
+            .query_row(
+                "SELECT id
+                 FROM organizations
+                 WHERE archived_at IS NULL AND lower(name) LIKE ?1 ESCAPE '\\'
+                 ORDER BY updated_at DESC, id ASC
+                 LIMIT 1",
+                params![&prefix],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+        {
+            return Ok(Some(id));
+        }
+    }
+    if let Some(like) = to_like_pattern_lower(key) {
+        if let Some(id) = conn
+            .query_row(
+                "SELECT id
+                 FROM organizations
+                 WHERE archived_at IS NULL AND lower(name) LIKE ?1 ESCAPE '\\'
+                 ORDER BY updated_at DESC, id ASC
+                 LIMIT 1",
+                params![&like],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+        {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
+}
+
+/// Resolve a project by exact ID, then case-insensitive exact name, then
+/// prefix/substring match (preferring active non-archived projects with most recent activity).
+pub(crate) fn resolve_project_id_for_show(
+    conn: &Connection,
+    id_or_name: &str,
+) -> Result<Option<String>, CliError> {
+    let key = id_or_name.trim();
+    if key.is_empty() {
+        return Ok(None);
+    }
+    if let Some(id) = conn
+        .query_row(
+            "SELECT id FROM projects WHERE id = ?1 LIMIT 1",
+            params![key],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+    {
+        return Ok(Some(id));
+    }
+    let lower = key.to_lowercase();
+    if let Some(id) = conn
+        .query_row(
+            "SELECT id
+             FROM projects
+             WHERE archived_at IS NULL AND lower(name) = ?1
+             ORDER BY (status = 'active') DESC, updated_at DESC, id ASC
+             LIMIT 1",
+            params![&lower],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+    {
+        return Ok(Some(id));
+    }
+    if let Some(prefix) = like_prefix_lower(key) {
+        if let Some(id) = conn
+            .query_row(
+                "SELECT id
+                 FROM projects
+                 WHERE archived_at IS NULL AND lower(name) LIKE ?1 ESCAPE '\\'
+                 ORDER BY (status = 'active') DESC, updated_at DESC, id ASC
+                 LIMIT 1",
+                params![&prefix],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+        {
+            return Ok(Some(id));
+        }
+    }
+    if let Some(like) = to_like_pattern_lower(key) {
+        if let Some(id) = conn
+            .query_row(
+                "SELECT id
+                 FROM projects
+                 WHERE archived_at IS NULL AND lower(name) LIKE ?1 ESCAPE '\\'
+                 ORDER BY (status = 'active') DESC, updated_at DESC, id ASC
+                 LIMIT 1",
+                params![&like],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+        {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
+}
+
+/// `brain show <kind> <id-or-name>` — a record's core fields plus its linked neighborhood.
 pub fn show(conn: &Connection, json: bool, kind: &str, id: &str) -> Result<(), CliError> {
     let record = match kind {
-        "person" => fetch_one(
-            conn,
-            "SELECT people.id,
-                    people.full_name AS title,
-                    people.preferred_name,
-                    people.headline AS subtitle,
-                    people.primary_email,
-                    people.primary_phone,
-                    people.location,
-                    people.summary,
-                    people.notes,
-                    relationship_strengths.relationship_strength,
-                    relationship_strengths.last_interaction_at
-             FROM people
-             LEFT JOIN relationship_strengths ON relationship_strengths.person_id = people.id
-             WHERE people.id = ?1",
-            id,
-        )?,
-        "organization" => fetch_one(
-            conn,
-            "SELECT id, name AS title, kind AS subtitle, domain, location, summary, notes FROM organizations WHERE id = ?1",
-            id,
-        )?,
-        "project" => fetch_one(
-            conn,
-            "SELECT id, name AS title, status AS subtitle, kind, summary, target_date FROM projects WHERE id = ?1",
-            id,
-        )?,
+        "person" => match resolve_person_id_for_show(conn, id)? {
+            Some(resolved_id) => fetch_one(
+                conn,
+                "SELECT people.id,
+                        people.full_name AS title,
+                        people.preferred_name,
+                        people.headline AS subtitle,
+                        people.primary_email,
+                        people.primary_phone,
+                        people.location,
+                        people.summary,
+                        people.notes,
+                        relationship_strengths.relationship_strength,
+                        relationship_strengths.last_interaction_at
+                 FROM people
+                 LEFT JOIN relationship_strengths ON relationship_strengths.person_id = people.id
+                 WHERE people.id = ?1",
+                &resolved_id,
+            )?,
+            None => None,
+        },
+        "organization" => match resolve_organization_id_for_show(conn, id)? {
+            Some(resolved_id) => fetch_one(
+                conn,
+                "SELECT id, name AS title, kind AS subtitle, domain, location, summary, notes FROM organizations WHERE id = ?1",
+                &resolved_id,
+            )?,
+            None => None,
+        },
+        "project" => match resolve_project_id_for_show(conn, id)? {
+            Some(resolved_id) => fetch_one(
+                conn,
+                "SELECT id, name AS title, status AS subtitle, kind, summary, target_date FROM projects WHERE id = ?1",
+                &resolved_id,
+            )?,
+            None => None,
+        },
         "task" => fetch_one(
             conn,
             "SELECT id, title, status AS subtitle, description, due_at, scheduled_for, priority, project_id FROM tasks WHERE id = ?1",
@@ -2044,8 +2888,294 @@ mod tests {
                 mk("c3", "Distinct", 0.0),
             ],
             5,
+            1,
         );
         let ids: Vec<&str> = fused.iter().map(|h| h.chunk_id.as_str()).collect();
         assert_eq!(ids, vec!["c1", "c3"]);
+    }
+
+    #[test]
+    fn quote_normalized_dedupe_and_per_record_diversity_cap() {
+        assert_eq!(
+            normalized_evidence_text(">>>> *dimensions* of the _kitchen_"),
+            normalized_evidence_text(">>>>>>>>>> dimensions of the kitchen")
+        );
+
+        let conn = brain_schema::open_in_memory().unwrap();
+        // One email with 4 distinct chunks mentioning "dimensions", plus 2 other records.
+        conn.execute(
+            "INSERT INTO interactions (id, kind, title, occurred_at, body_text)
+             VALUES ('i-multi', 'email', 'Floor plan', '2026-06-15T10:00:00Z', 'multi')",
+            [],
+        )
+        .unwrap();
+        for (idx, text) in [
+            "Kitchen dimensions are 12x18 feet.",
+            "Living room dimensions are 20x22 feet.",
+            ">>>> Kitchen dimensions are 12x18 feet.",
+            ">>>>>>>>>> *Kitchen* _dimensions_ are 12x18 feet.",
+        ]
+        .iter()
+        .enumerate()
+        {
+            conn.execute(
+                "INSERT INTO content_chunks (id, record_type, record_id, chunk_index, text, content_hash)
+                 VALUES (?1, 'interaction', 'i-multi', ?2, ?3, ?4)",
+                params![
+                    format!("cm-{idx}"),
+                    idx as i64,
+                    text,
+                    crate::text::content_hash(text)
+                ],
+            )
+            .unwrap();
+        }
+        for (id, title, text) in [
+            ("i-other-1", "ADU spec", "ADU patio dimensions approved."),
+            (
+                "i-other-2",
+                "Garage spec",
+                "Garage ceiling dimensions confirmed.",
+            ),
+        ] {
+            conn.execute(
+                "INSERT INTO interactions (id, kind, title, occurred_at, body_text)
+                 VALUES (?1, 'email', ?2, '2026-06-14T10:00:00Z', ?3)",
+                params![id, title, text],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO content_chunks (id, record_type, record_id, chunk_index, text, content_hash)
+                 VALUES (?1, 'interaction', ?2, 0, ?3, ?4)",
+                params![
+                    format!("c-{id}"),
+                    id,
+                    text,
+                    crate::text::content_hash(text)
+                ],
+            )
+            .unwrap();
+        }
+
+        // Default for limit <= 10 is max_per_record = 1 -> 3 distinct records, never multiple copies of i-multi.
+        let top5 = retrieve_outcome(
+            &conn,
+            RetrieveArgs {
+                query: Some("dimensions"),
+                sort: "relevance",
+                limit: 5,
+                lexical_only: true,
+                ..Default::default()
+            },
+            None::<&mut FixedQueryEmbedder>,
+            false,
+        )
+        .unwrap();
+        assert_eq!(top5.hits.len(), 3);
+        let multi_count = top5
+            .hits
+            .iter()
+            .filter(|h| h.record_id == "i-multi")
+            .count();
+        assert_eq!(multi_count, 1, "limit<=10 must cap at 1 chunk per record");
+
+        // Explicit max_per_record = 2 allows 2 distinct non-quote-duplicate chunks from i-multi
+        // while still collapsing the >>>> / >>>>>>>>>> quote duplicates.
+        let capped2 = retrieve_outcome(
+            &conn,
+            RetrieveArgs {
+                query: Some("dimensions"),
+                sort: "relevance",
+                limit: 5,
+                max_per_record: Some(2),
+                lexical_only: true,
+                ..Default::default()
+            },
+            None::<&mut FixedQueryEmbedder>,
+            false,
+        )
+        .unwrap();
+        assert_eq!(capped2.hits.len(), 4);
+        assert_eq!(
+            capped2
+                .hits
+                .iter()
+                .filter(|h| h.record_id == "i-multi")
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn relaxed_or_fallback_and_title_boost_handle_multiword_personal_queries() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        conn.execute(
+            "INSERT INTO interactions (id, kind, title, occurred_at, body_text)
+             VALUES ('i-alice', 'message', 'WhatsApp: Alice Wyatt', '2026-06-19T10:00:00Z', 'Hurlingham membership form is ready.'),
+                    ('i-noise', 'email', 'London club newsletter', '2026-06-20T10:00:00Z', 'General Hurlingham summer schedule updates.')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO content_chunks (id, record_type, record_id, chunk_index, text, content_hash)
+             VALUES ('c-alice', 'interaction', 'i-alice', 0, 'Hurlingham membership form is ready.', 'ha'),
+                    ('c-noise', 'interaction', 'i-noise', 0, 'General Hurlingham summer schedule updates.', 'hn')",
+            [],
+        )
+        .unwrap();
+
+        let outcome = retrieve_outcome(
+            &conn,
+            RetrieveArgs {
+                query: Some("what did Alice text me about Hurlingham"),
+                sort: "relevance",
+                limit: 5,
+                lexical_only: true,
+                ..Default::default()
+            },
+            None::<&mut FixedQueryEmbedder>,
+            false,
+        )
+        .unwrap();
+        assert!(!outcome.hits.is_empty());
+        assert_eq!(
+            outcome.hits[0].record_id, "i-alice",
+            "title match on Alice + body match on Hurlingham must rank #1"
+        );
+
+        // 3 content terms ("alice", "hurlingham", "membership") with limit = 1:
+        // single-term noise ("i-noise" only matches "hurlingham") is filtered out
+        // because multi-term candidates already satisfy `limit`.
+        let three_term = retrieve_outcome(
+            &conn,
+            RetrieveArgs {
+                query: Some("find email about Alice Hurlingham membership"),
+                sort: "relevance",
+                limit: 1,
+                lexical_only: true,
+                ..Default::default()
+            },
+            None::<&mut FixedQueryEmbedder>,
+            false,
+        )
+        .unwrap();
+        assert_eq!(three_term.hits.len(), 1);
+        assert_eq!(three_term.hits[0].record_id, "i-alice");
+    }
+
+    #[test]
+    fn person_and_project_filters_apply_across_lexical_semantic_and_browse_paths() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        conn.execute(
+            "INSERT INTO people (id, full_name, preferred_name, primary_email)
+             VALUES ('p-alice', 'Alice Wyatt', 'Ali', 'alice@example.com'),
+                    ('p-bob', 'Bob Stone', NULL, 'bob@example.com')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO projects (id, name, status)
+             VALUES ('pr-house', 'House Renovation', 'active'),
+                    ('pr-work', 'Picardo Launch', 'active')",
+            [],
+        )
+        .unwrap();
+
+        seed_interaction_chunk(
+            &conn,
+            SeedInteraction {
+                interaction_id: "i-alice-house",
+                kind: "email",
+                title: "Tile quotes",
+                occurred_at: "2026-06-18T10:00:00Z",
+                chunk_id: "c-ah",
+                text: "Bathroom tile quote arrived from the contractor.",
+                vector: basis(0),
+            },
+        );
+        seed_interaction_chunk(
+            &conn,
+            SeedInteraction {
+                interaction_id: "i-bob-work",
+                kind: "email",
+                title: "Lab quotes",
+                occurred_at: "2026-06-19T10:00:00Z",
+                chunk_id: "c-bw",
+                text: "Laboratory equipment quote arrived from vendor.",
+                vector: basis(0),
+            },
+        );
+        conn.execute(
+            "INSERT INTO interaction_participants (id, interaction_id, person_id, role)
+             VALUES ('ip1', 'i-alice-house', 'p-alice', 'from'),
+                    ('ip2', 'i-bob-work', 'p-bob', 'from')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO project_interactions (id, project_id, interaction_id)
+             VALUES ('pi1', 'pr-house', 'i-alice-house'),
+                    ('pi2', 'pr-work', 'i-bob-work')",
+            [],
+        )
+        .unwrap();
+
+        let mut embedder = FixedQueryEmbedder {
+            vector: Ok(basis(0)),
+        };
+
+        // Hybrid (lexical + semantic vec0) filtered by --person "Alice Wyatt"
+        let by_person_hybrid = retrieve_outcome(
+            &conn,
+            RetrieveArgs {
+                query: Some("quote"),
+                person: Some("alice wyatt"),
+                sort: "relevance",
+                limit: 5,
+                ..Default::default()
+            },
+            Some(&mut embedder),
+            false,
+        )
+        .unwrap();
+        assert_eq!(by_person_hybrid.mode, "hybrid");
+        assert_eq!(by_person_hybrid.hits.len(), 1);
+        assert_eq!(by_person_hybrid.hits[0].record_id, "i-alice-house");
+
+        // Lexical filtered by --project "House Renovation"
+        let by_project_lex = retrieve_outcome(
+            &conn,
+            RetrieveArgs {
+                query: Some("quote"),
+                project: Some("House Renovation"),
+                sort: "relevance",
+                limit: 5,
+                lexical_only: true,
+                ..Default::default()
+            },
+            None::<&mut FixedQueryEmbedder>,
+            false,
+        )
+        .unwrap();
+        assert_eq!(by_project_lex.hits.len(), 1);
+        assert_eq!(by_project_lex.hits[0].record_id, "i-alice-house");
+
+        // Browse mode (no query) filtered by --person "alice@example.com"
+        let by_person_browse = retrieve_outcome(
+            &conn,
+            RetrieveArgs {
+                query: None,
+                person: Some("alice@example.com"),
+                sort: "recency",
+                limit: 5,
+                ..Default::default()
+            },
+            None::<&mut FixedQueryEmbedder>,
+            false,
+        )
+        .unwrap();
+        assert_eq!(by_person_browse.mode, "browse");
+        assert_eq!(by_person_browse.hits.len(), 1);
+        assert_eq!(by_person_browse.hits[0].record_id, "i-alice-house");
     }
 }
