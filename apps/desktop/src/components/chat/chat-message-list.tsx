@@ -1,7 +1,8 @@
 import { memo, useCallback, useMemo, type ReactNode } from 'react'
 import type { UIMessage } from 'ai'
+import { Sparkles } from 'lucide-react'
 import { useRouter } from '../../routing/router'
-import { EmptyState } from '../empty-state'
+import { useInspector } from '../inspector-sheet'
 import { Bubble, BubbleContent } from '../ui/bubble'
 import { Marker, MarkerContent } from '../ui/marker'
 import { Message, MessageContent } from '../ui/message'
@@ -20,31 +21,72 @@ import {
   type ChatSource,
 } from './chat-sources'
 import { ChatToolChip, type ToolApprovalResponse, type ToolPart } from './chat-tool-chip'
+import { inspectorTargetForChatSource } from './chat-tool-sources'
+
+/** Curated starter prompts displayed on a fresh Ask thread. */
+export const ASK_STARTER_PROMPTS: readonly string[] = [
+  "What's on my calendar this week?",
+  'Summarize open House items',
+  'What am I waiting on?',
+  'Who have I been in touch with recently?',
+]
 
 export function ChatMessageList({
   messages,
   streamingMessageId,
   showThinking,
+  disabled = false,
+  onSelectStarter,
   onToolApprovalResponse,
 }: {
   messages: UIMessage[]
   streamingMessageId: string | null
   showThinking: boolean
+  disabled?: boolean
+  onSelectStarter?: (prompt: string) => void
   onToolApprovalResponse: (response: ToolApprovalResponse) => void | PromiseLike<void>
 }): ReactNode {
   const { navigate } = useRouter()
-  const onOpenSource = useCallback((source: ChatSource): void => {
-    const route = routeForChatSource(source)
-    if (route) navigate(route)
-  }, [navigate])
+  const { openInspector } = useInspector()
+  const onOpenSource = useCallback(
+    (source: ChatSource): void => {
+      const target = inspectorTargetForChatSource(source)
+      if (target) {
+        openInspector(target)
+        return
+      }
+      const route = routeForChatSource(source)
+      if (route) navigate(route)
+    },
+    [navigate, openInspector],
+  )
 
   if (messages.length === 0 && !showThinking) {
     return (
-      <div className="flex min-h-0 flex-1 items-center justify-center">
-        <EmptyState
-          title="Chat with your local brain"
-          hint="Questions are answered from local records, and approved changes are saved in this brain."
-        />
+      <div className="flex min-h-0 flex-1 items-center justify-center px-4">
+        <div className="mx-auto flex w-full max-w-2xl flex-col items-center text-center">
+          <div className="mb-3 inline-flex size-10 items-center justify-center rounded-xl border border-border/80 bg-card text-primary shadow-2xs">
+            <Sparkles aria-hidden className="size-4" />
+          </div>
+          <h1 className="text-lg font-semibold tracking-tight text-foreground">Ask your brain</h1>
+          <p className="mt-1.5 max-w-md text-xs leading-5 text-muted-foreground">
+            Grounded in your local emails, notes, calendar, tasks, and people. Any write action
+            asks for your approval first.
+          </p>
+          <div className="mt-6 grid w-full max-w-xl grid-cols-1 gap-2 sm:grid-cols-2">
+            {ASK_STARTER_PROMPTS.map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                disabled={disabled}
+                onClick={() => onSelectStarter?.(prompt)}
+                className="lb-card-elevated flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-left text-xs font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+              >
+                <span className="line-clamp-2">{prompt}</span>
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
     )
   }
@@ -52,8 +94,8 @@ export function ChatMessageList({
   return (
     <MessageScrollerProvider autoScroll defaultScrollPosition="end" scrollMargin={16}>
       <MessageScroller className="min-h-0 flex-1">
-        <MessageScrollerViewport aria-label="Chat messages" className="px-6">
-          <MessageScrollerContent className="mx-auto w-full max-w-2xl gap-5 py-2">
+        <MessageScrollerViewport aria-label="Chat messages" className="px-2 sm:px-4">
+          <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-6 pt-6 pb-8">
             {messages.map((message) => (
               <MessageScrollerItem
                 key={message.id}
@@ -102,7 +144,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
       <Message align="end">
         <MessageContent>
           <Bubble variant="muted">
-            <BubbleContent className="rounded-lg px-3 py-2 leading-6">
+            <BubbleContent className="rounded-xl px-3.5 py-2.5 leading-6">
               {message.parts.map((part, index) => {
                 if (part.type === 'text') {
                   return (

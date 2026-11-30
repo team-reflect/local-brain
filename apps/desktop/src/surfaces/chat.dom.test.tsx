@@ -1,9 +1,14 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { UIMessage } from 'ai'
 import { QueryClient } from '@tanstack/react-query'
 import { ChatSurface } from './chat'
+import { CitationList } from '../components/citation-list'
+import { ASK_QUERY_EVENT, ASK_QUERY_STORAGE_KEY } from '../components/command-palette'
+import { CHAT_COMPOSER_PLACEHOLDER } from '../components/chat/chat-composer'
+import { ASK_STARTER_PROMPTS } from '../components/chat/chat-message-list'
+import { InspectorSheetProvider } from '../components/inspector-sheet'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
 import { rememberChatApprovalDatabaseIdentity } from '../lib/ai/chat-approval'
 
@@ -131,6 +136,7 @@ describe('ChatSurface', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     window.history.replaceState({}, '', '/chat')
+    window.sessionStorage.removeItem(ASK_QUERY_STORAGE_KEY)
     chatMocks.messages = []
     chatMocks.status = 'ready'
     chatMocks.useChatConfig = null
@@ -165,7 +171,7 @@ describe('ChatSurface', () => {
     await renderReadyChat()
 
     const textarea = screen.getByLabelText('Chat message')
-    expect(textarea.getAttribute('placeholder')).toBeNull()
+    expect(textarea.getAttribute('placeholder')).toBe(CHAT_COMPOSER_PLACEHOLDER)
 
     fireEvent.change(textarea, {
       target: { value: 'What changed this week?' },
@@ -376,7 +382,7 @@ describe('ChatSurface', () => {
     expect(screen.getByText(/Searched "Maya budget"/)).not.toBeNull()
   })
 
-  it('renders a settled search_records tool chip with count', async () => {
+  it('renders a settled search_records tool chip and opens citation pills in the inspector sheet without leaving chat', async () => {
     chatMocks.messages = [
       toolMessage(
         'a1',
@@ -398,12 +404,23 @@ describe('ChatSurface', () => {
         },
       ),
     ]
-    await renderReadyChat()
+    renderWithProviders(
+      <InspectorSheetProvider
+        renderers={{
+          interaction: (id) => <div data-testid="inspected-interaction">Inspecting {id}</div>,
+        }}
+      >
+        <ChatSurface conversationId={undefined} />
+      </InspectorSheetProvider>,
+    )
+    await screen.findByLabelText('Chat message')
 
     expect(screen.getByText(/Searched "Maya budget"/)).not.toBeNull()
     expect(screen.getByText(/1 result/)).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /Call with Maya/ }))
-    await waitFor(() => expect(window.location.pathname).toBe('/interactions/i1'))
+    expect(await screen.findByTestId('inspected-interaction')).not.toBeNull()
+    expect(screen.getByTestId('inspected-interaction').textContent).toBe('Inspecting i1')
+    expect(window.location.pathname).toBe('/chat')
   })
 
   it('does not validate a citation from a different assistant message', async () => {
@@ -837,7 +854,7 @@ describe('ChatSurface', () => {
     expect(screen.getByText(/0 results/)).not.toBeNull()
   })
 
-  it('deletes the active conversation from the rail after confirmation', async () => {
+  it('deletes the active conversation from the Threads popover after confirmation', async () => {
     const calls: Array<{ command: string; args: Record<string, unknown> }> = []
     installFakeBridge({
       respond: (command, args) => {
@@ -878,7 +895,8 @@ describe('ChatSurface', () => {
     renderWithProviders(<ChatSurface conversationId="chat-1" />)
 
     expect(await screen.findByText('Northwind planning')).not.toBeNull()
-    const actionsButton = screen.getByLabelText('Conversation actions for Northwind planning')
+    fireEvent.click(screen.getByRole('button', { name: 'Threads' }))
+    const actionsButton = await screen.findByLabelText('Conversation actions for Northwind planning')
     actionsButton.focus()
     fireEvent.keyDown(actionsButton, { key: 'Enter' })
     fireEvent.click(await screen.findByRole('menuitem', { name: /Delete conversation/ }))
@@ -898,5 +916,197 @@ describe('ChatSurface', () => {
     )
     await waitFor(() => expect(window.location.pathname + window.location.search).toBe('/chat'))
     expect(chatMocks.setMessages).toHaveBeenCalledWith([])
+  })
+
+  it('filters and renames threads inside the Threads popover', async () => {
+    const calls: Array<{ command: string; args: Record<string, unknown> }> = []
+    installFakeBridge({
+      respond: (command, args) => {
+        calls.push({ command, args })
+        return undefined
+      },
+      query: (sql, params) => {
+        const key = params[0]
+        if (key === 'model.aiProviders') {
+          return [
+            {
+              valueJson: JSON.stringify([
+                { id: 'provider-1', provider: 'openai', model: 'gpt-5.4', keyHint: '12345' },
+              ]),
+            },
+          ]
+        }
+        if (key === 'model.defaultAiProviderId') {
+          return [{ valueJson: JSON.stringify('provider-1') }]
+        }
+        if (sql.includes('from "chat_conversations"')) {
+          return [
+            {
+              id: 'chat-1',
+              title: 'Northwind planning',
+              createdAt: '2026-06-21T00:00:00.000Z',
+              updatedAt: '2026-06-21T00:00:00.000Z',
+              archivedAt: null,
+            },
+            {
+              id: 'chat-2',
+              title: 'House remodel',
+              createdAt: '2026-06-20T00:00:00.000Z',
+              updatedAt: '2026-06-20T00:00:00.000Z',
+              archivedAt: null,
+            },
+          ]
+        }
+        return []
+      },
+    })
+
+    renderWithProviders(<ChatSurface conversationId={undefined} />)
+    await screen.findByLabelText('Chat message')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Threads' }))
+    const search = await screen.findByLabelText('Search threads')
+    fireEvent.change(search, { target: { value: 'House' } })
+    expect(screen.getByText('House remodel')).not.toBeNull()
+    expect(screen.queryByText('Northwind planning')).toBeNull()
+
+    const actions = screen.getByLabelText('Conversation actions for House remodel')
+    actions.focus()
+    fireEvent.keyDown(actions, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Rename thread/ }))
+
+    const titleInput = await screen.findByLabelText('Thread title')
+    fireEvent.change(titleInput, { target: { value: 'Kitchen remodel' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (call) =>
+            call.command === 'db_execute' &&
+            String(call.args['sql']).includes('update "chat_conversations"') &&
+            ((call.args['params'] as unknown[]) ?? []).includes('Kitchen remodel'),
+        ),
+      ).toBe(true),
+    )
+  })
+
+  it('shows smart recall starter chips on a fresh thread and submits on click', async () => {
+    await renderReadyChat()
+
+    expect(screen.getByText('Ask your brain')).not.toBeNull()
+    for (const prompt of ASK_STARTER_PROMPTS) {
+      expect(screen.getByRole('button', { name: prompt })).not.toBeNull()
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'What am I waiting on?' }))
+    await waitFor(() => expect(chatMocks.sendMessage).toHaveBeenCalledTimes(1))
+    expect(chatMocks.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        role: 'user',
+        parts: [{ type: 'text', text: 'What am I waiting on?' }],
+      }),
+    )
+  })
+
+  it('adds top breathing room and max-w-3xl lane to loaded message lists', async () => {
+    chatMocks.messages = [userMessage('u1', 'First message'), assistantMessage('a1', 'Answer')]
+    await renderReadyChat()
+
+    const content = document.querySelector('[data-slot="message-scroller-content"]')
+    expect(content).not.toBeNull()
+    expect(content?.classList.contains('pt-6')).toBe(true)
+    expect(content?.classList.contains('max-w-3xl')).toBe(true)
+  })
+
+  it('auto-submits a ?q= query handoff once and clears the URL parameter', async () => {
+    window.history.replaceState({}, '', '/chat?q=Summarize%20open%20House%20items')
+    renderWithProviders(<ChatSurface conversationId={undefined} />)
+
+    await waitFor(() => expect(chatMocks.sendMessage).toHaveBeenCalledTimes(1))
+    expect(chatMocks.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        role: 'user',
+        parts: [{ type: 'text', text: 'Summarize open House items' }],
+      }),
+    )
+    expect(new URLSearchParams(window.location.search).has('q')).toBe(false)
+  })
+
+  it('handles in-place local-brain:ask-query events when already on /chat', async () => {
+    await renderReadyChat()
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent<string>(ASK_QUERY_EVENT, { detail: "What's on my calendar this week?" }),
+      )
+    })
+
+    await waitFor(() => expect(chatMocks.sendMessage).toHaveBeenCalledTimes(1))
+    expect(chatMocks.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        role: 'user',
+        parts: [{ type: 'text', text: "What's on my calendar this week?" }],
+      }),
+    )
+  })
+
+  it('falls back gracefully when the saved model is missing or deprecated', async () => {
+    installFakeBridge({
+      query: (_sql, params) => {
+        const key = params[0]
+        if (key === 'model.aiProviders') {
+          return [
+            {
+              valueJson: JSON.stringify([
+                { id: 'provider-1', provider: 'openai', model: 'deprecated-model-x', keyHint: '12345' },
+              ]),
+            },
+          ]
+        }
+        if (key === 'model.defaultAiProviderId') {
+          return [{ valueJson: JSON.stringify('provider-1') }]
+        }
+        return []
+      },
+    })
+
+    await renderReadyChat()
+
+    const modelSelect = screen.getByLabelText('Model') as HTMLSelectElement
+    expect(modelSelect.value).not.toBe('')
+    expect(transportMocks.options?.modelSelection).toEqual({
+      configId: 'provider-1',
+      modelId: 'gpt-5.6',
+    })
+  })
+
+  it('opens CitationList pills in the slide-over inspector sheet without navigating away', async () => {
+    window.history.replaceState({}, '', '/chat')
+    renderWithProviders(
+      <InspectorSheetProvider
+        renderers={{
+          document: (id) => <div data-testid="inspected-doc">Document {id}</div>,
+        }}
+      >
+        <CitationList
+          citations={[
+            {
+              id: 'c1',
+              note: null,
+              quote: 'Countertop install scheduled for Tuesday.',
+              sourceType: 'document',
+              sourceId: 'doc-42',
+              sourceTitle: 'House renovation log',
+            },
+          ]}
+        />
+      </InspectorSheetProvider>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'House renovation log' }))
+    expect(await screen.findByTestId('inspected-doc')).not.toBeNull()
+    expect(screen.getByTestId('inspected-doc').textContent).toBe('Document doc-42')
+    expect(window.location.pathname).toBe('/chat')
   })
 })

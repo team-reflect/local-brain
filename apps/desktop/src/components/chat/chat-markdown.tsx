@@ -22,13 +22,13 @@ const components = {
     <h3 className="mt-2 mb-0.5 text-sm font-medium leading-5 text-balance">{children}</h3>
   ),
   p: ({ children }: ComponentPropsWithoutRef<'p'>) => (
-    <p className="my-1 leading-6">{children}</p>
+    <p className="my-1.5 leading-6">{children}</p>
   ),
   ul: ({ children }: ComponentPropsWithoutRef<'ul'>) => (
-    <ul className="my-1 list-disc space-y-0.5 pl-4">{children}</ul>
+    <ul className="my-1.5 list-disc space-y-1 pl-4">{children}</ul>
   ),
   ol: ({ children }: ComponentPropsWithoutRef<'ol'>) => (
-    <ol className="my-1 list-decimal space-y-0.5 pl-4">{children}</ol>
+    <ol className="my-1.5 list-decimal space-y-1 pl-4">{children}</ol>
   ),
   li: ({ children }: ComponentPropsWithoutRef<'li'>) => (
     <li className="leading-6">{children}</li>
@@ -38,14 +38,16 @@ const components = {
     return isBlock ? (
       <code className="block">{children}</code>
     ) : (
-      <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">{children}</code>
+      <code className="lb-inline-code">{children}</code>
     )
   },
   pre: ({ children }: ComponentPropsWithoutRef<'pre'>) => (
-    <pre className="my-2 overflow-x-auto rounded bg-muted px-3 py-2 font-mono text-xs">{children}</pre>
+    <pre className="my-2 overflow-x-auto rounded-lg border border-border/70 bg-muted px-3 py-2 font-mono text-xs">
+      {children}
+    </pre>
   ),
   blockquote: ({ children }: ComponentPropsWithoutRef<'blockquote'>) => (
-    <blockquote className="my-1 border-l-2 border-muted-foreground/30 pl-3 text-muted-foreground">
+    <blockquote className="my-1.5 border-l-2 border-muted-foreground/30 pl-3 text-muted-foreground">
       {children}
     </blockquote>
   ),
@@ -95,13 +97,16 @@ export function ChatMarkdown({
             <button
               type="button"
               title={source.recordRef}
-              className="font-medium text-primary underline decoration-primary/35 underline-offset-2 hover:decoration-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="mx-0.5 inline-flex items-center rounded-full border border-border/80 bg-secondary/70 px-2 py-0.5 align-baseline text-[11px] font-medium leading-4 text-foreground transition-colors hover:border-primary/40 hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               onClick={() => onOpenSource(source)}
             >
               {children}
             </button>
           ) : (
-            <span title={source.recordRef} className="font-medium text-muted-foreground">
+            <span
+              title={source.recordRef}
+              className="mx-0.5 inline-flex items-center rounded-full border border-border/60 bg-secondary/40 px-2 py-0.5 align-baseline text-[11px] font-medium leading-4 text-muted-foreground"
+            >
               {children}
             </span>
           )
