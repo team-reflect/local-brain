@@ -15,11 +15,13 @@ import {
 import { TaskCompletionControl } from '../components/task-completion-control'
 import { TaskCreateDialog } from '../components/task-create-dialog'
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from '../components/ui/dialog'
+  PROJECT_FILTER_ALL,
+  PROJECT_FILTER_NONE,
+  TasksTriageBar,
+  taskViewLabel,
+  type TasksSummaryState,
+  type TaskView,
+} from '../components/tasks-triage-bar'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -27,7 +29,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../components/ui/dropdown-menu'
-import { NativeSelect } from '../components/ui/native-select'
 import { cn, errorMessage } from '../lib/utils'
 import {
   useAllTaskAssignees,
@@ -40,18 +41,6 @@ import {
 import type { TaskRouteView } from '../routing/route'
 import { useRouter } from '../routing/router'
 
-const VIEWS = [
-  { key: 'active', label: 'Active' },
-  { key: 'waiting', label: 'Waiting' },
-  { key: 'stale', label: 'Stale (>30d)' },
-  { key: 'completed', label: 'Completed' },
-  { key: 'all', label: 'All' },
-] as const
-
-type TaskView = (typeof VIEWS)[number]['key']
-
-const PROJECT_FILTER_ALL = '__all__'
-const PROJECT_FILTER_NONE = '__none__'
 const STALE_CANCEL_REASON = 'Cleared stale backlog (>30d)'
 
 const INLINE_STATUS_ACTIONS: ReadonlyArray<{ status: TaskStatus; label: string }> = [
@@ -62,11 +51,11 @@ const INLINE_STATUS_ACTIONS: ReadonlyArray<{ status: TaskStatus; label: string }
   { status: 'cancelled', label: 'Cancel task' },
 ]
 
+/** The Tasks surface: view/project triage bar over an interactive task list. */
 export function TasksSurface({ initialView }: { initialView?: TaskRouteView | undefined }): ReactNode {
   const [view, setView] = useState<TaskView>(initialView ?? 'active')
   const [projectFilter, setProjectFilter] = useState<string>(PROJECT_FILTER_ALL)
   const [createOpen, setCreateOpen] = useState(false)
-  const [confirmStaleOpen, setConfirmStaleOpen] = useState(false)
   const { navigate } = useRouter()
   const tasks = useTasks()
   const projects = useProjects()
@@ -92,18 +81,19 @@ export function TasksSurface({ initialView }: { initialView?: TaskRouteView | un
     [allTasks, projectFilter, view],
   )
 
-  const handleConfirmCancelStale = (): void => {
+  const tasksState: TasksSummaryState = tasks.data
+    ? 'ready'
+    : tasks.isError
+      ? 'error'
+      : 'loading'
+
+  const handleConfirmCancelStale = (onSuccess: () => void): void => {
     const taskIds = visibleTasks.map((task) => task.id)
     if (taskIds.length === 0) {
-      setConfirmStaleOpen(false)
+      onSuccess()
       return
     }
-    bulkCancelStale.mutate(
-      { taskIds, reason: STALE_CANCEL_REASON },
-      {
-        onSuccess: () => setConfirmStaleOpen(false),
-      },
-    )
+    bulkCancelStale.mutate({ taskIds, reason: STALE_CANCEL_REASON }, { onSuccess })
   }
 
   const columns: Column<Task>[] = [
@@ -246,69 +236,17 @@ export function TasksSurface({ initialView }: { initialView?: TaskRouteView | un
           )}
         />
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <p className="font-mono text-[11px] text-muted-foreground">
-              {tasks.data
-                ? `${visibleTasks.length} ${visibleTasks.length === 1 ? 'task' : 'tasks'}`
-                : tasks.isError
-                  ? 'Tasks unavailable'
-                  : 'Loading tasks'}
-            </p>
-            <NativeSelect
-              aria-label="Filter by project"
-              value={projectFilter}
-              onChange={(event) => setProjectFilter(event.target.value)}
-              className="h-7 w-auto min-w-36 py-0 text-xs"
-            >
-              <option value={PROJECT_FILTER_ALL}>All projects</option>
-              {projectOptions.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}
-                </option>
-              ))}
-              <option value={PROJECT_FILTER_NONE}>No project</option>
-            </NativeSelect>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1" aria-label="Task views">
-            {VIEWS.map((option) => (
-              <button
-                key={option.key}
-                type="button"
-                onClick={() => setView(option.key)}
-                aria-pressed={view === option.key}
-                className={cn(
-                  'rounded-md px-2 py-1 text-xs font-medium transition-colors',
-                  view === option.key
-                    ? 'bg-secondary text-foreground'
-                    : 'text-muted-foreground hover:bg-secondary/60',
-                )}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {view === 'stale' && visibleTasks.length > 0 ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/40 px-3 py-2 text-xs">
-            <span className="text-muted-foreground">
-              <span className="font-mono font-medium text-foreground">{visibleTasks.length}</span>{' '}
-              stale undated {visibleTasks.length === 1 ? 'task' : 'tasks'} with no updates in over
-              30 days.
-            </span>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={bulkCancelStale.isPending}
-              onClick={() => setConfirmStaleOpen(true)}
-            >
-              <XCircle aria-hidden className="size-3.5" />
-              Cancel all stale
-            </Button>
-          </div>
-        ) : null}
+        <TasksTriageBar
+          view={view}
+          onViewChange={setView}
+          projectFilter={projectFilter}
+          onProjectFilterChange={setProjectFilter}
+          projects={projectOptions}
+          visibleCount={visibleTasks.length}
+          tasksState={tasksState}
+          bulkCancelPending={bulkCancelStale.isPending}
+          onConfirmCancelStale={handleConfirmCancelStale}
+        />
 
         {archive.isError ? (
           <Alert variant="error">Could not archive task: {errorMessage(archive.error)}</Alert>
@@ -341,7 +279,7 @@ export function TasksSurface({ initialView }: { initialView?: TaskRouteView | un
           onRowClick={(task) => navigate({ kind: 'task', id: task.id })}
           empty={(
             <EmptyState
-              title={tasks.data?.length === 0 ? 'No tasks yet' : `No ${viewLabel(view).toLowerCase()} tasks`}
+              title={tasks.data?.length === 0 ? 'No tasks yet' : `No ${taskViewLabel(view).toLowerCase()} tasks`}
               hint={
                 tasks.data?.length === 0
                   ? 'Create a task to start tracking the work.'
@@ -365,37 +303,6 @@ export function TasksSurface({ initialView }: { initialView?: TaskRouteView | un
           onClose={() => setCreateOpen(false)}
           onCreated={(id) => navigate({ kind: 'task', id })}
         />
-
-        <Dialog open={confirmStaleOpen} onOpenChange={setConfirmStaleOpen}>
-          <DialogContent className="max-w-md p-5" placement="center">
-            <DialogTitle>Cancel stale tasks</DialogTitle>
-            <DialogDescription className="mt-1.5 leading-5">
-              Mark {visibleTasks.length} stale undated{' '}
-              {visibleTasks.length === 1 ? 'task' : 'tasks'} (no due date and unchanged for over 30
-              days) as cancelled? Cancelled tasks stay searchable in the All view.
-            </DialogDescription>
-            <div className="mt-4 flex items-center justify-end gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={bulkCancelStale.isPending}
-                onClick={() => setConfirmStaleOpen(false)}
-              >
-                Keep tasks
-              </Button>
-              <Button
-                size="sm"
-                variant="destructive"
-                disabled={bulkCancelStale.isPending}
-                onClick={handleConfirmCancelStale}
-              >
-                {bulkCancelStale.isPending
-                  ? 'Cancelling…'
-                  : `Cancel ${visibleTasks.length} stale ${visibleTasks.length === 1 ? 'task' : 'tasks'}`}
-              </Button>
-            </div>
-          </DialogContent>
-        </Dialog>
       </div>
     </TaskCompletionFeedbackProvider>
   )
@@ -437,8 +344,4 @@ function selectableProjects(projects: readonly Project[], tasks: readonly Task[]
       return isActive || referencedIds.has(project.id)
     })
     .sort((a, b) => a.name.localeCompare(b.name))
-}
-
-function viewLabel(view: TaskView): string {
-  return VIEWS.find((option) => option.key === view)?.label ?? view
 }

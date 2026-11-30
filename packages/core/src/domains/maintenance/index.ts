@@ -278,11 +278,6 @@ export async function hardDeleteRecord(kind: DeletableKind, id: string): Promise
   ], identity)
 }
 
-/**
- * Rebuild the FTS5 indexes from the durable content (documents, interactions,
- * content_chunks, assets, asset links, and asset_texts). Safe to run any time;
- * derived indexes are disposable.
- */
 export {
   ACTIVE_SOURCE_WINDOW_DAYS,
   MANUAL_SOURCE_SLUGS,
@@ -296,6 +291,11 @@ export {
   type BrainHealthSource,
 } from './health'
 
+/**
+ * Rebuild the FTS5 indexes from the durable content (documents, interactions,
+ * content_chunks, assets, asset links, and asset_texts). Safe to run any time;
+ * derived indexes are disposable.
+ */
 export async function rebuildSearchIndexes(): Promise<void> {
   await executeRaw("INSERT INTO documents_fts(documents_fts) VALUES('rebuild')")
   await executeRaw("INSERT INTO interactions_fts(interactions_fts) VALUES('rebuild')")
