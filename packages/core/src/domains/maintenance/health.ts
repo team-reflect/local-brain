@@ -13,8 +13,27 @@ export const STALE_SOURCE_DAYS = 2
 /** Only sources with activity within this window count toward `staleSourceCount`. */
 export const ACTIVE_SOURCE_WINDOW_DAYS = 90
 
-/** Source slugs excluded from automated sync freshness metrics. */
+/** Source slugs excluded from automated sync freshness metrics (kept for backwards compatibility). */
 export const MANUAL_SOURCE_SLUGS: ReadonlySet<string> = new Set(['manual'])
+
+/** Non-recurring or internal source slugs excluded from sync freshness and staleness metrics. */
+export const NON_RECURRING_SOURCE_SLUGS: ReadonlySet<string> = new Set([
+  'manual',
+  'agent',
+  'file',
+  'ai_extraction',
+  'public_web',
+  'daily_review',
+  'daily_import_review',
+  'google_drive',
+])
+
+/** Legacy source slugs mapped to the active replacement lane that supersedes them. */
+export const SUPERSEDED_SOURCE_SLUGS: Readonly<Record<string, string>> = {
+  gmail: 'gmail_gws',
+  gmail_plugin: 'gmail_picardo',
+  reflect_notes: 'reflect',
+}
 
 /** Per-source import volume and freshness summary. */
 export interface BrainHealthSource {
@@ -23,6 +42,10 @@ export interface BrainHealthSource {
   count: number
   latestAt: string | null
   daysStale: number | null
+  /** Active replacement lane slug when this legacy source is superseded by a newer lane. */
+  supersededBy?: string | null
+  /** Whether this source represents a recurring sync lane counted toward freshness. */
+  isRecurring?: boolean
 }
 
 /** Semantic-index chunk coverage summary. */
@@ -35,11 +58,11 @@ export interface BrainHealthEmbeddings {
 /** High-level freshness and hygiene snapshot for the active brain. */
 export interface BrainHealth {
   sources: BrainHealthSource[]
-  /** Active non-manual sources (seen within 90d) that are >2 days stale. */
+  /** Active recurring, non-superseded sources (seen within 90d) that are >2 days stale. */
   staleSourceCount: number
-  /** Most recent import timestamp across non-manual sources. */
+  /** Most recent import timestamp across active recurring, non-superseded sources. */
   latestSyncAt: string | null
-  /** Days since `latestSyncAt`, or `null` when no non-manual imports exist. */
+  /** Days since `latestSyncAt`, or `null` when no active recurring imports exist. */
   daysSinceLastSync: number | null
   embeddings: BrainHealthEmbeddings
   /** Open undated tasks not updated in more than 30 days. */
@@ -77,8 +100,22 @@ function computeDaysStale(iso: string | null, nowMs: number): number | null {
   return Math.round(ageDays * 10) / 10
 }
 
-function isManualSource(slug: string): boolean {
-  return MANUAL_SOURCE_SLUGS.has(slug.trim().toLowerCase())
+function normalizeSourceSlug(slug: string): string {
+  return slug.trim().toLowerCase()
+}
+
+function isRecurringSource(slug: string): boolean {
+  return !NON_RECURRING_SOURCE_SLUGS.has(normalizeSourceSlug(slug))
+}
+
+function isNewerTimestamp(candidate: string | null, baseline: string | null): boolean {
+  if (!candidate) return false
+  const candidateMs = Date.parse(candidate)
+  if (Number.isNaN(candidateMs)) return false
+  if (!baseline) return true
+  const baselineMs = Date.parse(baseline)
+  if (Number.isNaN(baselineMs)) return true
+  return candidateMs > baselineMs
 }
 
 /**
@@ -169,16 +206,39 @@ export async function getBrainHealth(
     }
   }
 
-  const sources: BrainHealthSource[] = sourcesList
+  const baseSources = sourcesList.map((source) => {
+    const aggregate = statsBySource.get(source.id)
+    const latestAt = aggregate?.latestAt ?? null
+    return {
+      slug: source.slug,
+      name: source.name,
+      count: aggregate?.count ?? 0,
+      latestAt,
+      daysStale: computeDaysStale(latestAt, nowMs),
+    }
+  })
+
+  const latestAtBySlug = new Map<string, string | null>()
+  for (const source of baseSources) {
+    const normalized = normalizeSourceSlug(source.slug)
+    const existing = latestAtBySlug.get(normalized) ?? null
+    latestAtBySlug.set(normalized, maxIso(existing, source.latestAt))
+  }
+
+  const sources: BrainHealthSource[] = baseSources
     .map((source) => {
-      const aggregate = statsBySource.get(source.id)
-      const latestAt = aggregate?.latestAt ?? null
+      const normalized = normalizeSourceSlug(source.slug)
+      const replacementSlug = SUPERSEDED_SOURCE_SLUGS[normalized]
+      const supersededBy =
+        replacementSlug &&
+        latestAtBySlug.has(replacementSlug) &&
+        isNewerTimestamp(latestAtBySlug.get(replacementSlug) ?? null, source.latestAt)
+          ? replacementSlug
+          : null
       return {
-        slug: source.slug,
-        name: source.name,
-        count: aggregate?.count ?? 0,
-        latestAt,
-        daysStale: computeDaysStale(latestAt, nowMs),
+        ...source,
+        isRecurring: isRecurringSource(source.slug),
+        supersededBy,
       }
     })
     .sort((a, b) => {
@@ -193,7 +253,7 @@ export async function getBrainHealth(
   let staleSourceCount = 0
   let latestSyncAt: string | null = null
   for (const source of sources) {
-    if (isManualSource(source.slug)) continue
+    if (!source.isRecurring || source.supersededBy) continue
     latestSyncAt = maxIso(latestSyncAt, source.latestAt)
     if (
       source.daysStale !== null &&

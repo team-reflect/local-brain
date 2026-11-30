@@ -119,6 +119,8 @@ describe('getBrainHealth', () => {
       count: 12,
       latestAt: '2026-11-27T00:00:00.000Z',
       daysStale: 3.5,
+      isRecurring: true,
+      supersededBy: null,
     })
     expect(health.sources.map((source) => source.slug)).toEqual([
       'gmail',
@@ -127,6 +129,106 @@ describe('getBrainHealth', () => {
       'manual',
       'legacy_export',
     ])
+  })
+
+  it('ignores non-recurring/internal sources in staleSourceCount and latestSyncAt while keeping them visible', async () => {
+    installHealthBridge({
+      sources: [
+        { id: 's-gws', slug: 'gmail_gws', name: 'Gmail (GWS)' },
+        { id: 's-manual', slug: 'manual', name: 'Manual' },
+        { id: 's-agent', slug: 'agent', name: 'Agent' },
+        { id: 's-file', slug: 'file', name: 'File' },
+        { id: 's-ai', slug: 'ai_extraction', name: 'AI Extraction' },
+        { id: 's-web', slug: 'public_web', name: 'Public Web' },
+        { id: 's-dr', slug: 'daily_review', name: 'Daily Review' },
+        { id: 's-dir', slug: 'daily_import_review', name: 'Daily Import Review' },
+        { id: 's-gdrive', slug: 'google_drive', name: 'Google Drive' },
+      ],
+      interactions: [
+        { source_id: 's-gws', count: 50, latest_at: '2026-11-29T12:00:00.000Z' },
+        { source_id: 's-manual', count: 5, latest_at: '2026-11-20T12:00:00.000Z' },
+        { source_id: 's-agent', count: 8, latest_at: '2026-11-30T11:30:00.000Z' },
+        { source_id: 's-file', count: 3, latest_at: '2026-11-21T12:00:00.000Z' },
+        { source_id: 's-ai', count: 12, latest_at: '2026-11-22T12:00:00.000Z' },
+        { source_id: 's-web', count: 4, latest_at: '2026-11-23T12:00:00.000Z' },
+        { source_id: 's-dr', count: 6, latest_at: '2026-11-24T12:00:00.000Z' },
+        { source_id: 's-dir', count: 7, latest_at: '2026-11-25T12:00:00.000Z' },
+        { source_id: 's-gdrive', count: 9, latest_at: '2026-11-26T12:00:00.000Z' },
+      ],
+    })
+
+    const health = await getBrainHealth(db, { now: NOW })
+    expect(health.staleSourceCount).toBe(0)
+    // Agent is newer than gmail_gws, but non-recurring slugs are ignored for latestSyncAt.
+    expect(health.latestSyncAt).toBe('2026-11-29T12:00:00.000Z')
+    expect(health.daysSinceLastSync).toBe(1)
+    expect(health.sources).toHaveLength(9)
+
+    for (const slug of [
+      'manual',
+      'agent',
+      'file',
+      'ai_extraction',
+      'public_web',
+      'daily_review',
+      'daily_import_review',
+      'google_drive',
+    ]) {
+      const entry = health.sources.find((s) => s.slug === slug)
+      expect(entry?.isRecurring).toBe(false)
+      expect(entry?.supersededBy).toBeNull()
+    }
+    expect(health.sources.find((s) => s.slug === 'gmail_gws')?.isRecurring).toBe(true)
+  })
+
+  it('excludes superseded legacy sources when a newer replacement lane exists', async () => {
+    installHealthBridge({
+      sources: [
+        { id: 's-gmail', slug: 'gmail', name: 'Gmail (Legacy)' },
+        { id: 's-gmail-gws', slug: 'gmail_gws', name: 'Gmail (GWS)' },
+        { id: 's-gmail-plugin', slug: 'gmail_plugin', name: 'Gmail Plugin' },
+        { id: 's-gmail-picardo', slug: 'gmail_picardo', name: 'Gmail Picardo' },
+        { id: 's-reflect-notes', slug: 'reflect_notes', name: 'Reflect Notes' },
+        { id: 's-reflect', slug: 'reflect', name: 'Reflect' },
+      ],
+      interactions: [
+        { source_id: 's-gmail', count: 100, latest_at: '2026-11-10T12:00:00.000Z' },
+        { source_id: 's-gmail-gws', count: 40, latest_at: '2026-11-30T06:00:00.000Z' },
+        { source_id: 's-gmail-plugin', count: 80, latest_at: '2026-11-12T12:00:00.000Z' },
+        { source_id: 's-gmail-picardo', count: 25, latest_at: '2026-11-29T18:00:00.000Z' },
+      ],
+      documents: [
+        { source_id: 's-reflect-notes', count: 60, latest_at: '2026-11-15T12:00:00.000Z' },
+        { source_id: 's-reflect', count: 30, latest_at: '2026-11-29T12:00:00.000Z' },
+      ],
+    })
+
+    const health = await getBrainHealth(db, { now: NOW })
+    expect(health.staleSourceCount).toBe(0)
+    expect(health.latestSyncAt).toBe('2026-11-30T06:00:00.000Z')
+    expect(health.sources).toHaveLength(6)
+
+    expect(health.sources.find((s) => s.slug === 'gmail')?.supersededBy).toBe('gmail_gws')
+    expect(health.sources.find((s) => s.slug === 'gmail_plugin')?.supersededBy).toBe('gmail_picardo')
+    expect(health.sources.find((s) => s.slug === 'reflect_notes')?.supersededBy).toBe('reflect')
+    expect(health.sources.find((s) => s.slug === 'gmail_gws')?.supersededBy).toBeNull()
+  })
+
+  it('keeps legacy sources active when replacement lane has no newer timestamp', async () => {
+    installHealthBridge({
+      sources: [
+        { id: 's-gmail', slug: 'gmail', name: 'Gmail (Legacy)' },
+        { id: 's-gmail-gws', slug: 'gmail_gws', name: 'Gmail (GWS)' },
+      ],
+      interactions: [
+        { source_id: 's-gmail', count: 50, latest_at: '2026-11-25T12:00:00.000Z' },
+        { source_id: 's-gmail-gws', count: 10, latest_at: '2026-11-20T12:00:00.000Z' },
+      ],
+    })
+
+    const health = await getBrainHealth(db, { now: NOW })
+    expect(health.sources.find((s) => s.slug === 'gmail')?.supersededBy).toBeNull()
+    expect(health.staleSourceCount).toBe(2)
   })
 
   it('flags sync staleness past the 48-hour threshold', async () => {

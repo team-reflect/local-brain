@@ -454,7 +454,9 @@ export {
 export {
   ACTIVE_SOURCE_WINDOW_DAYS,
   MANUAL_SOURCE_SLUGS,
+  NON_RECURRING_SOURCE_SLUGS,
   STALE_SOURCE_DAYS,
+  SUPERSEDED_SOURCE_SLUGS,
   getBrainHealth,
   hardDeleteRecord,
   rebuildSearchIndexes,
