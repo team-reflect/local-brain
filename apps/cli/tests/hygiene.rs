@@ -851,3 +851,219 @@ fn task_chunking_index_tasks_and_clean_quotes_maintenance() {
     };
     assert_eq!(remaining, vec!["c-fresh", "c-cited-noise"]);
 }
+
+#[test]
+fn archive_interaction_and_document_cleans_vectors_and_records_provenance() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("brain");
+
+    let interaction = run_json(
+        &root,
+        &[
+            "add",
+            "interaction",
+            "--kind",
+            "email",
+            "--title",
+            "Noisy duplicate thread",
+            "--text",
+            "Quarterly digest newsletter copy for archival check.",
+        ],
+    );
+    let interaction_id = interaction["id"].as_str().unwrap();
+
+    let document = run_json(
+        &root,
+        &[
+            "add",
+            "document",
+            "--title",
+            "Obsolete draft note",
+            "--text",
+            "Old draft policy document ready to archive.",
+        ],
+    );
+    let document_id = document["id"].as_str().unwrap();
+
+    // Seed fake embeddings + vectors for both records' chunks so we verify cleanup.
+    {
+        let conn = brain_schema::open_and_migrate(&root.join("brain.sqlite")).unwrap();
+        let chunks: Vec<(String, String)> = {
+            let mut stmt = conn
+                .prepare("SELECT id, COALESCE(content_hash, 'h') FROM content_chunks")
+                .unwrap();
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        assert_eq!(chunks.len(), 2);
+        let vec_json = format!("[{}]", vec!["0.0"; 384].join(","));
+        for (chunk_id, hash) in chunks {
+            conn.execute(
+                "INSERT INTO chunk_embeddings (chunk_id, content_hash, model_id)
+                 VALUES (?1, ?2, 'all-MiniLM-L6-v2')",
+                params![chunk_id, hash],
+            )
+            .unwrap();
+            let emb_id = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO chunk_vectors (rowid, embedding) VALUES (?1, ?2)",
+                params![emb_id, vec_json],
+            )
+            .unwrap();
+        }
+    }
+
+    // Archive interaction WITH --reason
+    let arch_int = run_json(
+        &root,
+        &[
+            "archive",
+            "interaction",
+            interaction_id,
+            "--reason",
+            "duplicate newsletter",
+        ],
+    );
+    assert_eq!(arch_int["recordType"], "interaction");
+    assert_eq!(arch_int["id"], interaction_id);
+    assert_eq!(arch_int["archived"], true);
+    assert_eq!(arch_int["embeddingsRemoved"], 1);
+    assert_eq!(arch_int["chunksRemoved"], 1);
+
+    // Archive document WITHOUT --reason (optional for document/interaction)
+    let arch_doc = run_json(&root, &["archive", "document", document_id]);
+    assert_eq!(arch_doc["recordType"], "document");
+    assert_eq!(arch_doc["id"], document_id);
+    assert_eq!(arch_doc["archived"], true);
+    assert_eq!(arch_doc["embeddingsRemoved"], 1);
+    assert_eq!(arch_doc["chunksRemoved"], 1);
+
+    // Verify archived_at, provenance, vectors cleaned, and embed --status accurate.
+    let conn = brain_schema::open_and_migrate(&root.join("brain.sqlite")).unwrap();
+    let int_prov: String = conn
+        .query_row(
+            "SELECT metadata_json FROM record_provenance
+             WHERE record_type = 'interaction' AND record_id = ?1 AND provenance_kind = 'archived'",
+            params![interaction_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(int_prov.contains("\"action\":\"archive\""));
+    assert!(int_prov.contains("duplicate newsletter"));
+
+    let doc_prov: String = conn
+        .query_row(
+            "SELECT metadata_json FROM record_provenance
+             WHERE record_type = 'document' AND record_id = ?1 AND provenance_kind = 'archived'",
+            params![document_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(doc_prov.contains("\"action\":\"archive\""));
+
+    let remaining_embs: i64 = conn
+        .query_row("SELECT COUNT(*) FROM chunk_embeddings", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(remaining_embs, 0);
+    drop(conn);
+
+    let embed_status = run_json(&root, &["embed", "--status"]);
+    assert_eq!(embed_status["totalChunks"], 0);
+    assert_eq!(embed_status["pendingChunks"], 0);
+    assert_eq!(embed_status["orphanEmbeddings"], 0);
+
+    // Archived records do not show up in `retrieve`.
+    let retrieved = run_json(&root, &["retrieve", "newsletter"]);
+    assert_eq!(retrieved["count"], 0);
+}
+
+#[test]
+fn maintenance_refresh_recency_cli_and_exact_entity_search_floor() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("brain");
+
+    let person = run_json(&root, &["add", "person", "--full-name", "Vince Garcia"]);
+    let person_id = person["id"].as_str().unwrap();
+
+    // Seed a very old last_interaction_at on Vince Garcia AND a brand-new document
+    // mentioning Vince Garcia repeatedly.
+    {
+        let conn = Connection::open(root.join("brain.sqlite")).unwrap();
+        conn.execute(
+            "UPDATE people SET last_interaction_at = '2025-01-01T00:00:00Z', updated_at = '2025-01-01T00:00:00Z'
+             WHERE id = ?1",
+            params![person_id],
+        )
+        .unwrap();
+    }
+    run_json(
+        &root,
+        &[
+            "add",
+            "document",
+            "--title",
+            "Meeting notes about Vince Garcia",
+            "--text",
+            "Vince Garcia Vince Garcia discussed design updates today.",
+        ],
+    );
+
+    // Even BEFORE refreshing recency, exact entity floor keeps person: Vince Garcia at #1!
+    let search = run_json(&root, &["search", "Vince Garcia"]);
+    assert_eq!(search["results"][0]["kind"], "person");
+    assert_eq!(search["results"][0]["id"], person_id);
+    assert!(
+        search["results"][0]["score"].as_f64().unwrap() >= 0.96,
+        "exact entity match must have score >= 0.96"
+    );
+
+    // Add a newer linked interaction for Vince Garcia and run `maintenance refresh-recency`.
+    let interaction = run_json(
+        &root,
+        &[
+            "add",
+            "interaction",
+            "--kind",
+            "email",
+            "--title",
+            "Follow up with Vince",
+            "--occurred-at",
+            "2026-11-07T12:00:00Z",
+            "--text",
+            "Quick sync on schedule.",
+            "--link",
+            &format!("person:{person_id}"),
+        ],
+    );
+    assert!(interaction["id"].as_str().is_some());
+    // Force stale cache to simulate historical drift.
+    {
+        let conn = Connection::open(root.join("brain.sqlite")).unwrap();
+        conn.execute(
+            "UPDATE people SET last_interaction_at = '2026-06-04T00:00:00Z' WHERE id = ?1",
+            params![person_id],
+        )
+        .unwrap();
+    }
+
+    let dry = run_json(&root, &["maintenance", "refresh-recency", "--dry-run"]);
+    assert_eq!(dry["dryRun"], true);
+    assert_eq!(dry["updatedPeople"], 1);
+    assert_eq!(
+        dry["updates"][0]["previousLastInteractionAt"],
+        "2026-06-04T00:00:00Z"
+    );
+    assert_eq!(
+        dry["updates"][0]["newLastInteractionAt"],
+        "2026-11-07T12:00:00Z"
+    );
+
+    let applied = run_json(&root, &["maintenance", "refresh-recency"]);
+    assert_eq!(applied["dryRun"], false);
+    assert_eq!(applied["updatedPeople"], 1);
+
+    let rerun = run_json(&root, &["maintenance", "refresh-recency"]);
+    assert_eq!(rerun["updatedPeople"], 0);
+}

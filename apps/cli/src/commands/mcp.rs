@@ -15,7 +15,7 @@ use super::add::{
 };
 use super::maintenance::health_value;
 use super::read::{
-    entity_name_match_score, resolve_organization_id_for_show, resolve_person_id_for_show,
+    entity_search_score, resolve_organization_id_for_show, resolve_person_id_for_show,
     resolve_project_id_for_show, retrieve_value, RetrieveArgs,
 };
 use super::record_ref::record_table;
@@ -953,8 +953,7 @@ fn tool_search(conn: &Connection, args: &Map<String, Value>) -> Result<Value, Cl
                 let title: String = row.get(1)?;
                 let preferred: Option<String> = row.get(2)?;
                 let age: Option<f64> = row.get(4)?;
-                let base = entity_name_match_score(query, &title, preferred.as_deref());
-                let score = combined_score(base, age);
+                let score = entity_search_score(query, &title, preferred.as_deref(), age);
                 Ok((
                     score,
                     json!({
@@ -1005,12 +1004,11 @@ fn tool_search(conn: &Connection, args: &Map<String, Value>) -> Result<Value, Cl
             for row in stmt.query_map(params![like, &query_lower, limit as i64], |row| {
                 let title: String = row.get(1)?;
                 let age: Option<f64> = row.get(3)?;
-                let base = if is_entity {
-                    entity_name_match_score(query, &title, None)
+                let score = if is_entity {
+                    entity_search_score(query, &title, None, age)
                 } else {
-                    0.6
+                    combined_score(0.6, age)
                 };
-                let score = combined_score(base, age);
                 Ok((
                     score,
                     json!({

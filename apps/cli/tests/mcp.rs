@@ -341,7 +341,32 @@ fn mcp_stdio_lifecycle_tools_and_resources() {
     let completed = client.call_tool("brain_tasks_complete", json!({ "id": task_id }));
     assert_eq!(completed["status"], "done");
 
-    // 5. brain_search (exact person name outranks daily note), brain_today, brain_brief_get, brain_health
+    // 5. brain_search (exact person name outranks daily note even with stale recency), brain_today, brain_brief_get, brain_health
+    let stale_person = seed(&["add", "person", "--full-name", "Vince Garcia"]);
+    let stale_person_id = stale_person["id"].as_str().unwrap().to_string();
+    {
+        let conn = rusqlite::Connection::open(brain_root.join("brain.sqlite")).unwrap();
+        conn.execute(
+            "UPDATE people SET last_interaction_at = '2025-01-01T00:00:00Z', updated_at = '2025-01-01T00:00:00Z'
+             WHERE id = ?1",
+            rusqlite::params![stale_person_id],
+        )
+        .unwrap();
+    }
+    seed(&[
+        "add",
+        "document",
+        "--title",
+        "Daily note mentioning Vince Garcia",
+        "--text",
+        "Vince Garcia Vince Garcia caught up on project status.",
+    ]);
+    let searched_vince = client.call_tool("brain_search", json!({ "query": "Vince Garcia" }));
+    assert!(searched_vince["count"].as_u64().unwrap() >= 2);
+    assert_eq!(searched_vince["results"][0]["kind"], "person");
+    assert_eq!(searched_vince["results"][0]["id"], stale_person_id);
+    assert!(searched_vince["results"][0]["score"].as_f64().unwrap() >= 0.96);
+
     seed(&[
         "add",
         "document",

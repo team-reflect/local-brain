@@ -301,6 +301,10 @@ enum ArchiveCommand {
     Person(ArchiveRecordArgs),
     /// Archive one organization.
     Organization(ArchiveRecordArgs),
+    /// Archive one interaction.
+    Interaction(ArchiveOptionalReasonArgs),
+    /// Archive one document.
+    Document(ArchiveOptionalReasonArgs),
 }
 
 #[derive(Subcommand)]
@@ -1021,6 +1025,13 @@ struct ArchiveRecordArgs {
 }
 
 #[derive(Parser)]
+struct ArchiveOptionalReasonArgs {
+    id: String,
+    #[arg(long)]
+    reason: Option<String>,
+}
+
+#[derive(Parser)]
 struct UnlinkArgs {
     #[arg(value_name = "KIND:ID")]
     left: String,
@@ -1251,6 +1262,9 @@ enum MaintenanceCommand {
     /// Backfill content_chunks for active tasks that have no chunks yet.
     #[command(name = "index-tasks")]
     IndexTasks(MaintenanceDryRunArgs),
+    /// Recalculate people.last_interaction_at from non-archived past/current interactions.
+    #[command(name = "refresh-recency")]
+    RefreshRecency(MaintenanceDryRunArgs),
     /// Checkpoint WAL, VACUUM, and optimize the SQLite database.
     Vacuum,
 }
@@ -1893,7 +1907,17 @@ impl ArchiveRecordArgs {
         add::ArchiveArgs {
             kind,
             id: &self.id,
-            reason: &self.reason,
+            reason: Some(&self.reason),
+        }
+    }
+}
+
+impl ArchiveOptionalReasonArgs {
+    fn to_command(&self, kind: add::ArchiveKind) -> add::ArchiveArgs<'_> {
+        add::ArchiveArgs {
+            kind,
+            id: &self.id,
+            reason: self.reason.as_deref(),
         }
     }
 }
@@ -2242,6 +2266,14 @@ fn run(cli: Cli) -> Result<(), CliError> {
                     json,
                     a.to_command(add::ArchiveKind::Organization),
                 ),
+                ArchiveCommand::Interaction(a) => add::archive_record(
+                    &mut conn,
+                    json,
+                    a.to_command(add::ArchiveKind::Interaction),
+                ),
+                ArchiveCommand::Document(a) => {
+                    add::archive_record(&mut conn, json, a.to_command(add::ArchiveKind::Document))
+                }
             }
         }
         Command::Unlink(a) => {
@@ -2445,6 +2477,10 @@ fn run(cli: Cli) -> Result<(), CliError> {
             MaintenanceCommand::IndexTasks(a) => {
                 let mut conn = db::open_existing(&db_path)?;
                 maintenance::index_tasks(&mut conn, json, a.dry_run)
+            }
+            MaintenanceCommand::RefreshRecency(a) => {
+                let mut conn = db::open_existing(&db_path)?;
+                maintenance::refresh_recency(&mut conn, json, a.dry_run)
             }
             MaintenanceCommand::Vacuum => {
                 let mut conn = db::open_existing(&db_path)?;
@@ -2729,8 +2765,8 @@ fn contract(storage: &db::StoragePaths, _json: bool) -> Result<(), CliError> {
                 "purpose": "Move duplicate person links and handles onto the canonical target, then archive the source. --dry-run reports the merge plan without writes.",
             },
             "archive": {
-                "usage": "brain --json archive person <id> --reason <text> | brain --json archive organization <id> --reason <text>",
-                "purpose": "Soft-archive mistaken person or organization records and write archive provenance. Organization archive blocks while current active affiliations remain.",
+                "usage": "brain --json archive person <id> --reason <text> | brain --json archive organization <id> --reason <text> | brain --json archive interaction <id> [--reason <text>] | brain --json archive document <id> [--reason <text>]",
+                "purpose": "Soft-archive mistaken person, organization, interaction, or document records and write archive provenance. Organization archive blocks while current active affiliations remain; interaction/document archive also cleans chunk embeddings/vectors.",
             },
             "unlink": {
                 "usage": "brain --json unlink <kind:id> <kind:id> --reason <text>",
@@ -2797,8 +2833,8 @@ fn contract(storage: &db::StoragePaths, _json: bool) -> Result<(), CliError> {
                 "purpose": "Read or upsert the daily_brief AI note keyed by YYYY-MM-DD so headless automations update the exact record shown on Desktop Today.",
             },
             "maintenance": {
-                "usage": "brain --json maintenance health | dedupe-notes [--dry-run] [--all-matching-titles] | stale-tasks [--older-than-days 30] [--include-with-due] [--project <name>] [--archive --reason <text>] [--dry-run] | clean-quotes [--dry-run] | index-tasks [--dry-run] | vacuum",
-                "purpose": "Inspect DB health, source freshness, embedding coverage, remove duplicate AI notes or deeply quoted email noise chunks, backfill task chunks, triage stale tasks, and reclaim SQLite space.",
+                "usage": "brain --json maintenance health | dedupe-notes [--dry-run] [--all-matching-titles] | stale-tasks [--older-than-days 30] [--include-with-due] [--project <name>] [--archive --reason <text>] [--dry-run] | clean-quotes [--dry-run] | index-tasks [--dry-run] | refresh-recency [--dry-run] | vacuum",
+                "purpose": "Inspect DB health, source freshness, embedding coverage, remove duplicate AI notes or deeply quoted email noise chunks, backfill task chunks, recalculate people.last_interaction_at caches, triage stale tasks, and reclaim SQLite space.",
             },
             "mcp": {
                 "usage": "brain [--brain <dir>] mcp",

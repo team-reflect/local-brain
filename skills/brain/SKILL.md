@@ -307,6 +307,8 @@ brain --json merge person --from <duplicate-person-id> --to <canonical-person-id
 brain --json unlink person:<person-id> organization:<org-id> \
   --reason "org field was a location, not an employer"
 brain --json archive organization <org-id> --reason "mistaken organization import"
+brain --json archive interaction <interaction-id> [--reason "duplicate or noisy import"]
+brain --json archive document <document-id> [--reason "obsolete draft"]
 
 brain --json person rename <person-id> --full-name "Correct Name"
 brain --json person email add <person-id> --email correct@example.com
@@ -318,11 +320,12 @@ brain --json repair participants relink --handle wrong@example.com \
 # Read-only preview; use after quoted-history imports created duplicate chunks.
 brain --json repair chunks dedupe-exact --record interaction:<id>
 
-# Database health, AI note deduplication, quote cleanup, task indexing, stale task triage, and compaction.
+# Database health, AI note deduplication, quote cleanup, task indexing, recency refresh, stale task triage, and compaction.
 brain --json maintenance health
 brain --json maintenance dedupe-notes --dry-run
 brain --json maintenance clean-quotes --dry-run
 brain --json maintenance index-tasks --dry-run
+brain --json maintenance refresh-recency --dry-run
 brain --json maintenance stale-tasks --older-than-days 30 --dry-run
 brain --json maintenance vacuum
 ```

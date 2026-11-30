@@ -311,6 +311,156 @@ fn inclusive_date_upper_bound(value: &str) -> String {
     }
 }
 
+fn normalized_calendar_dedupe_key(
+    occurred_at: Option<&str>,
+    title: Option<&str>,
+) -> Option<(String, String)> {
+    let occurred = occurred_at?.trim();
+    if occurred.is_empty() {
+        return None;
+    }
+    let time_key: String = occurred.chars().take(16).collect();
+    let raw_title = title?.trim().to_lowercase();
+    let stripped = raw_title
+        .strip_prefix("calendar:")
+        .map(str::trim)
+        .unwrap_or(raw_title.as_str());
+    let collapsed = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    Some((time_key, collapsed))
+}
+
+fn calendar_event_richness(event: &Value) -> usize {
+    let mut score = 0usize;
+    if !event["eventDetails"].is_null() || event["eventSubtype"].as_str().is_some() {
+        score += 10;
+    }
+    if !event["booking"].is_null() || event["confirmationCode"].as_str().is_some() {
+        score += 10;
+    }
+    if !event["lodgingStay"].is_null() {
+        score += 10;
+    }
+    if event["flightSegments"]
+        .as_array()
+        .is_some_and(|a| !a.is_empty())
+    {
+        score += 10;
+    }
+    if event["location"]
+        .as_str()
+        .is_some_and(|s| !s.trim().is_empty())
+    {
+        score += 3;
+    }
+    if event["endedAt"]
+        .as_str()
+        .is_some_and(|s| !s.trim().is_empty())
+    {
+        score += 2;
+    }
+    if event["summary"]
+        .as_str()
+        .is_some_and(|s| !s.trim().is_empty())
+    {
+        score += 2;
+    }
+    if event["excerpt"]
+        .as_str()
+        .is_some_and(|s| !s.trim().is_empty())
+    {
+        score += 2;
+    }
+    if event["participants"]
+        .as_array()
+        .is_some_and(|a| !a.is_empty())
+    {
+        score += 2;
+    }
+    if event["originalUrl"]
+        .as_str()
+        .is_some_and(|s| !s.trim().is_empty())
+    {
+        score += 1;
+    }
+    score
+}
+
+fn has_calendar_title_prefix(title: Option<&str>) -> bool {
+    title
+        .map(|t| t.trim().to_lowercase().starts_with("calendar:"))
+        .unwrap_or(false)
+}
+
+/// Deduplicate overlapping calendar events sharing the same normalized
+/// `(occurred_at[..16], strip_prefix("calendar:", lower(title)))` key, keeping
+/// the richer (and on tie, newer) row while preserving chronological order.
+fn dedupe_calendar_events(candidates: Vec<(Value, String)>, limit: usize) -> Vec<Value> {
+    struct Winner {
+        index: usize,
+        richness: usize,
+        updated_at: String,
+        clean_title: bool,
+        value: Value,
+    }
+
+    let mut winners: Vec<Option<Winner>> = Vec::with_capacity(candidates.len());
+    let mut by_key: HashMap<(String, String), usize> = HashMap::new();
+
+    for (value, updated_at) in candidates {
+        let key =
+            normalized_calendar_dedupe_key(value["occurredAt"].as_str(), value["title"].as_str());
+        let richness = calendar_event_richness(&value);
+        let clean_title = !has_calendar_title_prefix(value["title"].as_str());
+        if let Some(dedupe_key) = key {
+            if let Some(&slot) = by_key.get(&dedupe_key) {
+                if let Some(existing) = winners[slot].as_ref() {
+                    let candidate_rank = (richness, updated_at.as_str(), clean_title);
+                    let existing_rank = (
+                        existing.richness,
+                        existing.updated_at.as_str(),
+                        existing.clean_title,
+                    );
+                    if candidate_rank > existing_rank {
+                        winners[slot] = Some(Winner {
+                            index: existing.index,
+                            richness,
+                            updated_at,
+                            clean_title,
+                            value,
+                        });
+                    }
+                }
+                continue;
+            }
+            let slot = winners.len();
+            by_key.insert(dedupe_key, slot);
+            winners.push(Some(Winner {
+                index: slot,
+                richness,
+                updated_at,
+                clean_title,
+                value,
+            }));
+        } else {
+            let slot = winners.len();
+            winners.push(Some(Winner {
+                index: slot,
+                richness,
+                updated_at,
+                clean_title,
+                value,
+            }));
+        }
+    }
+
+    let mut ordered: Vec<Winner> = winners.into_iter().flatten().collect();
+    ordered.sort_by_key(|w| w.index);
+    ordered.into_iter().take(limit).map(|w| w.value).collect()
+}
+
 fn upcoming_events(conn: &Connection, limit: i64) -> Result<Vec<Value>, CliError> {
     struct UpcomingRow {
         id: String,
@@ -321,8 +471,10 @@ fn upcoming_events(conn: &Connection, limit: i64) -> Result<Vec<Value>, CliError
         location: Option<String>,
         event_subtype: Option<String>,
         confirmation_code: Option<String>,
+        updated_at: String,
     }
 
+    let fetch_limit = limit.max(0).saturating_mul(3);
     let mut stmt = conn.prepare(
         "SELECT i.id,
                 i.kind,
@@ -331,7 +483,8 @@ fn upcoming_events(conn: &Connection, limit: i64) -> Result<Vec<Value>, CliError
                 i.ended_at,
                 i.location,
                 ied.subtype,
-                ieb.confirmation_reference
+                ieb.confirmation_reference,
+                i.updated_at
          FROM interactions i
          LEFT JOIN interaction_event_details ied ON ied.interaction_id = i.id
          LEFT JOIN interaction_event_bookings ieb ON ieb.interaction_id = i.id
@@ -344,7 +497,7 @@ fn upcoming_events(conn: &Connection, limit: i64) -> Result<Vec<Value>, CliError
          LIMIT ?1",
     )?;
     let rows = stmt
-        .query_map(params![limit], |row| {
+        .query_map(params![fetch_limit], |row| {
             Ok(UpcomingRow {
                 id: row.get(0)?,
                 kind: row.get(1)?,
@@ -354,27 +507,31 @@ fn upcoming_events(conn: &Connection, limit: i64) -> Result<Vec<Value>, CliError
                 location: row.get(5)?,
                 event_subtype: row.get(6)?,
                 confirmation_code: row.get(7)?,
+                updated_at: row.get(8)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     drop(stmt);
 
-    let mut events = Vec::with_capacity(rows.len());
+    let mut candidates = Vec::with_capacity(rows.len());
     for row in rows {
         let participants = interaction_participants(conn, &row.id)?;
-        events.push(json!({
-            "id": row.id,
-            "kind": row.kind,
-            "title": row.title,
-            "occurredAt": row.occurred_at,
-            "endedAt": row.ended_at,
-            "location": row.location,
-            "participants": participants,
-            "eventSubtype": row.event_subtype,
-            "confirmationCode": row.confirmation_code,
-        }));
+        candidates.push((
+            json!({
+                "id": row.id,
+                "kind": row.kind,
+                "title": row.title,
+                "occurredAt": row.occurred_at,
+                "endedAt": row.ended_at,
+                "location": row.location,
+                "participants": participants,
+                "eventSubtype": row.event_subtype,
+                "confirmationCode": row.confirmation_code,
+            }),
+            row.updated_at,
+        ));
     }
-    Ok(events)
+    Ok(dedupe_calendar_events(candidates, limit.max(0) as usize))
 }
 
 #[derive(Default)]
@@ -480,6 +637,7 @@ pub fn calendar_value(conn: &Connection, args: CalendarArgs<'_>) -> Result<Value
         booking_provider: Option<String>,
         booking_party_count: Option<i64>,
         booking_guest_count: Option<i64>,
+        updated_at: String,
     }
 
     let mut sql = String::from(
@@ -507,7 +665,8 @@ pub fn calendar_value(conn: &Connection, args: CalendarArgs<'_>) -> Result<Value
                 ieb.booking_channel,
                 ieb.provider_name,
                 ieb.party_count,
-                ieb.guest_count
+                ieb.guest_count,
+                i.updated_at
          FROM interactions i
          LEFT JOIN interaction_event_details ied ON ied.interaction_id = i.id
          LEFT JOIN interaction_event_bookings ieb ON ieb.interaction_id = i.id
@@ -545,8 +704,9 @@ pub fn calendar_value(conn: &Connection, args: CalendarArgs<'_>) -> Result<Value
             query_params.push(SqlValue::from(like.clone()));
         }
     }
+    let fetch_limit = limit.saturating_mul(3).max(limit);
     sql.push_str(" ORDER BY i.occurred_at ASC, i.id ASC LIMIT ?");
-    query_params.push(SqlValue::from(limit as i64));
+    query_params.push(SqlValue::from(fetch_limit as i64));
 
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt
@@ -577,12 +737,13 @@ pub fn calendar_value(conn: &Connection, args: CalendarArgs<'_>) -> Result<Value
                 booking_provider: row.get(22)?,
                 booking_party_count: row.get(23)?,
                 booking_guest_count: row.get(24)?,
+                updated_at: row.get(25)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     drop(stmt);
 
-    let mut events = Vec::with_capacity(rows.len());
+    let mut candidates = Vec::with_capacity(rows.len());
     for row in rows {
         let participants = interaction_participants(conn, &row.id)?;
         let excerpt = interaction_excerpt(conn, &row.id, row.body_preview)?;
@@ -618,26 +779,30 @@ pub fn calendar_value(conn: &Connection, args: CalendarArgs<'_>) -> Result<Value
                 "guestCount": row.booking_guest_count,
             })
         });
-        events.push(json!({
-            "id": row.id,
-            "kind": row.kind,
-            "title": row.title,
-            "occurredAt": row.occurred_at,
-            "endedAt": row.ended_at,
-            "location": row.location,
-            "originalUrl": row.original_url,
-            "participants": participants,
-            "summary": clip_text(row.summary, INTERACTION_EXCERPT_CHARS),
-            "excerpt": excerpt,
-            "eventSubtype": row.details_subtype,
-            "confirmationCode": row.booking_confirmation,
-            "eventDetails": event_details,
-            "booking": booking,
-            "lodgingStay": lodging_stay,
-            "flightSegments": flight_segments,
-        }));
+        candidates.push((
+            json!({
+                "id": row.id,
+                "kind": row.kind,
+                "title": row.title,
+                "occurredAt": row.occurred_at,
+                "endedAt": row.ended_at,
+                "location": row.location,
+                "originalUrl": row.original_url,
+                "participants": participants,
+                "summary": clip_text(row.summary, INTERACTION_EXCERPT_CHARS),
+                "excerpt": excerpt,
+                "eventSubtype": row.details_subtype,
+                "confirmationCode": row.booking_confirmation,
+                "eventDetails": event_details,
+                "booking": booking,
+                "lodgingStay": lodging_stay,
+                "flightSegments": flight_segments,
+            }),
+            row.updated_at,
+        ));
     }
 
+    let events = dedupe_calendar_events(candidates, limit);
     Ok(json!({
         "after": after,
         "before": before,
@@ -1134,4 +1299,68 @@ fn emit(json: bool, value: &Value) -> Result<(), CliError> {
     }
     println!("{}", serde_json::to_string_pretty(value)?);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calendar_and_upcoming_events_deduplicate_overlapping_calendar_prefixed_rows() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        // Put the duplicate pair 3 days from now so BOTH `calendar_value` and
+        // `daily_brief_value()["upcomingEvents"]` include it.
+        let when_day: String = conn
+            .query_row("SELECT date('now', '+3 days')", [], |r| r.get(0))
+            .unwrap();
+        let occurred_a = format!("{when_day}T18:55:00Z");
+        let occurred_b = format!("{when_day}T18:55:30Z");
+
+        conn.execute(
+            "INSERT INTO interactions (id, kind, title, occurred_at, updated_at)
+             VALUES ('ev-bare', 'event', 'Calendar: AUS-LHR, British Airways BA190', ?1, '2026-11-01T10:00:00Z')",
+            params![occurred_a],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO interactions (id, kind, title, occurred_at, location, summary, updated_at)
+             VALUES ('ev-rich', 'event', 'AUS-LHR, British Airways BA190', ?1, 'AUS Terminal 1', 'Direct flight to London Heathrow', '2026-11-28T10:00:00Z')",
+            params![occurred_b],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO interaction_event_bookings (interaction_id, booking_type, confirmation_reference)
+             VALUES ('ev-rich', 'flight', 'BA190XYZ')",
+            [],
+        )
+        .unwrap();
+        // Distinct event on the same day must remain untouched.
+        conn.execute(
+            "INSERT INTO interactions (id, kind, title, occurred_at, updated_at)
+             VALUES ('ev-dinner', 'event', 'Dinner at Dishoom', ?1, '2026-11-28T12:00:00Z')",
+            params![format!("{when_day}T20:00:00Z")],
+        )
+        .unwrap();
+
+        let cal = calendar_value(
+            &conn,
+            CalendarArgs {
+                after: Some(&when_day),
+                before: Some(&when_day),
+                limit: 10,
+                query: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(cal["count"], 2);
+        assert_eq!(cal["events"][0]["id"], "ev-rich");
+        assert_eq!(cal["events"][0]["confirmationCode"], "BA190XYZ");
+        assert_eq!(cal["events"][1]["id"], "ev-dinner");
+
+        let brief = daily_brief_value(&conn, None).unwrap();
+        let upcoming = brief["upcomingEvents"].as_array().unwrap();
+        assert_eq!(upcoming.len(), 2);
+        assert_eq!(upcoming[0]["id"], "ev-rich");
+        assert_eq!(upcoming[1]["id"], "ev-dinner");
+    }
 }
