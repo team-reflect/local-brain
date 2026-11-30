@@ -17,6 +17,7 @@ fn map_embed_error(err: EmbedError) -> AppError {
         EmbedError::Stale(message) => AppError::stale(message),
         EmbedError::Sqlite(sql_err) => AppError::io(sql_err.to_string()),
         EmbedError::Model(message) | EmbedError::Io(message) => AppError::io(message),
+        EmbedError::Unsupported(message) => AppError::unknown(message),
     }
 }
 
@@ -157,7 +158,7 @@ mod tests {
         let result = apply_chunks(&conn, &[chunk("c1", "h1", vec![1.0, 2.0, 3.0])]);
         assert!(
             matches!(result, Err(AppError::Parse { .. })),
-            "a non-384 vector must be rejected as Parse"
+            "a vector with wrong dimensions must be rejected as Parse"
         );
     }
 

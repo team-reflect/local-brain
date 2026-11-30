@@ -58,6 +58,8 @@ export function todayLocalDayKey(now = new Date()): string {
  */
 export function embeddingsRefetchInterval(data: EmbeddingsStatus | undefined): number | false {
   if (!data || !data.enabled) return false
+  // Never poll an unsupported platform (e.g. Intel macOS or CPUs without AVX2).
+  if (data.runtime.status === 'unsupported') return false
   // Don't fast-poll a `failed` runtime or a runtime whose last backfill threw:
   // pending never drains on its own in either case, and `EmbeddingsSync` no
   // longer auto-retries the load or the backfill. Recovery comes from an
@@ -138,9 +140,11 @@ export async function backfillEmbeddingsNow(options: BackfillNowOptions = {}): P
     const status = await embedEnsure()
     if (!isEmbedReady(status)) {
       throw new Error(
-        status.status === 'failed'
-          ? `Embedding model failed to load: ${status.message}`
-        : 'Embedding model is still loading; backfill once it is ready.',
+        status.status === 'unsupported'
+          ? 'Semantic search is not supported on this device.'
+          : status.status === 'failed'
+            ? `Embedding model failed to load: ${status.message}`
+            : 'Embedding model is still loading; backfill once it is ready.',
       )
     }
     if (options.isStale?.() || !(await isEmbeddingDatabaseIdentityCurrent(identity))) return
@@ -189,9 +193,11 @@ export async function rebuildEmbeddings(options: RebuildOptions = {}): Promise<v
     const status = await embedEnsure()
     if (!isEmbedReady(status)) {
       throw new Error(
-        status.status === 'failed'
-          ? `Embedding model failed to load: ${status.message}`
-        : 'Embedding model is still loading; rebuild once it is ready.',
+        status.status === 'unsupported'
+          ? 'Semantic search is not supported on this device.'
+          : status.status === 'failed'
+            ? `Embedding model failed to load: ${status.message}`
+            : 'Embedding model is still loading; rebuild once it is ready.',
       )
     }
     if (options.isStale?.() || !(await isEmbeddingDatabaseIdentityCurrent(identity))) return

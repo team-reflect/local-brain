@@ -34,10 +34,12 @@ See [Design System](../design-system.md).
 
 - **rusqlite:** SQLite access from Rust.
 - **bundled SQLite with FTS5:** lexical search support without relying on system SQLite.
-- **sqlite-vec:** local vector search, following Reflect Open if packaging remains
-  reliable.
-- **fastembed:** local embeddings, with packaging/notarization caveats inherited from
-  Reflect Open.
+- **sqlite-vec:** local vector search (`chunk_vectors` at 256 dimensions, cosine).
+- **llama-cpp-2 (`llama.cpp`):** local embeddings running EmbeddingGemma 300M `Q8_0`
+  (256-dim Matryoshka), compiled from source via CMake with no prebuilt ONNX Runtime
+  dylib. Replaces `fastembed`; see
+  [TDR 0001](../decisions/0001-llama-cpp-embeddings.md).
+- **reqwest (rustls):** direct resumable SHA-256 model downloads (replaces `hf-hub`).
 - **serde/serde_json:** IPC and CLI JSON.
 - **clap:** CLI command parsing.
 - **jiff:** CLI local date/time handling for Today and daily reports.
@@ -53,8 +55,9 @@ See [Design System](../design-system.md).
 ## Search and AI
 
 - **FTS5:** first lexical search path.
-- **Local embeddings runtime:** follow Reflect Open's Rust-side embedding direction when
-  possible.
+- **Local embeddings runtime:** `llama-cpp-2` + EmbeddingGemma 300M `Q8_0` (256-dim)
+  in `crates/brain-embed`, shared by desktop and CLI (see
+  [TDR 0001](../decisions/0001-llama-cpp-embeddings.md)).
 - **Vercel AI SDK:** Chat streaming and tool orchestration from the desktop Chat
   surface (`ai`, `@ai-sdk/react`) via a custom CLI-backed `LanguageModelV3` over Tauri
   IPC (`cli_ai_detect`, `cli_ai_start`, `cli_ai_cancel`) that invokes auto-detected

@@ -1,27 +1,45 @@
-//! Model cache directory resolution for `fastembed` / `hf-hub`.
+//! Model cache directory resolution and cleanup for the pinned GGUF file.
 //!
 //! Resolution order:
 //! 1. `HF_HOME` environment variable when set and non-empty.
-//! 2. Primary Local Brain models directory if it already has a complete cached
-//!    copy of [`MODEL_REPO`].
+//! 2. Primary Local Brain models directory if it already has the complete
+//!    pinned GGUF file (exact [`MODEL_SIZE`]).
 //! 3. Known local fallback caches (such as an existing Reflect Desktop cache at
 //!    `~/Library/Application Support/app.reflect.desktop/models`) when they
-//!    already contain all [`MODEL_FILES`], reused directly without re-downloading
-//!    ~90MB.
+//!    already contain the complete pinned GGUF file, reused read-only without
+//!    re-downloading ~334 MB.
 //! 4. Otherwise, the primary Local Brain models directory so a fresh download
 //!    lands under Local Brain's own directory.
 
 use std::path::{Path, PathBuf};
 
-use hf_hub::Cache;
+use crate::{MODEL_FILE, MODEL_REVISION, MODEL_SIZE};
 
-use crate::{MODEL_FILES, MODEL_REPO};
+/// Canonical model filename inside a models directory: `{&revision[..12]}-{file}`.
+///
+/// Matches Reflect Open's filename format so Local Brain can reuse Reflect
+/// Desktop's cached GGUF read-only when present.
+pub fn model_filename() -> String {
+    format!("{}-{}", &MODEL_REVISION[..12], MODEL_FILE)
+}
 
-/// Returns `true` when `cache_dir` already holds a complete hf-hub snapshot of
-/// every file in [`MODEL_FILES`] for [`MODEL_REPO`].
-pub fn has_complete_model_cache(cache_dir: &Path) -> bool {
-    let cached = Cache::new(cache_dir.to_path_buf()).model(MODEL_REPO.to_string());
-    MODEL_FILES.iter().all(|file| cached.get(file).is_some())
+/// Full path of the pinned model file inside `models_dir`.
+pub fn model_path(models_dir: &Path) -> PathBuf {
+    models_dir.join(model_filename())
+}
+
+/// Returns `true` when `models_dir` already holds the complete pinned GGUF file
+/// with exact [`MODEL_SIZE`] bytes.
+pub fn has_complete_model_cache(models_dir: &Path) -> bool {
+    std::fs::metadata(model_path(models_dir))
+        .is_ok_and(|meta| meta.is_file() && meta.len() == MODEL_SIZE)
+}
+
+/// Async version of [`has_complete_model_cache`].
+pub async fn model_downloaded(models_dir: &Path) -> bool {
+    tokio::fs::metadata(model_path(models_dir))
+        .await
+        .is_ok_and(|meta| meta.is_file() && meta.len() == MODEL_SIZE)
 }
 
 /// Pure cache-dir resolver without fallback probing: `HF_HOME` wins when set
@@ -33,8 +51,8 @@ pub fn resolve_cache_dir(hf_home: Option<String>, default: &Path) -> PathBuf {
 /// Pure cache-dir resolver with fallback cache probing.
 ///
 /// `hf_home` always takes precedence when non-empty. Otherwise `primary` is
-/// returned if it already contains the complete model cache; else the first
-/// fallback containing the complete model cache is returned; else `primary` is
+/// returned if it already contains the complete pinned GGUF file; else the
+/// first fallback containing the complete file is returned; else `primary` is
 /// returned as the destination for a fresh download.
 pub fn resolve_cache_dir_with_fallbacks(
     hf_home: Option<&str>,
@@ -100,23 +118,55 @@ pub fn resolve_default_cache_dir() -> PathBuf {
     effective_cache_dir(&default_primary_cache_dir())
 }
 
+/// Delete everything in `primary_models_dir` except `keep_path`: old MiniLM
+/// caches and files of older model revisions.
+///
+/// Only runs when `keep_path.parent() == Some(primary_models_dir)` so shared
+/// fallback directories (such as Reflect Desktop's models dir) and `HF_HOME`
+/// directories are never modified. Failures only cost disk space.
+pub fn remove_other_models(primary_models_dir: &Path, keep_path: &Path) {
+    if keep_path.parent() != Some(primary_models_dir) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(primary_models_dir) else {
+        return;
+    };
+    for path in entries.flatten().map(|entry| entry.path()) {
+        if path == keep_path {
+            continue;
+        }
+        let removed = if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        match removed {
+            Ok(()) => tracing::info!(path = %path.display(), "removed an old model file"),
+            Err(err) => tracing::warn!(?err, path = %path.display(), "old model file"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use std::fs::{self, File};
     use tempfile::TempDir;
 
-    fn populate_fake_hf_cache(root: &Path) {
-        let rev = "testrev123";
-        let repo_dir = root.join("models--Qdrant--all-MiniLM-L6-v2-onnx");
-        let refs_dir = repo_dir.join("refs");
-        let snapshot_dir = repo_dir.join("snapshots").join(rev);
-        fs::create_dir_all(&refs_dir).unwrap();
-        fs::create_dir_all(&snapshot_dir).unwrap();
-        fs::write(refs_dir.join("main"), rev).unwrap();
-        for file in MODEL_FILES {
-            fs::write(snapshot_dir.join(file), b"stub").unwrap();
-        }
+    fn populate_complete_gguf(root: &Path) -> PathBuf {
+        fs::create_dir_all(root).unwrap();
+        let path = model_path(root);
+        let file = File::create(&path).unwrap();
+        file.set_len(MODEL_SIZE).unwrap();
+        path
+    }
+
+    #[test]
+    fn filename_matches_reflect_open_convention() {
+        assert_eq!(
+            model_filename(),
+            "0f741b5a6585-embeddinggemma-300M-Q8_0.gguf"
+        );
     }
 
     #[test]
@@ -124,7 +174,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let primary = tmp.path().join("primary");
         let fallback = tmp.path().join("reflect");
-        populate_fake_hf_cache(&fallback);
+        populate_complete_gguf(&fallback);
 
         let resolved = resolve_cache_dir_with_fallbacks(
             Some("/custom/hf"),
@@ -139,7 +189,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let primary = tmp.path().join("local-brain/models");
         let reflect = tmp.path().join("app.reflect.desktop/models");
-        populate_fake_hf_cache(&reflect);
+        populate_complete_gguf(&reflect);
 
         assert!(!has_complete_model_cache(&primary));
         assert!(has_complete_model_cache(&reflect));
@@ -154,8 +204,8 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let primary = tmp.path().join("local-brain/models");
         let reflect = tmp.path().join("app.reflect.desktop/models");
-        populate_fake_hf_cache(&primary);
-        populate_fake_hf_cache(&reflect);
+        populate_complete_gguf(&primary);
+        populate_complete_gguf(&reflect);
 
         let resolved =
             resolve_cache_dir_with_fallbacks(None, &primary, std::slice::from_ref(&reflect));
@@ -174,34 +224,49 @@ mod tests {
     }
 
     #[test]
-    fn ignores_incomplete_fallback_cache() {
+    fn ignores_incomplete_or_wrong_size_fallback_cache() {
         let tmp = TempDir::new().unwrap();
         let primary = tmp.path().join("local-brain/models");
         let partial = tmp.path().join("partial");
-        let snapshot_dir = partial
-            .join("models--Qdrant--all-MiniLM-L6-v2-onnx")
-            .join("snapshots")
-            .join("abc");
-        fs::create_dir_all(&snapshot_dir).unwrap();
-        fs::create_dir_all(
-            partial
-                .join("models--Qdrant--all-MiniLM-L6-v2-onnx")
-                .join("refs"),
-        )
-        .unwrap();
-        fs::write(
-            partial
-                .join("models--Qdrant--all-MiniLM-L6-v2-onnx")
-                .join("refs/main"),
-            "abc",
-        )
-        .unwrap();
-        // Missing tokenizer/config files -> incomplete.
-        fs::write(snapshot_dir.join("model.onnx"), b"stub").unwrap();
+        fs::create_dir_all(&partial).unwrap();
+        fs::write(model_path(&partial), b"truncated").unwrap();
 
         assert!(!has_complete_model_cache(&partial));
         let resolved =
             resolve_cache_dir_with_fallbacks(None, &primary, std::slice::from_ref(&partial));
         assert_eq!(resolved, primary);
+    }
+
+    #[test]
+    fn remove_other_models_cleans_primary_only_and_never_touches_fallbacks() {
+        let tmp = TempDir::new().unwrap();
+        let primary = tmp.path().join("local-brain/models");
+        let reflect = tmp.path().join("app.reflect.desktop/models");
+
+        let primary_keep = populate_complete_gguf(&primary);
+        let old_dir = primary.join("models--Qdrant--all-MiniLM-L6-v2-onnx");
+        fs::create_dir_all(&old_dir).unwrap();
+        fs::write(old_dir.join("model.onnx"), b"old").unwrap();
+        let old_file = primary.join("older-model.gguf");
+        fs::write(&old_file, b"old").unwrap();
+
+        let reflect_keep = populate_complete_gguf(&reflect);
+        let reflect_other = reflect.join("reflect-other-model.gguf");
+        fs::write(&reflect_other, b"keep-me").unwrap();
+
+        // When keep_path lives in Reflect's fallback dir, neither primary nor
+        // Reflect's directory is modified.
+        remove_other_models(&primary, &reflect_keep);
+        assert!(old_dir.exists());
+        assert!(old_file.exists());
+        assert!(reflect_other.exists());
+
+        // When keep_path lives in primary, old files/dirs in primary are
+        // cleaned while keep_path (and Reflect's dir) remain untouched.
+        remove_other_models(&primary, &primary_keep);
+        assert!(primary_keep.exists());
+        assert!(!old_dir.exists());
+        assert!(!old_file.exists());
+        assert!(reflect_other.exists());
     }
 }

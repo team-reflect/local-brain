@@ -7,20 +7,20 @@ import { type EmbedStatus, embedStatusSchema } from './model'
  * Every call funnels through the validated `call()` boundary; the UI and the
  * pipeline never reach for the bridge directly.
  *
- * Generation/storage split: `embedTexts` turns text into vectors (fastembed),
- * while `embedApply`/`embedDelete`/`embedClear` write the `chunk_embeddings` +
- * `chunk_vectors` projection (the rowid coupling that `db_batch` can't express).
+ * Asymmetric native boundary: `embedQuery` encodes a search query with the
+ * query prompt and returns its vector for KNN, while `embedChunks` encodes
+ * document chunks with the document prompt and persists `chunk_embeddings` +
+ * `chunk_vectors` directly in Rust so batch vectors never cross IPC back to JS.
  */
 
-/** One freshly-embedded content chunk to persist. */
-export interface EmbeddedChunkInput {
+/** One content chunk to embed with the document prompt and persist natively. */
+export interface ChunkToEmbed {
   chunkId: string
   contentHash: string
-  modelId: string
-  vector: number[]
+  text: string
 }
 
-const vectorsSchema = z.array(z.array(z.number()))
+const vectorSchema = z.array(z.number())
 const affectedSchema = z.number().int().nonnegative()
 const embeddingDatabaseIdentitySchema = z.object({
   databasePath: z.string().min(1),
@@ -64,17 +64,21 @@ export function embedEnsure(): Promise<EmbedStatus> {
   return call('embed_ensure', {}, embedStatusSchema)
 }
 
-/** Embed a batch of texts → vectors. Rejects unless the runtime is `ready`. */
-export function embedTexts(texts: readonly string[]): Promise<number[][]> {
-  return call('embed_texts', { texts }, vectorsSchema)
+/** Embed a search query with the query prompt → vector. Rejects unless `ready`. */
+export function embedQuery(text: string): Promise<number[]> {
+  return call('embed_query', { text }, vectorSchema)
 }
 
-/** Persist a batch of embedded chunks (upsert per chunk+model). */
-export function embedApply(
+/**
+ * Embed a batch of content chunks with the document prompt and persist them
+ * atomically in Rust (`chunk_embeddings` + `chunk_vectors`). Returns the number
+ * of embedded chunks persisted.
+ */
+export function embedChunks(
   identity: EmbeddingDatabaseIdentity,
-  chunks: readonly EmbeddedChunkInput[],
+  chunks: readonly ChunkToEmbed[],
 ): Promise<number> {
-  return call('embed_apply', {
+  return call('embed_chunks', {
     expectedDatabasePath: identity.databasePath,
     expectedGeneration: identity.generation,
     chunks,

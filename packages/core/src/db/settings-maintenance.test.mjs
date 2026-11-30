@@ -6,6 +6,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   DEFAULT_MODEL_SETTINGS,
+  EMBEDDING_MODEL_ID,
   db,
   getModelSettings,
   globalSearch,
@@ -86,9 +87,9 @@ function insertEmbeddedChunk(database, { id, recordType, recordId, text }) {
     .run(id, recordType, recordId, text)
   database
     .prepare(
-      "INSERT INTO chunk_embeddings (chunk_id, content_hash, model_id) VALUES (?, 'h', 'all-MiniLM-L6-v2')",
+      'INSERT INTO chunk_embeddings (chunk_id, content_hash, model_id) VALUES (?, ?, ?)',
     )
-    .run(id)
+    .run(id, 'h', EMBEDDING_MODEL_ID)
 }
 
 describe('Plan 08 destructive maintenance', () => {
@@ -348,8 +349,8 @@ describe('Plan 08 destructive maintenance', () => {
     // Stand in for the backfill: give every chunk a stored embedding row.
     for (const chunk of chunks) {
       database
-        .prepare("INSERT INTO chunk_embeddings (chunk_id, content_hash, model_id) VALUES (?, 'h', 'all-MiniLM-L6-v2')")
-        .run(chunk.id)
+        .prepare('INSERT INTO chunk_embeddings (chunk_id, content_hash, model_id) VALUES (?, ?, ?)')
+        .run(chunk.id, 'h', EMBEDDING_MODEL_ID)
     }
     const embeddingCount = () => Number(database.prepare('SELECT count(*) AS n FROM chunk_embeddings').get().n)
     expect(embeddingCount()).toBe(chunks.length)
@@ -375,8 +376,8 @@ describe('Plan 08 destructive maintenance', () => {
     expect(chunks.length).toBeGreaterThan(0)
     for (const chunk of chunks) {
       database
-        .prepare("INSERT INTO chunk_embeddings (chunk_id, content_hash, model_id) VALUES (?, 'h', 'all-MiniLM-L6-v2')")
-        .run(chunk.id)
+        .prepare('INSERT INTO chunk_embeddings (chunk_id, content_hash, model_id) VALUES (?, ?, ?)')
+        .run(chunk.id, 'h', EMBEDDING_MODEL_ID)
     }
 
     // Now swap in a bridge whose embed_delete rejects, then attempt the delete.

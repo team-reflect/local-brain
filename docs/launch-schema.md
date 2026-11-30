@@ -37,6 +37,10 @@ The clean launch baseline is:
 - `0005_event_details.sql` - structured child tables for event semantics,
   bookings, lodging stays, and flight segments.
 - `0006_task_statuses.sql` - canonical task lifecycle normalization.
+- `0007_embedding_gemma.sql` - clears `chunk_embeddings` and recreates
+  `chunk_vectors` as `vec0(embedding float[256] distance_metric=cosine)` for
+  EmbeddingGemma 300M `Q8_0` (`LATEST_SCHEMA_VERSION = 7`; see
+  [TDR 0001](decisions/0001-llama-cpp-embeddings.md)).
 
 Backwards compatibility with old `brain.sqlite` files is not required before
 launch. Reimport from source instead of carrying old incremental migrations.
@@ -151,8 +155,10 @@ extracted_fact, memory, asset
 ```
 
 `content_chunks_fts` provides lexical search over chunks. `chunk_embeddings` and
-`chunk_vectors` provide sqlite-vec semantic retrieval. Retrieval returns the chunk
-plus its owning typed record, source record, snippet, score, and citation handle.
+`chunk_vectors` (`float[256]`, cosine distance, keyed to
+`embeddinggemma-300m-q8_0-d256`) provide sqlite-vec semantic retrieval. Retrieval
+returns the chunk plus its owning typed record, source record, snippet, score, and
+citation handle.
 
 `content_chunks` is a rebuildable projection, but each writer must keep its rows and
 hashes in the same transaction as the durable source change. App domain writes do this

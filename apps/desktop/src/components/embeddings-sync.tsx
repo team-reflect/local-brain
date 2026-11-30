@@ -73,7 +73,7 @@ export function EmbeddingsSync(): null {
       }, delayMs)
     }
 
-    if (!data || !data.enabled) {
+    if (!data || !data.enabled || data.runtime.status === 'unsupported') {
       automaticEnsureBlocked.current = false
       automaticBackfillBlocked.current = false
       clearAutomaticRetry()
@@ -87,7 +87,7 @@ export function EmbeddingsSync(): null {
 
     // 1. Bring the runtime up (idempotent; the command coalesces concurrent calls).
     //    Only auto-ensure from `uninitialized`. A `failed` runtime means the load
-    //    already errored (download/onnx); retrying it on every 1.5s poll would
+    //    already errored (download/model load); retrying it on every 1.5s poll would
     //    hammer a permanent failure, so we stop and wait for an explicit user
     //    action — re-enabling the setting or "Rebuild index" both call
     //    `embedEnsure()` directly (see lib/queries/embeddings.ts).
@@ -163,6 +163,9 @@ export function EmbeddingsSync(): null {
               // must abort the backfill between batches. A captured `status.data` would
               // keep reporting the stale `enabled: true` and let the pass run to the end.
               isStale,
+              // Background indexing rests between batches so interactive queries
+              // and UI work stay responsive.
+              pace: true,
             })
             if (isStale() || !(await isEmbeddingDatabaseIdentityCurrent(identity))) return
             // A clean run (completed or cooperatively aborted on disable) clears any

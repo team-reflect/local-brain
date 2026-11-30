@@ -24,12 +24,6 @@ brain-schema = { workspace = true }
 rusqlite = { workspace = true }
 sha2 = { workspace = true }
 time = { version = "0.3.49", features = ["formatting"] }
-# Local embedding runtime (Reflect-embeddings port): fastembed (ONNX) in-process,
-# off the UI thread. The model is downloaded on demand into app data, never
-# bundled. hf-hub pre-fetches the model files with byte-level progress
-# (fastembed downloads silently inside `try_new`).
-fastembed = { workspace = true }
-hf-hub = { workspace = true }
 tempfile = { workspace = true }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

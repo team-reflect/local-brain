@@ -68,7 +68,8 @@ update-path decision.
 8. Add signing/notarization checklist:
    - Apple Developer ID signing
    - hardened runtime
-   - `sqlite-vec` and embedding runtime dylibs signed
+   - `sqlite-vec` and `llama.cpp` compile statically into the app and sidecar binaries
+     (no external ONNX Runtime dylib to bundle or sign)
    - `brain` sidecar signed inside the app bundle
    - unsigned local builds remain supported before public release
 9. Add auto-update:

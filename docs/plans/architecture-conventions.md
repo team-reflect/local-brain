@@ -294,9 +294,11 @@ drain it later. Do not introduce a local HTTP server unless a native inbox canno
   keep a 60-second background poll as the catch-up path for CLI/external writes that
   cannot signal the renderer.
 
-Local embeddings should follow Reflect Open's pattern when enabled: `fastembed` in Rust,
-off the UI thread, with vectors stored in `sqlite-vec`, model/runtime recorded for
-rebuilds, and lexical fallback if unavailable.
+Local embeddings follow Reflect Open's pattern when enabled: `llama-cpp-2`
+(EmbeddingGemma 300M `Q8_0`, 256-dim) in Rust via `crates/brain-embed`, off the UI
+thread, with vectors stored in `sqlite-vec` (`float[256]`, cosine), model/runtime
+recorded for rebuilds, and lexical fallback if unavailable or unsupported. See
+[TDR 0001](../decisions/0001-llama-cpp-embeddings.md).
 
 ## Chat Safety And Context
 
@@ -397,6 +399,7 @@ packages/db           Kysely schema/types + IPC dialect
 packages/ui           optional shared React components
 packages/prompts      extraction prompt contracts
 crates/brain-schema   SQLite migrations, open/migrate helpers, schema version
+crates/brain-embed    local embeddings runtime (`llama-cpp-2` + EmbeddingGemma) and downloader
 crates/brain-native   optional shared Rust native primitives
 skills/               local agent skill
 docs/                 planning and architecture docs
