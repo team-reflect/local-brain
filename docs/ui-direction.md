@@ -50,7 +50,9 @@ Top-level sections:
 - **Chat:** grounded chat over local records, with approval-gated write tools for
   core CRM updates.
 - **Settings:** about, the active brain's identity (name, color, location), forgetting
-  the active brain from the local catalogue, AI providers, and semantic search.
+  the active brain from the local catalogue, AI CLI preferences (detected `claude` /
+  `codex` status, preferred CLI, optional model and binary path overrides), and
+  semantic search.
 
 A **brain** is the top-level workspace: a user-selected folder containing the local
 SQLite database plus its app-managed assets directory. The sidebar
@@ -126,7 +128,7 @@ Chat
 Settings
   - about (description and app version)
   - brain (identity: name, color, folder reveal)
-  - AI providers
+  - AI (detected Claude/Codex CLI status, preferred CLI, optional model and binary path overrides)
   - semantic search
 ```
 
@@ -225,8 +227,8 @@ Settings
 
 - Search should be global and available from all main surfaces.
 - Chat should discover unique records from names, titles, typed fields, relationships,
-  and local evidence chunks, then answer from bounded record details using the
-  configured BYOK provider.
+  and local evidence chunks, then answer from bounded record details using an
+  auto-detected local Claude or Codex CLI.
 - Search and record-read activity should expose the records used. A model-written
   citation becomes navigable only when that exact record/chunk ref came from a tool in
   the same assistant turn. Derived sources open an existing parent when unambiguous

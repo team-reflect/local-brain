@@ -5,13 +5,13 @@ import { getModelProvider } from './provider'
  * {@link getModelStatus} so the UI can show exactly why extraction can or
  * cannot run.
  *
- * A provider must be registered and report itself available (a key is present).
+ * A CLI-backed provider must be registered and report itself available.
  */
 
 export interface ModelStatus {
   providerId: string | null
   model: string | null
-  /** A provider is registered and reports a usable credential. */
+  /** A CLI provider is registered and reports itself ready to run. */
   configured: boolean
   /** Extraction can call the model. */
   canRun: boolean
@@ -24,8 +24,12 @@ export async function getModelStatus(): Promise<ModelStatus> {
   const configured = provider ? Boolean(await provider.isAvailable()) : false
 
   let reason = 'Ready.'
-  if (!provider) reason = 'No AI provider is configured. Add one in Settings → AI providers.'
-  else if (!configured) reason = `The ${provider.label} provider has no usable key. Add one in Settings → AI providers.`
+  if (!provider) {
+    reason =
+      'No signed-in Claude CLI or Codex CLI is available. Sign in to a CLI or check Settings → AI.'
+  } else if (!configured) {
+    reason = `${provider.label} is not available. Sign in to Claude CLI or Codex CLI and check Settings → AI.`
+  }
 
   return {
     providerId: provider?.id ?? null,

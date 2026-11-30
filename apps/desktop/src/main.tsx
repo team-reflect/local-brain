@@ -16,7 +16,9 @@ registerAppCommands()
 installNativeMenu().catch((cause: unknown) => {
   console.error('failed to install native menu', cause)
 })
-void installModel()
+void installModel().finally(() => {
+  void queryClient.invalidateQueries({ queryKey: ['model-status'] })
+})
 
 const rootElement = document.getElementById('root')
 if (!rootElement) {

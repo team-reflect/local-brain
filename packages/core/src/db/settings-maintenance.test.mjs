@@ -5,6 +5,7 @@
 
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
+  DEFAULT_MODEL_SETTINGS,
   db,
   getModelSettings,
   globalSearch,
@@ -12,11 +13,14 @@ import {
   ingestDocument,
   ingestInteraction,
   listCitationsForSubject,
+  MODEL_CLI_BINARY_PATHS_KEY,
+  MODEL_CLI_MODELS_KEY,
+  MODEL_PREFERRED_CLI_KEY,
   rebuildSearchIndexes,
   setBridge,
-  setAiProvidersState,
-  updateAiProvidersState,
-  withAiProviderAdded,
+  setModelSettings,
+  setSetting,
+  updateModelSettings,
 } from '@local-brain/core'
 import { freshDatabase, installSqliteBridge } from './sqlite-harness.mjs'
 
@@ -402,40 +406,60 @@ describe('Plan 08 destructive maintenance', () => {
 describe('Plan 08 model settings', () => {
   beforeEach(() => installSqliteBridge(freshDatabase()))
 
-  it('round-trips the model boundary config', async () => {
-    expect(await getModelSettings()).toEqual({
-      providers: [],
-      defaultProviderId: null,
-      provider: null,
-      model: null,
+  it('round-trips CLI model settings and trims blank strings to null', async () => {
+    expect(await getModelSettings()).toEqual(DEFAULT_MODEL_SETTINGS)
+
+    await setModelSettings({
+      preferredProvider: 'claude',
+      models: { claude: '  opus ', codex: '   ' },
+      binaryPaths: { claude: '', codex: ' /opt/homebrew/bin/codex ' },
     })
-    await setAiProvidersState(
-      [{ id: 'cfg-a', provider: 'anthropic', model: 'claude-sonnet-4-6', keyHint: 'abcde' }],
-      'cfg-a',
-    )
-    const settings = await getModelSettings()
-    expect(settings.provider).toBe('anthropic')
-    expect(settings.model).toBe('claude-sonnet-4-6')
+
+    expect(await getModelSettings()).toEqual({
+      preferredProvider: 'claude',
+      models: { claude: 'opus', codex: null },
+      binaryPaths: { claude: null, codex: '/opt/homebrew/bin/codex' },
+    })
   })
 
-  it('serializes provider mutations so concurrent updates compose', async () => {
-    const add = (id, makeDefault = false) => (state) =>
-      withAiProviderAdded(
-        state,
-        { id, provider: 'anthropic', model: 'claude-sonnet-4-6', keyHint: id.slice(-5) },
-        makeDefault,
-      )
-
+  it('serializes concurrent updateModelSettings patches so updates compose', async () => {
     await Promise.all([
-      updateAiProvidersState(async (state) => {
-        await new Promise((resolve) => setTimeout(resolve, 0))
-        return add('cfg-a', true)(state)
+      updateModelSettings({
+        preferredProvider: 'codex',
+        models: { claude: 'sonnet' },
       }),
-      updateAiProvidersState(add('cfg-b')),
+      updateModelSettings({
+        models: { codex: 'gpt-5.4' },
+        binaryPaths: { claude: '/usr/local/bin/claude' },
+      }),
+      updateModelSettings({
+        binaryPaths: { codex: '  /usr/local/bin/codex  ' },
+      }),
     ])
 
-    const settings = await getModelSettings()
-    expect(settings.providers.map((provider) => provider.id)).toEqual(['cfg-a', 'cfg-b'])
-    expect(settings.defaultProviderId).toBe('cfg-a')
+    expect(await getModelSettings()).toEqual({
+      preferredProvider: 'codex',
+      models: { claude: 'sonnet', codex: 'gpt-5.4' },
+      binaryPaths: { claude: '/usr/local/bin/claude', codex: '/usr/local/bin/codex' },
+    })
+
+    await updateModelSettings({
+      models: { claude: '   ' },
+      binaryPaths: { codex: null },
+    })
+
+    expect(await getModelSettings()).toEqual({
+      preferredProvider: 'codex',
+      models: { claude: null, codex: 'gpt-5.4' },
+      binaryPaths: { claude: '/usr/local/bin/claude', codex: null },
+    })
+  })
+
+  it('falls back to defaults when stored settings rows are invalid', async () => {
+    await setSetting(MODEL_PREFERRED_CLI_KEY, 'openai')
+    await setSetting(MODEL_CLI_MODELS_KEY, 'not-an-object')
+    await setSetting(MODEL_CLI_BINARY_PATHS_KEY, { claude: 123, codex: '  ' })
+
+    expect(await getModelSettings()).toEqual(DEFAULT_MODEL_SETTINGS)
   })
 })

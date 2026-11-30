@@ -17,20 +17,20 @@ const coreMocks = vi.hoisted(() => ({
   appendChatMessage: vi.fn(),
   buildChatSystemPrompt: vi.fn(),
   buildChatTools: vi.fn(),
+  cliAiDetect: vi.fn(),
   createChatId: vi.fn(),
   createConversation: vi.fn(),
-  defaultAiProvider: vi.fn(),
   executeChatWriteTool: vi.fn(),
   fitChatMessagesToContextWindow: vi.fn(),
   getConversation: vi.fn(),
   getModelSettings: vi.fn(),
   isChatWriteToolName: vi.fn(),
-  keychainGet: vi.fn(),
   listMessages: vi.fn(),
   loadChatBrainOverview: vi.fn(),
   localDateString: vi.fn(),
   modelContextWindow: vi.fn(),
   replaceChatAssistantMessage: vi.fn(),
+  resolveActiveCliProvider: vi.fn(),
   updateChatMessageSnapshot: vi.fn(),
   updateConversationTitle: vi.fn(),
 }))
@@ -47,17 +47,16 @@ vi.mock('@local-brain/core', () => ({
   assertActiveDatabaseIdentity: coreMocks.assertActiveDatabaseIdentity,
   aiProviderIdSchema: {
     safeParse: (value: string) =>
-      ['openai', 'anthropic', 'google'].includes(value)
+      ['claude', 'codex'].includes(value)
         ? { success: true, data: value }
         : { success: false },
   },
-  aiKeySecretName: (id: string) => `ai-api-key:${id}`,
   appendChatMessage: coreMocks.appendChatMessage,
   buildChatSystemPrompt: coreMocks.buildChatSystemPrompt,
   buildChatTools: coreMocks.buildChatTools,
+  cliAiDetect: coreMocks.cliAiDetect,
   createChatId: coreMocks.createChatId,
   createConversation: coreMocks.createConversation,
-  defaultAiProvider: coreMocks.defaultAiProvider,
   executeChatWriteTool: coreMocks.executeChatWriteTool,
   fitChatMessagesToContextWindow: coreMocks.fitChatMessagesToContextWindow,
   getConversation: coreMocks.getConversation,
@@ -65,26 +64,14 @@ vi.mock('@local-brain/core', () => ({
   isAppError: (value: unknown) =>
     typeof value === 'object' && value !== null && 'kind' in value && 'message' in value,
   isChatWriteToolName: coreMocks.isChatWriteToolName,
-  keychainGet: coreMocks.keychainGet,
   listMessages: coreMocks.listMessages,
   loadChatBrainOverview: coreMocks.loadChatBrainOverview,
   localDateString: coreMocks.localDateString,
   modelContextWindow: coreMocks.modelContextWindow,
   replaceChatAssistantMessage: coreMocks.replaceChatAssistantMessage,
+  resolveActiveCliProvider: coreMocks.resolveActiveCliProvider,
   updateChatMessageSnapshot: coreMocks.updateChatMessageSnapshot,
   updateConversationTitle: coreMocks.updateConversationTitle,
-}))
-
-vi.mock('@ai-sdk/openai', () => ({
-  createOpenAI: () => (model: string) => ({ provider: 'openai', model }),
-}))
-
-vi.mock('@ai-sdk/anthropic', () => ({
-  createAnthropic: () => (model: string) => ({ provider: 'anthropic', model }),
-}))
-
-vi.mock('@ai-sdk/google', () => ({
-  createGoogleGenerativeAI: () => (model: string) => ({ provider: 'google', model }),
 }))
 
 vi.mock('ai', async (importActual) => {
@@ -220,7 +207,7 @@ function persistedMessage(
     role: message.role,
     contentText: uiMessageTextForTest(message),
     uiMessageJson: JSON.parse(JSON.stringify(message)) as Record<string, unknown>,
-    model: message.role === 'assistant' ? 'openai/gpt-5.5' : null,
+    model: message.role === 'assistant' ? 'claude/sonnet' : null,
     status,
     error: null,
     createdAt: '2026-06-19T00:00:00.000Z',
@@ -254,18 +241,57 @@ describe('createChatTransport', () => {
     coreMocks.modelContextWindow.mockReturnValue(1_000_000)
     coreMocks.updateConversationTitle.mockResolvedValue(1)
     coreMocks.getModelSettings.mockResolvedValue({
-      providers: [{ id: 'provider-1', provider: 'openai', model: 'gpt-5.5', keyHint: '12345' }],
-      defaultProviderId: 'provider-1',
-      provider: 'openai',
-      model: 'gpt-5.5',
+      preferredProvider: 'auto',
+      models: { claude: 'sonnet', codex: null },
+      binaryPaths: { claude: null, codex: null },
     })
-    coreMocks.defaultAiProvider.mockReturnValue({
-      id: 'provider-1',
-      provider: 'openai',
-      model: 'gpt-5.5',
-      keyHint: '12345',
+    coreMocks.cliAiDetect.mockResolvedValue({
+      claude: {
+        id: 'claude',
+        installed: true,
+        authenticated: true,
+        available: true,
+        binaryPath: '/opt/homebrew/bin/claude',
+        version: '1.0.0',
+        authSummary: 'Claude Max',
+        detail: null,
+      },
+      codex: {
+        id: 'codex',
+        installed: true,
+        authenticated: true,
+        available: true,
+        binaryPath: '/opt/homebrew/bin/codex',
+        version: '0.20.0',
+        authSummary: 'Logged in using ChatGPT',
+        detail: null,
+      },
     })
-    coreMocks.keychainGet.mockResolvedValue('sk-test')
+    coreMocks.resolveActiveCliProvider.mockImplementation(
+      (
+        _settings: unknown,
+        _detection: unknown,
+        override?: { provider: 'claude' | 'codex'; model?: string | null } | null,
+      ) => {
+        if (override) {
+          const model = override.model ?? null
+          return {
+            ok: true,
+            provider: override.provider,
+            model,
+            binaryPath: `/opt/homebrew/bin/${override.provider}`,
+            label: model ? `${override.provider}/${model}` : `${override.provider}/default`,
+          }
+        }
+        return {
+          ok: true,
+          provider: 'claude',
+          model: 'sonnet',
+          binaryPath: '/opt/homebrew/bin/claude',
+          label: 'claude/sonnet',
+        }
+      },
+    )
     coreMocks.executeChatWriteTool.mockResolvedValue({ kind: 'task', action: 'created', id: 'task-1' })
     coreMocks.isChatWriteToolName.mockImplementation((toolName: string) => toolName === 'create_task')
     coreMocks.listMessages.mockResolvedValue([])
@@ -323,7 +349,7 @@ describe('createChatTransport', () => {
       databaseIdentity,
       recordDetailBudget: { maxCalls: 1, maxRecords: 6, maxTotalChars: 24000 },
     })
-    expect(coreMocks.modelContextWindow).toHaveBeenCalledWith('openai', 'gpt-5.5')
+    expect(coreMocks.modelContextWindow).toHaveBeenCalledWith('claude', 'sonnet')
     expect(coreMocks.fitChatMessagesToContextWindow).toHaveBeenCalledWith(
       [{ role: 'user', content: 'What did Maya promise?' }],
       expect.objectContaining({ contextWindow: 1_000_000 }),
@@ -352,7 +378,7 @@ describe('createChatTransport', () => {
           conversationId: 'chat-1',
           role: 'assistant',
           contentText: 'Maya promised the revised budget.',
-          model: 'openai/gpt-5.5',
+          model: 'claude/sonnet',
         }),
         databaseIdentity,
       )
@@ -1346,7 +1372,7 @@ describe('createChatTransport', () => {
     await persistAssistantForTurn(
       'chat-1',
       pendingApproval,
-      'openai/gpt-5.5',
+      'claude/sonnet',
       'streaming',
       null,
       databaseIdentity,
@@ -1406,7 +1432,7 @@ describe('createChatTransport', () => {
       await persistAssistantForTurn(
         'chat-1',
         firstApproval,
-        'openai/gpt-5.5',
+        'claude/sonnet',
         'streaming',
         null,
         databaseIdentity,
@@ -1415,7 +1441,7 @@ describe('createChatTransport', () => {
       await persistAssistantForTurn(
         'chat-1',
         updatedApproval,
-        'openai/gpt-5.5',
+        'claude/sonnet',
         'streaming',
         null,
         databaseIdentity,
@@ -1429,7 +1455,7 @@ describe('createChatTransport', () => {
           expected: {
             contentText: '',
             uiMessageJson: JSON.parse(JSON.stringify(firstApproval)),
-            model: 'openai/gpt-5.5',
+            model: 'claude/sonnet',
             status: 'streaming',
             error: null,
           },
@@ -1447,7 +1473,7 @@ describe('createChatTransport', () => {
         expected: {
           contentText: 'This needs your approval.',
           uiMessageJson: JSON.parse(JSON.stringify(updatedApproval)),
-          model: 'openai/gpt-5.5',
+          model: 'claude/sonnet',
           status: 'streaming',
           error: null,
         },
@@ -1467,7 +1493,10 @@ describe('createChatTransport', () => {
       persistedMessage(userMessage),
       persistedMessage(priorAssistant),
     ])
-    coreMocks.defaultAiProvider.mockReturnValueOnce(null)
+    coreMocks.resolveActiveCliProvider.mockReturnValueOnce({
+      ok: false,
+      reason: 'No signed-in AI CLI detected.',
+    })
     const transport = createChatTransport()
 
     const stream = await transport.sendMessages({
@@ -1480,7 +1509,7 @@ describe('createChatTransport', () => {
     const response = await lastMessageFrom(stream)
 
     expect(response?.id).toBe(priorAssistant.id)
-    expect(uiMessageTextForTest(response)).toContain('No AI provider')
+    expect(uiMessageTextForTest(response)).toContain('No signed-in AI CLI')
     expect(coreMocks.appendChatMessage).not.toHaveBeenCalled()
     expect(coreMocks.replaceChatAssistantMessage).not.toHaveBeenCalled()
     expect(coreMocks.createChatId).not.toHaveBeenCalled()
@@ -1736,7 +1765,7 @@ describe('createChatTransport', () => {
 
   it('uses a chat-selected model instead of the settings default', async () => {
     const transport = createChatTransport({
-      modelSelection: { configId: 'provider-1', modelId: 'gpt-5.4-mini' },
+      modelSelection: { provider: 'codex', model: 'gpt-5.4-mini' },
     })
 
     await transport.sendMessages({
@@ -1749,15 +1778,46 @@ describe('createChatTransport', () => {
 
     expect(aiMocks.streamText).toHaveBeenCalledWith(
       expect.objectContaining({
-        model: { provider: 'openai', model: 'gpt-5.4-mini' },
+        model: expect.objectContaining({
+          specificationVersion: 'v3',
+          provider: 'codex',
+          modelId: 'gpt-5.4-mini',
+        }),
       }),
     )
+    expect(coreMocks.modelContextWindow).toHaveBeenCalledWith('codex', 'gpt-5.4-mini')
     await eventually(() =>
       expect(coreMocks.appendChatMessage).toHaveBeenCalledWith(
         expect.objectContaining({
           conversationId: 'chat-1',
           role: 'assistant',
-          model: 'openai/gpt-5.4-mini',
+          model: 'codex/gpt-5.4-mini',
+        }),
+        databaseIdentity,
+      ),
+    )
+  })
+
+  it('passes null to modelContextWindow when using a CLI default label', async () => {
+    const transport = createChatTransport({
+      modelSelection: { provider: 'claude', model: null },
+    })
+
+    await transport.sendMessages({
+      trigger: 'submit-message',
+      chatId: 'chat-1',
+      messageId: undefined,
+      messages: [userMessage],
+      abortSignal: undefined,
+    })
+
+    expect(coreMocks.modelContextWindow).toHaveBeenCalledWith('claude', null)
+    await eventually(() =>
+      expect(coreMocks.appendChatMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          conversationId: 'chat-1',
+          role: 'assistant',
+          model: 'claude/default',
         }),
         databaseIdentity,
       ),
@@ -1820,7 +1880,10 @@ describe('createChatTransport', () => {
   })
 
   it('persists an assistant error turn when no provider is configured', async () => {
-    coreMocks.defaultAiProvider.mockReturnValue(null)
+    coreMocks.resolveActiveCliProvider.mockReturnValue({
+      ok: false,
+      reason: 'No signed-in AI CLI detected.',
+    })
     const transport = createChatTransport()
 
     await transport.sendMessages({
@@ -1836,7 +1899,7 @@ describe('createChatTransport', () => {
         conversationId: 'chat-1',
         role: 'assistant',
         status: 'error',
-        error: expect.stringContaining('No AI provider'),
+        error: expect.stringContaining('No signed-in AI CLI'),
       }),
       databaseIdentity,
     )

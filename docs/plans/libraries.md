@@ -38,13 +38,13 @@ See [Design System](../design-system.md).
   reliable.
 - **fastembed:** local embeddings, with packaging/notarization caveats inherited from
   Reflect Open.
-- **keyring:** OS keychain access for provider secrets.
 - **serde/serde_json:** IPC and CLI JSON.
 - **clap:** CLI command parsing.
 - **jiff:** CLI local date/time handling for Today and daily reports.
 - **blake3:** content hashing for imported documents/interactions and duplicate
   detection.
-- **tempfile:** safe temporary files for tests and import operations.
+- **tempfile:** safe temporary files and isolated working directories for tests, import
+  operations, and local AI CLI runs.
 - **trash:** OS trash integration for user-facing destructive file operations.
 - **ulid:** Rust-side sortable IDs when generated outside SQLite.
 - **notify / notify-debouncer-full:** optional folder watching if folder import becomes
@@ -55,9 +55,12 @@ See [Design System](../design-system.md).
 - **FTS5:** first lexical search path.
 - **Local embeddings runtime:** follow Reflect Open's Rust-side embedding direction when
   possible.
-- **Vercel AI SDK:** BYOK provider calls and streaming from the desktop Chat
-  surface (`ai`, `@ai-sdk/react`, `@ai-sdk/openai`, `@ai-sdk/anthropic`,
-  `@ai-sdk/google`). Do not add a hosted Local Brain model proxy for MVP.
+- **Vercel AI SDK:** Chat streaming and tool orchestration from the desktop Chat
+  surface (`ai`, `@ai-sdk/react`) via a custom CLI-backed `LanguageModelV3` over Tauri
+  IPC (`cli_ai_detect`, `cli_ai_start`, `cli_ai_cancel`) that invokes auto-detected
+  local Claude CLI (`claude`) or Codex CLI (`codex`) binaries using the user's existing
+  CLI subscription. Do not add per-provider API-key SDK packages or a hosted Local Brain
+  model proxy for MVP.
 
 ## Tooling
 

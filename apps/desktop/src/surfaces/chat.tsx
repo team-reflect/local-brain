@@ -1,12 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type FormEvent,
-  type ReactNode,
-} from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useChat } from '@ai-sdk/react'
 import { MessageSquare } from 'lucide-react'
 import { z } from 'zod'
@@ -15,15 +7,13 @@ import {
   updateConversationTitle,
   type BrainInfo,
   type ChatMessage,
+  type CliAiDetection,
 } from '@local-brain/core'
 import { lastAssistantMessageIsCompleteWithApprovalResponses, type UIMessage } from 'ai'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Alert } from '../components/alert'
 import { Button } from '../components/button'
-import {
-  ASK_QUERY_EVENT,
-  ASK_QUERY_STORAGE_KEY,
-} from '../components/command-palette'
+import { ASK_QUERY_EVENT, ASK_QUERY_STORAGE_KEY } from '../components/command-palette'
 import { Loading } from '../components/loading'
 import {
   buildChatModelOptions,
@@ -32,21 +22,18 @@ import {
   modelSelectionForValue,
 } from '../components/chat/chat-composer'
 import { ChatMessageList } from '../components/chat/chat-message-list'
-import {
-  messageHasAwaitingToolApproval,
-  type ToolApprovalResponse,
-} from '../components/chat/chat-tool-chip'
+import { messageHasAwaitingToolApproval, type ToolApprovalResponse } from '../components/chat/chat-tool-chip'
 import { ThreadSwitcher } from '../components/chat/thread-switcher'
 import { handleChatToolApprovalResponse } from '../lib/ai/chat-approval'
 import { createChatTransport } from '../lib/ai/chat-transport'
 import {
-  invalidateChatTurnQueries,
   ACTIVE_BRAIN_KEY,
+  invalidateChatTurnQueries,
+  useCliAiDetection,
   useConversations,
   useDeleteConversation,
   useMessages,
   useModelSettings,
-  useModelStatus,
 } from '../lib/queries'
 import { useRouter } from '../routing/router'
 
@@ -124,7 +111,7 @@ export function ChatSurface({ conversationId }: { conversationId: string | undef
   const storedMessages = useMessages(conversationId)
   const conversations = useConversations()
   const modelSettings = useModelSettings()
-  const modelStatus = useModelStatus()
+  const cliDetection = useCliAiDetection()
   const queryClient = useQueryClient()
   const deleteConversation = useDeleteConversation()
   const renameConversation = useMutation({
@@ -136,17 +123,16 @@ export function ChatSurface({ conversationId }: { conversationId: string | undef
   })
   const { navigate } = useRouter()
   const chatModelOptions = useMemo(
-    () => buildChatModelOptions(modelSettings.data),
-    [modelSettings.data],
+    () => buildChatModelOptions(cliDetection.data, modelSettings.data),
+    [cliDetection.data, modelSettings.data],
   )
-  const effectiveModelValue = useMemo(() => {
-    const stillAvailable = selectedModelValue
-      ? chatModelOptions.some((option) => option.value === selectedModelValue)
-      : false
-    return stillAvailable
-      ? selectedModelValue
-      : defaultModelValue(modelSettings.data, chatModelOptions)
-  }, [chatModelOptions, modelSettings.data, selectedModelValue])
+  const effectiveModelValue = useMemo(
+    () =>
+      selectedModelValue && chatModelOptions.some((o) => o.value === selectedModelValue)
+        ? selectedModelValue
+        : defaultModelValue(modelSettings.data, cliDetection.data, chatModelOptions),
+    [chatModelOptions, cliDetection.data, modelSettings.data, selectedModelValue],
+  )
   const modelSelection = useMemo(
     () => modelSelectionForValue(chatModelOptions, effectiveModelValue),
     [chatModelOptions, effectiveModelValue],
@@ -169,14 +155,6 @@ export function ChatSurface({ conversationId }: { conversationId: string | undef
       lastAssistantMessageIsCompleteWithApprovalResponses(options),
     [],
   )
-
-  useEffect(() => {
-    const stillAvailable = selectedModelValue
-      ? chatModelOptions.some((option) => option.value === selectedModelValue)
-      : false
-    if (stillAvailable) return
-    setSelectedModelValue(defaultModelValue(modelSettings.data, chatModelOptions))
-  }, [chatModelOptions, modelSettings.data, selectedModelValue])
 
   const chat = useChat({
     id: chatId,
@@ -259,14 +237,13 @@ export function ChatSurface({ conversationId }: { conversationId: string | undef
     setHydratedConversationId(conversationId)
   }, [conversationId, hydratedConversationId, initialMessages, setChatMessages, status, storedMessages.data])
 
-  const providerClosed = modelStatus.data && !modelStatus.data.canRun ? modelStatus.data.reason : null
-  const providerSetupState = modelSettings.isPending
-    ? 'loading'
-    : modelSettings.isError
-      ? 'error'
-      : modelSettings.data.providers.length === 0
-        ? 'missing'
-        : 'ready'
+  const hasAvailableCli = Boolean(
+    cliDetection.data && (cliDetection.data.claude.available || cliDetection.data.codex.available),
+  )
+  const providerSetupState =
+    modelSettings.isPending || cliDetection.isPending ? 'loading'
+      : modelSettings.isError || cliDetection.isError ? 'error'
+        : hasAvailableCli ? 'ready' : 'missing'
   const pending = status === 'submitted' || status === 'streaming'
   const conversationHydrated = !conversationId || hydratedConversationId === conversationId
   const historyUnavailable = Boolean(conversationId && storedMessages.isError)
@@ -383,27 +360,24 @@ export function ChatSurface({ conversationId }: { conversationId: string | undef
 
   const displayedMessages = conversationHydrated ? messages : []
   const showInitialLoading = waitingForHydration
+  const hasSavedHistory = Boolean(conversationId && (displayedMessages.length > 0 || showInitialLoading))
+  const openAiSettings = (): void => navigate({ kind: 'settings', section: 'ai-providers' })
   let chatContent: ReactNode
-  if (providerSetupState === 'loading') {
+  if (providerSetupState === 'loading' && !hasSavedHistory) {
     chatContent = (
       <div className="flex min-h-0 flex-1 items-center justify-center">
         <Loading />
       </div>
     )
-  } else if (providerSetupState === 'error') {
+  } else if (providerSetupState === 'error' && !hasSavedHistory) {
+    chatContent = <ProviderSettingsError onConfigure={openAiSettings} />
+  } else if (providerSetupState === 'missing' && !hasSavedHistory) {
     chatContent = (
-      <ProviderSettingsError onConfigure={() => navigate({ kind: 'settings', section: 'ai-providers' })} />
-    )
-  } else if (providerSetupState === 'missing') {
-    chatContent = (
-      <ConfigureProviderPrompt onConfigure={() => navigate({ kind: 'settings', section: 'ai-providers' })} />
+      <ConfigureProviderPrompt detection={cliDetection.data} onConfigure={openAiSettings} />
     )
   } else {
     chatContent = (
       <>
-        {providerClosed ? (
-          <Alert className="mx-auto mb-3 w-full max-w-3xl">{providerClosed}</Alert>
-        ) : null}
         {historyUnavailable ? (
           <Alert variant="error" className="mx-auto mb-3 w-full max-w-3xl">
             Could not load this chat history.
@@ -419,7 +393,7 @@ export function ChatSurface({ conversationId }: { conversationId: string | undef
             messages={displayedMessages}
             streamingMessageId={streamingMessageId}
             showThinking={showThinking}
-            disabled={composerPending}
+            disabled={composerPending || providerSetupState !== 'ready'}
             onSelectStarter={(prompt) => void submitMessageText(prompt, true)}
             onToolApprovalResponse={handleToolApprovalResponse}
           />
@@ -429,15 +403,28 @@ export function ChatSurface({ conversationId }: { conversationId: string | undef
             {error.message}
           </Alert>
         ) : null}
-        <ChatComposer
-          draft={draft}
-          modelOptions={chatModelOptions}
-          pending={composerPending}
-          selectedModelValue={effectiveModelValue}
-          setDraft={setDraft}
-          setSelectedModelValue={setSelectedModelValue}
-          onSubmit={onSubmit}
-        />
+        {providerSetupState === 'ready' ? (
+          <ChatComposer
+            draft={draft}
+            modelOptions={chatModelOptions}
+            pending={composerPending}
+            selectedModelValue={effectiveModelValue}
+            setDraft={setDraft}
+            setSelectedModelValue={setSelectedModelValue}
+            onSubmit={onSubmit}
+          />
+        ) : providerSetupState === 'loading' ? null : (
+          <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-xs text-muted-foreground">
+            <span>
+              {providerSetupState === 'error'
+                ? 'Could not check local AI CLI settings. Sending is unavailable until detection succeeds.'
+                : 'No signed-in Claude CLI or Codex CLI is available. Sign in to continue this chat.'}
+            </span>
+            <Button size="sm" variant="outline" onClick={openAiSettings}>
+              Open AI settings
+            </Button>
+          </div>
+        )}
       </>
     )
   }
@@ -465,27 +452,46 @@ function ProviderSettingsError({ onConfigure }: { onConfigure: () => void }): Re
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center px-6">
       <div className="flex max-w-sm flex-col items-center text-center">
-        <Alert variant="error">Could not load AI provider settings.</Alert>
+        <Alert variant="error">Could not check local AI CLI settings.</Alert>
         <Button className="mt-5" variant="outline" onClick={onConfigure}>
-          Open AI providers
+          Open AI settings
         </Button>
       </div>
     </div>
   )
 }
 
-function ConfigureProviderPrompt({ onConfigure }: { onConfigure: () => void }): ReactNode {
+function unauthenticatedCliHint(detection: CliAiDetection | undefined): string | null {
+  if (!detection) return null
+  const claude = detection.claude.installed && !detection.claude.authenticated
+  const codex = detection.codex.installed && !detection.codex.authenticated
+  if (claude && codex) return 'Run `claude auth login` or `codex login` in your terminal to sign in.'
+  if (claude) return 'Claude CLI is installed — run `claude auth login` in your terminal.'
+  if (codex) return 'Codex CLI is installed — run `codex login` in your terminal.'
+  return null
+}
+
+function ConfigureProviderPrompt({
+  detection,
+  onConfigure,
+}: { detection: CliAiDetection | undefined; onConfigure: () => void }): ReactNode {
+  const loginHint = unauthenticatedCliHint(detection)
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center px-6">
       <div className="flex max-w-sm flex-col items-center text-center">
         <MessageSquare aria-hidden strokeWidth={1.5} className="size-8 text-muted-foreground" />
         <h2 className="mt-4 text-lg font-semibold text-foreground">Chat with your local brain</h2>
         <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          Add an AI provider to start chatting. Local Brain calls the provider directly with
-          your own key, stored in the OS keychain.
+          Install and sign in to Claude CLI or Codex CLI to start chatting. Local Brain
+          auto-detects your CLI subscription with no API keys required.
         </p>
+        {loginHint ? (
+          <p className="mt-3 rounded-md border border-border bg-secondary/50 px-3 py-1.5 font-mono text-[11px] text-foreground">
+            {loginHint}
+          </p>
+        ) : null}
         <Button className="mt-5" variant="primary" onClick={onConfigure}>
-          Add an AI provider
+          Open AI settings
         </Button>
       </div>
     </div>

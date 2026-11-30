@@ -1,14 +1,51 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
+import type { CliAiDetection } from '@local-brain/core'
 import { setModelProvider } from '@local-brain/core'
 import { SettingsSurface } from '.'
 import { installFakeBridge, renderWithProviders } from '../../test/utils'
 
+function makeDetection(overrides?: {
+  claude?: Partial<CliAiDetection['claude']>
+  codex?: Partial<CliAiDetection['codex']>
+}): CliAiDetection {
+  return {
+    claude: {
+      id: 'claude',
+      installed: false,
+      authenticated: false,
+      available: false,
+      binaryPath: null,
+      version: null,
+      authSummary: null,
+      detail: 'Install Claude Code CLI and run `claude auth login`.',
+      ...overrides?.claude,
+    },
+    codex: {
+      id: 'codex',
+      installed: false,
+      authenticated: false,
+      available: false,
+      binaryPath: null,
+      version: null,
+      authSummary: null,
+      detail: 'Install Codex CLI and run `codex login`.',
+      ...overrides?.codex,
+    },
+  }
+}
+
 describe('SettingsSurface (Plan 08)', () => {
   beforeEach(() => {
     setModelProvider(null)
-    installFakeBridge({ queryRows: [] })
+    installFakeBridge({
+      queryRows: [],
+      respond: (command) => {
+        if (command === 'cli_ai_detect') return makeDetection()
+        return undefined
+      },
+    })
   })
 
   it('does not expose backup & export settings', () => {
@@ -47,58 +84,104 @@ describe('SettingsSurface (Plan 08)', () => {
     expect(screen.getByRole('button', { name: 'Check for updates' })).toBeDefined()
   })
 
-  it('renders AI providers as a Reflect-style row card with an add dialog', async () => {
+  it('renders detected AI CLIs with status, active badge, re-check, and no API key or keychain UI', async () => {
+    let detectCalls = 0
+    installFakeBridge({
+      respond: (command) => {
+        if (command === 'cli_ai_detect') {
+          detectCalls += 1
+          return makeDetection({
+            claude: {
+              installed: true,
+              authenticated: true,
+              available: true,
+              binaryPath: '/opt/homebrew/bin/claude',
+              version: 'claude 2.1.0',
+              authSummary: 'Claude Max (claude.ai)',
+              detail: null,
+            },
+            codex: {
+              installed: true,
+              authenticated: false,
+              available: false,
+              binaryPath: '/usr/local/bin/codex',
+              version: 'codex 0.42.0',
+              authSummary: null,
+              detail: 'Not signed in. Run `codex login` in your terminal.',
+            },
+          })
+        }
+        return undefined
+      },
+      queryRows: [],
+    })
+
     renderWithProviders(<SettingsSurface section="ai-providers" />)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Add provider' })).toBeDefined())
-    expect(screen.getByText(/No AI providers configured/)).toBeDefined()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add provider' }))
+    expect(screen.getByRole('heading', { name: 'AI' })).toBeDefined()
+    expect(await screen.findByText('Ready')).toBeDefined()
+    expect(screen.getByText('Active')).toBeDefined()
+    expect(screen.getByText('Not signed in')).toBeDefined()
+    expect(screen.getByText('Claude Max (claude.ai) · claude 2.1.0')).toBeDefined()
+    expect(screen.getByText('/opt/homebrew/bin/claude')).toBeDefined()
+    expect(screen.getByText(/Run `codex login` in your terminal/)).toBeDefined()
 
-    expect(await screen.findByRole('dialog', { name: 'Add AI provider' })).toBeDefined()
-    expect(screen.getByText('Provider')).toBeDefined()
-    expect(screen.getByText('Default model')).toBeDefined()
-    expect(screen.getByText('API key')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Add provider' })).toBeNull()
+    expect(screen.queryByLabelText(/API key/i)).toBeNull()
+    expect(screen.queryByText(/keychain/i)).toBeNull()
+
+    const callsBeforeRecheck = detectCalls
+    fireEvent.click(screen.getByRole('button', { name: 'Re-check' }))
+    await waitFor(() => expect(detectCalls).toBeGreaterThan(callsBeforeRecheck))
   })
 
-  it('selects Astra for an existing provider without replacing its key', async () => {
+  it('updates preferred CLI, model overrides, and custom binary paths without keychain writes', async () => {
     const batches: Array<Array<{ params: unknown[] }>> = []
-    const keychainWrites: string[] = []
+    const commands: string[] = []
+    const storedSettings = new Map<string, string>()
+
     installFakeBridge({
       respond: (command, args) => {
-        if (command === 'keychain_set' || command === 'keychain_delete') {
-          keychainWrites.push(command)
+        commands.push(command)
+        if (command === 'cli_ai_detect') {
+          return makeDetection({
+            claude: {
+              installed: true,
+              authenticated: true,
+              available: true,
+              binaryPath: '/opt/homebrew/bin/claude',
+              version: 'claude 2.1.0',
+              authSummary: 'Claude Max (claude.ai)',
+              detail: null,
+            },
+            codex: {
+              installed: true,
+              authenticated: true,
+              available: true,
+              binaryPath: '/opt/homebrew/bin/codex',
+              version: 'codex 0.42.0',
+              authSummary: 'Logged in using ChatGPT',
+              detail: null,
+            },
+          })
         }
         if (command === 'db_batch') {
           const statements = args['statements'] as Array<{ params: unknown[] }>
           batches.push(statements)
+          for (const statement of statements) {
+            const [key, valueJson] = statement.params
+            if (typeof key === 'string' && typeof valueJson === 'string') {
+              storedSettings.set(key, valueJson)
+            }
+          }
           return statements.map(() => 1)
         }
         return undefined
       },
       query: (_sql, params) => {
         const key = params[0]
-        if (key === 'model.aiProviders') {
-          return [
-            {
-              valueJson: JSON.stringify([
-                {
-                  id: 'provider-1',
-                  provider: 'openai',
-                  model: 'gpt-5.4',
-                  keyHint: '12345',
-                },
-                {
-                  id: 'provider-2',
-                  provider: 'openai',
-                  model: 'gpt-5.5',
-                  keyHint: '67890',
-                },
-              ]),
-            },
-          ]
-        }
-        if (key === 'model.defaultAiProviderId') {
-          return [{ valueJson: JSON.stringify('provider-1') }]
+        if (typeof key === 'string' && storedSettings.has(key)) {
+          return [{ valueJson: storedSettings.get(key) }]
         }
         return []
       },
@@ -106,48 +189,33 @@ describe('SettingsSurface (Plan 08)', () => {
 
     renderWithProviders(<SettingsSurface section="ai-providers" />)
 
-    fireEvent.click(
-      await screen.findByRole('button', {
-        name: 'Edit model for OpenAI — GPT-5.4, API key ending 12345',
-      }),
-    )
-
-    expect(await screen.findByRole('dialog', { name: 'Edit OpenAI' })).toBeDefined()
-    const model = screen.getByLabelText('Default model')
-    expect(model.getAttribute('value')).toBe('gpt-5.4')
-
-    expect(screen.getByText('GPT-6 Astra').getAttribute('value')).toBe('gpt-6-astra')
-    fireEvent.change(model, { target: { value: 'gpt-6-astra' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save model' }))
+    const preferredSelect = await screen.findByLabelText('Preferred CLI')
+    fireEvent.change(preferredSelect, { target: { value: 'codex' } })
 
     await waitFor(() => expect(batches).toHaveLength(1))
-    const providerStatement = batches[0]?.find((statement) =>
-      statement.params.includes('model.aiProviders'),
+    expect(storedSettings.get('model.preferredCliProvider')).toBe(JSON.stringify('codex'))
+
+    const claudeModel = screen.getByLabelText('Claude CLI model')
+    fireEvent.change(claudeModel, { target: { value: 'opus' } })
+    // Typing alone must not fire a save mutation on every keystroke.
+    expect(batches).toHaveLength(1)
+
+    fireEvent.blur(claudeModel)
+    await waitFor(() => expect(batches).toHaveLength(2))
+    expect(storedSettings.get('model.cliModels')).toBe(
+      JSON.stringify({ claude: 'opus', codex: null }),
     )
-    expect(providerStatement?.params).toContain(
-      JSON.stringify([
-        {
-          id: 'provider-1',
-          provider: 'openai',
-          model: 'gpt-6-astra',
-          keyHint: '12345',
-        },
-        {
-          id: 'provider-2',
-          provider: 'openai',
-          model: 'gpt-5.5',
-          keyHint: '67890',
-        },
-      ]),
+
+    fireEvent.click(screen.getByRole('button', { name: /Advanced: custom binary paths/ }))
+    const codexPath = await screen.findByLabelText('Codex CLI binary path')
+    fireEvent.change(codexPath, { target: { value: '/custom/bin/codex' } })
+    fireEvent.keyDown(codexPath, { key: 'Enter' })
+
+    await waitFor(() => expect(batches).toHaveLength(3))
+    expect(storedSettings.get('model.cliBinaryPaths')).toBe(
+      JSON.stringify({ claude: null, codex: '/custom/bin/codex' }),
     )
-    const defaultStatement = batches[0]?.find((statement) =>
-      statement.params.includes('model.defaultAiProviderId'),
-    )
-    expect(defaultStatement?.params).toContain(JSON.stringify('provider-1'))
-    expect(keychainWrites).toEqual([])
-    await waitFor(() =>
-      expect(screen.queryByRole('dialog', { name: 'Edit OpenAI' })).toBeNull(),
-    )
+    expect(commands.filter((cmd) => cmd.startsWith('keychain_'))).toEqual([])
   })
 
   it('shows manual semantic backfill as the primary action and keeps rebuild available', async () => {

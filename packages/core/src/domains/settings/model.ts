@@ -1,83 +1,92 @@
-import { aiProviderIdSchema, type AiProviderId } from '../../ai/provider-catalog'
-import { defaultAiProvider, type AiProvidersState } from '../../ai/provider-config'
+import { z } from 'zod'
+import { cliAiPreferenceSchema, type CliAiPreference } from '../../ai/provider-catalog'
 import { db } from '../../db/client'
 import { batch } from '../../db/commands'
 import { nowIso } from '../../db/time'
 import { getSetting } from './getters'
-import { setSetting } from './setters'
-import { z } from 'zod'
 
 /**
- * Typed model-boundary configuration stored in the `settings` table. This is the
- * non-secret config (selected provider/model); the provider *key* lives only in
- * the OS keychain (see `ipc/storage.ts`).
+ * Typed CLI-AI configuration stored in the `settings` table.
+ *
+ * Local Brain auto-detects locally installed and signed-in Claude and Codex
+ * CLIs; settings only record user preferences (preferred CLI, optional model
+ * override per CLI, and optional custom binary path per CLI).
  */
 
-export const MODEL_PROVIDER_KEY = 'model.provider'
-export const MODEL_MODEL_KEY = 'model.model'
-export const MODEL_AI_PROVIDERS_KEY = 'model.aiProviders'
-export const MODEL_DEFAULT_AI_PROVIDER_KEY = 'model.defaultAiProviderId'
+export const MODEL_PREFERRED_CLI_KEY = 'model.preferredCliProvider'
+export const MODEL_CLI_MODELS_KEY = 'model.cliModels'
+export const MODEL_CLI_BINARY_PATHS_KEY = 'model.cliBinaryPaths'
 
-export const aiProviderConfigSchema = z.object({
-  id: z.string().min(1),
-  provider: aiProviderIdSchema,
-  model: z.string().min(1),
-  keyHint: z.string().catch(''),
-})
-
-export type AiProviderConfig = z.infer<typeof aiProviderConfigSchema>
-
-export const aiProvidersSchema = z
-  .array(z.unknown())
-  .catch([])
-  .transform((entries) =>
-    entries.flatMap((entry) => {
-      const parsed = aiProviderConfigSchema.safeParse(entry)
-      return parsed.success ? [parsed.data] : []
-    }),
-  )
-
-export const defaultAiProviderIdSchema = z.string().nullable().catch(null)
-
-export interface ModelSettings {
-  /** Configured providers. API keys live in the OS keychain, not here. */
-  providers: AiProviderConfig[]
-  /** The configured provider id AI features use by default. */
-  defaultProviderId: string | null
-  /** Resolved default provider id, kept for older call sites and diagnostics. */
-  provider: AiProviderId | null
-  /** Resolved default model id, kept for older call sites and diagnostics. */
-  model: string | null
+export interface CliProviderStringMap {
+  claude: string | null
+  codex: string | null
 }
 
-export async function getModelSettings(): Promise<ModelSettings> {
-  const [rawProviders, defaultProviderId] = await Promise.all([
-    getSetting<unknown[]>(MODEL_AI_PROVIDERS_KEY, []),
-    getSetting<string | null>(MODEL_DEFAULT_AI_PROVIDER_KEY, null),
-  ])
-  const providers = aiProvidersSchema.parse(rawProviders)
-  const defaultId = defaultAiProviderIdSchema.parse(defaultProviderId)
-  const resolved = defaultAiProvider({ providers, defaultProviderId: defaultId })
+export interface ModelSettings {
+  preferredProvider: CliAiPreference
+  models: CliProviderStringMap
+  binaryPaths: CliProviderStringMap
+}
+
+export interface ModelSettingsPatch {
+  preferredProvider?: CliAiPreference
+  models?: Partial<CliProviderStringMap>
+  binaryPaths?: Partial<CliProviderStringMap>
+}
+
+export const DEFAULT_MODEL_SETTINGS: ModelSettings = {
+  preferredProvider: 'auto',
+  models: { claude: null, codex: null },
+  binaryPaths: { claude: null, codex: null },
+}
+
+function normalizeOptionalString(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : null
+}
+
+const nullableTrimmedStringSchema = z.unknown().transform(normalizeOptionalString)
+
+export const cliProviderStringMapSchema = z
+  .object({
+    claude: nullableTrimmedStringSchema.optional(),
+    codex: nullableTrimmedStringSchema.optional(),
+  })
+  .transform(
+    (map): CliProviderStringMap => ({
+      claude: map.claude ?? null,
+      codex: map.codex ?? null,
+    }),
+  )
+  .catch({ claude: null, codex: null })
+
+export const preferredCliProviderSchema = cliAiPreferenceSchema.catch('auto')
+
+function normalizeModelSettings(input: ModelSettings): ModelSettings {
   return {
-    providers,
-    defaultProviderId: defaultId,
-    provider: resolved?.provider ?? null,
-    model: resolved?.model ?? null,
+    preferredProvider: preferredCliProviderSchema.parse(input.preferredProvider),
+    models: {
+      claude: normalizeOptionalString(input.models.claude),
+      codex: normalizeOptionalString(input.models.codex),
+    },
+    binaryPaths: {
+      claude: normalizeOptionalString(input.binaryPaths.claude),
+      codex: normalizeOptionalString(input.binaryPaths.codex),
+    },
   }
 }
 
-export function setModelProviderSetting(provider: string | null): Promise<void> {
-  return setSetting(MODEL_PROVIDER_KEY, provider)
-}
-
-export function setModelModelSetting(model: string | null): Promise<void> {
-  return setSetting(MODEL_MODEL_KEY, model)
-}
-
-function normalizeAiProvidersState(state: AiProvidersState): AiProvidersState {
+export async function getModelSettings(): Promise<ModelSettings> {
+  const [rawPreferred, rawModels, rawBinaryPaths] = await Promise.all([
+    getSetting<unknown>(MODEL_PREFERRED_CLI_KEY, DEFAULT_MODEL_SETTINGS.preferredProvider),
+    getSetting<unknown>(MODEL_CLI_MODELS_KEY, DEFAULT_MODEL_SETTINGS.models),
+    getSetting<unknown>(MODEL_CLI_BINARY_PATHS_KEY, DEFAULT_MODEL_SETTINGS.binaryPaths),
+  ])
   return {
-    providers: state.providers,
-    defaultProviderId: defaultAiProvider(state)?.id ?? null,
+    preferredProvider: preferredCliProviderSchema.parse(rawPreferred),
+    models: cliProviderStringMapSchema.parse(rawModels),
+    binaryPaths: cliProviderStringMapSchema.parse(rawBinaryPaths),
   }
 }
 
@@ -89,39 +98,45 @@ function setSettingQuery(key: string, value: unknown, updatedAt: string) {
     .onConflict((oc) => oc.column('key').doUpdateSet({ valueJson, updatedAt }))
 }
 
-export async function setAiProvidersState(
-  providers: AiProviderConfig[],
-  defaultProviderId: string | null,
-): Promise<void> {
-  const next = normalizeAiProvidersState({ providers, defaultProviderId })
+export async function setModelSettings(next: ModelSettings): Promise<void> {
+  const normalized = normalizeModelSettings(next)
   const updatedAt = nowIso()
   await batch([
-    setSettingQuery(MODEL_AI_PROVIDERS_KEY, next.providers, updatedAt),
-    setSettingQuery(MODEL_DEFAULT_AI_PROVIDER_KEY, next.defaultProviderId, updatedAt),
+    setSettingQuery(MODEL_PREFERRED_CLI_KEY, normalized.preferredProvider, updatedAt),
+    setSettingQuery(MODEL_CLI_MODELS_KEY, normalized.models, updatedAt),
+    setSettingQuery(MODEL_CLI_BINARY_PATHS_KEY, normalized.binaryPaths, updatedAt),
   ])
 }
 
-type AiProvidersUpdater = (
-  state: AiProvidersState,
-) => AiProvidersState | Promise<AiProvidersState>
+let modelSettingsUpdateQueue: Promise<void> = Promise.resolve()
 
-let aiProvidersUpdateQueue: Promise<void> = Promise.resolve()
-
-export function updateAiProvidersState(updater: AiProvidersUpdater): Promise<AiProvidersState> {
-  const run = aiProvidersUpdateQueue
+export function updateModelSettings(patch: ModelSettingsPatch): Promise<ModelSettings> {
+  const run = modelSettingsUpdateQueue
     .catch(() => undefined)
     .then(async () => {
-      const settings = await getModelSettings()
-      const next = normalizeAiProvidersState(
-        await updater({
-          providers: settings.providers,
-          defaultProviderId: settings.defaultProviderId,
-        }),
-      )
-      await setAiProvidersState(next.providers, next.defaultProviderId)
+      const current = await getModelSettings()
+      const next = normalizeModelSettings({
+        preferredProvider: patch.preferredProvider ?? current.preferredProvider,
+        models: {
+          claude:
+            patch.models?.claude !== undefined ? patch.models.claude : current.models.claude,
+          codex: patch.models?.codex !== undefined ? patch.models.codex : current.models.codex,
+        },
+        binaryPaths: {
+          claude:
+            patch.binaryPaths?.claude !== undefined
+              ? patch.binaryPaths.claude
+              : current.binaryPaths.claude,
+          codex:
+            patch.binaryPaths?.codex !== undefined
+              ? patch.binaryPaths.codex
+              : current.binaryPaths.codex,
+        },
+      })
+      await setModelSettings(next)
       return next
     })
-  aiProvidersUpdateQueue = run.then(
+  modelSettingsUpdateQueue = run.then(
     () => undefined,
     () => undefined,
   )

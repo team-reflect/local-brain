@@ -1,14 +1,11 @@
 /**
- * The BYOK / local-model boundary seam (Plan 06, step 11).
+ * The local CLI-model boundary seam (Plan 06, step 11).
  *
  * Local Brain never bundles a model. A {@link ModelProvider} is registered at
- * runtime — the desktop app wires one backed by a keychain-stored provider key
- * (Plan 08), and tests register a mock. When no provider is registered, the
- * model-backed extractor is a no-op.
+ * runtime — the desktop app wires one backed by an auto-detected local Claude
+ * or Codex CLI over Tauri IPC, and tests register a mock. When no provider is
+ * registered, the model-backed extractor is a no-op.
  * Nothing here fakes a model with heuristics.
- *
- * All external-model context is assembled through the single typed helper in
- * `context.ts`, so unchecked text cannot reach a provider by accident.
  */
 
 export interface ModelMessage {
@@ -37,12 +34,12 @@ export interface ModelCompletion {
 }
 
 export interface ModelProvider {
-  /** Stable provider id, e.g. `anthropic`, `openai`, `local`. */
+  /** Stable provider id, e.g. `claude` or `codex`. */
   id: string
   label: string
   /** Default model id this provider calls. */
   model: string
-  /** Can the provider make a call right now (e.g. a key is present)? */
+  /** Can the provider make a call right now (e.g. a signed-in CLI is available)? */
   isAvailable(): boolean | Promise<boolean>
   generate(request: ModelRequest): Promise<ModelCompletion>
 }
