@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Graph } from '@local-brain/core'
+import { centerViewportOnNode, zoomViewportAroundPoint } from './graph-geometry'
 import { layoutGraph } from './graph-layout'
 
 const GRAPH: Graph = {
@@ -83,6 +84,35 @@ describe('layoutGraph', () => {
     expect(dist('a', 'b')).toBeLessThan(dist('a', 'c'))
   })
 
+  it('sizes and ranks higher-degree hubs above leaf nodes', () => {
+    const graph: Graph = {
+      selfId: 'self',
+      nodes: [
+        { id: 'self', kind: 'self', label: 'You' },
+        { id: 'hub', kind: 'person', label: 'Hub Person' },
+        { id: 'leaf', kind: 'person', label: 'Leaf Person' },
+        { id: 'o1', kind: 'organization', label: 'Org 1' },
+        { id: 'o2', kind: 'organization', label: 'Org 2' },
+        { id: 'o3', kind: 'organization', label: 'Org 3' },
+      ],
+      edges: [
+        { source: 'self', target: 'hub', kind: 'knows' },
+        { source: 'self', target: 'leaf', kind: 'knows' },
+        { source: 'hub', target: 'o1', kind: 'affiliation' },
+        { source: 'hub', target: 'o2', kind: 'affiliation' },
+        { source: 'hub', target: 'o3', kind: 'affiliation' },
+      ],
+    }
+    const layout = layoutGraph(graph)
+    const self = layout.nodes.find((node) => node.id === 'self')
+    const hub = layout.nodes.find((node) => node.id === 'hub')
+    const leaf = layout.nodes.find((node) => node.id === 'leaf')
+
+    expect(self?.importanceRank).toBe(0)
+    expect(hub?.radius).toBeGreaterThan(leaf?.radius ?? 99)
+    expect(hub?.importanceRank).toBeLessThan(leaf?.importanceRank ?? 0)
+  })
+
   it('handles a self-only graph without NaNs and keeps self centered', () => {
     const layout = layoutGraph({
       selfId: 'self',
@@ -105,7 +135,9 @@ describe('layoutGraph', () => {
         { id: 'self', kind: 'self', label: 'You' },
         { id: 'p1', kind: 'person', label: 'Alex' },
       ],
-      edges: [{ source: 'self', target: 'p1', kind: 'interaction', weight: 4, interactionId: 'int9' }],
+      edges: [
+        { source: 'self', target: 'p1', kind: 'interaction', weight: 4, interactionId: 'int9' },
+      ],
     }
     const edge = layoutGraph(graph).edges.find((candidate) => candidate.kind === 'interaction')
     expect(edge?.weight).toBe(4)
@@ -131,5 +163,21 @@ describe('layoutGraph', () => {
     expect(layout.nodes).toHaveLength(graph.nodes.length)
     expect(layout.width).toBeGreaterThan(880)
     expect(layout.height).toBeGreaterThan(760)
+  })
+
+  it('centers and zooms the viewport accurately around focus points', () => {
+    const centered = centerViewportOnNode({ width: 880, height: 760 }, { x: 200, y: 150 }, 1.5)
+    expect(centered.scale).toBe(1.5)
+    expect(centered.offsetX + 200 * centered.scale).toBeCloseTo(440, 5)
+    expect(centered.offsetY + 150 * centered.scale).toBeCloseTo(380, 5)
+
+    const zoomed = zoomViewportAroundPoint(
+      { offsetX: 0, offsetY: 0, scale: 1 },
+      { x: 440, y: 380 },
+      1.25,
+    )
+    expect(zoomed.scale).toBe(1.25)
+    expect(zoomed.offsetX + 440 * zoomed.scale).toBeCloseTo(440, 5)
+    expect(zoomed.offsetY + 380 * zoomed.scale).toBeCloseTo(380, 5)
   })
 })

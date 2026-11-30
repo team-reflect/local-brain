@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { screen } from '@testing-library/react'
-import { InteractionDetail } from './interaction'
+import { fireEvent, screen } from '@testing-library/react'
+import { InspectorSheetProvider } from '../../components/inspector-sheet'
 import { installFakeBridge, renderWithProviders } from '../../test/utils'
+import { InteractionDetail } from './interaction'
 
 const interactionRow = {
   id: 'i1',
   kind: 'event',
   title: 'Calendar: Flight: London Heathrow, LHR to AUS',
-  body_text: 'Full readable source body.',
+  body_text: '---\nprovider: google_calendar\n---\nFull readable source body.',
   summary: null,
   occurred_at: '2026-07-09T09:00:00',
   ended_at: '2026-07-09T15:20:00',
@@ -29,6 +30,15 @@ function installInteractionBridge({ structured }: { structured: boolean }): void
     query: (sql) => {
       if (sql.includes('from "interactions"') && sql.includes('where "id" = ?')) {
         return [interactionRow]
+      }
+      if (sql.includes('from "people"') && sql.includes('interaction_participants')) {
+        return [
+          {
+            id: 'p1',
+            full_name: 'Ada Lovelace',
+            role: 'attendee',
+          },
+        ]
       }
       if (!structured) {
         return []
@@ -126,9 +136,17 @@ function installInteractionBridge({ structured }: { structured: boolean }): void
 }
 
 describe('InteractionDetail structured events', () => {
-  it('renders lodging check-in/out and flight local times', async () => {
+  it('renders lodging check-in/out, flight local times, hides empty fields, strips frontmatter, and opens participants in inspector', async () => {
     installInteractionBridge({ structured: true })
-    renderWithProviders(<InteractionDetail id="i1" />)
+    renderWithProviders(
+      <InspectorSheetProvider
+        renderers={{
+          person: (id) => <div data-testid="opened-participant">Person {id}</div>,
+        }}
+      >
+        <InteractionDetail id="i1" />
+      </InspectorSheetProvider>,
+    )
 
     expect(
       await screen.findByRole('heading', {
@@ -142,6 +160,17 @@ describe('InteractionDetail structured events', () => {
     expect(screen.getByText('LHR to AUS')).toBeDefined()
     expect(screen.getAllByText('2026-07-09T09:00:00 Europe/London').length).toBeGreaterThan(0)
     expect(screen.getAllByText('2026-07-09T15:20:00 America/Chicago').length).toBeGreaterThan(0)
+
+    // Empty fields hidden via hideEmpty (no noisy "—" rows upfront).
+    expect(screen.queryByText('—')).toBeNull()
+
+    // YAML frontmatter stripped while readable body survives.
+    expect(screen.queryByText(/provider: google_calendar/)).toBeNull()
+    expect(screen.getByText('Full readable source body.')).toBeDefined()
+
+    // Clicking a participant opens their person dossier in the inspector.
+    fireEvent.click(await screen.findByText('Ada Lovelace'))
+    expect(await screen.findByTestId('opened-participant')).toBeDefined()
   })
 
   it('hides the event section when no structured event rows exist', async () => {

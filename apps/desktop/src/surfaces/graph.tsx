@@ -1,51 +1,45 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
-import type { PointerEvent as ReactPointerEvent } from 'react'
-import type { Graph } from '@local-brain/core'
-import { Checkbox } from '../components/ui/checkbox'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react'
+import { Button } from '../components/button'
 import { EmptyState } from '../components/empty-state'
+import { useInspector } from '../components/inspector-sheet'
 import { Loading } from '../components/loading'
 import { PageHead } from '../components/page-head'
-import { cn } from '../lib/utils'
 import { useGraph } from '../lib/queries'
-import type { PositionedNode } from './graph-layout'
-import { useAsyncGraphLayout } from './use-async-graph-layout'
+import { cn } from '../lib/utils'
+import { GraphCanvas } from './graph-canvas'
+import { GraphControlDock } from './graph-dock'
 import {
-  clampZoom,
+  centerViewportOnNode,
   clientDeltaToGraphDelta,
   clientPointToGraphPoint,
+  zoomViewportAroundPoint,
+  type GraphViewport,
 } from './graph-geometry'
+import type { PositionedNode } from './graph-layout'
 import {
   ALL_KINDS,
+  DEFAULT_VISIBLE_KINDS,
   HIDDEN_NODE_KINDS,
-  KIND_COLOR,
   KIND_LABEL,
-  NodeDetailsPanel,
-  clip,
-  countConnections,
-  interactionEdgeWidth,
-  routeForNode,
-  selectLabelForNode,
+  filterGraphForView,
+  inspectorTargetForNode,
   type VisibleGraphFilterKind,
   type VisibleGraphNodeKind,
 } from './graph-nodes'
-import type { Route } from '../routing/route'
-import { useRouter } from '../routing/router'
+import { useAsyncGraphLayout } from './use-async-graph-layout'
 
-const DEFAULT_VIEWPORT = { offsetX: 0, offsetY: 0, scale: 1 }
+const DEFAULT_VIEWPORT: GraphViewport = { offsetX: 0, offsetY: 0, scale: 1 }
 const DRAG_CLICK_THRESHOLD = 3
-const MIN_NODE_HIT_RADIUS = 16
-
-function handleActivationKey(event: KeyboardEvent<SVGGElement>, activate: () => void): void {
-  if (event.key !== 'Enter' && event.key !== ' ') return
-  event.preventDefault()
-  activate()
-}
-
-interface GraphViewport {
-  offsetX: number
-  offsetY: number
-  scale: number
-}
 
 interface GraphDragState {
   pointerId: number
@@ -63,16 +57,19 @@ export function GraphSurface({
   showHeader?: boolean
   className?: string
 } = {}): ReactNode {
-  const { navigate } = useRouter()
+  const { target: inspectorTarget, openInspector } = useInspector()
   const graph = useGraph()
   const [visibleKinds, setVisibleKinds] = useState<ReadonlySet<VisibleGraphFilterKind>>(
-    () => new Set(ALL_KINDS),
+    () => new Set(DEFAULT_VISIBLE_KINDS),
   )
+  const [showUnlinked, setShowUnlinked] = useState(false)
   const [viewport, setViewport] = useState<GraphViewport>(DEFAULT_VIEWPORT)
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null)
   const svgRef = useRef<SVGSVGElement | null>(null)
   const dragRef = useRef<GraphDragState | null>(null)
   const suppressNextNodeClickRef = useRef(false)
+  const hadInspectorTargetRef = useRef(false)
 
   const presentKinds = useMemo(() => {
     if (!graph.data) return [] as VisibleGraphFilterKind[]
@@ -86,49 +83,64 @@ export function GraphSurface({
     return ALL_KINDS.filter((kind) => seen.has(kind))
   }, [graph.data])
 
-  const filteredGraph = useMemo<Graph | null>(() => {
+  const filteredView = useMemo(() => {
     if (!graph.data) return null
-    const showInteractions = visibleKinds.has('interaction')
-    const nodes = graph.data.nodes.filter((node) => !HIDDEN_NODE_KINDS.has(node.kind))
-      .filter((node) => visibleKinds.has(node.kind as VisibleGraphNodeKind))
-    const nodeIds = new Set(nodes.map((node) => node.id))
-    return {
-      ...graph.data,
-      nodes,
-      edges: graph.data.edges.filter(
-        (edge) =>
-          (showInteractions || edge.kind !== 'interaction') &&
-          nodeIds.has(edge.source) &&
-          nodeIds.has(edge.target),
-      ),
-    }
-  }, [graph.data, visibleKinds])
+    return filterGraphForView(graph.data, visibleKinds, showUnlinked)
+  }, [graph.data, visibleKinds, showUnlinked])
+
+  const filteredGraph = filteredView?.filtered ?? null
+  const unlinkedCount = filteredView?.unlinkedCount ?? 0
 
   const layoutState = useAsyncGraphLayout(filteredGraph)
   const layout = layoutState.layout
 
-  const selectedNode = useMemo<PositionedNode | null>(() => {
-    if (!layout || !selectedNodeId) return null
-    return layout.nodes.find((node) => node.id === selectedNodeId) ?? null
-  }, [layout, selectedNodeId])
+  // Precompute 1-hop adjacency map for fast hover spotlighting.
+  const adjacency = useMemo(() => {
+    const map = new Map<string, Set<string>>()
+    if (!layout) return map
+    for (const edge of layout.edges) {
+      const sourceSet = map.get(edge.source.id) ?? new Set<string>()
+      sourceSet.add(edge.target.id)
+      map.set(edge.source.id, sourceSet)
 
-  const selectedConnectionCount = useMemo(
-    () => (layout && selectedNode ? countConnections(layout, selectedNode.id) : 0),
-    [layout, selectedNode],
-  )
+      const targetSet = map.get(edge.target.id) ?? new Set<string>()
+      targetSet.add(edge.source.id)
+      map.set(edge.target.id, targetSet)
+    }
+    return map
+  }, [layout])
 
-  // Drop the selection if a filter (or refresh) removes the node from the graph.
-  // Keyed off the filtered graph, not the async layout: with every node type
-  // filtered off there is no layout object at all, but the selection must still
-  // clear (otherwise re-enabling a filter would resurrect the panel).
+  const spotlightNodes = useMemo<ReadonlySet<string> | null>(() => {
+    if (!hoveredNodeId) return null
+    const set = new Set<string>([hoveredNodeId])
+    const neighbors = adjacency.get(hoveredNodeId)
+    if (neighbors) {
+      for (const neighborId of neighbors) set.add(neighborId)
+    }
+    return set
+  }, [adjacency, hoveredNodeId])
+
   useEffect(() => {
-    if (!selectedNodeId || !filteredGraph) return
-    if (!filteredGraph.nodes.some((node) => node.id === selectedNodeId)) {
+    if (!filteredGraph) return
+    if (selectedNodeId && !filteredGraph.nodes.some((node) => node.id === selectedNodeId)) {
       setSelectedNodeId(null)
     }
-  }, [filteredGraph, selectedNodeId])
+    if (hoveredNodeId && !filteredGraph.nodes.some((node) => node.id === hoveredNodeId)) {
+      setHoveredNodeId(null)
+    }
+  }, [filteredGraph, hoveredNodeId, selectedNodeId])
 
-  // Escape clears the current selection.
+  useEffect(() => {
+    if (inspectorTarget !== null) {
+      hadInspectorTargetRef.current = true
+      return
+    }
+    if (hadInspectorTargetRef.current) {
+      hadInspectorTargetRef.current = false
+      setSelectedNodeId(null)
+    }
+  }, [inspectorTarget])
+
   useEffect(() => {
     if (!selectedNodeId) return undefined
     const handleKey = (event: globalThis.KeyboardEvent): void => {
@@ -138,20 +150,21 @@ export function GraphSurface({
     return () => window.removeEventListener('keydown', handleKey)
   }, [selectedNodeId])
 
-  const toggleKind = (kind: VisibleGraphFilterKind): void => {
+  const toggleKind = useCallback((kind: VisibleGraphFilterKind): void => {
     setVisibleKinds((current) => {
       const next = new Set(current)
-      if (next.has(kind)) {
-        next.delete(kind)
-      } else {
-        next.add(kind)
-      }
+      if (next.has(kind)) next.delete(kind)
+      else next.add(kind)
       return next
     })
-  }
+  }, [])
 
-  // The async layout can commit the SVG after render. Install its non-passive
-  // listener before paint so the first wheel event cannot slip through.
+  const resetFilters = useCallback((): void => {
+    setVisibleKinds(new Set(DEFAULT_VISIBLE_KINDS))
+    setShowUnlinked(false)
+  }, [])
+
+  // Install non-passive wheel listener before paint so the first wheel event cannot slip through.
   useLayoutEffect(() => {
     const svg = svgRef.current
     if (!svg || !layout) return undefined
@@ -161,15 +174,9 @@ export function GraphSurface({
       const cursor = clientPointToGraphPoint(svg, layout, event.clientX, event.clientY)
       if (!cursor) return
       const zoomFactor = Math.exp(-event.deltaY * 0.001)
-      setViewport((current) => {
-        const nextScale = clampZoom(current.scale * zoomFactor)
-        const scaledBy = nextScale / current.scale
-        return {
-          scale: nextScale,
-          offsetX: cursor.x - (cursor.x - current.offsetX) * scaledBy,
-          offsetY: cursor.y - (cursor.y - current.offsetY) * scaledBy,
-        }
-      })
+      setViewport((current) =>
+        zoomViewportAroundPoint(current, cursor, current.scale * zoomFactor),
+      )
     }
 
     svg.addEventListener('wheel', handleWheel, { passive: false })
@@ -178,10 +185,6 @@ export function GraphSurface({
 
   const handlePointerDown = useCallback((event: ReactPointerEvent<SVGSVGElement>): void => {
     if (event.button > 0) return
-    // Capture is deferred to the first real drag move (handlePointerMove).
-    // Capturing on pointerdown retargets the follow-up `click` (and its compat
-    // mouseup) to the <svg>, so a node's onClick would never fire — clicks would
-    // silently do nothing. A plain click now stays uncaptured and lands cleanly.
     dragRef.current = {
       pointerId: event.pointerId,
       clientX: event.clientX,
@@ -208,9 +211,6 @@ export function GraphSurface({
       if (!graphDelta) return
       const totalDistance =
         drag.totalDistance + Math.hypot(Math.abs(clientDeltaX), Math.abs(clientDeltaY))
-      // Now that this is a genuine drag, take pointer capture so panning keeps
-      // tracking even if the pointer leaves the svg. (Deferred from pointerdown
-      // so plain clicks still deliver their `click` to the node — see above.)
       let captured = drag.captured
       if (!captured && totalDistance > DRAG_CLICK_THRESHOLD) {
         if (typeof event.currentTarget.setPointerCapture === 'function') {
@@ -250,7 +250,6 @@ export function GraphSurface({
     dragRef.current = null
   }, [])
 
-  // A drag that ends on a node/edge fires a trailing click; this swallows it.
   const consumeSuppressedClick = useCallback((): boolean => {
     if (suppressNextNodeClickRef.current) {
       suppressNextNodeClickRef.current = false
@@ -259,33 +258,73 @@ export function GraphSurface({
     return false
   }, [])
 
+  const activateNode = useCallback(
+    (node: PositionedNode): void => {
+      const target = inspectorTargetForNode(node)
+      if (!target) return
+      setSelectedNodeId(node.id)
+      openInspector(target)
+    },
+    [openInspector],
+  )
+
   const handleNodeClick = useCallback(
-    (event: ReactMouseEvent, nodeId: string): void => {
-      // Don't let the click bubble to the background (which clears selection).
+    (event: ReactMouseEvent, node: PositionedNode): void => {
       event.stopPropagation()
       if (consumeSuppressedClick()) return
-      setSelectedNodeId(nodeId)
+      activateNode(node)
     },
-    [consumeSuppressedClick],
+    [activateNode, consumeSuppressedClick],
+  )
+
+  const handleEdgeActivate = useCallback(
+    (interactionId: string): void => {
+      openInspector({ kind: 'interaction', id: interactionId })
+    },
+    [openInspector],
   )
 
   const handleEdgeClick = useCallback(
-    (event: ReactMouseEvent, route: Route): void => {
+    (event: ReactMouseEvent, interactionId: string): void => {
       event.stopPropagation()
       if (consumeSuppressedClick()) return
-      navigate(route)
+      handleEdgeActivate(interactionId)
     },
-    [consumeSuppressedClick, navigate],
+    [consumeSuppressedClick, handleEdgeActivate],
   )
 
-  // A click on empty canvas clears the selection (unless it was a drag).
   const handleBackgroundClick = useCallback((): void => {
     if (consumeSuppressedClick()) return
     setSelectedNodeId(null)
   }, [consumeSuppressedClick])
 
+  const handleFocusNode = useCallback(
+    (node: PositionedNode): void => {
+      if (!layout) return
+      setViewport((current) => centerViewportOnNode(layout, node, Math.max(current.scale, 1.45)))
+      activateNode(node)
+    },
+    [activateNode, layout],
+  )
+
+  const handleZoomIn = useCallback((): void => {
+    if (!layout) return
+    const center = { x: layout.width / 2, y: layout.height / 2 }
+    setViewport((current) => zoomViewportAroundPoint(current, center, current.scale * 1.25))
+  }, [layout])
+
+  const handleZoomOut = useCallback((): void => {
+    if (!layout) return
+    const center = { x: layout.width / 2, y: layout.height / 2 }
+    setViewport((current) => zoomViewportAroundPoint(current, center, current.scale / 1.25))
+  }, [layout])
+
+  const handleFit = useCallback((): void => {
+    setViewport(DEFAULT_VIEWPORT)
+  }, [])
+
   return (
-    <div className={cn('mx-auto flex h-full min-h-0 w-full max-w-5xl flex-col gap-4', className)}>
+    <div className={cn('mx-auto flex h-full min-h-0 w-full max-w-none flex-col gap-3', className)}>
       {showHeader ? <PageHead eyebrow="Graph" title="Graph" /> : null}
       {graph.isLoading ? (
         <Loading />
@@ -296,195 +335,87 @@ export function GraphSurface({
           variant="plain"
         />
       ) : (
-        <div className="relative min-h-0 flex-1 overflow-hidden">
-          <div className="absolute top-3 right-3 z-10 flex w-44 flex-col gap-2">
+        <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl border border-border/60 bg-background">
+          {layout ? (
             <div
-              className="flex flex-col gap-1.5 rounded-md border border-border bg-background/95 p-2 shadow-[0_8px_28px_rgba(2,6,23,0.12)]"
-              role="group"
-              aria-label="Graph node filters"
+              aria-live="polite"
+              className="pointer-events-none absolute left-3 top-3 z-10 flex items-center gap-2 rounded-full border border-border/70 bg-card/80 px-2.5 py-1 font-mono text-[11px] text-muted-foreground backdrop-blur-md"
             >
-              {presentKinds.map((kind) => (
-                <label
-                  key={kind}
-                  className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground transition-colors hover:text-foreground"
-                >
-                  <Checkbox
-                    checked={visibleKinds.has(kind)}
-                    onCheckedChange={() => toggleKind(kind)}
-                    aria-label={KIND_LABEL[kind]}
-                  />
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      'inline-block shrink-0 rounded-full',
-                      // Interactions are links, not nodes — show a bar, not a dot.
-                      kind === 'interaction' ? 'h-0.5 w-2.5' : 'size-2.5',
-                    )}
-                    style={{ backgroundColor: KIND_COLOR[kind] }}
-                  />
-                  <span className="min-w-0 truncate">{KIND_LABEL[kind]}</span>
-                </label>
-              ))}
+              <span className="lb-tabular">
+                {layout.nodes.length} {layout.nodes.length === 1 ? 'node' : 'nodes'}
+              </span>
+              <span aria-hidden>·</span>
+              <span className="lb-tabular">
+                {layout.edges.length} {layout.edges.length === 1 ? 'link' : 'links'}
+              </span>
             </div>
-            {selectedNode ? (
-              <NodeDetailsPanel
-                node={selectedNode}
-                connectionCount={selectedConnectionCount}
-                onOpen={() => {
-                  const route = routeForNode(selectedNode)
-                  if (route) navigate(route)
-                }}
-                onClose={() => setSelectedNodeId(null)}
-              />
-            ) : null}
-          </div>
+          ) : null}
+
           {layoutState.status === 'idle' ? (
-            <div className="flex h-full min-h-[24rem] items-center justify-center pt-48 sm:pt-0 sm:pr-48">
+            <div className="flex h-full min-h-[24rem] flex-col items-center justify-center gap-3 pb-16">
               <EmptyState
-                title="All node types hidden"
-                hint="Turn on a node type to draw the graph."
+                title={
+                  unlinkedCount > 0
+                    ? 'Only unlinked nodes match these filters'
+                    : 'All node types hidden'
+                }
+                hint={
+                  unlinkedCount > 0
+                    ? `${unlinkedCount} unlinked ${unlinkedCount === 1 ? 'node is' : 'nodes are'} hidden by default.`
+                    : 'Turn on a node type in the dock below to draw the graph.'
+                }
+                variant="plain"
               />
+              <div className="flex items-center gap-2">
+                {unlinkedCount > 0 ? (
+                  <Button variant="secondary" size="sm" onClick={() => setShowUnlinked(true)}>
+                    Show {unlinkedCount} unlinked
+                  </Button>
+                ) : (
+                  <Button variant="secondary" size="sm" onClick={resetFilters}>
+                    Reset filters
+                  </Button>
+                )}
+              </div>
             </div>
           ) : layoutState.status === 'pending' ? (
-            <div className="flex h-full min-h-[24rem] items-center justify-center pt-48 sm:pt-0 sm:pr-48">
+            <div className="flex h-full min-h-[24rem] items-center justify-center pb-16">
               <Loading />
             </div>
           ) : layout ? (
-            <svg
-              ref={svgRef}
-              viewBox={`0 0 ${layout.width} ${layout.height}`}
-              preserveAspectRatio="xMidYMid meet"
-              className="h-full w-full cursor-grab touch-none select-none active:cursor-grabbing"
-              role="group"
-              aria-label="User-centered knowledge graph"
-              onClick={handleBackgroundClick}
+            <GraphCanvas
+              svgRef={svgRef}
+              layout={layout}
+              viewport={viewport}
+              selectedNodeId={selectedNodeId}
+              hoveredNodeId={hoveredNodeId}
+              spotlightNodes={spotlightNodes}
+              onHoverNode={setHoveredNodeId}
+              onNodeClick={handleNodeClick}
+              onNodeActivate={activateNode}
+              onEdgeClick={handleEdgeClick}
+              onEdgeActivate={handleEdgeActivate}
+              onBackgroundClick={handleBackgroundClick}
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
-              onPointerUp={finishDrag}
-              onPointerCancel={finishDrag}
-            >
-              <g
-                data-testid="graph-viewport"
-                transform={`translate(${viewport.offsetX} ${viewport.offsetY}) scale(${viewport.scale})`}
-              >
-                <g stroke="hsl(var(--border))" strokeWidth={1}>
-                  {layout.edges
-                    .filter((edge) => edge.kind !== 'interaction')
-                    .map((edge, index) => (
-                      <line
-                        key={`${edge.source.id}-${edge.target.id}-${index}`}
-                        x1={edge.source.x}
-                        y1={edge.source.y}
-                        x2={edge.target.x}
-                        y2={edge.target.y}
-                        strokeOpacity={0.5}
-                      />
-                    ))}
-                </g>
-                <g data-testid="graph-node-hit-layer">
-                  {layout.nodes.map((node) => {
-                    const route = routeForNode(node)
-                    if (!route) return null
-                    return (
-                      <circle
-                        key={`hit-${node.id}`}
-                        cx={node.x}
-                        cy={node.y}
-                        r={Math.max(node.radius, MIN_NODE_HIT_RADIUS)}
-                        fill="transparent"
-                        pointerEvents="all"
-                        className="cursor-pointer"
-                        onClick={(event) => handleNodeClick(event, node.id)}
-                      />
-                    )
-                  })}
-                </g>
-                <g data-testid="graph-interaction-edge-layer">
-                  {layout.edges
-                    .filter((edge) => edge.kind === 'interaction')
-                    .map((edge, index) => {
-                      const route: Route | null = edge.interactionId
-                        ? { kind: 'interaction', id: edge.interactionId }
-                        : null
-                      return (
-                        <g
-                          key={`interaction-${edge.source.id}-${edge.target.id}-${index}`}
-                          className={route ? 'group cursor-pointer' : undefined}
-                          onClick={route ? (event) => handleEdgeClick(event, route) : undefined}
-                          onKeyDown={route ? (event) => handleActivationKey(event, () => navigate(route)) : undefined}
-                          role={route ? 'button' : undefined}
-                          tabIndex={route ? 0 : undefined}
-                          aria-label={route ? `Open interaction between ${edge.source.label} and ${edge.target.label}` : undefined}
-                        >
-                          {/* Wide transparent hit area so thin links are easy to click. */}
-                          <line
-                            x1={edge.source.x}
-                            y1={edge.source.y}
-                            x2={edge.target.x}
-                            y2={edge.target.y}
-                            stroke="transparent"
-                            strokeWidth={12}
-                          />
-                          <line
-                            x1={edge.source.x}
-                            y1={edge.source.y}
-                            x2={edge.target.x}
-                            y2={edge.target.y}
-                            stroke={KIND_COLOR.interaction}
-                            strokeWidth={interactionEdgeWidth(edge.weight)}
-                            strokeOpacity={0.55}
-                            strokeLinecap="round"
-                            className="group-focus-visible:stroke-primary group-focus-visible:[stroke-opacity:1]"
-                          />
-                        </g>
-                      )
-                    })}
-                </g>
-                {layout.nodes.map((node) => {
-                  const interactive = routeForNode(node) !== null
-                  const isSelected = node.id === selectedNodeId
-                  return (
-                    <g
-                      key={node.id}
-                      transform={`translate(${node.x} ${node.y})`}
-                      className={interactive ? 'cursor-pointer' : undefined}
-                      onClick={interactive ? (event) => handleNodeClick(event, node.id) : undefined}
-                      onKeyDown={interactive ? (event) => handleActivationKey(event, () => setSelectedNodeId(node.id)) : undefined}
-                      role={interactive ? 'button' : undefined}
-                      aria-pressed={interactive ? isSelected : undefined}
-                      tabIndex={interactive ? 0 : undefined}
-                      aria-label={interactive ? selectLabelForNode(node) : undefined}
-                    >
-                      {isSelected ? (
-                        <circle
-                          r={node.radius + 5}
-                          fill="none"
-                          stroke={KIND_COLOR[node.kind]}
-                          strokeWidth={2.5}
-                        />
-                      ) : null}
-                      <circle
-                        r={node.radius}
-                        fill={KIND_COLOR[node.kind]}
-                        stroke={isSelected ? 'hsl(var(--background))' : undefined}
-                        strokeWidth={isSelected ? 2 : undefined}
-                      />
-                      <text
-                        x={0}
-                        y={node.radius + 12}
-                        textAnchor="middle"
-                        className="fill-foreground"
-                        fontSize={11}
-                        fontWeight={isSelected ? 600 : undefined}
-                      >
-                        {clip(node.label)}
-                      </text>
-                    </g>
-                  )
-                })}
-              </g>
-            </svg>
+              onPointerEnd={finishDrag}
+            />
           ) : null}
+
+          <GraphControlDock
+            presentKinds={presentKinds}
+            visibleKinds={visibleKinds}
+            onToggleKind={toggleKind}
+            showUnlinked={showUnlinked}
+            unlinkedCount={unlinkedCount}
+            onToggleUnlinked={() => setShowUnlinked((current) => !current)}
+            searchableNodes={layout?.nodes ?? []}
+            onFocusNode={handleFocusNode}
+            onZoomIn={handleZoomIn}
+            onZoomOut={handleZoomOut}
+            onFit={handleFit}
+            zoomScale={viewport.scale}
+          />
         </div>
       )}
     </div>
