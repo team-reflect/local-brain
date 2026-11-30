@@ -1,11 +1,12 @@
 import { z } from 'zod'
+import { aiProviderIdSchema } from '../../ai/provider-catalog'
 import type { DatabaseIdentity } from '../../db/identity'
 import { getSettingRaw } from './getters'
 import { setSetting } from './setters'
 
 /**
  * Persisted Chat preferences stored in the `settings` table: the last-selected
- * chat provider/model override and the user's custom chat system instructions.
+ * chat CLI provider/model override and the user's custom chat system instructions.
  */
 
 export const CHAT_MODEL_SELECTION_KEY = 'chat.modelSelection'
@@ -19,20 +20,29 @@ export function normalizeChatSystemPrompt(prompt: string): string {
   return prompt.trim().slice(0, CHAT_SYSTEM_PROMPT_MAX_LENGTH)
 }
 
+const nullableTrimmedModelSchema = z
+  .union([z.string(), z.null()])
+  .transform((value) => {
+    if (value === null) return null
+    const trimmed = value.trim()
+    return trimmed.length > 0 ? trimmed : null
+  })
+
 /**
- * The model Chat last used: a configured `model.aiProviders` entry (`configId`)
- * plus a model id within it. Null (the default) means the app default provider
- * and its configured model; invalid persisted values degrade to null.
+ * The model Chat last used: a CLI provider (`claude` | `codex`) plus an optional
+ * explicit model id (`null` means the CLI's default subscription model). Null at
+ * the top level means follow the active app default; invalid persisted values
+ * degrade to null.
  */
 export const chatModelSelectionSchema = z
   .object({
-    configId: z.string().min(1),
-    modelId: z.string().min(1),
+    provider: aiProviderIdSchema,
+    model: nullableTrimmedModelSchema,
   })
   .nullable()
   .catch(null)
 
-/** A persisted Chat model choice — a configured provider entry + a model id. */
+/** A persisted Chat model choice — a CLI provider + optional model override. */
 export type ChatModelSelection = NonNullable<z.infer<typeof chatModelSelectionSchema>>
 
 /**

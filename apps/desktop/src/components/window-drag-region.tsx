@@ -10,5 +10,5 @@ export function WindowDragRegion(): ReactElement | null {
   if (!hasMacosTitleBarOverlay) {
     return null
   }
-  return <div aria-hidden data-tauri-drag-region className="fixed inset-x-0 top-0 z-40 h-7" />
+  return <div aria-hidden data-tauri-drag-region className="fixed inset-x-0 top-0 z-30 h-12" />
 }

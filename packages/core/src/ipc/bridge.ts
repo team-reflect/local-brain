@@ -8,6 +8,7 @@ import type { AppError } from '../errors'
  */
 export interface IpcBridge {
   invoke(command: string, args: Record<string, unknown>): Promise<unknown>
+  listen?(event: string, handler: (payload: unknown) => void): Promise<() => void>
 }
 
 let installed: IpcBridge | null = null

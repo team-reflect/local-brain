@@ -49,13 +49,16 @@ can still build unsigned bundles with plain `pnpm tauri build`.
 1. Auto-detects the Developer ID identity from the keychain and derives the team ID.
 2. Loads notarization credentials (keychain item, or environment variables - see
    [Releasing from CI](#releasing-from-ci) below).
-3. Runs `pnpm tauri build`, which stages the `brain` CLI sidecar, then signs inside-out
-   (sidecar -> main binary -> `.app`) with hardened runtime, notarizes the `.app` via
-   `notarytool`, staples the ticket, and builds + signs the DMG.
-4. Notarizes and staples the **DMG** itself. Tauri only notarizes the `.app`; without its
-   own ticket the DMG container fails `spctl --type open` and downloads can hit
-   Gatekeeper friction.
-5. Verifies everything: `codesign --verify --deep --strict`, Gatekeeper assessment of
+3. Runs `pnpm tauri build --bundles app`, which stages the `brain` CLI sidecar, signs
+   inside-out (sidecar -> main binary -> `.app`) with hardened runtime, notarizes the
+   `.app` via `notarytool`, staples the ticket, and produces updater artifacts when
+   `TAURI_SIGNING_PRIVATE_KEY` is configured.
+4. Builds the **DMG** directly in `release-macos.mjs` with `hdiutil` (with retries), then
+   signs it with `codesign` (importing `APPLE_CERTIFICATE` into a temporary keychain in
+   CI, or using the login keychain locally).
+5. Notarizes and staples the **DMG** itself. Without its own ticket the DMG container
+   fails `spctl --type open` and downloads can hit Gatekeeper friction.
+6. Verifies everything: `codesign --verify --deep --strict`, Gatekeeper assessment of
    the app and DMG (`accepted` / `source=Notarized Developer ID`), and stapled tickets;
    it fails loudly if any check is off.
 
@@ -211,7 +214,7 @@ under **Settings -> Secrets and variables -> Actions**:
 | Secret | Value |
 | --- | --- |
 | `APPLE_SIGNING_IDENTITY` | Full identity string, e.g. `Developer ID Application: ... (TEAMID)` - from `security find-identity -v -p codesigning` |
-| `APPLE_CERTIFICATE` | The Developer ID certificate + private key: export a `.p12` from Keychain Access, then `base64 -i certificate.p12`. Tauri imports it into a temporary keychain on the runner |
+| `APPLE_CERTIFICATE` | The Developer ID certificate + private key: export a `.p12` from Keychain Access, then `base64 -i certificate.p12`. Tauri and `release-macos.mjs` each import it into a temporary keychain on the runner |
 | `APPLE_CERTIFICATE_PASSWORD` | The password set on that `.p12` export |
 | `APPLE_API_KEY` | App Store Connect API key ID, for notarization (preferred in CI - not tied to a personal Apple ID) |
 | `APPLE_API_ISSUER` | The API key's issuer UUID |
@@ -229,7 +232,8 @@ Notes:
 - No PAT is needed - the release is created with the workflow's own `GITHUB_TOKEN`.
 
 The workflow verifies the secrets before building, so a misconfigured runner fails in
-seconds rather than after the build and notarization. See the
+seconds rather than after the build and notarization. It also disables Spotlight indexing
+on the runner before building to avoid `hdiutil` contention when creating the DMG. See the
 [Tauri macOS signing docs](https://v2.tauri.app/distribute/sign/macos/) for background
 on the runner keychain setup.
 

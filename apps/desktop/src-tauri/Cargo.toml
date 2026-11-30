@@ -1,6 +1,6 @@
 [package]
 name = "local-brain-desktop"
-version = "0.1.21"
+version = "0.1.25"
 edition = "2021"
 description = "Local Brain desktop app (Tauri 2 shell)"
 
@@ -13,8 +13,9 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 # `devtools` keeps the Web Inspector available in release builds too. Without
-# it Tauri strips these APIs outside debug builds.
-tauri = { version = "2", features = ["devtools"] }
+# it Tauri strips these APIs outside debug builds. `macos-private-api` unlocks
+# transparent macOS windows required for native NSVisualEffectView vibrancy.
+tauri = { version = "2", features = ["devtools", "macos-private-api"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 serde = { workspace = true }
@@ -30,10 +31,14 @@ time = { version = "0.3.49", features = ["formatting"] }
 # (fastembed downloads silently inside `try_new`).
 fastembed = { workspace = true }
 hf-hub = { workspace = true }
+tempfile = { workspace = true }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 
-[dev-dependencies]
-tempfile = { workspace = true }
+[target.'cfg(target_os = "macos")'.dependencies]
+# Same version Tauri 2.11 uses internally; needed directly because Tauri's
+# `window.set_effects(None)` is a no-op on macOS and repeated `set_effects`
+# calls stack NSVisualEffectView subviews without clearing first.
+window-vibrancy = "0.6"

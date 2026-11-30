@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Monitor, Moon, Sun, type LucideIcon } from 'lucide-react'
+import { Layers, Monitor, Moon, Square, Sun, type LucideIcon } from 'lucide-react'
 import { SettingsField } from '../../components/settings/field'
 import { SettingsOptionCard } from '../../components/settings/option-card'
 import { SettingsSection } from '../../components/settings/section'
@@ -18,13 +18,38 @@ const THEME_OPTIONS: ThemeOption[] = [
   { value: 'dark', label: 'Dark', icon: Moon },
 ]
 
+interface WindowSurfaceOption {
+  value: boolean
+  id: 'translucent' | 'solid'
+  label: string
+  description: string
+  icon: LucideIcon
+}
+
+const WINDOW_SURFACE_OPTIONS: WindowSurfaceOption[] = [
+  {
+    value: true,
+    id: 'translucent',
+    label: 'Translucent',
+    description: 'Frosted glass vibrancy over your desktop.',
+    icon: Layers,
+  },
+  {
+    value: false,
+    id: 'solid',
+    label: 'Solid',
+    description: 'Opaque surfaces with no desktop bleed-through.',
+    icon: Square,
+  },
+]
+
 /**
- * Theme picker as radio cards (Reflect's idiom). Writes the preference straight
- * to the {@link ThemeProvider}, which applies and persists it — there is no
- * save button.
+ * Appearance pickers as radio cards (theme + window translucency). Writes
+ * straight to {@link ThemeProvider}, which applies, persists, and syncs them
+ * with the native macOS window — there is no save button.
  */
 export function AppearanceSettings(): ReactNode {
-  const { theme, setTheme } = useTheme()
+  const { theme, setTheme, translucent, setTranslucent } = useTheme()
 
   return (
     <SettingsSection id="appearance">
@@ -40,7 +65,7 @@ export function AppearanceSettings(): ReactNode {
                 key={value}
                 selected={selected}
                 className={cn(
-                  'flex-col items-center gap-1.5 px-3 py-3',
+                  'cursor-default select-none flex-col items-center gap-1.5 px-3 py-3',
                   selected ? 'text-accent-foreground' : 'text-muted-foreground',
                 )}
               >
@@ -54,6 +79,43 @@ export function AppearanceSettings(): ReactNode {
                 />
                 <Icon aria-hidden strokeWidth={1.75} className="size-4" />
                 <span className="text-xs font-medium">{label}</span>
+              </SettingsOptionCard>
+            )
+          })}
+        </div>
+      </SettingsField>
+
+      <SettingsField
+        legend="Window appearance"
+        description="Use native frosted translucency or solid opaque surfaces. Saved on this device."
+      >
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          {WINDOW_SURFACE_OPTIONS.map(({ value, id, label, description, icon: Icon }) => {
+            const selected = translucent === value
+            return (
+              <SettingsOptionCard
+                key={id}
+                selected={selected}
+                className={cn(
+                  'cursor-default select-none items-start gap-2.5 px-3 py-2.5',
+                  selected ? 'text-accent-foreground' : 'text-muted-foreground',
+                )}
+              >
+                <input
+                  type="radio"
+                  name="window-appearance"
+                  value={id}
+                  checked={selected}
+                  onChange={() => setTranslucent(value)}
+                  className="sr-only"
+                />
+                <Icon aria-hidden strokeWidth={1.75} className="mt-0.5 size-4 shrink-0" />
+                <span className="min-w-0">
+                  <span className="block text-xs font-medium text-foreground">{label}</span>
+                  <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+                    {description}
+                  </span>
+                </span>
               </SettingsOptionCard>
             )
           })}

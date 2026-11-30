@@ -22,12 +22,32 @@ export { call } from './ipc/invoke'
 export { appVersion, type AppInfo } from './ipc/commands'
 export { toggleDevtools } from './ipc/devtools'
 export {
+  setWindowAppearance,
+  type WindowAppearanceInput,
+  type WindowThemePreference,
+} from './ipc/window'
+export {
   cliInstall,
   cliStatus,
   cliUninstall,
   type CliInstallState,
   type CliStatus,
 } from './ipc/cli'
+export {
+  cliAiProviderIdSchema,
+  cliAgentStatusSchema,
+  cliAiDetectionSchema,
+  cliAiEventSchema,
+  cliAiDetect,
+  cliAiStart,
+  cliAiCancel,
+  onCliAiEvent,
+  type CliAgentStatus,
+  type CliAiDetection,
+  type CliAiEvent,
+  type CliAiDetectOptions,
+  type CliAiStartRequest,
+} from './ipc/cli-ai'
 export {
   skillInstall,
   skillStatus,
@@ -458,30 +478,22 @@ export {
   type ChatSettings,
 } from './domains/settings'
 export {
+  DEFAULT_MODEL_SETTINGS,
   getModelSettings,
-  setAiProvidersState,
-  updateAiProvidersState,
-  setModelProviderSetting,
-  setModelModelSetting,
-  MODEL_PROVIDER_KEY,
-  MODEL_MODEL_KEY,
-  MODEL_AI_PROVIDERS_KEY,
-  MODEL_DEFAULT_AI_PROVIDER_KEY,
-  aiProviderConfigSchema,
-  aiProvidersSchema,
-  defaultAiProviderIdSchema,
+  setModelSettings,
+  updateModelSettings,
+  MODEL_PREFERRED_CLI_KEY,
+  MODEL_CLI_MODELS_KEY,
+  MODEL_CLI_BINARY_PATHS_KEY,
+  cliProviderStringMapSchema,
+  preferredCliProviderSchema,
+  type CliProviderStringMap,
   type ModelSettings,
-  type AiProviderConfig,
+  type ModelSettingsPatch,
 } from './domains/settings/model'
 
-// Native storage path + keychain bindings (Plan 08)
-export {
-  databasePath,
-  keychainSet,
-  keychainGet,
-  keychainHas,
-  keychainDelete,
-} from './ipc/storage'
+// Native storage path binding (Plan 08)
+export { databasePath } from './ipc/storage'
 
 // Destructive-operation maintenance (hard delete + derived-index rebuild + brain health)
 export {
@@ -500,7 +512,7 @@ export {
   type DeletableKind,
 } from './domains/maintenance'
 
-// AI: BYOK model boundary and model-backed extractor
+// AI: CLI-backed model boundary, provider catalog, and model-backed extractor
 export {
   setModelProvider,
   getModelProvider,
@@ -508,42 +520,26 @@ export {
   ModelUnavailableError,
   createModelExtractor,
   extractJsonObject,
-  createAnthropicProvider,
-  createOpenAiProvider,
-  createGoogleProvider,
-  createConfiguredProvider,
-  buildAnthropicBody,
-  readAnthropicText,
-  buildOpenAiBody,
-  buildGoogleBody,
-  readGoogleText,
   AI_PROVIDERS,
   aiProvider,
   aiProviderIdSchema,
+  cliAiPreferenceSchema,
   aiModelLabel,
   modelContextWindow,
   DEFAULT_CONTEXT_WINDOW,
-  apiKeyHint,
-  aiKeySecretName,
-  defaultAiProvider,
-  withAiProviderAdded,
-  withAiProviderRemoved,
-  validateApiKey,
-  KEY_HINT_LENGTH,
+  resolveActiveCliProvider,
   type ModelProvider,
   type ModelRequest,
   type ModelMessage,
   type ModelCompletion,
   type ModelUsage,
   type ModelStatus,
-  type AnthropicOptions,
-  type OpenAiOptions,
-  type GoogleOptions,
   type AiProviderId,
+  type CliAiPreference,
   type AiProviderInfo,
   type AiModelOption,
-  type AiProvidersState,
-  type ApiKeyValidation,
+  type CliProviderOverride,
+  type ResolvedCliProvider,
 } from './ai'
 
 // Agent report endpoints (daily brief, plan-day, changes, waiting items)

@@ -164,14 +164,14 @@ export function InspectorSheetProvider({
       >
         <DrawerContent
           aria-describedby={undefined}
-          className="h-full max-h-full rounded-none rounded-l-xl border-y-0 border-r-0 border-l border-border bg-card text-card-foreground shadow-2xl data-[vaul-drawer-direction=right]:w-[520px] data-[vaul-drawer-direction=right]:max-w-[92vw] data-[vaul-drawer-direction=right]:sm:max-w-[92vw]"
+          className="h-full max-h-full rounded-none rounded-l-2xl text-card-foreground data-[vaul-drawer-direction=right]:w-[520px] data-[vaul-drawer-direction=right]:max-w-[92vw] data-[vaul-drawer-direction=right]:sm:max-w-[92vw]"
         >
           {target ? (
             <>
               <DrawerTitle className="sr-only">
                 {KIND_LABELS[target.kind]} inspector
               </DrawerTitle>
-              <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-5">
+              <div className="flex h-12 shrink-0 cursor-default select-none items-center justify-between gap-2 border-b border-border/70 bg-foreground/[0.02] px-5">
                 <span className="text-xs font-medium text-muted-foreground">
                   {KIND_LABELS[target.kind]}
                 </span>
@@ -180,7 +180,7 @@ export function InspectorSheetProvider({
                     type="button"
                     onClick={expandTarget}
                     aria-label="Expand to full page"
-                    className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                    className="inline-flex h-7 cursor-default select-none items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-[color,background-color,transform] duration-100 hover:bg-foreground/[0.06] hover:text-foreground active:scale-[0.985]"
                   >
                     <span>Expand</span>
                     <ArrowUpRight aria-hidden className="size-3.5" />
@@ -190,7 +190,7 @@ export function InspectorSheetProvider({
                     onClick={closeInspector}
                     aria-label="Close inspector"
                     title="Close (Esc)"
-                    className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                    className="inline-flex size-7 cursor-default select-none items-center justify-center rounded-md text-muted-foreground transition-[color,background-color,transform] duration-100 hover:bg-foreground/[0.06] hover:text-foreground active:scale-[0.985]"
                   >
                     <X aria-hidden className="size-4" />
                   </button>

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Check, PencilLine, X } from 'lucide-react'
 import { useTask } from '../../lib/queries'
+import { cn } from '../../lib/utils'
 import { Button } from '../button'
 import {
   isToolPartAwaitingApproval,
@@ -93,7 +94,7 @@ function WriteApprovalFields({
   return (
     <dl
       aria-label={`${label} fields`}
-      className="grid max-h-48 max-w-full grid-cols-[minmax(5rem,auto)_minmax(0,1fr)] gap-x-3 gap-y-0.5 overflow-y-auto rounded-md border border-border/60 bg-muted/30 px-2 py-1.5"
+      className="grid max-h-48 max-w-full grid-cols-[minmax(5rem,auto)_minmax(0,1fr)] gap-x-3 gap-y-0.5 overflow-y-auto rounded-lg border border-border/65 bg-background/45 px-2.5 py-2 backdrop-blur-xs"
     >
       {target ? (
         <div className="contents">
@@ -122,6 +123,22 @@ function WriteApprovalFields({
 }
 
 type ApprovalRowState = 'requested' | 'approved' | 'denied'
+
+const APPROVAL_CARD_TONE: Record<ApprovalRowState, string> = {
+  requested:
+    'border-amber-500/30 bg-amber-500/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] dark:border-amber-400/25',
+  approved:
+    'border-emerald-500/25 bg-emerald-500/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] dark:border-emerald-400/25',
+  denied: 'border-destructive/25 bg-destructive/[0.06] dark:border-destructive/30',
+}
+
+const APPROVAL_STATUS_PILL: Record<ApprovalRowState, string> = {
+  requested:
+    'border-amber-500/30 bg-amber-500/15 text-amber-700 dark:border-amber-400/25 dark:text-amber-300',
+  approved:
+    'border-emerald-500/25 bg-emerald-500/12 text-emerald-700 dark:border-emerald-400/25 dark:text-emerald-300',
+  denied: 'border-destructive/25 bg-destructive/12 text-destructive dark:border-destructive/30',
+}
 
 function WriteApprovalRow({
   part,
@@ -152,21 +169,33 @@ function WriteApprovalRow({
   const statusText =
     state === 'requested' ? 'Needs approval' : state === 'approved' ? 'Approved' : 'Denied'
   const denyButtonClass = state === 'denied'
-    ? 'h-6 w-6 px-0 py-0 border-destructive/30 bg-destructive/5 text-destructive disabled:opacity-100'
+    ? 'h-6 w-6 px-0 py-0 border-destructive/30 bg-destructive/12 text-destructive disabled:opacity-100'
     : 'h-6 w-6 px-0 py-0'
   const approveButtonClass = state === 'approved'
-    ? 'h-6 w-6 px-0 py-0 border-emerald-200 bg-emerald-50 text-emerald-600 disabled:opacity-100'
+    ? 'h-6 w-6 px-0 py-0 border-emerald-500/30 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 disabled:opacity-100'
     : 'h-6 w-6 px-0 py-0'
 
   return (
-    <div className="flex max-w-full flex-col gap-1.5 text-xs text-muted-foreground">
+    <div
+      className={cn(
+        'flex max-w-full flex-col gap-2 rounded-xl border p-2.5 text-xs text-muted-foreground backdrop-blur-xs',
+        APPROVAL_CARD_TONE[state],
+      )}
+    >
       <div className="flex max-w-full flex-wrap items-start gap-2">
         <span className="flex min-w-0 flex-1 items-start gap-1.5">
           <PencilLine aria-hidden className="mt-0.5 size-3.5 shrink-0" />
           <span className="flex min-w-0 flex-col gap-0.5">
-            <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+            <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
               <span className="font-medium text-foreground">{title}</span>
-              <span className="text-[11px] text-muted-foreground">{statusText}</span>
+              <span
+                className={cn(
+                  'inline-flex select-none items-center rounded-full border px-1.5 py-0.5 text-[10px] font-medium leading-none',
+                  APPROVAL_STATUS_PILL[state],
+                )}
+              >
+                {statusText}
+              </span>
             </span>
           </span>
         </span>
@@ -264,9 +293,9 @@ function BasicWriteToolChip({
 
   if (part.state === 'output-error') {
     return (
-      <div className="flex max-w-full flex-col gap-1.5 text-xs text-muted-foreground">
+      <div className="flex max-w-full flex-col gap-1.5 rounded-xl border border-destructive/25 bg-destructive/[0.07] p-2.5 text-xs text-destructive backdrop-blur-xs">
         <span className="flex items-center gap-1.5">
-          <PencilLine aria-hidden className="size-3.5" />
+          <PencilLine aria-hidden className="size-3.5 shrink-0" />
           <span className="truncate">{label} failed — {part.errorText ?? 'error'}</span>
         </span>
         <WriteApprovalFields
@@ -283,7 +312,7 @@ function BasicWriteToolChip({
   }
 
   return (
-    <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+    <span className="inline-flex max-w-full select-none items-center gap-1.5 rounded-full border border-border/75 bg-card/55 px-2.5 py-1 text-xs leading-tight text-muted-foreground backdrop-blur-xs">
       {isToolPartPending(part) ? (
         <span
           aria-hidden

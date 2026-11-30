@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { UIMessage } from 'ai'
+import type { CliAiDetection } from '@local-brain/core'
 import { ASK_QUERY_EVENT, ASK_QUERY_STORAGE_KEY } from '../components/command-palette'
 import { RouterProvider } from '../routing/router'
 import { ChatSurface } from '../surfaces/chat'
@@ -27,8 +28,8 @@ const chatMocks = vi.hoisted(() => ({
 const transportMocks = vi.hoisted(() => ({
   createCalls: 0,
   options: null as {
-    modelSelection?: { configId: string; modelId: string } | null
-    getModelSelection?: () => { configId: string; modelId: string } | null
+    modelSelection?: { provider: 'claude' | 'codex'; model: string | null } | null
+    getModelSelection?: () => { provider: 'claude' | 'codex'; model: string | null } | null
   } | null,
   transport: {
     sendMessages: vi.fn(),
@@ -53,8 +54,8 @@ vi.mock('../lib/ai/chat-transport', async (importActual) => {
   return {
     ...actual,
     createChatTransport: (options?: {
-      modelSelection?: { configId: string; modelId: string } | null
-      getModelSelection?: () => { configId: string; modelId: string } | null
+      modelSelection?: { provider: 'claude' | 'codex'; model: string | null } | null
+      getModelSelection?: () => { provider: 'claude' | 'codex'; model: string | null } | null
     }) => {
       transportMocks.createCalls += 1
       transportMocks.options = options ?? null
@@ -62,6 +63,31 @@ vi.mock('../lib/ai/chat-transport', async (importActual) => {
     },
   }
 })
+
+function cliDetection(): CliAiDetection {
+  return {
+    claude: {
+      id: 'claude',
+      installed: true,
+      authenticated: true,
+      available: true,
+      binaryPath: '/opt/homebrew/bin/claude',
+      version: 'claude 2.1.0',
+      authSummary: 'Claude Max',
+      detail: null,
+    },
+    codex: {
+      id: 'codex',
+      installed: true,
+      authenticated: true,
+      available: true,
+      binaryPath: '/usr/local/bin/codex',
+      version: 'codex 0.42.0',
+      authSummary: 'ChatGPT',
+      detail: null,
+    },
+  }
+}
 
 function installBridge({
   conversations = [],
@@ -86,23 +112,12 @@ function installBridge({
     error: string | null
     createdAt: string
   }>
-  persistedModelSelection?: { configId: string; modelId: string } | null
+  persistedModelSelection?: { provider: string; model: string | null } | null
 } = {}): void {
   installFakeBridge({
+    respond: (command) => (command === 'cli_ai_detect' ? cliDetection() : undefined),
     query: (sql, params) => {
       const key = params[0]
-      if (key === 'model.aiProviders') {
-        return [
-          {
-            valueJson: JSON.stringify([
-              { id: 'provider-1', provider: 'openai', model: 'gpt-5.6', keyHint: '12345' },
-            ]),
-          },
-        ]
-      }
-      if (key === 'model.defaultAiProviderId') {
-        return [{ valueJson: JSON.stringify('provider-1') }]
-      }
       if (key === 'chat.modelSelection' && persistedModelSelection) {
         return [{ valueJson: JSON.stringify(persistedModelSelection) }]
       }
@@ -268,8 +283,8 @@ describe('ChatSessionProvider', () => {
   it('falls back to the default provider model when persisted chat.modelSelection is no longer configured', async () => {
     installBridge({
       persistedModelSelection: {
-        configId: 'removed-provider',
-        modelId: 'removed-model',
+        provider: 'codex',
+        model: 'removed-model',
       },
     })
 
@@ -277,8 +292,8 @@ describe('ChatSessionProvider', () => {
     await screen.findByLabelText('Chat message')
 
     expect(transportMocks.options?.getModelSelection?.()).toEqual({
-      configId: 'provider-1',
-      modelId: 'gpt-5.6',
+      provider: 'claude',
+      model: null,
     })
     expect(transportMocks.createCalls).toBe(1)
   })
@@ -390,20 +405,8 @@ describe('ChatSessionProvider', () => {
     const recentIso = new Date(Date.now() - 5 * 60 * 1000).toISOString()
     let resolveConversations: (rows: unknown[]) => void = () => undefined
     installFakeBridge({
-      query: (sql, params) => {
-        const key = params[0]
-        if (key === 'model.aiProviders') {
-          return [
-            {
-              valueJson: JSON.stringify([
-                { id: 'provider-1', provider: 'openai', model: 'gpt-5.6', keyHint: '12345' },
-              ]),
-            },
-          ]
-        }
-        if (key === 'model.defaultAiProviderId') {
-          return [{ valueJson: JSON.stringify('provider-1') }]
-        }
+      respond: (command) => (command === 'cli_ai_detect' ? cliDetection() : undefined),
+      query: (sql) => {
         if (sql.includes('from "chat_conversations"')) {
           return new Promise((resolve) => {
             resolveConversations = resolve
@@ -437,6 +440,7 @@ describe('ChatSessionProvider', () => {
   it('rolls back local model selection when persisting chat.modelSelection fails', async () => {
     installFakeBridge({
       respond: (command, args) => {
+        if (command === 'cli_ai_detect') return cliDetection()
         if (
           command === 'db_execute' &&
           String(args['sql']).includes('into "settings"') &&
@@ -446,29 +450,13 @@ describe('ChatSessionProvider', () => {
         }
         return undefined
       },
-      query: (_sql, params) => {
-        const key = params[0]
-        if (key === 'model.aiProviders') {
-          return [
-            {
-              valueJson: JSON.stringify([
-                { id: 'provider-1', provider: 'openai', model: 'gpt-5.6', keyHint: '12345' },
-              ]),
-            },
-          ]
-        }
-        if (key === 'model.defaultAiProviderId') {
-          return [{ valueJson: JSON.stringify('provider-1') }]
-        }
-        return []
-      },
     })
 
     renderInBrainSession(<ChatSurface conversationId={undefined} />)
     await screen.findByLabelText('Chat message')
     expect(transportMocks.options?.getModelSelection?.()).toEqual({
-      configId: 'provider-1',
-      modelId: 'gpt-5.6',
+      provider: 'claude',
+      model: null,
     })
 
     const trigger = screen.getByRole('button', { name: 'Model' })
@@ -477,8 +465,8 @@ describe('ChatSessionProvider', () => {
 
     await waitFor(() =>
       expect(transportMocks.options?.getModelSelection?.()).toEqual({
-        configId: 'provider-1',
-        modelId: 'gpt-5.6',
+        provider: 'claude',
+        model: null,
       }),
     )
     expect(transportMocks.createCalls).toBe(1)

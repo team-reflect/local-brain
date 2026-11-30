@@ -19,10 +19,21 @@
 // Full procedure and troubleshooting: docs/macos-distribution.md
 
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const KEYCHAIN_SERVICE = 'local-brain-notary'
@@ -329,6 +340,256 @@ function verifyReleaseUpdaterAssets({ tag, manifestPath }) {
 }
 
 /**
+ * Build the pnpm args for `tauri build`. Passes `--bundles app` so Tauri
+ * builds, signs, notarizes, and staples the `.app` (and generates updater
+ * artifacts when configured) without invoking its brittle `bundle_dmg.sh`.
+ */
+export function createTauriBuildArgs({ hasUpdater = false } = {}) {
+  const args = ['tauri', 'build', '--bundles', 'app']
+  if (hasUpdater) {
+    args.push('--config', JSON.stringify({ bundle: { createUpdaterArtifacts: true } }))
+  }
+  return args
+}
+
+/**
+ * Compute the writable DMG size in MiB with 2x headroom plus 32 MiB margin.
+ * `hdiutil` can under-size compressed images built straight from a folder, so
+ * we build an oversized writable UDRW image first and convert it to UDZO.
+ */
+export function computeDmgSizeMb(usedKb) {
+  if (typeof usedKb !== 'number' || !Number.isFinite(usedKb) || usedKb <= 0) {
+    throw new Error(`invalid staging directory size in KiB: ${String(usedKb)}`)
+  }
+  return Math.ceil(usedKb / 1024) * 2 + 32
+}
+
+/**
+ * Build `codesign` arguments for signing a release artifact with an optional
+ * temporary keychain path.
+ */
+export function createCodesignArgs({ identity, keychain = null, target }) {
+  const args = ['--force', '--sign', identity, '--timestamp']
+  if (keychain) {
+    args.push('--keychain', keychain)
+  }
+  args.push(target)
+  return args
+}
+
+/**
+ * Run `hdiutil` up to `maxAttempts` times (default 3) with linear backoff
+ * (`attempt * 5000` ms). On macOS CI runners, `hdiutil` occasionally fails
+ * transiently with "Resource busy" while the system still holds an image.
+ */
+export async function runHdiutil(
+  args,
+  {
+    maxAttempts = 3,
+    execHdiutil = (hdiutilArgs) => spawnSync('hdiutil', hdiutilArgs, { stdio: 'inherit' }),
+    delay = sleep,
+    onLog = log,
+  } = {},
+) {
+  if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
+    throw new Error(`maxAttempts must be a positive integer, got ${String(maxAttempts)}`)
+  }
+  const subcommand = args[0] ?? 'hdiutil'
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const result = await execHdiutil(args)
+    if (result.status === 0) {
+      return
+    }
+    const reason = result.error
+      ? result.error.message
+      : result.signal
+        ? `signal ${result.signal}`
+        : `exit code ${result.status}`
+    if (attempt === maxAttempts) {
+      throw new Error(`hdiutil ${subcommand} failed after ${maxAttempts} attempts (${reason})`)
+    }
+    const waitMs = attempt * 5000
+    onLog(`hdiutil ${subcommand} failed (${reason}), retrying in ${waitMs / 1000}s`)
+    await delay(waitMs)
+  }
+}
+
+/**
+ * Resolve CI signing certificate environment variables. Returns `null` when
+ * both are unset (local macOS builds use the login keychain), returns
+ * `{ certificate, password }` when both are set, and throws if only one is set.
+ */
+export function resolveSigningCertificateEnv(env = process.env) {
+  const certificate = env.APPLE_CERTIFICATE ?? ''
+  const password = env.APPLE_CERTIFICATE_PASSWORD ?? ''
+  if (!certificate && !password) return null
+  if (!certificate) {
+    throw new Error('APPLE_CERTIFICATE_PASSWORD is set without APPLE_CERTIFICATE')
+  }
+  if (!password) {
+    throw new Error('APPLE_CERTIFICATE is set without APPLE_CERTIFICATE_PASSWORD')
+  }
+  return { certificate, password }
+}
+
+/**
+ * Format a single command line for `security -i` (stdin mode) so secrets
+ * such as keychain and `.p12` passphrases never appear in process argv.
+ * Rejects CR, LF, and NUL characters that could split commands on stdin.
+ */
+export function formatSecurityInteractiveCommand(args) {
+  if (!Array.isArray(args) || args.length === 0) {
+    throw new Error('security interactive command requires at least one argument')
+  }
+  return args
+    .map((arg) => {
+      const value = String(arg)
+      if (value.includes('\r') || value.includes('\n') || value.includes('\0')) {
+        throw new Error('security interactive command arguments cannot contain CR, LF, or NUL')
+      }
+      return `"${value.replace(/([\\"])/g, '\\$1')}"`
+    })
+    .join(' ')
+}
+
+/** Run one `security` subcommand via stdin (`security -i`) so secrets stay out of argv. */
+function runSecurityInteractive(args) {
+  const input = `${formatSecurityInteractiveCommand(args)}\n`
+  const result = spawnSync('security', ['-i'], { encoding: 'utf8', input })
+  return { status: result.status, output: `${result.stdout ?? ''}${result.stderr ?? ''}` }
+}
+
+/**
+ * Import `APPLE_CERTIFICATE` into a temporary keychain for signing steps that
+ * run after Tauri deletes its own temporary keychain. When the CI certificate
+ * environment variables are unset, fall back to the default login keychain.
+ */
+async function runWithSigningKeychain(tempDir, action) {
+  const certEnv = resolveSigningCertificateEnv()
+  if (!certEnv) {
+    return await action(null)
+  }
+
+  const certificate = join(tempDir, 'certificate.p12')
+  const keychain = join(tempDir, 'signing.keychain-db')
+  const password = randomBytes(24).toString('hex')
+  const searchList = run('security', ['list-keychains', '-d', 'user'])
+  if (searchList.status !== 0) {
+    throw new Error(`security list-keychains failed:\n${searchList.output.trim()}`)
+  }
+  const previous = [...searchList.output.matchAll(/"([^"]+)"/g)].map((match) => match[1])
+  writeFileSync(certificate, Buffer.from(certEnv.certificate, 'base64'), { mode: 0o600 })
+
+  // Pass secret-bearing subcommands over stdin (`security -i`) so neither
+  // `APPLE_CERTIFICATE_PASSWORD` nor the temporary keychain password appears in argv.
+  const steps = [
+    { args: ['create-keychain', '-p', password, keychain], interactive: true },
+    // Notarization or signing can outlast the default five-minute auto-lock.
+    { args: ['set-keychain-settings', '-lut', '21600', keychain], interactive: false },
+    { args: ['unlock-keychain', '-p', password, keychain], interactive: true },
+    { args: ['list-keychains', '-d', 'user', '-s', keychain, ...previous], interactive: false },
+    {
+      args: ['import', certificate, '-k', keychain, '-P', certEnv.password, '-T', '/usr/bin/codesign'],
+      interactive: true,
+    },
+    {
+      args: ['set-key-partition-list', '-S', 'apple-tool:,apple:,codesign:', '-s', '-k', password, keychain],
+      interactive: true,
+    },
+  ]
+
+  let keychainCreated = false
+  let searchListUpdated = false
+  try {
+    for (const { args, interactive } of steps) {
+      const result = interactive ? runSecurityInteractive(args) : run('security', args)
+      if (result.status !== 0) {
+        throw new Error(`security ${args[0]} failed:\n${result.output.trim()}`)
+      }
+      if (args[0] === 'create-keychain') keychainCreated = true
+      if (args[0] === 'list-keychains') searchListUpdated = true
+    }
+    return await action(keychain)
+  } finally {
+    if (searchListUpdated) {
+      run('security', ['list-keychains', '-d', 'user', '-s', ...previous])
+    }
+    if (keychainCreated) {
+      run('security', ['delete-keychain', keychain])
+    }
+    rmSync(certificate, { force: true })
+  }
+}
+
+/**
+ * Package the signed `.app` into a compressed, signed DMG without invoking
+ * Tauri's Finder/AppleScript `bundle_dmg.sh` helper.
+ */
+async function createDmg({ app, dmg, identity }) {
+  if (!existsSync(app)) {
+    throw new Error(`app bundle missing after build - expected ${app}`)
+  }
+  // Remove any stale DMG from a previous run before building the new one.
+  rmSync(dmg, { force: true })
+  const tempDir = mkdtempSync(join(tmpdir(), 'local-brain-dmg-'))
+  let completed = false
+  try {
+    const stagingDir = join(tempDir, 'dmg')
+    const writableDmg = join(tempDir, 'writable.dmg')
+    mkdirSync(stagingDir)
+
+    log(`staging ${basename(app)} for DMG...`)
+    const copy = spawnSync('ditto', [app, join(stagingDir, basename(app))], { stdio: 'inherit' })
+    if (copy.status !== 0) {
+      throw new Error(`ditto failed while staging ${basename(app)} (exit code ${copy.status})`)
+    }
+    symlinkSync('/Applications', join(stagingDir, 'Applications'))
+
+    const usage = run('du', ['-sk', stagingDir])
+    if (usage.status !== 0) {
+      throw new Error(`du -sk failed for ${stagingDir}:\n${usage.output.trim()}`)
+    }
+    const usedKb = Number(usage.output.trim().split(/\s+/)[0])
+    const sizeMb = computeDmgSizeMb(usedKb)
+    const volumeName = basename(app, '.app')
+
+    log(`creating ${basename(dmg)} (${sizeMb} MiB writable image)...`)
+    await runHdiutil([
+      'create',
+      '-volname',
+      volumeName,
+      '-srcfolder',
+      stagingDir,
+      '-format',
+      'UDRW',
+      '-ov',
+      '-size',
+      `${sizeMb}m`,
+      writableDmg,
+    ])
+
+    mkdirSync(dirname(dmg), { recursive: true })
+    await runHdiutil(['convert', writableDmg, '-format', 'UDZO', '-imagekey', 'zlib-level=9', '-ov', '-o', dmg])
+
+    log(`signing ${basename(dmg)}...`)
+    await runWithSigningKeychain(tempDir, async (keychain) => {
+      const args = createCodesignArgs({ identity, keychain, target: dmg })
+      const sign = spawnSync('codesign', args, { stdio: 'inherit' })
+      if (sign.status !== 0) {
+        throw new Error(`codesign failed for ${basename(dmg)} (exit code ${sign.status})`)
+      }
+    })
+
+    completed = true
+  } finally {
+    if (!completed) {
+      rmSync(dmg, { force: true })
+    }
+    rmSync(tempDir, { recursive: true, force: true })
+  }
+}
+
+/**
  * Notarize and staple the DMG. Tauri notarizes the .app during the build but
  * not the DMG wrapped around it afterwards; without its own ticket the DMG is
  * rejected by `spctl --type open` and downloads get Gatekeeper friction.
@@ -406,7 +667,13 @@ function printArtifacts() {
   console.log(`  ${dmg} (${dmgSizeMb} MB)`)
 }
 
-function build({ notarize, requireUpdater = false }) {
+async function build({ notarize, requireUpdater = false }) {
+  try {
+    resolveSigningCertificateEnv()
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error))
+  }
+
   const identity = findSigningIdentity()
   log(`signing identity: ${identity}`)
 
@@ -465,21 +732,25 @@ function build({ notarize, requireUpdater = false }) {
   // createUpdaterArtifacts stays out of the committed config: with it on,
   // `tauri build` hard-fails without the private key, which would break plain
   // contributor builds. The release script turns it on only when it can sign.
-  const buildArgs = ['tauri', 'build']
-  if (updater) {
-    buildArgs.push('--config', JSON.stringify({ bundle: { createUpdaterArtifacts: true } }))
-  }
+  const buildArgs = createTauriBuildArgs({ hasUpdater: Boolean(updater) })
   const result = spawnSync('pnpm', buildArgs, { cwd: appDir, stdio: 'inherit', env: buildEnv })
   if (result.status !== 0) fail('tauri build failed')
 
+  const paths = bundlePaths()
   if (updater) {
-    const { updaterArchive, updaterSignature } = bundlePaths()
+    const { updaterArchive, updaterSignature } = paths
     if (!existsSync(updaterArchive) || !existsSync(updaterSignature)) {
       fail(`updater artifacts missing after build - expected ${updaterArchive} and its .sig`)
     }
   }
 
-  if (notarize) notarizeDmg(bundlePaths().dmg, credentials)
+  try {
+    await createDmg({ app: paths.app, dmg: paths.dmg, identity })
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error))
+  }
+
+  if (notarize) notarizeDmg(paths.dmg, credentials)
   verify({ notarized: notarize })
   printArtifacts()
   log(notarize ? 'done - ready to distribute' : 'done - signed but NOT notarized')
@@ -604,7 +875,7 @@ export function completeValidatedRelease({
  * publishes as a GitHub pre-release. All preflight checks run before the build
  * so a doomed publish fails in seconds, not after notarization.
  */
-function publish({ draft }) {
+async function publish({ draft }) {
   ensureGhReady()
   const commit = ensurePublishableCommit()
   const { productName, version } = readTauriConf()
@@ -612,7 +883,7 @@ function publish({ draft }) {
   ensureReleaseIsNew(tag)
   ensureTagMatchesCommit(tag, commit)
 
-  build({ notarize: true, requireUpdater: true })
+  await build({ notarize: true, requireUpdater: true })
 
   const { dmg, updaterArchive, updaterSignature } = bundlePaths()
   const manifestPath = writeUpdaterManifest({ version, tag })
@@ -747,16 +1018,21 @@ async function main() {
   if (command !== 'publish' && flags.includes('--draft')) fail('--draft only applies to publish')
   switch (command) {
     case 'build':
-      return build({ notarize })
+      await build({ notarize })
+      return
     case 'setup':
-      return setup()
+      await setup()
+      return
     case 'setup-updater':
-      return setupUpdater()
+      setupUpdater()
+      return
     case 'verify':
       verify({ notarized: notarize })
-      return printArtifacts()
+      printArtifacts()
+      return
     case 'publish':
-      return publish({ draft: flags.includes('--draft') })
+      await publish({ draft: flags.includes('--draft') })
+      return
     default:
       fail(`unknown command "${command}"\n\n${USAGE}`)
   }

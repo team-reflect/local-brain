@@ -260,7 +260,7 @@ export function contextWindowForModel(label: string): number {
   const separator = label.indexOf('/')
   if (separator <= 0 || separator === label.length - 1) return DEFAULT_CONTEXT_WINDOW
   const provider = aiProviderIdSchema.safeParse(label.slice(0, separator))
-  return provider.success
-    ? modelContextWindow(provider.data, label.slice(separator + 1))
-    : DEFAULT_CONTEXT_WINDOW
+  if (!provider.success) return DEFAULT_CONTEXT_WINDOW
+  const modelId = label.slice(separator + 1)
+  return modelContextWindow(provider.data, modelId === 'default' ? null : modelId)
 }

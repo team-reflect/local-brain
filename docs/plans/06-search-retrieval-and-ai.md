@@ -49,13 +49,16 @@ Chat conversations, daily report/todo retrieval, and model boundary settings.
   to it so a brain switch cannot redirect an in-flight operation.
 - Extracted memories and tasks cite `content_chunks` through `evidence_refs`.
 - Daily reports and todo lists should use retrieval/citation machinery where useful.
-- Settings controls AI providers.
-- OpenAI includes [GPT-6 Astra](https://developers.openai.com/api/docs/models/gpt-6-astra)
-  (`gpt-6-astra`, 1,050,000-token context). Chat, titles, and briefs use Responses;
-  extraction uses text-only Chat Completions. Astra requests omit sampling settings
-  and allow at least 25,000 tokens for reasoning plus output, following OpenAI's
-  [reasoning guidance](https://developers.openai.com/api/docs/guides/reasoning).
-  Existing provider selections and the default for new configurations are unchanged.
+- Local Brain auto-detects locally installed and signed-in Claude CLI (`claude`) and
+  Codex CLI (`codex`) and uses the user's existing CLI subscription automatically (no
+  API keys or OS keychain provider secrets).
+- Settings controls AI CLI preferences: detected `claude` / `codex` status, preferred
+  CLI (`auto`, `claude`, `codex`), optional per-CLI model override (blank uses the CLI
+  default), and optional custom binary path override.
+- Chat uses the Vercel AI SDK (`ai`, `@ai-sdk/react`) through a custom CLI-backed
+  `LanguageModelV3` over Tauri IPC (`cli_ai_detect`, `cli_ai_start`, `cli_ai_cancel`),
+  preserving read tools, citations, and explicit approval before write tools mutate
+  SQLite.
 - There is no row-level sensitivity label schema for launch.
 
 ## Reflect Open Patterns To Reuse
@@ -133,10 +136,11 @@ Chat conversations, daily report/todo retrieval, and model boundary settings.
 8. Build Chat:
    - top-level route and sidebar item
    - durable chat conversations and messages in SQLite
-   - sidebar titles generated from the first turn when an AI provider is available,
+   - sidebar titles generated from the first turn when a local AI CLI is available,
      with the first user prompt as an immediate fallback
-   - Vercel AI SDK client-side streaming with BYOK provider keys fetched from the
-     keychain per request
+   - Vercel AI SDK (`ai`, `@ai-sdk/react`) streaming via a custom CLI-backed
+     `LanguageModelV3` over Tauri IPC (`cli_ai_detect`, `cli_ai_start`,
+     `cli_ai_cancel`) invoking auto-detected `claude` or `codex`
    - tool calls and results persisted in local message JSON for an inspectable trace;
      prior turns retain call/result shape but raw results are elided from later model
      requests
@@ -161,8 +165,8 @@ Chat conversations, daily report/todo retrieval, and model boundary settings.
      a pending approval may be dismissed but must be retried before it can execute
    - write tools for core CRM records require explicit user approval before mutation
 9. Add model boundary checks:
-   - require configured key or local model
-   - show when external calls are disabled
+   - require an available signed-in local AI CLI (`claude` or `codex`)
+   - show clear setup guidance when neither CLI is installed or signed in
    - include only source text needed for extraction
    - construct external model context through one checked helper/type
 10. Add retrieval endpoints for agent workflows:
@@ -209,7 +213,8 @@ Chat conversations, daily report/todo retrieval, and model boundary settings.
 - Asset search is navigational; factual report citations still come from
   document/interaction chunks.
 - Semantic search can be unavailable while lexical search still works.
-- The app behaves clearly when no AI provider or local model is configured.
+- The app behaves clearly when neither Claude CLI nor Codex CLI is installed or signed
+  in.
 
 ## Tests or Verification
 
@@ -223,8 +228,8 @@ Chat conversations, daily report/todo retrieval, and model boundary settings.
 - Unit test context-window trimming, final-step synthesis, batched record reads, and
   unsupported citation refs.
 - Integration test cited task/memory evidence persistence.
-- Render test Chat empty/no-provider states and unit test the client transport with
-  mocked retrieval, keychain, and AI SDK streaming.
+- Render test Chat empty/no-CLI states and unit test the CLI-backed `LanguageModelV3`
+  and client transport with mocked retrieval, IPC CLI events, and AI SDK streaming.
 
 ## Open Questions
 

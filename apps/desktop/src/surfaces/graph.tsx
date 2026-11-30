@@ -335,11 +335,11 @@ export function GraphSurface({
           variant="plain"
         />
       ) : (
-        <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl border border-border/60 bg-background">
+        <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl border border-border/65 bg-card/35 backdrop-blur-xs">
           {layout ? (
             <div
               aria-live="polite"
-              className="pointer-events-none absolute left-3 top-3 z-10 flex items-center gap-2 rounded-full border border-border/70 bg-card/80 px-2.5 py-1 font-mono text-[11px] text-muted-foreground backdrop-blur-md"
+              className="lb-glass-popover pointer-events-none absolute left-3 top-3 z-10 flex select-none items-center gap-2 rounded-full px-2.5 py-1 font-mono text-[11px] text-muted-foreground"
             >
               <span className="lb-tabular">
                 {layout.nodes.length} {layout.nodes.length === 1 ? 'node' : 'nodes'}

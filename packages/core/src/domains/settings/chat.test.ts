@@ -51,9 +51,17 @@ describe('normalizeChatSystemPrompt', () => {
 
 describe('chatModelSelectionSchema', () => {
   it('accepts valid selections and null', () => {
-    expect(chatModelSelectionSchema.parse({ configId: 'cfg-1', modelId: 'gpt-5.4' })).toEqual({
-      configId: 'cfg-1',
-      modelId: 'gpt-5.4',
+    expect(chatModelSelectionSchema.parse({ provider: 'codex', model: 'gpt-5.4' })).toEqual({
+      provider: 'codex',
+      model: 'gpt-5.4',
+    })
+    expect(chatModelSelectionSchema.parse({ provider: 'claude', model: null })).toEqual({
+      provider: 'claude',
+      model: null,
+    })
+    expect(chatModelSelectionSchema.parse({ provider: 'claude', model: '   ' })).toEqual({
+      provider: 'claude',
+      model: null,
     })
     expect(chatModelSelectionSchema.parse(null)).toBeNull()
   })
@@ -61,9 +69,9 @@ describe('chatModelSelectionSchema', () => {
   it('degrades invalid values to null', () => {
     expect(chatModelSelectionSchema.parse(undefined)).toBeNull()
     expect(chatModelSelectionSchema.parse('gpt-5.4')).toBeNull()
-    expect(chatModelSelectionSchema.parse({ configId: '', modelId: 'gpt-5.4' })).toBeNull()
-    expect(chatModelSelectionSchema.parse({ configId: 'cfg-1', modelId: '' })).toBeNull()
-    expect(chatModelSelectionSchema.parse({ configId: 'cfg-1' })).toBeNull()
+    expect(chatModelSelectionSchema.parse({ provider: 'openai', model: 'gpt-5.4' })).toBeNull()
+    expect(chatModelSelectionSchema.parse({ provider: '', model: 'gpt-5.4' })).toBeNull()
+    expect(chatModelSelectionSchema.parse({ provider: 'claude' })).toBeNull()
   })
 })
 
@@ -80,18 +88,18 @@ describe('chat settings persistence', () => {
     const store: Record<string, string> = {}
     installSettingsBridge(store)
 
-    await setChatModelSelection({ configId: 'provider-1', modelId: 'claude-sonnet-4-6' })
+    await setChatModelSelection({ provider: 'claude', model: 'claude-sonnet-4-6' })
     await setChatSystemPrompt('  Focus on action items.\nKeep replies concise.  ')
 
     expect(store[CHAT_MODEL_SELECTION_KEY]).toBe(
-      JSON.stringify({ configId: 'provider-1', modelId: 'claude-sonnet-4-6' }),
+      JSON.stringify({ provider: 'claude', model: 'claude-sonnet-4-6' }),
     )
     expect(store[CHAT_SYSTEM_PROMPT_KEY]).toBe(
       JSON.stringify('Focus on action items.\nKeep replies concise.'),
     )
 
     await expect(getChatSettings()).resolves.toEqual({
-      modelSelection: { configId: 'provider-1', modelId: 'claude-sonnet-4-6' },
+      modelSelection: { provider: 'claude', model: 'claude-sonnet-4-6' },
       systemPrompt: 'Focus on action items.\nKeep replies concise.',
     })
 
@@ -106,7 +114,7 @@ describe('chat settings persistence', () => {
 
   it('degrades corrupt stored values to safe defaults', async () => {
     installSettingsBridge({
-      [CHAT_MODEL_SELECTION_KEY]: JSON.stringify({ configId: '', modelId: 123 }),
+      [CHAT_MODEL_SELECTION_KEY]: JSON.stringify({ provider: '', model: 123 }),
       [CHAT_SYSTEM_PROMPT_KEY]: JSON.stringify({ unexpected: true }),
     })
 
@@ -120,7 +128,7 @@ describe('chat settings persistence', () => {
     const calls = captureDbBridge()
     const identity = { databasePath: '/data/brain.sqlite', generation: 7 }
 
-    await setChatModelSelection({ configId: 'cfg-1', modelId: 'gpt-5.4' }, identity)
+    await setChatModelSelection({ provider: 'codex', model: 'gpt-5.4' }, identity)
     await setChatSystemPrompt('Be direct.', identity)
 
     expect(calls).toHaveLength(2)

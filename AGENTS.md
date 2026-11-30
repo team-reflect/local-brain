@@ -32,14 +32,16 @@ durable source of truth.
 - **SQLite is durable truth.** Durable data lives in SQLite plus app-managed assets.
   Derived indexes can be rebuilt; markdown export is a portability feature, not the
   canonical store.
-- **No hosted Local Brain APIs for MVP.** AI provider calls are BYOK and direct to
-  user-approved providers. Do not add a hosted Local Brain model proxy.
-- **Secrets stay in the OS keychain.** Model keys, credentials, and integration
-  secrets never belong in SQLite, markdown, Git, logs, or local config files.
-- **Chat writes require approval.** Chat uses the Vercel AI SDK from the desktop
-  webview. Provider keys are fetched into webview memory only for a user-approved Chat
-  request, and Chat write tools must require explicit user approval before mutating
-  SQLite.
+- **No hosted Local Brain APIs for MVP.** Local Brain auto-detects locally installed
+  and signed-in Claude CLI (`claude`) and Codex CLI (`codex`) and uses the user's
+  existing CLI subscription directly. Do not add a hosted Local Brain model proxy.
+- **No credentials in app storage.** AI calls rely on the user's locally authenticated
+  Claude or Codex CLI session rather than storing API keys in SQLite, markdown, Git,
+  logs, local config files, or an app-managed OS keychain store.
+- **Chat writes require approval.** Chat uses the Vercel AI SDK (`ai`, `@ai-sdk/react`)
+  from the desktop webview via a custom CLI-backed `LanguageModelV3` over Tauri IPC
+  (`cli_ai_detect`, `cli_ai_start`, `cli_ai_cancel`), and Chat write tools must require
+  explicit user approval before mutating SQLite.
 - **Provider-neutral CLI.** The CLI exposes typed Local Brain operations and generic
   source/external identity fields. It must not know about `gws`, Gmail, Granola,
   Google Contacts, Apple Contacts, or other upstream connector APIs.
@@ -126,7 +128,8 @@ local-brain/
 ## Architecture Boundaries
 
 - Rust owns database connections, migrations, transactions, SQLite extension loading,
-  keychain access, file-system access, native packaging concerns, and Tauri commands.
+  local AI CLI detection and execution (`claude` / `codex`), file-system access, native
+  packaging concerns, and Tauri commands.
 - TypeScript owns product policy, orchestration, retrieval, AI context assembly, and
   UI view models.
 - React components call core actions through hooks. They should not contain SQL,

@@ -7,12 +7,12 @@ import type { ChatAttachment } from '../../lib/ai/chat-attachments'
 
 const MODEL_OPTIONS: ChatModelOption[] = [
   {
-    configId: 'cfg-1',
-    groupLabel: 'OpenAI',
-    label: 'GPT-5',
-    modelId: 'gpt-5',
-    value: 'cfg-1:gpt-5',
-    catalog: true,
+    provider: 'codex',
+    model: 'gpt-5.4',
+    groupLabel: 'Codex CLI',
+    label: 'GPT-5.4',
+    triggerLabel: 'Codex · GPT-5.4',
+    value: 'codex:gpt-5.4',
   },
 ]
 
@@ -31,7 +31,7 @@ function renderComposer(overrides: Partial<ChatComposerProps> = {}) {
     draft: '',
     modelOptions: MODEL_OPTIONS,
     pending: false,
-    selectedModelValue: 'cfg-1:gpt-5',
+    selectedModelValue: 'codex:gpt-5.4',
     setDraft: vi.fn(),
     setSelectedModelValue: vi.fn(),
     onSubmit,

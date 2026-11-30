@@ -16,9 +16,6 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^3.0.85",
-    "@ai-sdk/google": "^3.0.83",
-    "@ai-sdk/openai": "^3.0.73",
     "@ai-sdk/react": "^3.0.210",
     "@local-brain/core": "workspace:*",
     "@local-brain/db": "workspace:*",

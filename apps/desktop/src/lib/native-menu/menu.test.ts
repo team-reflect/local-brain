@@ -27,8 +27,23 @@ describe('native app menu', () => {
     })
   })
 
+  it('surfaces Toggle Sidebar in the View menu with Mod-\\ accelerator', () => {
+    const view = appMenuLayout().find((submenu) => submenu.text === 'View')
+    expect(view?.entries).toContainEqual({
+      kind: 'command',
+      commandId: 'view.toggleSidebar',
+      text: 'Toggle Sidebar',
+    })
+    expect(menuItemOptions('view.toggleSidebar', 'Toggle Sidebar')).toMatchObject({
+      id: 'view.toggleSidebar',
+      text: 'Toggle Sidebar',
+      accelerator: 'CmdOrCtrl+\\',
+    })
+  })
+
   it('converts command bindings to native accelerators', () => {
     expect(bindingToAccelerator('Mod-k')).toBe('CmdOrCtrl+K')
     expect(bindingToAccelerator('Mod-,')).toBe('CmdOrCtrl+,')
+    expect(bindingToAccelerator('Mod-\\')).toBe('CmdOrCtrl+\\')
   })
 })

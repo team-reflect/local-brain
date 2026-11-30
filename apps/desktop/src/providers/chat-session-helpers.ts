@@ -2,7 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 import type { UIMessage } from 'ai'
 import { z } from 'zod'
-import type { ChatConversation, ChatMessage, ChatModelSelection } from '@local-brain/core'
+import type {
+  ChatConversation,
+  ChatMessage,
+  ChatModelSelection,
+  CliAiDetection,
+} from '@local-brain/core'
 import { ASK_QUERY_EVENT, ASK_QUERY_STORAGE_KEY } from '../components/command-palette'
 import {
   buildChatModelOptions,
@@ -14,9 +19,9 @@ import type { ToolApprovalResponse } from '../components/chat/chat-tool-chip'
 import { handleChatToolApprovalResponse } from '../lib/ai/chat-approval'
 import type { ChatAttachment } from '../lib/ai/chat-attachments'
 import type { LanguageModelSelection } from '../lib/ai/provider'
-import { useModelStatus } from '../lib/queries/model'
 import {
   useChatSettings,
+  useCliAiDetection,
   useModelSettings,
   useSetChatModelSelection,
 } from '../lib/queries/settings'
@@ -25,7 +30,7 @@ import type { Route } from '../routing/route'
 /** Resume the latest conversation when idle for at most 6 hours; otherwise start fresh. */
 export const CHAT_IDLE_CUTOFF_MS = 6 * 60 * 60 * 1000
 
-/** Lifecycle state of configured AI providers for Chat. */
+/** Lifecycle state of detected local AI CLIs for Chat. */
 export type ProviderSetupState = 'loading' | 'error' | 'missing' | 'ready'
 
 /** Model selection and provider-readiness slice of the active brain's chat session. */
@@ -34,7 +39,7 @@ export interface ChatModelState {
   selectedModelValue: string | null
   modelSelection: LanguageModelSelection | null
   providerSetupState: ProviderSetupState
-  providerClosed: string | null
+  cliDetection: CliAiDetection | undefined
 }
 
 /** Conversation, message, and streaming state slice of the active brain's chat session. */
@@ -159,7 +164,7 @@ export function modelValueForSelection(
 ): string | null {
   if (!selection) return null
   return (
-    options.find((o) => o.configId === selection.configId && o.modelId === selection.modelId)?.value ??
+    options.find((o) => o.provider === selection.provider && o.model === selection.model)?.value ??
     null
   )
 }
@@ -184,17 +189,17 @@ export interface ChatSessionModelController {
   setSelectedModelValue: (value: string) => void
 }
 
-/** Own Chat's provider readiness, model options, and persisted model selection. */
+/** Own Chat's CLI provider readiness, model options, and persisted model selection. */
 export function useChatSessionModel(): ChatSessionModelController {
   const [localSelectedModelValue, setLocalSelectedModelValue] = useState<string | null>(null)
   const modelSettings = useModelSettings()
+  const cliDetection = useCliAiDetection()
   const chatSettings = useChatSettings()
-  const modelStatus = useModelStatus()
   const setChatModelSelectionMutation = useSetChatModelSelection()
 
   const chatModelOptions = useMemo(
-    () => buildChatModelOptions(modelSettings.data),
-    [modelSettings.data],
+    () => buildChatModelOptions(cliDetection.data, modelSettings.data),
+    [cliDetection.data, modelSettings.data],
   )
   const chatModelOptionsRef = useRef(chatModelOptions)
   chatModelOptionsRef.current = chatModelOptions
@@ -207,8 +212,17 @@ export function useChatSessionModel(): ChatSessionModelController {
     if (localSelectedModelValue && chatModelOptions.some((o) => o.value === localSelectedModelValue)) {
       return localSelectedModelValue
     }
-    return persistedModelValue ?? defaultModelValue(modelSettings.data, chatModelOptions)
-  }, [chatModelOptions, localSelectedModelValue, modelSettings.data, persistedModelValue])
+    return (
+      persistedModelValue ??
+      defaultModelValue(modelSettings.data, cliDetection.data, chatModelOptions)
+    )
+  }, [
+    chatModelOptions,
+    cliDetection.data,
+    localSelectedModelValue,
+    modelSettings.data,
+    persistedModelValue,
+  ])
   const modelSelection = useMemo(
     () => modelSelectionForValue(chatModelOptions, effectiveModelValue),
     [chatModelOptions, effectiveModelValue],
@@ -229,15 +243,17 @@ export function useChatSessionModel(): ChatSessionModelController {
     })
   }, [])
 
-  const providerClosed =
-    modelStatus.data && !modelStatus.data.canRun ? modelStatus.data.reason : null
-  const providerSetupState: ProviderSetupState = modelSettings.isPending
-    ? 'loading'
-    : modelSettings.isError
-      ? 'error'
-      : modelSettings.data.providers.length === 0
-        ? 'missing'
-        : 'ready'
+  const hasAvailableCli = Boolean(
+    cliDetection.data && (cliDetection.data.claude.available || cliDetection.data.codex.available),
+  )
+  const providerSetupState: ProviderSetupState =
+    modelSettings.isPending || cliDetection.isPending
+      ? 'loading'
+      : modelSettings.isError || cliDetection.isError
+        ? 'error'
+        : hasAvailableCli
+          ? 'ready'
+          : 'missing'
 
   const modelState = useMemo<ChatModelState>(
     () => ({
@@ -245,9 +261,9 @@ export function useChatSessionModel(): ChatSessionModelController {
       selectedModelValue: effectiveModelValue,
       modelSelection,
       providerSetupState,
-      providerClosed,
+      cliDetection: cliDetection.data,
     }),
-    [chatModelOptions, effectiveModelValue, modelSelection, providerClosed, providerSetupState],
+    [chatModelOptions, cliDetection.data, effectiveModelValue, modelSelection, providerSetupState],
   )
 
   return { modelState, modelSelectionRef, setSelectedModelValue }

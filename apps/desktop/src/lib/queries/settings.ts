@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  aiKeySecretName,
-  apiKeyHint,
+  cliAiDetect,
   cliInstall,
   cliStatus,
   cliUninstall,
@@ -9,10 +8,6 @@ import {
   getChatSettings,
   getModelSettings,
   hardDeleteRecord,
-  keychainDelete,
-  keychainGet,
-  keychainHas,
-  keychainSet,
   normalizeChatSystemPrompt,
   rebuildSearchIndexes,
   setChatModelSelection,
@@ -20,19 +15,17 @@ import {
   skillInstall,
   skillStatus,
   skillUninstall,
-  updateAiProvidersState,
-  withAiProviderAdded,
-  withAiProviderRemoved,
-  type AiProviderConfig,
-  type AiProviderId,
+  updateModelSettings,
   type ChatModelSelection,
   type ChatSettings,
   type DeletableKind,
+  type ModelSettingsPatch,
 } from '@local-brain/core'
 
 /**
- * Settings surface hooks (Plan 08/09): storage path, the model boundary, the
- * keychain-backed provider key, first-run onboarding, and hard-delete.
+ * Settings surface hooks (Plan 08/09): storage path, local CLI AI detection and
+ * preferences, the `brain` CLI/skill installers, first-run onboarding, and
+ * hard-delete.
  */
 
 export function useDatabasePath() {
@@ -126,107 +119,65 @@ export function useSetChatSystemPrompt() {
   })
 }
 
-export function useKeychainHas(account: string) {
-  return useQuery({ queryKey: ['keychain-has', account], queryFn: () => keychainHas(account) })
+export function useCliAiDetection() {
+  return useQuery({
+    queryKey: ['cli-ai-detection'],
+    queryFn: async () => {
+      const settings = await getModelSettings()
+      return cliAiDetect({
+        claudePath: settings.binaryPaths.claude,
+        codexPath: settings.binaryPaths.codex,
+      })
+    },
+  })
 }
 
 async function refreshModelQueries(queryClient: ReturnType<typeof useQueryClient>): Promise<void> {
   const { refreshModelProvider } = await import('../ai/install-model')
   await refreshModelProvider()
-  void queryClient.invalidateQueries({ queryKey: ['keychain-has'] })
   void queryClient.invalidateQueries({ queryKey: ['model-status'] })
   void queryClient.invalidateQueries({ queryKey: ['model-settings'] })
+  void queryClient.invalidateQueries({ queryKey: ['cli-ai-detection'] })
 }
 
-export interface NewAiProvider {
-  provider: AiProviderId
-  model: string
-  apiKey: string
-  isDefault: boolean
-}
-
-export function useAddAiProvider() {
+export function useUpdateModelSettings() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async (draft: NewAiProvider) => {
-      const id = crypto.randomUUID()
-      const key = draft.apiKey.trim()
-      const entry: AiProviderConfig = {
-        id,
-        provider: draft.provider,
-        model: draft.model,
-        keyHint: apiKeyHint(key),
-      }
-      const secretName = aiKeySecretName(id)
-      await keychainSet(secretName, key)
-      try {
-        await updateAiProvidersState((state) => withAiProviderAdded(state, entry, draft.isDefault))
-      } catch (error) {
-        await keychainDelete(secretName).catch(() => {})
-        throw error
-      }
-    },
+    mutationFn: (patch: ModelSettingsPatch) => updateModelSettings(patch),
     onSuccess: async () => {
       await refreshModelQueries(queryClient)
     },
   })
 }
 
-export function useRemoveAiProvider() {
+export function useRecheckCliAi() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async (id: string) => {
-      const secretName = aiKeySecretName(id)
-      const priorSecret = await keychainGet(secretName).catch(() => null)
-      await keychainDelete(secretName)
-      try {
-        await updateAiProvidersState((state) => withAiProviderRemoved(state, id))
-      } catch (error) {
-        if (priorSecret) await keychainSet(secretName, priorSecret).catch(() => {})
-        throw error
-      }
-    },
-    onSuccess: async () => {
-      await refreshModelQueries(queryClient)
-    },
-  })
-}
-
-export function useMakeDefaultAiProvider() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async (id: string) => {
-      await updateAiProvidersState((state) => ({
-        providers: state.providers,
-        defaultProviderId: id,
-      }))
-    },
-    onSuccess: async () => {
-      await refreshModelQueries(queryClient)
-    },
-  })
-}
-
-export function useUpdateAiProviderModel() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async ({ id, model }: { id: string; model: string }) => {
-      const nextModel = model.trim()
-      if (!nextModel) throw new Error('Choose a default model.')
-
-      await updateAiProvidersState((state) => {
-        let found = false
-        const providers = state.providers.map((provider) => {
-          if (provider.id !== id) return provider
-          found = true
-          return { ...provider, model: nextModel }
-        })
-        if (!found) throw new Error('AI provider no longer exists.')
-        return { providers, defaultProviderId: state.defaultProviderId }
+    mutationFn: async () => {
+      const settings = await getModelSettings()
+      const detection = await cliAiDetect({
+        claudePath: settings.binaryPaths.claude,
+        codexPath: settings.binaryPaths.codex,
       })
+      const latestSettings = await getModelSettings()
+      const pathsUnchanged =
+        latestSettings.binaryPaths.claude === settings.binaryPaths.claude &&
+        latestSettings.binaryPaths.codex === settings.binaryPaths.codex
+      if (!pathsUnchanged) {
+        return { detection, stale: true }
+      }
+      const { refreshModelProvider } = await import('../ai/install-model')
+      await refreshModelProvider({ settings: latestSettings, detection })
+      return { detection, stale: false }
     },
-    onSuccess: async () => {
-      await refreshModelQueries(queryClient)
+    onSuccess: ({ detection, stale }) => {
+      if (!stale) {
+        queryClient.setQueryData(['cli-ai-detection'], detection)
+      } else {
+        void queryClient.invalidateQueries({ queryKey: ['cli-ai-detection'] })
+      }
+      void queryClient.invalidateQueries({ queryKey: ['model-status'] })
+      void queryClient.invalidateQueries({ queryKey: ['model-settings'] })
     },
   })
 }

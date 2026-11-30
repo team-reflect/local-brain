@@ -163,7 +163,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
           <ChatUserAttachments parts={message.parts} />
           {textParts.length > 0 ? (
             <Bubble variant="muted">
-              <BubbleContent className="rounded-xl px-3.5 py-2.5 leading-6">
+              <BubbleContent className="select-text rounded-xl px-3.5 py-2.5 leading-6">
                 {textParts.map((part, index) => (
                   <span key={`${message.id}-text-${index}`} className="whitespace-pre-wrap">
                     {part.text}
