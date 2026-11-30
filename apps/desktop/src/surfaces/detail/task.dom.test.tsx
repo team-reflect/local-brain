@@ -281,4 +281,17 @@ describe('TaskDetail inline editing', () => {
     await waitForUpdateContaining(calls, ['Focused edit'])
     expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Focused edit')
   })
+
+  it('renders the task title once with compact inline property pills', async () => {
+    installTaskDetailBridge()
+    renderWithProviders(<TaskDetail id="t1" />)
+
+    const matches = await screen.findAllByText('Send deck')
+    expect(matches).toHaveLength(1)
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Send deck')
+    expect(screen.getByLabelText('Task properties')).not.toBeNull()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Edit project' }).textContent).toContain('Launch')
+    })
+  })
 })

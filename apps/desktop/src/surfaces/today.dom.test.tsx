@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { InspectorSheetProvider } from '../components/inspector-sheet'
 import { TodaySurface } from './today'
 import { useRouter } from '../routing/router'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
@@ -13,7 +14,7 @@ vi.mock('../lib/ai/daily-brief', () => ({
   generateTodayDailyBrief: aiMocks.generateTodayDailyBrief,
 }))
 
-function savedDailyBriefRows(): unknown[] {
+function savedDailyBriefRows(content = '**Focus:** ship the launch checklist.'): unknown[] {
   return [
     {
       id: 'note-1',
@@ -23,7 +24,7 @@ function savedDailyBriefRows(): unknown[] {
       subjectType: 'daily_brief',
       subjectId: '2026-06-21',
       title: 'Daily brief - 2026-06-21',
-      content: '**Focus:** ship the launch checklist.',
+      content,
       contentFormat: 'markdown',
       model: 'openai/gpt-5.5',
       promptFingerprint: 'today-daily-brief-v2',
@@ -40,7 +41,13 @@ function isDailyBriefNoteQuery(sql: string): boolean {
   return sql.includes('select * from "ai_notes"')
 }
 
-function installTodayBridge({ hasBrief }: { hasBrief: boolean }): void {
+function installTodayBridge({
+  hasBrief,
+  briefContent,
+}: {
+  hasBrief: boolean
+  briefContent?: string
+}): void {
   installFakeBridge({
     query: (sql, params) => {
       const firstParam = params[0]
@@ -57,7 +64,7 @@ function installTodayBridge({ hasBrief }: { hasBrief: boolean }): void {
         return [{ valueJson: JSON.stringify('provider-1') }]
       }
       if (isDailyBriefNoteQuery(sql)) {
-        return hasBrief ? savedDailyBriefRows() : []
+        return hasBrief ? savedDailyBriefRows(briefContent) : []
       }
       return []
     },
@@ -77,8 +84,37 @@ describe('TodaySurface daily brief', () => {
     expect(await screen.findByText('Focus:')).not.toBeNull()
     expect(screen.getByText('ship the launch checklist.')).not.toBeNull()
     expect(screen.getByRole('button', { name: 'Regenerate' })).not.toBeNull()
-    expect(screen.getByText(/^Generated /)).not.toBeNull()
+    expect(screen.getByText(/^Updated /)).not.toBeNull()
     expect(aiMocks.generateTodayDailyBrief).not.toHaveBeenCalled()
+  })
+
+  it('expands primary brief section and collapses secondary sections with bullet counts', async () => {
+    const structuredBrief = [
+      '# Daily Brief — Sunday, November 29',
+      '',
+      '## Top Immediate Personal Priorities',
+      '- Confirm walkthrough (  due 2026-11-30  )',
+      '',
+      '## Key Waiting Items',
+      '- Waiting on CPA estimate',
+      '- Waiting on plumber callback',
+    ].join('\n')
+
+    installTodayBridge({ hasBrief: true, briefContent: structuredBrief })
+    renderWithProviders(<TodaySurface />)
+
+    expect(await screen.findByText('Top Immediate Personal Priorities')).not.toBeNull()
+    expect(screen.queryByText(/Daily Brief — Sunday/)).toBeNull()
+    expect(screen.getByText('due 2026-11-30')).not.toBeNull()
+
+    const waitingToggle = screen.getByRole('button', { name: /Key Waiting Items/ })
+    expect(waitingToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByText('Waiting on CPA estimate')).toBeNull()
+
+    fireEvent.click(waitingToggle)
+    expect(waitingToggle.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText('Waiting on CPA estimate')).not.toBeNull()
+    expect(screen.getByText('Waiting on plumber callback')).not.toBeNull()
   })
 
   it('auto-generates when today has no saved brief', async () => {
@@ -91,9 +127,10 @@ describe('TodaySurface daily brief', () => {
   it('shows a rotating spinner while auto-generating', async () => {
     let resolveBrief: (value: unknown) => void = () => {}
     aiMocks.generateTodayDailyBrief.mockImplementation(
-      () => new Promise((resolve) => {
-        resolveBrief = resolve
-      }),
+      () =>
+        new Promise((resolve) => {
+          resolveBrief = resolve
+        }),
     )
     installTodayBridge({ hasBrief: false })
     const { container } = renderWithProviders(<TodaySurface />)
@@ -208,7 +245,7 @@ describe('TodaySurface daily brief', () => {
 
     expect(await screen.findByText('CLI synthesis:')).not.toBeNull()
     expect(screen.getByText('Reply to Maya before noon.')).not.toBeNull()
-    expect(screen.getByText(/^Generated /)).not.toBeNull()
+    expect(screen.getByText(/^Updated /)).not.toBeNull()
     expect(aiMocks.generateTodayDailyBrief).not.toHaveBeenCalled()
   })
 })
@@ -218,54 +255,20 @@ function RouteProbe() {
   return <output data-testid="active-route">{JSON.stringify(route)}</output>
 }
 
-describe('TodaySurface brain health strip', () => {
+describe('TodaySurface command center layout & interactions', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     aiMocks.generateTodayDailyBrief.mockResolvedValue(savedDailyBriefRows()[0])
   })
 
-  it('renders a quiet healthy indicator when sync, embeddings, and tasks are fresh', async () => {
-    const freshIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString()
+  it('greets by first name, omits BrainHealthStrip, and routes Quick Ask to /chat?q=...', async () => {
     installFakeBridge({
       query: (sql, params) => {
         if (params[0] === 'model.aiProviders') return [{ valueJson: JSON.stringify([]) }]
         if (isDailyBriefNoteQuery(sql)) return savedDailyBriefRows()
-        if (sql.includes('from "sources"')) {
-          return [{ id: 's-gmail', slug: 'gmail', name: 'Gmail' }]
+        if (sql.includes('from "people"') && sql.includes('"is_self" = ?')) {
+          return [{ id: 'self-1', full_name: 'Alex MacCaw', preferred_name: null, is_self: 1 }]
         }
-        if (sql.includes('inner join "interactions"')) {
-          return [{ source_id: 's-gmail', count: 25, latest_at: freshIso }]
-        }
-        if (sql.includes('inner join "chunk_embeddings"')) return [{ count: 100 }]
-        if (sql.includes('from "content_chunks"')) return [{ count: 100 }]
-        if (sql.includes('from "tasks"') && /count/i.test(sql)) return [{ count: 0 }]
-        return []
-      },
-    })
-
-    renderWithProviders(<TodaySurface />)
-
-    const strip = await screen.findByLabelText('Brain health')
-    expect(strip.getAttribute('data-health-state')).toBe('healthy')
-    expect(strip.textContent).toContain('Synced today')
-    expect(strip.textContent).toContain('100% indexed')
-  })
-
-  it('highlights attention states and routes to stale tasks and semantic search settings', async () => {
-    const staleIso = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString()
-    installFakeBridge({
-      query: (sql, params) => {
-        if (params[0] === 'model.aiProviders') return [{ valueJson: JSON.stringify([]) }]
-        if (isDailyBriefNoteQuery(sql)) return savedDailyBriefRows()
-        if (sql.includes('from "sources"')) {
-          return [{ id: 's-gmail', slug: 'gmail', name: 'Gmail' }]
-        }
-        if (sql.includes('inner join "interactions"')) {
-          return [{ source_id: 's-gmail', count: 12, latest_at: staleIso }]
-        }
-        if (sql.includes('inner join "chunk_embeddings"')) return [{ count: 40 }]
-        if (sql.includes('from "content_chunks"')) return [{ count: 100 }]
-        if (sql.includes('from "tasks"') && /count/i.test(sql)) return [{ count: 14 }]
         return []
       },
     })
@@ -277,19 +280,148 @@ describe('TodaySurface brain health strip', () => {
       </>,
     )
 
-    const strip = await screen.findByRole('status', { name: 'Brain health' })
-    expect(strip.getAttribute('data-health-state')).toBe('attention')
-    expect(strip.textContent).toContain('Synced 5d ago')
-    expect(strip.textContent).toContain('1 stale source')
+    const heading = await screen.findByRole('heading', {
+      level: 1,
+      name: /^Good (morning|afternoon|evening), Alex$/,
+    })
+    expect(heading.textContent).not.toContain('MacCaw')
+    expect(screen.queryByLabelText('Brain health')).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: '14 stale tasks' }))
-    expect(screen.getByTestId('active-route').textContent).toBe(
-      JSON.stringify({ kind: 'tasks', view: 'stale' }),
+    const quickAsk = screen.getByLabelText('Ask your brain')
+    fireEvent.change(quickAsk, { target: { value: 'What is on my schedule?' } })
+    fireEvent.submit(quickAsk.closest('form') as HTMLFormElement)
+
+    expect(screen.getByTestId('active-route').textContent).toBe(JSON.stringify({ kind: 'chat' }))
+    expect(window.location.search).toBe('?q=What%20is%20on%20my%20schedule%3F')
+  })
+
+  it('renders upcoming schedule conflicts, 7d/14d toggle, waiting rail, and recent activity inspector', async () => {
+    const startA = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString()
+    const endA = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString()
+    const startB = new Date(Date.now() + 2.5 * 60 * 60 * 1000).toISOString()
+    const endB = new Date(Date.now() + 3.5 * 60 * 60 * 1000).toISOString()
+    const pastIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString()
+
+    installFakeBridge({
+      query: (sql, params) => {
+        if (params[0] === 'model.aiProviders') return [{ valueJson: JSON.stringify([]) }]
+        if (isDailyBriefNoteQuery(sql)) return savedDailyBriefRows()
+        if (sql.includes('left join "interaction_event_details"')) {
+          return [
+            {
+              id: 'ev-1',
+              kind: 'event',
+              title: 'Architect Walkthrough',
+              occurred_at: startA,
+              ended_at: endA,
+              duration_seconds: 3600,
+              location: '742 Evergreen',
+              summary: null,
+              metadata_json: null,
+              original_url: null,
+              provider_name: 'Google Calendar',
+              is_all_day: 0,
+              subtype: null,
+              venue_name: null,
+            },
+            {
+              id: 'ev-2',
+              kind: 'event',
+              title: 'Dentist Appointment',
+              occurred_at: startB,
+              ended_at: endB,
+              duration_seconds: 3600,
+              location: null,
+              summary: null,
+              metadata_json: null,
+              original_url: null,
+              provider_name: 'Google Calendar',
+              is_all_day: 0,
+              subtype: null,
+              venue_name: 'Downtown Dental',
+            },
+          ]
+        }
+        if (sql.includes('from "interactions"') && !sql.includes('left join')) {
+          return [
+            {
+              id: 'int-1',
+              kind: 'email',
+              title: 'Re: Texas Gas autopay confirmation',
+              occurred_at: pastIso,
+              ended_at: null,
+              duration_seconds: null,
+              location: null,
+              summary: null,
+              body: null,
+              metadata_json: null,
+              original_url: null,
+              source_id: null,
+              created_at: pastIso,
+              updated_at: pastIso,
+              archived_at: null,
+            },
+          ]
+        }
+        if (sql.includes('from "tasks"')) {
+          return [
+            {
+              id: 't-wait',
+              title: 'Waiting on electrician invoice',
+              description: null,
+              status: 'waiting',
+              priority: null,
+              project_id: 'p-house',
+              project_name: 'House',
+              due_at: null,
+              scheduled_for: null,
+              completed_at: null,
+              origin_document_id: null,
+              origin_interaction_id: null,
+              source_record_type: null,
+              source_record_id: null,
+              created_at: pastIso,
+              updated_at: pastIso,
+              archived_at: null,
+            },
+          ]
+        }
+        return []
+      },
+    })
+
+    const inspected: string[] = []
+    renderWithProviders(
+      <InspectorSheetProvider
+        renderers={{
+          interaction: (id) => {
+            inspected.push(`interaction:${id}`)
+            return <div data-testid="inspector-interaction">{id}</div>
+          },
+          task: (id) => {
+            inspected.push(`task:${id}`)
+            return <div data-testid="inspector-task">{id}</div>
+          },
+        }}
+      >
+        <RouteProbe />
+        <TodaySurface />
+      </InspectorSheetProvider>,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: '40% indexed' }))
-    expect(screen.getByTestId('active-route').textContent).toBe(
-      JSON.stringify({ kind: 'settings', section: 'search' }),
-    )
+    expect(await screen.findByText('Architect Walkthrough')).not.toBeNull()
+    expect(screen.getByText('Dentist Appointment')).not.toBeNull()
+    expect(screen.getAllByText('Conflict')).toHaveLength(2)
+
+    const toggle14d = screen.getByRole('button', { name: '14d' })
+    fireEvent.click(toggle14d)
+    expect(toggle14d.getAttribute('aria-pressed')).toBe('true')
+
+    fireEvent.click(await screen.findByText('Architect Walkthrough'))
+    expect(await screen.findByTestId('inspector-interaction')).not.toBeNull()
+    expect(inspected).toContain('interaction:ev-1')
+
+    expect(screen.getByText('Waiting on electrician invoice')).not.toBeNull()
+    expect(screen.getByText('Re: Texas Gas autopay confirmation')).not.toBeNull()
   })
 })

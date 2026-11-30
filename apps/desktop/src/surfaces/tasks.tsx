@@ -1,19 +1,27 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Archive, CircleCheck, Clock, MoreHorizontal, Plus, XCircle } from 'lucide-react'
-import { isTaskStale, type Project, type Task, type TaskStatus } from '@local-brain/core'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Plus } from 'lucide-react'
+import {
+  isTaskStale,
+  localDateString,
+  updateTask,
+  type Project,
+  type Task,
+  type TaskStatus,
+} from '@local-brain/core'
 import { Alert } from '../components/alert'
-import { StatusBadge } from '../components/badge'
 import { Button } from '../components/button'
-import { DataList, type Column } from '../components/data-list'
 import { EmptyState } from '../components/empty-state'
+import { useInspector } from '../components/inspector-sheet'
+import { Loading } from '../components/loading'
 import { PageHead } from '../components/page-head'
 import { QueryError } from '../components/query-error'
 import {
   TaskCompletionFeedback,
   TaskCompletionFeedbackProvider,
 } from '../components/task-completion-feedback'
-import { TaskCompletionControl } from '../components/task-completion-control'
 import { TaskCreateDialog } from '../components/task-create-dialog'
+import { TaskBucketSection, TaskRowsTable } from '../components/task-list'
 import {
   PROJECT_FILTER_ALL,
   PROJECT_FILTER_NONE,
@@ -23,62 +31,92 @@ import {
   type TaskView,
 } from '../components/tasks-triage-bar'
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '../components/ui/dropdown-menu'
-import { cn, errorMessage } from '../lib/utils'
-import {
-  useAllTaskAssignees,
+  invalidateTaskViews,
   useArchiveTask,
   useBulkArchiveStaleTasks,
   useProjects,
   useSetTaskStatus,
   useTasks,
 } from '../lib/queries'
+import { errorMessage } from '../lib/utils'
 import type { TaskRouteView } from '../routing/route'
-import { useRouter } from '../routing/router'
+import {
+  computeSnoozeDate,
+  groupActiveTasks,
+  isTerminalTaskStatus,
+} from './today-task-groups'
 
 const STALE_CANCEL_REASON = 'Cleared stale backlog (>30d)'
+const SNOOZE_DAYS = 7
 
-const INLINE_STATUS_ACTIONS: ReadonlyArray<{ status: TaskStatus; label: string }> = [
-  { status: 'open', label: 'Mark open' },
-  { status: 'in_progress', label: 'Mark in progress' },
-  { status: 'waiting', label: 'Mark waiting' },
-  { status: 'blocked', label: 'Mark blocked' },
-  { status: 'cancelled', label: 'Cancel task' },
-]
+function useSnoozeTask() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, dueAt }: { id: string; dueAt: string }) => updateTask(id, { dueAt }),
+    onSuccess: (_count, input) => invalidateTaskViews(queryClient, input.id),
+  })
+}
 
-/** The Tasks surface: view/project triage bar over an interactive task list. */
+/** The Tasks surface: high-signal triage, smart active bucketing, and slide-over inspection. */
 export function TasksSurface({ initialView }: { initialView?: TaskRouteView | undefined }): ReactNode {
   const [view, setView] = useState<TaskView>(initialView ?? 'active')
   const [projectFilter, setProjectFilter] = useState<string>(PROJECT_FILTER_ALL)
   const [createOpen, setCreateOpen] = useState(false)
-  const { navigate } = useRouter()
+  const [overdueExpanded, setOverdueExpanded] = useState(true)
+  const { openInspector } = useInspector()
+
+  const today = localDateString()
   const tasks = useTasks()
   const projects = useProjects()
   const archive = useArchiveTask()
   const setStatus = useSetTaskStatus()
+  const snoozeTask = useSnoozeTask()
   const bulkCancelStale = useBulkArchiveStaleTasks()
-  const assigneesQuery = useAllTaskAssignees()
 
   useEffect(() => {
     if (initialView) setView(initialView)
   }, [initialView])
 
   const allTasks = tasks.data ?? []
+
+  const projectNamesById = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const project of projects.data ?? []) map.set(project.id, project.name)
+    return map
+  }, [projects.data])
+
   const projectOptions = useMemo(
     () => selectableProjects(projects.data ?? [], allTasks),
     [projects.data, allTasks],
   )
+
+  const projectFilteredTasks = useMemo(
+    () => allTasks.filter((task) => taskMatchesProject(task, projectFilter)),
+    [allTasks, projectFilter],
+  )
+
+  const viewCounts = useMemo<Partial<Record<TaskView, number>>>(() => {
+    let active = 0
+    let waiting = 0
+    let stale = 0
+    let completed = 0
+    for (const task of projectFilteredTasks) {
+      if (!isTerminalTaskStatus(task.status)) active += 1
+      if (task.status === 'waiting' || task.status === 'blocked') waiting += 1
+      if (isTaskStale(task)) stale += 1
+      if (task.status === 'done') completed += 1
+    }
+    return { active, waiting, stale, completed }
+  }, [projectFilteredTasks])
+
   const visibleTasks = useMemo(
-    () =>
-      allTasks.filter(
-        (task) => taskMatchesView(task, view) && taskMatchesProject(task, projectFilter),
-      ),
-    [allTasks, projectFilter, view],
+    () => projectFilteredTasks.filter((task) => taskMatchesView(task, view)),
+    [projectFilteredTasks, view],
+  )
+
+  const activeBuckets = useMemo(
+    () => (view === 'active' ? groupActiveTasks(visibleTasks, today) : null),
+    [today, view, visibleTasks],
   )
 
   const tasksState: TasksSummaryState = tasks.data
@@ -96,131 +134,16 @@ export function TasksSurface({ initialView }: { initialView?: TaskRouteView | un
     bulkCancelStale.mutate({ taskIds, reason: STALE_CANCEL_REASON }, { onSuccess })
   }
 
-  const columns: Column<Task>[] = [
-    {
-      key: 'done',
-      header: '',
-      className: 'w-9 pr-0',
-      render: (task) => (
-        <TaskCompletionControl id={task.id} title={task.title} status={task.status} />
-      ),
-    },
-    {
-      key: 'title',
-      header: 'Task',
-      render: (task) => (
-        <span
-          className={cn(
-            (task.status === 'done' || task.status === 'cancelled' || task.status === 'canceled') &&
-              'text-muted-foreground line-through',
-          )}
-        >
-          {task.title}
-        </span>
-      ),
-    },
-    {
-      key: 'status',
-      header: 'Status',
-      className: 'w-28',
-      render: (task) => <StatusBadge status={task.status} />,
-    },
-    {
-      key: 'assignee',
-      header: 'Assignee',
-      className: 'w-32',
-      render: (task) => {
-        if (assigneesQuery.isPending && !assigneesQuery.data) {
-          return <span className="text-muted-foreground" aria-label="Loading assignee">…</span>
-        }
-        if (assigneesQuery.isError && !assigneesQuery.data) {
-          return <span className="text-muted-foreground">Unavailable</span>
-        }
-        const taskAssignees = assigneesQuery.data?.get(task.id) ?? []
-        if (taskAssignees.length === 0) return <span className="text-muted-foreground">—</span>
-        return (
-          <span className="block max-w-32 truncate text-xs text-muted-foreground">
-            {taskAssignees.map((assignee) => assignee.personName).join(', ')}
-          </span>
-        )
-      },
-    },
-    {
-      key: 'due',
-      header: view === 'stale' ? 'Updated' : 'Due',
-      className: 'w-28',
-      render: (task) => (
-        <span className="font-mono text-[11px] text-muted-foreground">
-          {view === 'stale'
-            ? task.updatedAt.slice(0, 10)
-            : task.dueAt
-              ? task.dueAt.slice(0, 10)
-              : '—'}
-        </span>
-      ),
-    },
-    {
-      key: 'actions',
-      header: '',
-      className: 'w-16 text-right',
-      render: (task) => {
-        const isTerminal = isTerminalTask(task)
-        return (
-          <div className="flex items-center justify-end gap-0.5" onClick={(event) => event.stopPropagation()}>
-            {!isTerminal ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="size-7 px-0 opacity-50 hover:opacity-100"
-                aria-label={`Cancel ${task.title}`}
-                title="Cancel task"
-                disabled={setStatus.isPending}
-                onClick={() => setStatus.mutate({ id: task.id, status: 'cancelled' })}
-              >
-                <XCircle aria-hidden className="size-3.5" />
-              </Button>
-            ) : null}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="size-7 px-0 opacity-60 hover:opacity-100"
-                  aria-label={`Actions for ${task.title}`}
-                >
-                  <MoreHorizontal aria-hidden className="size-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-44">
-                {INLINE_STATUS_ACTIONS.filter((action) => action.status !== task.status).map(
-                  (action) => (
-                    <DropdownMenuItem
-                      key={action.status}
-                      onSelect={() => setStatus.mutate({ id: task.id, status: action.status })}
-                    >
-                      {action.status === 'cancelled' ? (
-                        <XCircle aria-hidden />
-                      ) : action.status === 'waiting' || action.status === 'blocked' ? (
-                        <Clock aria-hidden />
-                      ) : (
-                        <CircleCheck aria-hidden />
-                      )}
-                      {action.label}
-                    </DropdownMenuItem>
-                  ),
-                )}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" onSelect={() => archive.mutate(task.id)}>
-                  <Archive aria-hidden />
-                  Archive task
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        )
-      },
-    },
-  ]
+  const sharedTableProps = {
+    today,
+    projectNamesById,
+    actionPending: setStatus.isPending || snoozeTask.isPending,
+    onOpenTask: (task: Task) => openInspector({ kind: 'task', id: task.id }),
+    onSnooze: (task: Task) =>
+      snoozeTask.mutate({ id: task.id, dueAt: computeSnoozeDate(task.dueAt, today, SNOOZE_DAYS) }),
+    onSetStatus: (id: string, status: TaskStatus) => setStatus.mutate({ id, status }),
+    onArchive: (id: string) => archive.mutate(id),
+  }
 
   return (
     <TaskCompletionFeedbackProvider>
@@ -242,80 +165,111 @@ export function TasksSurface({ initialView }: { initialView?: TaskRouteView | un
           projectFilter={projectFilter}
           onProjectFilterChange={setProjectFilter}
           projects={projectOptions}
+          viewCounts={viewCounts}
           visibleCount={visibleTasks.length}
           tasksState={tasksState}
           bulkCancelPending={bulkCancelStale.isPending}
           onConfirmCancelStale={handleConfirmCancelStale}
         />
 
-        {archive.isError ? (
-          <Alert variant="error">Could not archive task: {errorMessage(archive.error)}</Alert>
-        ) : null}
-        {setStatus.isError ? (
-          <Alert variant="error">Could not update task status: {errorMessage(setStatus.error)}</Alert>
-        ) : null}
+        {archive.isError ? <Alert variant="error">Could not archive task: {errorMessage(archive.error)}</Alert> : null}
+        {setStatus.isError ? <Alert variant="error">Could not update task status: {errorMessage(setStatus.error)}</Alert> : null}
+        {snoozeTask.isError ? <Alert variant="error">Could not snooze task: {errorMessage(snoozeTask.error)}</Alert> : null}
         {bulkCancelStale.isError ? (
-          <Alert variant="error">
-            Could not cancel stale tasks: {errorMessage(bulkCancelStale.error)}
-          </Alert>
-        ) : null}
-        {assigneesQuery.isError ? (
-          <QueryError
-            title="Could not load task assignees"
-            error={assigneesQuery.error}
-            onRetry={() => void assigneesQuery.refetch()}
-          />
+          <Alert variant="error">Could not cancel stale tasks: {errorMessage(bulkCancelStale.error)}</Alert>
         ) : null}
         <TaskCompletionFeedback />
 
-        <DataList
-          rows={visibleTasks}
-          columns={columns}
-          rowKey={(task) => task.id}
-          isLoading={tasks.isLoading}
-          error={tasks.error}
-          errorTitle="Could not load tasks"
-          onRetry={() => void tasks.refetch()}
-          onRowClick={(task) => navigate({ kind: 'task', id: task.id })}
-          empty={(
-            <EmptyState
-              title={tasks.data?.length === 0 ? 'No tasks yet' : `No ${taskViewLabel(view).toLowerCase()} tasks`}
-              hint={
-                tasks.data?.length === 0
-                  ? 'Create a task to start tracking the work.'
-                  : projectFilter !== PROJECT_FILTER_ALL
-                    ? 'Try another view or project filter.'
-                    : 'Try another view.'
-              }
-              action={tasks.data?.length === 0 ? (
+        {tasks.isLoading ? (
+          <Loading className="px-1 py-6" />
+        ) : tasks.isError && visibleTasks.length === 0 ? (
+          <QueryError title="Could not load tasks" error={tasks.error} onRetry={() => void tasks.refetch()} />
+        ) : visibleTasks.length === 0 ? (
+          <EmptyState
+            title={tasks.data?.length === 0 ? 'No tasks yet' : `No ${taskViewLabel(view).toLowerCase()} tasks`}
+            hint={
+              tasks.data?.length === 0
+                ? 'Create a task to start tracking the work.'
+                : projectFilter !== PROJECT_FILTER_ALL
+                  ? 'Try another view or project filter.'
+                  : 'Try another view.'
+            }
+            action={
+              tasks.data?.length === 0 ? (
                 <Button size="sm" variant="primary" onClick={() => setCreateOpen(true)}>
                   <Plus aria-hidden className="size-3.5" />
                   New task
                 </Button>
-              ) : undefined}
-            />
-          )}
-          className="flex-1"
-        />
+              ) : undefined
+            }
+          />
+        ) : view === 'active' && activeBuckets ? (
+          <div className="scrollbar-thin flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pb-4">
+            {tasks.isError ? (
+              <QueryError title="Could not refresh tasks" error={tasks.error} onRetry={() => void tasks.refetch()} />
+            ) : null}
+            {activeBuckets.dueSoon.length > 0 ? (
+              <TaskBucketSection title="Due Soon & This Week" tasks={activeBuckets.dueSoon} showStatusColumn={false} dateColumnMode="due" {...sharedTableProps} />
+            ) : null}
+            {activeBuckets.upcoming.length > 0 ? (
+              <TaskBucketSection title="Upcoming" tasks={activeBuckets.upcoming} showStatusColumn={false} dateColumnMode="due" {...sharedTableProps} />
+            ) : null}
+            {activeBuckets.noDueDate.length > 0 ? (
+              <TaskBucketSection title="No Due Date" tasks={activeBuckets.noDueDate} showStatusColumn={false} dateColumnMode="due" {...sharedTableProps} />
+            ) : null}
+            {activeBuckets.overdue.length > 0 ? (
+              <TaskBucketSection
+                title={`Overdue Backlog (${activeBuckets.overdue.length})`}
+                tone="danger"
+                collapsible
+                expanded={overdueExpanded}
+                onToggleExpanded={() => setOverdueExpanded((prev) => !prev)}
+                headerAction={(
+                  <button
+                    type="button"
+                    onClick={() => setView('stale')}
+                    className="rounded-md px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                  >
+                    Triage stale
+                  </button>
+                )}
+                tasks={activeBuckets.overdue}
+                showStatusColumn={false}
+                dateColumnMode="due"
+                {...sharedTableProps}
+              />
+            ) : null}
+          </div>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
+            {tasks.isError ? (
+              <QueryError title="Could not refresh tasks" error={tasks.error} onRetry={() => void tasks.refetch()} className="m-2 shrink-0" />
+            ) : null}
+            <div className="scrollbar-thin min-h-0 flex-1 overflow-auto overscroll-contain">
+              <TaskRowsTable
+                tasks={visibleTasks}
+                showStatusColumn={view === 'all'}
+                dateColumnMode={view === 'stale' ? 'updated' : 'due'}
+                {...sharedTableProps}
+              />
+            </div>
+          </div>
+        )}
 
         <TaskCreateDialog
           open={createOpen}
           onClose={() => setCreateOpen(false)}
-          onCreated={(id) => navigate({ kind: 'task', id })}
+          onCreated={(id) => openInspector({ kind: 'task', id })}
         />
       </div>
     </TaskCompletionFeedbackProvider>
   )
 }
 
-function isTerminalTask(task: Task): boolean {
-  return task.status === 'done' || task.status === 'cancelled' || task.status === 'canceled'
-}
-
 function taskMatchesView(task: Task, view: TaskView): boolean {
   switch (view) {
     case 'active':
-      return !isTerminalTask(task)
+      return !isTerminalTaskStatus(task.status)
     case 'waiting':
       return task.status === 'waiting' || task.status === 'blocked'
     case 'stale':
@@ -334,9 +288,7 @@ function taskMatchesProject(task: Task, projectFilter: string): boolean {
 }
 
 function selectableProjects(projects: readonly Project[], tasks: readonly Task[]): Project[] {
-  const referencedIds = new Set(
-    tasks.map((task) => task.projectId).filter((id): id is string => id !== null),
-  )
+  const referencedIds = new Set(tasks.map((task) => task.projectId).filter((id): id is string => id !== null))
   return projects
     .filter((project) => {
       const status = project.status.toLowerCase()
