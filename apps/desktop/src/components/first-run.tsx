@@ -11,9 +11,16 @@ import { useBlockingModal } from '../lib/commands/use-blocking-modal'
 import { useRouter } from '../routing/router'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog'
 
-function cliAiSummary(detection: CliAiDetection | undefined, isPending: boolean): string {
+function cliAiSummary(
+  detection: CliAiDetection | undefined,
+  isPending: boolean,
+  isError: boolean,
+): string {
   if (isPending && !detection) {
     return 'Checking for locally installed Claude CLI or Codex CLI…'
+  }
+  if (isError && !detection) {
+    return 'Could not check local AI CLIs. Review AI settings.'
   }
   const claudeReady = Boolean(detection?.claude.available)
   const codexReady = Boolean(detection?.codex.available)
@@ -94,7 +101,7 @@ export function FirstRun(): ReactNode {
             <span>
               <span className="font-medium text-foreground">Local AI CLI (optional)</span>
               <span className="mt-0.5 block text-muted-foreground">
-                {cliAiSummary(cliDetection.data, cliDetection.isPending)}
+                {cliAiSummary(cliDetection.data, cliDetection.isPending, cliDetection.isError)}
               </span>
             </span>
           </li>

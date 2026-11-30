@@ -224,7 +224,7 @@ describe('serializeCliPrompt & normalizeStructuredJsonOutput', () => {
     expect(serialized.hasToolHistory).toBe(true)
     expect(serialized.prompt).toContain('User:\nFind Maya budget notes.')
     expect(serialized.prompt).toContain(
-      '<tool_call>{"name":"search_records","arguments":{"query":"Maya budget"}}</tool_call>',
+      '<tool_call>{"id":"call-1","name":"search_records","arguments":{"query":"Maya budget"}}</tool_call>',
     )
     expect(serialized.prompt).toContain('<tool_result name="search_records" call_id="call-1">')
     expect(serialized.prompt).toContain('{"count":1,"records":[{"title":"Q3 Budget"}]}')
@@ -246,20 +246,14 @@ describe('createCliLanguageModel', () => {
     vi.clearAllMocks()
   })
 
-  it('subscribes before starting and streams plain text deltas with usage and stop finishReason', async () => {
+  it('subscribes before starting and streams plain text deltas incrementally with usage and stop finishReason', async () => {
     const harness = setupEventHarness()
+    let activeRunId = ''
     cliMocks.cliAiStart.mockImplementation(async (request) => {
+      activeRunId = request.runId
       harness.callOrder.push(`start:${request.runId}`)
       queueMicrotask(() => {
         harness.emit(request.runId, { type: 'text-delta', text: 'Hello ' })
-        harness.emit(request.runId, { type: 'text-delta', text: 'world.' })
-        harness.emit(request.runId, {
-          type: 'done',
-          text: 'Hello world.',
-          model: 'claude-sonnet-4-5',
-          inputTokens: 120,
-          outputTokens: 18,
-        })
       })
     })
 
@@ -276,8 +270,25 @@ describe('createCliLanguageModel', () => {
       maxRetries: 0,
     })
 
-    const deltas: string[] = []
-    for await (const delta of result.textStream) deltas.push(delta)
+    const iterator = result.textStream[Symbol.asyncIterator]()
+    const first = await iterator.next()
+    expect(first).toEqual({ done: false, value: 'Hello ' })
+
+    harness.emit(activeRunId, { type: 'text-delta', text: 'world.' })
+    harness.emit(activeRunId, {
+      type: 'done',
+      text: 'Hello world.',
+      model: 'claude-sonnet-4-5',
+      inputTokens: 120,
+      outputTokens: 18,
+    })
+
+    const deltas = [first.value]
+    while (true) {
+      const next = await iterator.next()
+      if (next.done) break
+      deltas.push(next.value)
+    }
 
     expect(deltas).toEqual(['Hello ', 'world.'])
     expect(await result.text).toBe('Hello world.')
@@ -585,5 +596,111 @@ describe('createCliLanguageModel', () => {
       .join('')
     expect(streamedText).toBe('Summary answer.')
     expect(streamedParts.some((part) => part.type === 'tool-call')).toBe(false)
+  })
+
+  it('ignores </tool_call> inside JSON strings, preserves code-span tags, and discards unclosed frames', () => {
+    const events: ParsedStreamEvent[] = []
+    const parser = createToolCallStreamParser({
+      allowedToolNames: new Set(['remember_fact']),
+      createToolCallId: () => 'call-quoted',
+      onEvent: (event) => events.push(event),
+    })
+
+    const chunks = [
+      'Use `<tool_call>` syntax.\n',
+      '<tool_call>{"name":"remember_fact","arguments":{"claim":"Literal </tool_',
+      'call> inside value"}}</tool_call>',
+      '<tool_call>{"name":"remember_fact","arguments":{"claim":"truncated"}}',
+    ]
+    for (const chunk of chunks) parser.push(chunk)
+    parser.flush()
+
+    const visible = events
+      .filter((event): event is Extract<ParsedStreamEvent, { type: 'text' }> => event.type === 'text')
+      .map((event) => event.delta)
+      .join('')
+    const calls = events.filter(
+      (event): event is Extract<ParsedStreamEvent, { type: 'tool-call' }> =>
+        event.type === 'tool-call',
+    )
+
+    expect(visible).toBe('Use `<tool_call>` syntax.\n')
+    expect(calls).toEqual([
+      {
+        type: 'tool-call',
+        toolCallId: 'call-quoted',
+        toolName: 'remember_fact',
+        input: '{"claim":"Literal </tool_call> inside value"}',
+      },
+    ])
+  })
+
+  it('fails when toolChoice requires a tool call but the CLI returns plain text', async () => {
+    const harness = setupEventHarness()
+    cliMocks.cliAiStart.mockImplementation(async (request) => {
+      queueMicrotask(() => {
+        harness.emit(request.runId, { type: 'text-delta', text: 'No tool call here.' })
+        harness.emit(request.runId, { type: 'done', text: 'No tool call here.' })
+      })
+    })
+
+    const model = createCliLanguageModel({ provider: 'claude', model: 'sonnet' })
+    const tools = [
+      {
+        type: 'function' as const,
+        name: 'findRecords',
+        inputSchema: { type: 'object' as const, properties: { query: { type: 'string' as const } } },
+      },
+    ]
+
+    await expect(
+      model.doGenerate({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'Search' }] }],
+        tools,
+        toolChoice: { type: 'required' },
+      }),
+    ).rejects.toThrow(/did not invoke required a declared tool/i)
+
+    const { stream } = await model.doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Search' }] }],
+      tools,
+      toolChoice: { type: 'tool', toolName: 'findRecords' },
+    })
+    const parts: Array<{ type: string; error?: unknown }> = []
+    const reader = stream.getReader()
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      parts.push(value as { type: string; error?: unknown })
+    }
+    expect(parts).toContainEqual({
+      type: 'error',
+      error: expect.objectContaining({ message: expect.stringMatching(/findRecords/) }),
+    })
+  })
+
+  it('disposes the event listener when aborted while onCliAiEvent registration is pending', async () => {
+    const controller = new AbortController()
+    const unlistenSpy = vi.fn()
+    let resolveListen!: (stop: () => void) => void
+    cliMocks.onCliAiEvent.mockImplementationOnce(
+      () =>
+        new Promise<() => void>((resolve) => {
+          resolveListen = resolve
+        }),
+    )
+
+    const model = createCliLanguageModel({ provider: 'claude', model: 'sonnet' })
+    const pending = model.doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Cancel early' }] }],
+      abortSignal: controller.signal,
+    })
+
+    controller.abort()
+    resolveListen(unlistenSpy)
+
+    await expect(pending).rejects.toThrow(/abort/i)
+    expect(unlistenSpy).toHaveBeenCalledTimes(1)
+    expect(cliMocks.cliAiStart).not.toHaveBeenCalled()
   })
 })

@@ -303,7 +303,8 @@ rebuilds, and lexical fallback if unavailable.
 - Chat runs through the Vercel AI SDK (`ai`, `@ai-sdk/react`) backed by a custom
   CLI-backed `LanguageModelV3` over Tauri IPC (`cli_ai_detect`, `cli_ai_start`,
   `cli_ai_cancel`), using auto-detected local Claude CLI (`claude`) or Codex CLI
-  (`codex`) subscriptions without API keys or a hosted proxy.
+  (`codex`) sessions without Local Brain collecting or storing API keys or using
+  a hosted proxy.
 - Capture one brain identity at the start of a Chat turn. Pre/post-check reads so a
   switch discards in-flight results; pin conversation writes, generated titles, native
   mutations, and approvals to the captured path + generation.

@@ -82,6 +82,8 @@ export async function runCliAiOnce(
     resolvePromise = resolve
     rejectPromise = reject
   })
+  // Prevent unhandled-rejection warnings if `completion` settles before `await cliAiStart(...)` completes.
+  void completion.catch(() => undefined)
 
   const cleanup = (): void => {
     if (abortSignal) abortSignal.removeEventListener('abort', handleAbort)
@@ -105,7 +107,7 @@ export async function runCliAiOnce(
   if (abortSignal) abortSignal.addEventListener('abort', handleAbort, { once: true })
 
   try {
-    unlisten = await onCliAiEvent(runId, (event) => {
+    const stop = await onCliAiEvent(runId, (event) => {
       if (settled) return
       if (event.type === 'text-delta') accumulated += event.text
       else if (event.type === 'done') {
@@ -122,10 +124,12 @@ export async function runCliAiOnce(
         finish({ ok: false, error: new Error(event.message) })
       }
     })
-    if (abortSignal?.aborted) {
+    if (settled || abortSignal?.aborted) {
+      stop()
       handleAbort()
       return await completion
     }
+    unlisten = stop
     await cliAiStart({ ...request, runId })
   } catch (error) {
     void cliAiCancel(runId).catch(() => undefined)
@@ -166,8 +170,16 @@ export function createCliLanguageModel(config: CliLanguageModelConfig): Language
       const content: LanguageModelV3Content[] = []
       let finishReason: LanguageModelV3FinishReason = { unified: 'stop', raw: 'stop' }
       const isJsonOutput = options.responseFormat?.type === 'json' && !prepared.toolsEnabled
+      const requiresToolCall =
+        prepared.toolsEnabled &&
+        (options.toolChoice?.type === 'required' || options.toolChoice?.type === 'tool')
       if (prepared.toolsEnabled || (prepared.hasToolHistory && !isJsonOutput)) {
         const parsed = parseToolCallsFromText(result.text, prepared.allowedToolNames)
+        if (requiresToolCall && parsed.toolCalls.length === 0) {
+          const target =
+            options.toolChoice?.type === 'tool' ? `tool "${options.toolChoice.toolName}"` : 'a declared tool'
+          throw new Error(`CLI model did not invoke required ${target}.`)
+        }
         if (parsed.text) content.push({ type: 'text', text: parsed.text })
         for (const call of parsed.toolCalls) {
           content.push({ type: 'tool-call', ...call })
@@ -193,6 +205,9 @@ export function createCliLanguageModel(config: CliLanguageModelConfig): Language
       const prepared = prepareCliCall(options)
       const runId = crypto.randomUUID()
       const isJsonOutput = options.responseFormat?.type === 'json' && !prepared.toolsEnabled
+      const requiresToolCall =
+        prepared.toolsEnabled &&
+        (options.toolChoice?.type === 'required' || options.toolChoice?.type === 'tool')
       const useToolParser = prepared.toolsEnabled || (prepared.hasToolHistory && !isJsonOutput)
       let unlisten: (() => void) | null = null
       let closed = false
@@ -268,20 +283,34 @@ export function createCliLanguageModel(config: CliLanguageModelConfig): Language
       if (options.abortSignal) options.abortSignal.addEventListener('abort', handleAbort, { once: true })
 
       try {
-        unlisten = await onCliAiEvent(runId, (event) => {
+        const stop = await onCliAiEvent(runId, (event) => {
           if (closed || !streamController) return
           if (event.type === 'text-delta') {
             if (!event.text) return
             receivedAnyDelta = true
             feedText(event.text)
           } else if (event.type === 'done') {
-            if (!receivedAnyDelta && event.text) feedText(event.text)
+            if (!isJsonOutput && !receivedAnyDelta && event.text) feedText(event.text)
             if (parser) parser.flush()
             else if (isJsonOutput) {
               const normalized = normalizeStructuredJsonOutput(event.text || rawJsonBuffer)
               if (normalized) emitTextDelta(normalized)
             }
             closeTextIfStarted()
+            if (requiresToolCall && emittedToolCalls === 0) {
+              const target =
+                options.toolChoice?.type === 'tool'
+                  ? `tool "${options.toolChoice.toolName}"`
+                  : 'a declared tool'
+              streamController.enqueue({
+                type: 'error',
+                error: new Error(`CLI model did not invoke required ${target}.`),
+              })
+              closed = true
+              cleanup()
+              streamController.close()
+              return
+            }
             streamController.enqueue({
               type: 'response-metadata',
               id: runId,
@@ -307,10 +336,12 @@ export function createCliLanguageModel(config: CliLanguageModelConfig): Language
             streamController.close()
           }
         })
-        if (options.abortSignal?.aborted) {
+        if (closed || options.abortSignal?.aborted) {
+          stop()
           handleAbort()
           return { stream }
         }
+        unlisten = stop
         await cliAiStart({
           runId,
           provider: config.provider,

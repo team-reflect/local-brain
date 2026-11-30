@@ -360,23 +360,20 @@ export function ChatSurface({ conversationId }: { conversationId: string | undef
 
   const displayedMessages = conversationHydrated ? messages : []
   const showInitialLoading = waitingForHydration
+  const hasSavedHistory = Boolean(conversationId && (displayedMessages.length > 0 || showInitialLoading))
+  const openAiSettings = (): void => navigate({ kind: 'settings', section: 'ai-providers' })
   let chatContent: ReactNode
-  if (providerSetupState === 'loading') {
+  if (providerSetupState === 'loading' && !hasSavedHistory) {
     chatContent = (
       <div className="flex min-h-0 flex-1 items-center justify-center">
         <Loading />
       </div>
     )
-  } else if (providerSetupState === 'error') {
+  } else if (providerSetupState === 'error' && !hasSavedHistory) {
+    chatContent = <ProviderSettingsError onConfigure={openAiSettings} />
+  } else if (providerSetupState === 'missing' && !hasSavedHistory) {
     chatContent = (
-      <ProviderSettingsError onConfigure={() => navigate({ kind: 'settings', section: 'ai-providers' })} />
-    )
-  } else if (providerSetupState === 'missing') {
-    chatContent = (
-      <ConfigureProviderPrompt
-        detection={cliDetection.data}
-        onConfigure={() => navigate({ kind: 'settings', section: 'ai-providers' })}
-      />
+      <ConfigureProviderPrompt detection={cliDetection.data} onConfigure={openAiSettings} />
     )
   } else {
     chatContent = (
@@ -396,7 +393,7 @@ export function ChatSurface({ conversationId }: { conversationId: string | undef
             messages={displayedMessages}
             streamingMessageId={streamingMessageId}
             showThinking={showThinking}
-            disabled={composerPending}
+            disabled={composerPending || providerSetupState !== 'ready'}
             onSelectStarter={(prompt) => void submitMessageText(prompt, true)}
             onToolApprovalResponse={handleToolApprovalResponse}
           />
@@ -406,15 +403,28 @@ export function ChatSurface({ conversationId }: { conversationId: string | undef
             {error.message}
           </Alert>
         ) : null}
-        <ChatComposer
-          draft={draft}
-          modelOptions={chatModelOptions}
-          pending={composerPending}
-          selectedModelValue={effectiveModelValue}
-          setDraft={setDraft}
-          setSelectedModelValue={setSelectedModelValue}
-          onSubmit={onSubmit}
-        />
+        {providerSetupState === 'ready' ? (
+          <ChatComposer
+            draft={draft}
+            modelOptions={chatModelOptions}
+            pending={composerPending}
+            selectedModelValue={effectiveModelValue}
+            setDraft={setDraft}
+            setSelectedModelValue={setSelectedModelValue}
+            onSubmit={onSubmit}
+          />
+        ) : providerSetupState === 'loading' ? null : (
+          <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-xs text-muted-foreground">
+            <span>
+              {providerSetupState === 'error'
+                ? 'Could not check local AI CLI settings. Sending is unavailable until detection succeeds.'
+                : 'No signed-in Claude CLI or Codex CLI is available. Sign in to continue this chat.'}
+            </span>
+            <Button size="sm" variant="outline" onClick={openAiSettings}>
+              Open AI settings
+            </Button>
+          </div>
+        )}
       </>
     )
   }

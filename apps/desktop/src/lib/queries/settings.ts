@@ -110,12 +110,23 @@ export function useRecheckCliAi() {
         claudePath: settings.binaryPaths.claude,
         codexPath: settings.binaryPaths.codex,
       })
+      const latestSettings = await getModelSettings()
+      const pathsUnchanged =
+        latestSettings.binaryPaths.claude === settings.binaryPaths.claude &&
+        latestSettings.binaryPaths.codex === settings.binaryPaths.codex
+      if (!pathsUnchanged) {
+        return { detection, stale: true }
+      }
       const { refreshModelProvider } = await import('../ai/install-model')
-      await refreshModelProvider({ settings, detection })
-      return detection
+      await refreshModelProvider({ settings: latestSettings, detection })
+      return { detection, stale: false }
     },
-    onSuccess: (detection) => {
-      queryClient.setQueryData(['cli-ai-detection'], detection)
+    onSuccess: ({ detection, stale }) => {
+      if (!stale) {
+        queryClient.setQueryData(['cli-ai-detection'], detection)
+      } else {
+        void queryClient.invalidateQueries({ queryKey: ['cli-ai-detection'] })
+      }
       void queryClient.invalidateQueries({ queryKey: ['model-status'] })
       void queryClient.invalidateQueries({ queryKey: ['model-settings'] })
     },

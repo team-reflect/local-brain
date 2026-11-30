@@ -16,7 +16,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -157,14 +157,29 @@ fn lock_runs(
     runs.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+fn remove_run_if_owned(
+    runs: &Mutex<HashMap<String, Arc<ActiveRun>>>,
+    run_id: &str,
+    expected: &Arc<ActiveRun>,
+) {
+    let mut map = lock_runs(runs);
+    if map
+        .get(run_id)
+        .is_some_and(|current| Arc::ptr_eq(current, expected))
+    {
+        map.remove(run_id);
+    }
+}
+
 struct RunCleanupGuard {
     runs: Arc<Mutex<HashMap<String, Arc<ActiveRun>>>>,
     run_id: String,
+    active_run: Arc<ActiveRun>,
 }
 
 impl Drop for RunCleanupGuard {
     fn drop(&mut self) {
-        lock_runs(&self.runs).remove(&self.run_id);
+        remove_run_if_owned(&self.runs, &self.run_id, &self.active_run);
     }
 }
 
@@ -225,13 +240,13 @@ pub async fn cli_ai_start(
     let (binary_path, enriched_path) = match resolve_result {
         Ok(resolved) => resolved,
         Err(err) => {
-            lock_runs(&state.runs).remove(&run_id);
+            remove_run_if_owned(&state.runs, &run_id, &active_run);
             return Err(err);
         }
     };
 
     if active_run.is_cancelled() {
-        lock_runs(&state.runs).remove(&run_id);
+        remove_run_if_owned(&state.runs, &run_id, &active_run);
         let _ = app.emit(
             &format!("cli-ai:{run_id}"),
             &CliAiEvent::Error {
@@ -243,12 +258,14 @@ pub async fn cli_ai_start(
 
     let runs = Arc::clone(&state.runs);
     let run_id_for_cleanup = run_id.clone();
+    let active_run_for_cleanup = Arc::clone(&active_run);
     let spawn_result = thread::Builder::new()
         .name(format!("cli-ai-{}", provider.id()))
         .spawn(move || {
             let _guard = RunCleanupGuard {
                 runs,
                 run_id: run_id.clone(),
+                active_run: Arc::clone(&active_run),
             };
             run_cli_worker(
                 app,
@@ -261,7 +278,7 @@ pub async fn cli_ai_start(
         });
 
     if let Err(err) = spawn_result {
-        lock_runs(&state.runs).remove(&run_id_for_cleanup);
+        remove_run_if_owned(&state.runs, &run_id_for_cleanup, &active_run_for_cleanup);
         return Err(AppError::io(format!(
             "Could not spawn CLI AI worker thread: {err}"
         )));
@@ -272,14 +289,16 @@ pub async fn cli_ai_start(
 
 /// Cancel an in-flight CLI AI run by `run_id`.
 ///
-/// Succeeds even if the run has already completed or never existed.
+/// Succeeds even if the run has already completed or never existed. Keeps the
+/// `run_id` reserved until the worker finishes emitting and drops its cleanup
+/// guard, preventing late events from colliding with a reused `run_id`.
 #[tauri::command]
 pub fn cli_ai_cancel(state: State<'_, CliAiState>, run_id: String) -> AppResult<()> {
     let trimmed = run_id.trim();
     if trimmed.is_empty() {
         return Ok(());
     }
-    let active = lock_runs(&state.runs).remove(trimmed);
+    let active = lock_runs(&state.runs).get(trimmed).cloned();
     if let Some(run) = active {
         run.cancel();
     }
@@ -725,6 +744,16 @@ fn is_executable_file(path: &Path) -> bool {
     }
 }
 
+fn absolutize_executable_path(path: PathBuf) -> PathBuf {
+    if path.is_absolute() {
+        path
+    } else if let Ok(cwd) = env::current_dir() {
+        cwd.join(path)
+    } else {
+        path
+    }
+}
+
 fn resolve_binary(
     binary_name: &str,
     custom_path: Option<&str>,
@@ -733,7 +762,7 @@ fn resolve_binary(
     if let Some(custom) = non_empty_trimmed(custom_path) {
         let candidate = expand_tilde(custom, home_dir().as_deref());
         if is_executable_file(&candidate) {
-            return Ok(candidate);
+            return Ok(absolutize_executable_path(candidate));
         }
         return Err(AppError::not_found(format!(
             "Configured `{binary_name}` binary not found or not executable: {}",
@@ -747,7 +776,7 @@ fn resolve_binary(
         }
         let candidate = dir.join(binary_name);
         if is_executable_file(&candidate) {
-            return Ok(candidate);
+            return Ok(absolutize_executable_path(candidate));
         }
     }
 
@@ -766,6 +795,18 @@ enum CommandRunError {
     TimedOut,
 }
 
+fn recv_before_deadline(
+    rx: mpsc::Receiver<Vec<u8>>,
+    deadline: Instant,
+) -> Result<Vec<u8>, CommandRunError> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    match rx.recv_timeout(remaining) {
+        Ok(bytes) => Ok(bytes),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(CommandRunError::TimedOut),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Ok(Vec::new()),
+    }
+}
+
 fn run_command_with_timeout(
     cmd: &mut Command,
     timeout: Duration,
@@ -780,19 +821,22 @@ fn run_command_with_timeout(
     let mut stdout = child.stdout.take();
     let mut stderr = child.stderr.take();
 
-    let stdout_thread = thread::spawn(move || {
+    let (stdout_tx, stdout_rx) = mpsc::channel();
+    let (stderr_tx, stderr_rx) = mpsc::channel();
+
+    thread::spawn(move || {
         let mut buf = Vec::new();
         if let Some(ref mut pipe) = stdout {
             let _ = pipe.read_to_end(&mut buf);
         }
-        buf
+        let _ = stdout_tx.send(buf);
     });
-    let stderr_thread = thread::spawn(move || {
+    thread::spawn(move || {
         let mut buf = Vec::new();
         if let Some(ref mut pipe) = stderr {
             let _ = pipe.read_to_end(&mut buf);
         }
-        buf
+        let _ = stderr_tx.send(buf);
     });
 
     let deadline = Instant::now() + timeout;
@@ -815,8 +859,8 @@ fn run_command_with_timeout(
         }
     };
 
-    let stdout_bytes = stdout_thread.join().unwrap_or_default();
-    let stderr_bytes = stderr_thread.join().unwrap_or_default();
+    let stdout_bytes = recv_before_deadline(stdout_rx, deadline)?;
+    let stderr_bytes = recv_before_deadline(stderr_rx, deadline)?;
 
     Ok(Output {
         status,
@@ -865,7 +909,6 @@ fn build_codex_args(
         "--json".to_string(),
         "--ephemeral".to_string(),
         "--skip-git-repo-check".to_string(),
-        "--ignore-user-config".to_string(),
         "--sandbox".to_string(),
         "read-only".to_string(),
         "-C".to_string(),
@@ -889,6 +932,56 @@ fn build_codex_stdin(system: Option<&str>, prompt: &str) -> String {
     match non_empty_trimmed(system) {
         Some(system) => format!("{system}\n\n---\n\n{prompt}"),
         None => prompt.to_string(),
+    }
+}
+
+fn read_bounded_and_drain(mut reader: impl Read, max_bytes: usize) -> Vec<u8> {
+    let mut captured = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                if captured.len() < max_bytes {
+                    let remaining = max_bytes - captured.len();
+                    captured.extend_from_slice(&chunk[..n.min(remaining)]);
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    captured
+}
+
+fn wait_for_active_child(active_run: &ActiveRun) -> Option<ExitStatus> {
+    loop {
+        let state = {
+            let mut guard = active_run
+                .child
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let child = guard.as_mut()?;
+            if active_run.is_cancelled() {
+                let _ = child.kill();
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    *guard = None;
+                    Some(Ok(status))
+                }
+                Ok(None) => None,
+                Err(_) => {
+                    *guard = None;
+                    Some(Err(()))
+                }
+            }
+        };
+
+        match state {
+            Some(Ok(status)) => return Some(status),
+            Some(Err(())) => return None,
+            None => thread::sleep(POLL_INTERVAL),
+        }
     }
 }
 
@@ -992,10 +1085,10 @@ fn run_cli_worker(
     });
 
     let stderr_thread = thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(pipe) = stderr {
-            let _ = pipe.take(MAX_STDERR_BYTES as u64).read_to_end(&mut buf);
-        }
+        let buf = match stderr {
+            Some(pipe) => read_bounded_and_drain(pipe, MAX_STDERR_BYTES),
+            None => Vec::new(),
+        };
         String::from_utf8_lossy(&buf).into_owned()
     });
 
@@ -1025,31 +1118,27 @@ fn run_cli_worker(
     let _ = stdin_thread.join();
     let stderr_text = stderr_thread.join().unwrap_or_default();
 
-    let child = {
-        let mut guard = active_run
-            .child
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.take()
-    };
-    let exit_status = child.and_then(|mut child| child.wait().ok());
+    let exit_status = wait_for_active_child(&active_run);
 
-    let (terminal_emitted, full_text, model, input_tokens, output_tokens) = match request.provider {
-        CliAiProvider::Claude => (
-            claude_parser.terminal_emitted,
-            claude_parser.full_text,
-            claude_parser.model,
-            claude_parser.input_tokens,
-            claude_parser.output_tokens,
-        ),
-        CliAiProvider::Codex => (
-            codex_parser.terminal_emitted,
-            codex_parser.full_text,
-            codex_parser.model,
-            codex_parser.input_tokens,
-            codex_parser.output_tokens,
-        ),
-    };
+    let (terminal_emitted, full_text, model, input_tokens, output_tokens, diagnostic_error) =
+        match request.provider {
+            CliAiProvider::Claude => (
+                claude_parser.terminal_emitted,
+                claude_parser.full_text,
+                claude_parser.model,
+                claude_parser.input_tokens,
+                claude_parser.output_tokens,
+                None,
+            ),
+            CliAiProvider::Codex => (
+                codex_parser.terminal_emitted,
+                codex_parser.full_text,
+                codex_parser.model,
+                codex_parser.input_tokens,
+                codex_parser.output_tokens,
+                codex_parser.last_error,
+            ),
+        };
 
     if terminal_emitted {
         return;
@@ -1072,7 +1161,8 @@ fn run_cli_worker(
         return;
     }
 
-    let message = format_process_failure(request.provider, exit_status, &stderr_text);
+    let message = diagnostic_error
+        .unwrap_or_else(|| format_process_failure(request.provider, exit_status, &stderr_text));
     emit(CliAiEvent::Error { message });
 }
 
@@ -1342,6 +1432,7 @@ struct CodexStreamParser {
     model: Option<String>,
     input_tokens: Option<u64>,
     output_tokens: Option<u64>,
+    last_error: Option<String>,
     terminal_emitted: bool,
 }
 
@@ -1354,6 +1445,7 @@ impl CodexStreamParser {
             model: requested_model,
             input_tokens: None,
             output_tokens: None,
+            last_error: None,
             terminal_emitted: false,
         }
     }
@@ -1374,7 +1466,14 @@ impl CodexStreamParser {
         match value.get("type").and_then(Value::as_str) {
             Some("item.delta") => self.handle_item_delta(&value),
             Some("item.updated") | Some("item.completed") => self.handle_item_snapshot(&value),
-            Some("turn.failed") | Some("error") => {
+            Some("error") => {
+                // Codex may emit a recoverable top-level `error` during a retry
+                // and still finish with `turn.completed`. Retain it as a
+                // diagnostic until `turn.failed` or a non-terminal process exit.
+                self.last_error = Some(extract_codex_error(&value));
+                Vec::new()
+            }
+            Some("turn.failed") => {
                 self.terminal_emitted = true;
                 vec![CliAiEvent::Error {
                     message: extract_codex_error(&value),
@@ -1983,7 +2082,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_codex_turn_failed_and_error() {
+    fn parses_codex_turn_failed_and_recoverable_error() {
         let mut p1 = CodexStreamParser::new(None);
         let failed =
             p1.parse_line(r#"{"type":"turn.failed","error":{"message":"Rate limit hit"}}"#);
@@ -1995,15 +2094,64 @@ mod tests {
         );
         assert!(p1.terminal_emitted);
 
+        // Top-level `error` is kept as a diagnostic and does not abort a subsequent retry.
         let mut p2 = CodexStreamParser::new(None);
-        let err = p2.parse_line(r#"{"type":"error","message":"Not authenticated"}"#);
+        let err = p2.parse_line(r#"{"type":"error","message":"Transient reconnect"}"#);
+        assert!(err.is_empty());
+        assert!(!p2.terminal_emitted);
+        assert_eq!(p2.last_error.as_deref(), Some("Transient reconnect"));
+
+        let delta = p2.parse_line(
+            r#"{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Recovered"}}"#,
+        );
         assert_eq!(
-            err,
-            vec![CliAiEvent::Error {
-                message: "Not authenticated".to_string()
+            delta,
+            vec![CliAiEvent::TextDelta {
+                text: "Recovered".to_string()
+            }]
+        );
+        let done = p2.parse_line(r#"{"type":"turn.completed"}"#);
+        assert_eq!(
+            done,
+            vec![CliAiEvent::Done {
+                text: "Recovered".to_string(),
+                model: None,
+                input_tokens: None,
+                output_tokens: None,
             }]
         );
         assert!(p2.terminal_emitted);
+    }
+
+    #[test]
+    fn read_bounded_and_drain_caps_memory_while_consuming_entire_stream() {
+        let payload = vec![b'x'; 200];
+        let mut cursor = std::io::Cursor::new(payload);
+        let captured = read_bounded_and_drain(&mut cursor, 32);
+        assert_eq!(captured.len(), 32);
+        assert_eq!(cursor.position(), 200);
+    }
+
+    #[test]
+    fn remove_run_if_owned_preserves_newer_run_for_same_id() {
+        let runs = Mutex::new(HashMap::new());
+        let first = Arc::new(ActiveRun::new());
+        let second = Arc::new(ActiveRun::new());
+        lock_runs(&runs).insert("run-1".to_string(), Arc::clone(&second));
+
+        remove_run_if_owned(&runs, "run-1", &first);
+        assert!(lock_runs(&runs).contains_key("run-1"));
+
+        remove_run_if_owned(&runs, "run-1", &second);
+        assert!(!lock_runs(&runs).contains_key("run-1"));
+    }
+
+    #[test]
+    fn absolutize_executable_path_converts_relative_paths() {
+        let relative = PathBuf::from("./bin/claude");
+        let resolved = absolutize_executable_path(relative);
+        assert!(resolved.is_absolute());
+        assert!(resolved.ends_with("bin/claude"));
     }
 
     // -----------------------------------------------------------------------
@@ -2123,7 +2271,6 @@ mod tests {
                 "--json",
                 "--ephemeral",
                 "--skip-git-repo-check",
-                "--ignore-user-config",
                 "--sandbox",
                 "read-only",
                 "-C",

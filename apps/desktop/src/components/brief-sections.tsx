@@ -225,10 +225,12 @@ export interface DailyBriefPanelProps {
   generating: boolean
   error: Error | null
   loadError: Error | null
+  detectionError?: Error | null
   providersReady: boolean
   settingsLoading: boolean
   onGenerate: () => void
   onRetry: () => void
+  onRetryDetection?: () => void
   onConfigure: () => void
 }
 
@@ -239,10 +241,12 @@ export function DailyBriefPanel({
   generating,
   error,
   loadError,
+  detectionError = null,
   providersReady,
   settingsLoading,
   onGenerate,
   onRetry,
+  onRetryDetection,
   onConfigure,
 }: DailyBriefPanelProps): ReactNode {
   const hasBrief = note !== null
@@ -262,6 +266,18 @@ export function DailyBriefPanel({
         {!generating ? <RefreshCw aria-hidden className="size-3" /> : null}
         {generating ? 'Generating' : 'Regenerate'}
       </Button>
+    ) : detectionError ? (
+      onRetryDetection ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={settingsLoading}
+          onClick={onRetryDetection}
+          className="h-auto px-0 text-[11px] font-medium text-muted-foreground underline-offset-4 hover:bg-transparent hover:text-foreground hover:underline"
+        >
+          Retry AI check
+        </Button>
+      ) : null
     ) : (
       <Button
         size="sm"
@@ -280,6 +296,12 @@ export function DailyBriefPanel({
       {generating ? <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> : null}
       {generating ? 'Generating' : 'Generate'}
     </Button>
+  ) : detectionError ? (
+    onRetryDetection ? (
+      <Button size="sm" variant="outline" disabled={settingsLoading} onClick={onRetryDetection}>
+        Retry AI check
+      </Button>
+    ) : null
   ) : (
     <Button size="sm" variant="primary" disabled={settingsLoading} onClick={onConfigure}>
       Configure AI
@@ -321,6 +343,15 @@ export function DailyBriefPanel({
         ) : error ? (
           <Alert variant="error" className="mb-3">
             {error.message}
+          </Alert>
+        ) : detectionError ? (
+          <Alert variant="error" className="mb-3">
+            Could not check local AI CLI status.
+            {onRetryDetection ? (
+              <Button className="ml-2" size="sm" variant="outline" onClick={onRetryDetection}>
+                Retry
+              </Button>
+            ) : null}
           </Alert>
         ) : null}
 

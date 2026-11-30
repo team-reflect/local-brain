@@ -100,10 +100,22 @@ async function resolveCliProvider(precomputed?: {
   }
 }
 
+let providerGeneration = 0
+
+async function applyResolvedProvider(precomputed?: {
+  settings: ModelSettings
+  detection: CliAiDetection
+}): Promise<void> {
+  const generation = ++providerGeneration
+  const nextProvider = await resolveCliProvider(precomputed)
+  if (generation !== providerGeneration) return
+  setModelProvider(nextProvider)
+}
+
 /** Register the extraction pipeline and detect an active local CLI provider. */
 export async function installModel(): Promise<void> {
   installExtractionPipeline(createModelExtractor())
-  setModelProvider(await resolveCliProvider())
+  await applyResolvedProvider()
 }
 
 /** Re-detect local CLIs and (de)register the extraction model provider live. */
@@ -111,5 +123,5 @@ export async function refreshModelProvider(precomputed?: {
   settings: ModelSettings
   detection: CliAiDetection
 }): Promise<void> {
-  setModelProvider(await resolveCliProvider(precomputed))
+  await applyResolvedProvider(precomputed)
 }

@@ -173,10 +173,12 @@ export function TodaySurface(): ReactNode {
               generating={generateBrief.isPending}
               error={generateBrief.error}
               loadError={dailyBrief.error}
+              detectionError={cliDetection.error}
               providersReady={providersReady}
               settingsLoading={cliDetection.isPending}
               onGenerate={() => generateBrief.mutate()}
               onRetry={() => void dailyBrief.refetch()}
+              onRetryDetection={() => void cliDetection.refetch()}
               onConfigure={() => navigate({ kind: 'settings', section: 'ai-providers' })}
             />
 
