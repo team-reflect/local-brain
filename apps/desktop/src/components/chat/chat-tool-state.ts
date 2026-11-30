@@ -20,14 +20,35 @@ export interface ToolApprovalResponse {
   approved: boolean
 }
 
+export interface ToolPartPendingOptions {
+  /** True once the assistant turn is no longer actively streaming. */
+  settled?: boolean
+}
+
 /** Extract the tool name from the part type, e.g. 'tool-search_records' → 'search_records'. */
 export function toolNameFromPart(part: ToolPart): string {
   return part.type.startsWith('tool-') ? part.type.slice(5) : part.type
 }
 
-/** True while the model is still calling the tool or waiting for its result. */
-export function isToolPartPending(part: ToolPart): boolean {
+/**
+ * True while the model is still calling the tool or waiting for its result.
+ * When `options.settled` is true, an unfinished tool call is no longer running
+ * (the turn finished, errored, or was stopped).
+ */
+export function isToolPartPending(
+  part: ToolPart,
+  options?: ToolPartPendingOptions,
+): boolean {
+  if (options?.settled) return false
   return part.state === 'input-streaming' || part.state === 'input-available'
+}
+
+/**
+ * True when a tool call remains in a pending state (`input-streaming` or
+ * `input-available`) after its assistant turn already settled.
+ */
+export function isToolPartInterrupted(part: ToolPart, settled: boolean): boolean {
+  return settled && isToolPartPending(part)
 }
 
 /** True when a write tool is paused on an explicit user approval decision. */

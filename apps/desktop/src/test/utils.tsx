@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { setBridge } from '@local-brain/core'
 import { render, type RenderResult } from '@testing-library/react'
 import { RouterProvider } from '../routing/router'
+import { ChatSessionProvider } from '../providers/chat-session'
 import { ThemeProvider } from '../providers/theme-provider'
 import { UpdateProvider } from '../providers/update-provider'
 
@@ -187,7 +188,9 @@ function Providers({ children }: { children: ReactNode }): ReactElement {
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
         <UpdateProvider autoCheck={false}>
-          <RouterProvider>{children}</RouterProvider>
+          <RouterProvider>
+            <ChatSessionProvider>{children}</ChatSessionProvider>
+          </RouterProvider>
         </UpdateProvider>
       </QueryClientProvider>
     </ThemeProvider>

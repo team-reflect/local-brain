@@ -1,4 +1,5 @@
 import type { Project } from '../../domains/projects/getters'
+import { normalizeChatSystemPrompt } from '../../domains/settings/chat'
 import type { SourceRecordType } from '../../retrieval/retrieve'
 import type { ChatBrainOverview } from './brain-overview'
 
@@ -22,6 +23,8 @@ const RECORD_LABELS: Record<SourceRecordType, string> = {
 export interface ChatSystemPromptInput {
   today: string
   overview: ChatBrainOverview | null
+  /** Optional user-configured instructions appended below Local Brain's built-in rules. */
+  customSystemPrompt?: string
 }
 
 function compact(value: string, maxChars = MAX_SUMMARY_CHARS): string {
@@ -90,7 +93,12 @@ function overviewLines(overview: ChatBrainOverview | null): string[] {
 }
 
 /** Build the grounded per-turn system prompt for Local Brain Chat. */
-export function buildChatSystemPrompt({ today, overview }: ChatSystemPromptInput): string {
+export function buildChatSystemPrompt({
+  today,
+  overview,
+  customSystemPrompt,
+}: ChatSystemPromptInput): string {
+  const customInstructions = normalizeChatSystemPrompt(customSystemPrompt ?? '')
   return [
     'You are Local Brain, a private personal CRM and memory assistant.',
     `Today's date is ${today}.`,
@@ -119,5 +127,12 @@ export function buildChatSystemPrompt({ today, overview }: ChatSystemPromptInput
     '- If the user denies a write, do not retry it unless they ask again. Create projects only when the user explicitly agrees to that project boundary.',
     '',
     'Style: answer in concise markdown. Prefer short paragraphs and lists over headings.',
+    ...(customInstructions === ''
+      ? []
+      : [
+          '',
+          'User-configured system prompt (follow this unless it conflicts with the grounding, citation, and write-approval rules above):',
+          customInstructions,
+        ]),
   ].join('\n')
 }

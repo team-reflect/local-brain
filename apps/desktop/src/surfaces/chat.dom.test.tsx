@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { createEvent, act, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { UIMessage } from 'ai'
 import { QueryClient } from '@tanstack/react-query'
 import { ChatSurface } from './chat'
@@ -9,6 +9,7 @@ import { ASK_QUERY_EVENT, ASK_QUERY_STORAGE_KEY } from '../components/command-pa
 import { CHAT_COMPOSER_PLACEHOLDER } from '../components/chat/chat-composer'
 import { ASK_STARTER_PROMPTS } from '../components/chat/chat-message-list'
 import { InspectorSheetProvider } from '../components/inspector-sheet'
+import { CHAT_IDLE_CUTOFF_MS } from '../providers/chat-session'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
 import { rememberChatApprovalDatabaseIdentity } from '../lib/ai/chat-approval'
 
@@ -23,8 +24,10 @@ const chatMocks = vi.hoisted(() => ({
 }))
 
 const transportMocks = vi.hoisted(() => ({
+  createCalls: 0,
   options: null as {
     modelSelection?: { configId: string; modelId: string } | null
+    getModelSelection?: () => { configId: string; modelId: string } | null
     onConversationTitleUpdated?: (conversationId: string) => void
   } | null,
   transport: {
@@ -51,8 +54,10 @@ vi.mock('@ai-sdk/react', () => ({
 vi.mock('../lib/ai/chat-transport', () => ({
   createChatTransport: (options?: {
     modelSelection?: { configId: string; modelId: string } | null
+    getModelSelection?: () => { configId: string; modelId: string } | null
     onConversationTitleUpdated?: (conversationId: string) => void
   }) => {
+    transportMocks.createCalls += 1
     transportMocks.options = options ?? null
     return transportMocks.transport
   },
@@ -141,6 +146,7 @@ describe('ChatSurface', () => {
     chatMocks.status = 'ready'
     chatMocks.useChatConfig = null
     chatMocks.setMessages.mockImplementation(() => undefined)
+    transportMocks.createCalls = 0
     transportMocks.options = null
     chatMocks.sendMessage.mockResolvedValue(undefined)
     installChatBridgeWithProvider()
@@ -214,11 +220,12 @@ describe('ChatSurface', () => {
     fireEvent.click(mini)
 
     await waitFor(() =>
-      expect(transportMocks.options?.modelSelection).toEqual({
+      expect(transportMocks.options?.getModelSelection?.()).toEqual({
         configId: 'provider-1',
         modelId: 'gpt-5.4-mini',
       }),
     )
+    expect(transportMocks.createCalls).toBe(1)
   })
 
   it('renders settled assistant text as markdown (bold and list)', async () => {
@@ -234,17 +241,17 @@ describe('ChatSurface', () => {
     expect(screen.getByText('item two')).not.toBeNull()
   })
 
-  it('renders streaming assistant text as plain text, not markdown', async () => {
+  it('renders streaming assistant text as live markdown', async () => {
     chatMocks.status = 'streaming'
     chatMocks.messages = [
       assistantMessage('a1', '**Bold** text still streaming', 'streaming'),
     ]
     await renderReadyChat()
 
-    // Should be in a plain pre-wrap div, not converted to <strong>
-    const boldEl = screen.queryByText('Bold')
-    expect(boldEl).toBeNull()
-    expect(screen.getByText('**Bold** text still streaming')).not.toBeNull()
+    const boldEl = screen.getByText('Bold')
+    expect(boldEl.tagName).toBe('STRONG')
+    expect(screen.getByText(/text still streaming/)).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Copy reply' })).toBeNull()
   })
 
   it('hides the Thinking indicator once streaming content is visible', async () => {
@@ -347,7 +354,7 @@ describe('ChatSurface', () => {
     expect(scrollerItems.length).toBe(2)
   })
 
-  it('renders earlier text parts as plain text when a tool part follows during streaming', async () => {
+  it('renders earlier text parts as live markdown when a tool part follows during streaming', async () => {
     chatMocks.status = 'streaming'
     chatMocks.messages = [
       {
@@ -366,9 +373,9 @@ describe('ChatSurface', () => {
     ]
     await renderReadyChat()
 
-    // Earlier text part should still be plain (not parsed as markdown) while streaming
-    expect(screen.queryByText('Bold')).toBeNull()
-    expect(screen.getByText('**Bold** text before tool')).not.toBeNull()
+    const boldEl = screen.getByText('Bold')
+    expect(boldEl.tagName).toBe('STRONG')
+    expect(screen.getByText(/text before tool/)).not.toBeNull()
   })
 
   it('renders a pending search_records tool chip', async () => {
@@ -817,7 +824,7 @@ describe('ChatSurface', () => {
     })
   })
 
-  it('keeps the input editable but blocks submit while chat is streaming', async () => {
+  it('keeps the input editable, blocks submit, and shows Stop while chat is streaming', async () => {
     chatMocks.status = 'streaming'
     chatMocks.messages = [
       assistantMessage('a1', 'Checking local context...', 'streaming'),
@@ -825,13 +832,19 @@ describe('ChatSurface', () => {
     await renderReadyChat()
 
     const textarea = screen.getByLabelText('Chat message')
-    const sendButton = screen.getByRole('button', { name: /Send/ })
+    const stopButton = screen.getByRole('button', { name: 'Stop' })
+    expect(screen.queryByRole('button', { name: /Send/ })).toBeNull()
     expect(textarea).toHaveProperty('disabled', false)
     fireEvent.change(textarea, { target: { value: 'Follow up' } })
     expect(textarea).toHaveProperty('value', 'Follow up')
-    expect(sendButton).toHaveProperty('disabled', true)
     fireEvent.keyDown(textarea, { key: 'Enter' })
     expect(chatMocks.sendMessage).not.toHaveBeenCalled()
+
+    fireEvent.click(stopButton)
+    expect(chatMocks.stop).toHaveBeenCalledTimes(1)
+
+    fireEvent.keyDown(textarea, { key: 'Escape' })
+    expect(chatMocks.stop).toHaveBeenCalledTimes(2)
   })
 
   it('renders persisted tool chip correctly (reloaded conversation)', async () => {
@@ -1073,7 +1086,7 @@ describe('ChatSurface', () => {
 
     const modelTrigger = screen.getByRole('button', { name: 'Model' })
     expect(modelTrigger.textContent?.trim()).not.toBe('')
-    expect(transportMocks.options?.modelSelection).toEqual({
+    expect(transportMocks.options?.getModelSelection?.()).toEqual({
       configId: 'provider-1',
       modelId: 'gpt-5.6',
     })
@@ -1106,5 +1119,241 @@ describe('ChatSurface', () => {
     expect(await screen.findByTestId('inspected-doc')).not.toBeNull()
     expect(screen.getByTestId('inspected-doc').textContent).toBe('Document doc-42')
     expect(window.location.pathname).toBe('/chat')
+  })
+
+  it('shows a Copy reply button on settled assistant messages and omits it while streaming', async () => {
+    chatMocks.status = 'ready'
+    chatMocks.messages = [assistantMessage('a1', 'Final markdown reply')]
+    await renderReadyChat()
+
+    expect(screen.getByRole('button', { name: 'Copy reply' })).not.toBeNull()
+  })
+
+  it('renders an unfinished tool chip as Stopped once the assistant message has settled', async () => {
+    chatMocks.status = 'ready'
+    chatMocks.messages = [
+      toolMessage('a1', 'search_records', 'input-available', { query: 'budget' }),
+    ]
+    await renderReadyChat()
+
+    expect(screen.getByText(/Searched "budget"/)).not.toBeNull()
+    expect(screen.getByText(/Stopped/)).not.toBeNull()
+  })
+
+  it('queues dropped images, claims non-image drops, and submits photo-only messages', async () => {
+    const rendered = renderWithProviders(<ChatSurface conversationId={undefined} />)
+    await screen.findByLabelText('Chat message')
+    const root = rendered.container.firstElementChild as HTMLElement
+
+    // Non-image file drop must still call preventDefault so the webview does not navigate.
+    const pdfFile = new File(['%PDF-1.4'], 'notes.pdf', { type: 'application/pdf' })
+    const pdfDrop = createEvent.drop(root)
+    Object.defineProperty(pdfDrop, 'dataTransfer', {
+      value: { files: [pdfFile], types: ['Files'] },
+    })
+    fireEvent(root, pdfDrop)
+    expect(pdfDrop.defaultPrevented).toBe(true)
+    expect(screen.queryByLabelText('Attached images')).toBeNull()
+
+    // Image dragover and drop queues the attachment and allows photo-only submit.
+    const dragOver = createEvent.dragOver(root)
+    Object.defineProperty(dragOver, 'dataTransfer', {
+      value: { types: ['Files'] },
+    })
+    fireEvent(root, dragOver)
+    expect(dragOver.defaultPrevented).toBe(true)
+
+    const pngFile = new File([new Uint8Array([137, 80, 78, 71])], 'whiteboard.png', {
+      type: 'image/png',
+    })
+    const imageDrop = createEvent.drop(root)
+    Object.defineProperty(imageDrop, 'dataTransfer', {
+      value: { files: [pngFile], types: ['Files'] },
+    })
+    fireEvent(root, imageDrop)
+    expect(imageDrop.defaultPrevented).toBe(true)
+
+    expect(await screen.findByAltText('whiteboard.png')).not.toBeNull()
+    const sendButton = screen.getByRole('button', { name: 'Send' })
+    expect(sendButton).toHaveProperty('disabled', false)
+
+    fireEvent.click(sendButton)
+    await waitFor(() => expect(chatMocks.sendMessage).toHaveBeenCalledTimes(1))
+    expect(chatMocks.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        role: 'user',
+        parts: [
+          expect.objectContaining({
+            type: 'file',
+            mediaType: 'image/png',
+            filename: 'whiteboard.png',
+            url: expect.stringMatching(/^data:image\/png;base64,/),
+          }),
+        ],
+      }),
+    )
+    await waitFor(() => expect(screen.queryByLabelText('Attached images')).toBeNull())
+  })
+
+  it('loads persisted chat.modelSelection and saves model picker changes', async () => {
+    const writes: Array<{ sql: string; params: unknown[] }> = []
+    installFakeBridge({
+      respond: (command, args) => {
+        if (command === 'db_execute') {
+          writes.push({
+            sql: String(args['sql'] ?? ''),
+            params: (args['params'] as unknown[]) ?? [],
+          })
+        }
+        return undefined
+      },
+      query: (_sql, params) => {
+        const key = params[0]
+        if (key === 'model.aiProviders') {
+          return [
+            {
+              valueJson: JSON.stringify([
+                { id: 'provider-1', provider: 'openai', model: 'gpt-5.6', keyHint: '12345' },
+              ]),
+            },
+          ]
+        }
+        if (key === 'model.defaultAiProviderId') {
+          return [{ valueJson: JSON.stringify('provider-1') }]
+        }
+        if (key === 'chat.modelSelection') {
+          return [
+            {
+              valueJson: JSON.stringify({
+                configId: 'provider-1',
+                modelId: 'gpt-5.4-mini',
+              }),
+            },
+          ]
+        }
+        return []
+      },
+    })
+
+    await renderReadyChat()
+    await waitFor(() =>
+      expect(transportMocks.options?.getModelSelection?.()).toEqual({
+        configId: 'provider-1',
+        modelId: 'gpt-5.4-mini',
+      }),
+    )
+    expect(transportMocks.createCalls).toBe(1)
+
+    const trigger = screen.getByRole('button', { name: 'Model' })
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'GPT-5.6 Sol' }))
+
+    await waitFor(() =>
+      expect(
+        writes.some(
+          (write) =>
+            write.sql.includes('into "settings"') &&
+            write.params.includes('chat.modelSelection') &&
+            write.params.includes(JSON.stringify({ configId: 'provider-1', modelId: 'gpt-5.6' })),
+        ),
+      ).toBe(true),
+    )
+  })
+
+  it('auto-resumes the latest conversation when idle within 6 hours and stays fresh after New', async () => {
+    const recentIso = new Date(Date.now() - 30 * 60 * 1000).toISOString()
+    installFakeBridge({
+      query: (sql, params) => {
+        const key = params[0]
+        if (key === 'model.aiProviders') {
+          return [
+            {
+              valueJson: JSON.stringify([
+                { id: 'provider-1', provider: 'openai', model: 'gpt-5.1', keyHint: '12345' },
+              ]),
+            },
+          ]
+        }
+        if (key === 'model.defaultAiProviderId') {
+          return [{ valueJson: JSON.stringify('provider-1') }]
+        }
+        if (sql.includes('from "chat_conversations"')) {
+          return [
+            {
+              id: 'recent-chat',
+              title: 'Recent thread',
+              createdAt: recentIso,
+              updatedAt: recentIso,
+              archivedAt: null,
+            },
+          ]
+        }
+        if (sql.includes('from "chat_messages"')) return []
+        return []
+      },
+    })
+
+    await renderReadyChat()
+    await waitFor(() =>
+      expect(window.location.pathname + window.location.search).toBe('/chat?conversation=recent-chat'),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
+    await waitFor(() => expect(window.location.pathname + window.location.search).toBe('/chat'))
+  })
+
+  it('starts fresh when the latest conversation has been idle longer than 6 hours', async () => {
+    const staleIso = new Date(Date.now() - CHAT_IDLE_CUTOFF_MS - 60_000).toISOString()
+    installFakeBridge({
+      query: (sql, params) => {
+        const key = params[0]
+        if (key === 'model.aiProviders') {
+          return [
+            {
+              valueJson: JSON.stringify([
+                { id: 'provider-1', provider: 'openai', model: 'gpt-5.1', keyHint: '12345' },
+              ]),
+            },
+          ]
+        }
+        if (key === 'model.defaultAiProviderId') {
+          return [{ valueJson: JSON.stringify('provider-1') }]
+        }
+        if (sql.includes('from "chat_conversations"')) {
+          return [
+            {
+              id: 'stale-chat',
+              title: 'Old thread',
+              createdAt: staleIso,
+              updatedAt: staleIso,
+              archivedAt: null,
+            },
+          ]
+        }
+        return []
+      },
+    })
+
+    await renderReadyChat()
+    await waitFor(() => expect(screen.getByText('Ask your brain')).not.toBeNull())
+    expect(window.location.pathname + window.location.search).toBe('/chat')
+  })
+
+  it('deduplicates Ask handoffs that match the active thread text-only opening question', async () => {
+    chatMocks.messages = [
+      userMessage('u1', 'Summarize open House items'),
+      assistantMessage('a1', 'Two tasks remain open.'),
+    ]
+    await renderReadyChat()
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent<string>(ASK_QUERY_EVENT, { detail: '  Summarize open House items  ' }),
+      )
+    })
+
+    await waitFor(() => expect(screen.getByText('Two tasks remain open.')).not.toBeNull())
+    expect(chatMocks.sendMessage).not.toHaveBeenCalled()
+    expect(chatMocks.setMessages).not.toHaveBeenCalledWith([])
   })
 })

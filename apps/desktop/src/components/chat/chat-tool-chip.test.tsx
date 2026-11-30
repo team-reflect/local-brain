@@ -83,6 +83,15 @@ describe('isToolPartPending', () => {
   it('is not pending for output-error state', () => {
     expect(isToolPartPending({ type: 'tool-x', state: 'output-error' })).toBe(false)
   })
+
+  it('is not pending when settled is true even for input-streaming or input-available', () => {
+    expect(
+      isToolPartPending({ type: 'tool-x', state: 'input-streaming' }, { settled: true }),
+    ).toBe(false)
+    expect(
+      isToolPartPending({ type: 'tool-x', state: 'input-available' }, { settled: true }),
+    ).toBe(false)
+  })
 })
 
 describe('isToolPartAwaitingApproval', () => {
@@ -693,5 +702,77 @@ describe('ChatToolChip — unknown tool', () => {
       input: {},
     })
     expect(screen.getByText('do something')).not.toBeNull()
+  })
+})
+
+describe('ChatToolChip — settled unfinished tool calls', () => {
+  it('replaces the spinner with the normal icon and Stopped suffix for read tools when settled', () => {
+    const { container } = render(
+      <ChatToolChip
+        settled
+        part={{
+          type: 'tool-search_records',
+          toolCallId: 'tc-stop-1',
+          state: 'input-available',
+          input: { query: 'quarterly roadmap' },
+        }}
+      />,
+    )
+
+    expect(screen.getByText('Searched "quarterly roadmap" — Stopped')).not.toBeNull()
+    expect(container.querySelector('.animate-spin')).toBeNull()
+    expect(container.querySelector('svg')).not.toBeNull()
+  })
+
+  it('settles input-streaming write tools with Stopped instead of spinning forever', () => {
+    const { container } = render(
+      <ChatToolChip
+        settled
+        part={{
+          type: 'tool-create_task',
+          toolCallId: 'tc-stop-2',
+          state: 'input-streaming',
+          input: { title: 'Draft memo' },
+        }}
+      />,
+    )
+
+    expect(screen.getByText('Create task — Stopped')).not.toBeNull()
+    expect(container.querySelector('.animate-spin')).toBeNull()
+    expect(container.querySelector('svg')).not.toBeNull()
+  })
+
+  it('settles unknown pending tools with Stopped when settled', () => {
+    const { container } = render(
+      <ChatToolChip
+        settled
+        part={{
+          type: 'tool-custom_lookup',
+          toolCallId: 'tc-stop-3',
+          state: 'input-streaming',
+        }}
+      />,
+    )
+
+    expect(screen.getByText('custom lookup — Stopped')).not.toBeNull()
+    expect(container.querySelector('.animate-spin')).toBeNull()
+    expect(container.querySelector('svg')).not.toBeNull()
+  })
+
+  it('keeps spinning while not settled for pending tool calls', () => {
+    const { container } = render(
+      <ChatToolChip
+        settled={false}
+        part={{
+          type: 'tool-get_records',
+          toolCallId: 'tc-live-1',
+          state: 'input-available',
+        }}
+      />,
+    )
+
+    expect(screen.getByText('Loaded records')).not.toBeNull()
+    expect(screen.queryByText(/Stopped/)).toBeNull()
+    expect(container.querySelector('.animate-spin')).not.toBeNull()
   })
 })

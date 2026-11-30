@@ -1,388 +1,76 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type FormEvent,
-  type ReactNode,
-} from 'react'
-import { useChat } from '@ai-sdk/react'
+import type { DragEvent, FormEvent, ReactNode } from 'react'
 import { MessageSquare } from 'lucide-react'
-import { z } from 'zod'
-import {
-  createChatId,
-  updateConversationTitle,
-  type BrainInfo,
-  type ChatMessage,
-} from '@local-brain/core'
-import { lastAssistantMessageIsCompleteWithApprovalResponses, type UIMessage } from 'ai'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Alert } from '../components/alert'
 import { Button } from '../components/button'
-import {
-  ASK_QUERY_EVENT,
-  ASK_QUERY_STORAGE_KEY,
-} from '../components/command-palette'
 import { Loading } from '../components/loading'
-import {
-  buildChatModelOptions,
-  ChatComposer,
-  defaultModelValue,
-  modelSelectionForValue,
-} from '../components/chat/chat-composer'
+import { ChatComposer } from '../components/chat/chat-composer'
 import { ChatMessageList } from '../components/chat/chat-message-list'
-import {
-  messageHasAwaitingToolApproval,
-  type ToolApprovalResponse,
-} from '../components/chat/chat-tool-chip'
 import { ThreadSwitcher } from '../components/chat/thread-switcher'
-import { handleChatToolApprovalResponse } from '../lib/ai/chat-approval'
-import { createChatTransport } from '../lib/ai/chat-transport'
+import { imageFilesFrom } from '../lib/ai/chat-attachments'
 import {
-  invalidateChatTurnQueries,
-  ACTIVE_BRAIN_KEY,
-  useConversations,
-  useDeleteConversation,
-  useMessages,
-  useModelSettings,
-  useModelStatus,
-} from '../lib/queries'
+  useChatActions,
+  useChatAttachments,
+  useChatDraft,
+  useChatModel,
+  useChatState,
+  useSyncChatSurface,
+} from '../providers/chat-session'
 import { useRouter } from '../routing/router'
 
-const uiMessageSchema = z
-  .object({
-    id: z.string(),
-    role: z.enum(['system', 'user', 'assistant']),
-    parts: z.array(z.record(z.string(), z.unknown())),
-  })
-  .passthrough()
-
-function fallbackMessage(message: ChatMessage): UIMessage {
-  return {
-    id: message.id,
-    role: message.role,
-    parts: [{ type: 'text', text: message.contentText, state: 'done' }],
-  }
-}
-
-function toUiMessage(message: ChatMessage): UIMessage {
-  const parsed = uiMessageSchema.safeParse(message.uiMessageJson)
-  return parsed.success ? (parsed.data as unknown as UIMessage) : fallbackMessage(message)
-}
-
-function persistedMessages(messages: ChatMessage[] | undefined): UIMessage[] {
-  return (messages ?? []).map(toUiMessage)
-}
-
-function streamingMessageHasContent(message: UIMessage | undefined): boolean {
-  if (!message || message.role !== 'assistant') return false
-  return message.parts.some((p) => {
-    const part = p as Record<string, unknown>
-    const type = String(part['type'] ?? '')
-    const text = String(part['text'] ?? '')
-    return (
-      ((type === 'text' || type === 'reasoning') && text.length > 0) ||
-      type.startsWith('tool-')
-    )
-  })
-}
-
-function readPendingAskQuery(): string | null {
-  if (typeof window === 'undefined') return null
-  const urlQuery = new URLSearchParams(window.location.search).get('q')?.trim() || null
-  if (urlQuery) return urlQuery
-  try {
-    return window.sessionStorage.getItem(ASK_QUERY_STORAGE_KEY)?.trim() || null
-  } catch {
-    return null
-  }
-}
-
-function clearPendingAskQuery(): void {
-  if (typeof window === 'undefined') return
-  const params = new URLSearchParams(window.location.search)
-  if (params.has('q')) {
-    params.delete('q')
-    const nextSearch = params.toString()
-    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}`
-    window.history.replaceState(window.history.state, '', nextUrl)
-  }
-  try {
-    window.sessionStorage.removeItem(ASK_QUERY_STORAGE_KEY)
-  } catch {
-    // Storage may be unavailable in restricted contexts.
-  }
+function hasFileTransferTypes(dataTransfer: DataTransfer | null | undefined): boolean {
+  if (!dataTransfer?.types) return false
+  return Array.from(dataTransfer.types).includes('Files')
 }
 
 export function ChatSurface({ conversationId }: { conversationId: string | undefined }): ReactNode {
-  const [draftConversationId, setDraftConversationId] = useState(() => createChatId())
-  const [hydratedConversationId, setHydratedConversationId] = useState<string | null>(null)
-  const [selectedModelValue, setSelectedModelValue] = useState<string | null>(null)
-  const [pendingAskQuery, setPendingAskQuery] = useState<string | null>(() => readPendingAskQuery())
-  const chatId = conversationId ?? draftConversationId
-  const storedMessages = useMessages(conversationId)
-  const conversations = useConversations()
-  const modelSettings = useModelSettings()
-  const modelStatus = useModelStatus()
-  const queryClient = useQueryClient()
-  const deleteConversation = useDeleteConversation()
-  const renameConversation = useMutation({
-    mutationFn: ({ id, title }: { id: string; title: string }) =>
-      updateConversationTitle(id, title),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['chat-conversations'] })
-    },
-  })
-  const { navigate } = useRouter()
-  const chatModelOptions = useMemo(
-    () => buildChatModelOptions(modelSettings.data),
-    [modelSettings.data],
-  )
-  const effectiveModelValue = useMemo(() => {
-    const stillAvailable = selectedModelValue
-      ? chatModelOptions.some((option) => option.value === selectedModelValue)
-      : false
-    return stillAvailable
-      ? selectedModelValue
-      : defaultModelValue(modelSettings.data, chatModelOptions)
-  }, [chatModelOptions, modelSettings.data, selectedModelValue])
-  const modelSelection = useMemo(
-    () => modelSelectionForValue(chatModelOptions, effectiveModelValue),
-    [chatModelOptions, effectiveModelValue],
-  )
-  const expectedDatabasePath = queryClient.getQueryData<BrainInfo>(ACTIVE_BRAIN_KEY)?.databasePath
-  const transport = useMemo(() => createChatTransport({
-    modelSelection,
-    ...(expectedDatabasePath ? { expectedDatabasePath } : {}),
-    onConversationTitleUpdated: () => {
-      void queryClient.invalidateQueries({ queryKey: ['chat-conversations'] })
-    },
-  }), [expectedDatabasePath, modelSelection, queryClient])
-  const initialMessages = useMemo(() => persistedMessages(storedMessages.data), [storedMessages.data])
-  const [draft, setDraft] = useState('')
-  const [executingApprovalCount, setExecutingApprovalCount] = useState(0)
-  const executingApprovalCountRef = useRef(0)
-  const sendAutomaticallyWhen = useCallback<typeof lastAssistantMessageIsCompleteWithApprovalResponses>(
-    (options) =>
-      executingApprovalCountRef.current === 0 &&
-      lastAssistantMessageIsCompleteWithApprovalResponses(options),
-    [],
-  )
+  const { route, navigate } = useRouter()
+  useSyncChatSurface(conversationId, { route, navigate })
 
-  useEffect(() => {
-    const stillAvailable = selectedModelValue
-      ? chatModelOptions.some((option) => option.value === selectedModelValue)
-      : false
-    if (stillAvailable) return
-    setSelectedModelValue(defaultModelValue(modelSettings.data, chatModelOptions))
-  }, [chatModelOptions, modelSettings.data, selectedModelValue])
-
-  const chat = useChat({
-    id: chatId,
-    transport,
-    messages: initialMessages,
-    sendAutomaticallyWhen,
-    onFinish: () => {
-      invalidateChatTurnQueries(queryClient, chatId)
-    },
-  })
-  const { addToolApprovalResponse, error, messages, sendMessage, setMessages, status, stop } = chat
-  const messagesRef = useRef<UIMessage[]>(messages)
-
-  useEffect(() => {
-    messagesRef.current = messages
-  }, [messages])
-
-  useEffect(() => {
-    // `useChat` does not abort on unmount. A brain switch remounts this surface,
-    // so explicitly stop the old turn before any later tool call can read the
-    // newly active brain.
-    return () => {
-      void stop?.()
-    }
-  }, [stop])
-
-  const setChatMessages = useCallback((nextMessages: UIMessage[]) => {
-    messagesRef.current = nextMessages
-    setMessages(nextMessages)
-  }, [setMessages])
-
-  const incrementExecutingApprovalCount = useCallback((): void => {
-    const nextCount = executingApprovalCountRef.current + 1
-    executingApprovalCountRef.current = nextCount
-    setExecutingApprovalCount(nextCount)
-  }, [])
-
-  const decrementExecutingApprovalCount = useCallback((): void => {
-    const nextCount = Math.max(0, executingApprovalCountRef.current - 1)
-    executingApprovalCountRef.current = nextCount
-    setExecutingApprovalCount(nextCount)
-  }, [])
-
-  const handleToolApprovalResponse = useCallback(async (
-    response: ToolApprovalResponse,
-  ): Promise<void> => {
-    if (response.approved) incrementExecutingApprovalCount()
-    try {
-      await handleChatToolApprovalResponse(response, {
-        chatId,
-        getMessages: () => messagesRef.current,
-        queryClient,
-        setMessages: setChatMessages,
-        addToolApprovalResponse,
-        ...(expectedDatabasePath ? { expectedDatabasePath } : {}),
-      })
-    } catch {
-      // The handler keeps stale approvals visible and retryable. Any remaining
-      // storage failure must not escape the event callback as an unhandled promise.
-    } finally {
-      if (response.approved) decrementExecutingApprovalCount()
-    }
-  }, [
-    addToolApprovalResponse,
+  const { providerClosed, providerSetupState } = useChatModel()
+  const {
+    activeConversationId,
     chatId,
-    decrementExecutingApprovalCount,
-    expectedDatabasePath,
-    incrementExecutingApprovalCount,
-    queryClient,
-    setChatMessages,
-  ])
-
-  useEffect(() => {
-    if (!conversationId) setHydratedConversationId(null)
-  }, [conversationId])
-
-  useEffect(() => {
-    if (!conversationId || hydratedConversationId === conversationId || status !== 'ready' || !storedMessages.data) return
-    setChatMessages(initialMessages)
-    setHydratedConversationId(conversationId)
-  }, [conversationId, hydratedConversationId, initialMessages, setChatMessages, status, storedMessages.data])
-
-  const providerClosed = modelStatus.data && !modelStatus.data.canRun ? modelStatus.data.reason : null
-  const providerSetupState = modelSettings.isPending
-    ? 'loading'
-    : modelSettings.isError
-      ? 'error'
-      : modelSettings.data.providers.length === 0
-        ? 'missing'
-        : 'ready'
-  const pending = status === 'submitted' || status === 'streaming'
-  const conversationHydrated = !conversationId || hydratedConversationId === conversationId
-  const historyUnavailable = Boolean(conversationId && storedMessages.isError)
-  const waitingForHydration = Boolean(conversationId && !conversationHydrated && !historyUnavailable)
-  const composerPending = pending || waitingForHydration || historyUnavailable ||
-    executingApprovalCount > 0 || messages.some(messageHasAwaitingToolApproval)
-
-  // Show the generic Thinking indicator only before the first assistant content arrives.
-  const lastMessage = messages[messages.length - 1]
-  const showThinking =
-    status === 'submitted' || (status === 'streaming' && !streamingMessageHasContent(lastMessage))
-
-  // The streaming message id — last message while streaming, null otherwise.
-  const streamingMessageId = status === 'streaming' ? (lastMessage?.id ?? null) : null
-
-  const startNewChat = useCallback((): void => {
-    const nextConversationId = createChatId()
-    setDraft('')
-    setChatMessages([])
-    setDraftConversationId(nextConversationId)
-    setHydratedConversationId(null)
-    if (conversationId) {
-      navigate({ kind: 'chat' })
-    }
-  }, [conversationId, navigate, setChatMessages])
-
-  const submitMessageText = useCallback(
-    async (rawText: string, restoreDraftOnError = false): Promise<void> => {
-      const text = rawText.trim()
-      if (!text || composerPending) return
-      if (restoreDraftOnError) setDraft('')
-      try {
-        if (!conversationId) {
-          setHydratedConversationId(chatId)
-          navigate({ kind: 'chat', conversationId: chatId })
-        }
-        await sendMessage({
-          id: createChatId(),
-          role: 'user',
-          parts: [{ type: 'text', text }],
-        })
-        void queryClient.invalidateQueries({ queryKey: ['chat-conversations'] })
-        void queryClient.invalidateQueries({ queryKey: ['chat-messages', chatId] })
-      } catch {
-        if (restoreDraftOnError) setDraft(text)
-      }
-    },
-    [chatId, composerPending, conversationId, navigate, queryClient, sendMessage],
-  )
-
-  // Listen for in-place Ask handoffs (e.g., pressing ⌘K -> ⌘↵ while already on /chat).
-  useEffect(() => {
-    if (typeof window === 'undefined') return undefined
-    const onAskQuery = (event: Event): void => {
-      const detail = (event as CustomEvent<unknown>).detail
-      const nextQuery = typeof detail === 'string' ? detail.trim() : ''
-      if (!nextQuery) return
-      clearPendingAskQuery()
-      startNewChat()
-      setPendingAskQuery(nextQuery)
-    }
-    window.addEventListener(ASK_QUERY_EVENT, onAskQuery)
-    return () => window.removeEventListener(ASK_QUERY_EVENT, onAskQuery)
-  }, [startNewChat])
-
-  // Auto-submit a `?q=...` query handoff once (on a fresh thread), clearing the
-  // URL parameter so reloads never re-submit it.
-  useEffect(() => {
-    if (!pendingAskQuery) return
-    if (providerSetupState === 'missing' || providerSetupState === 'error') {
-      clearPendingAskQuery()
-      setPendingAskQuery(null)
-      return
-    }
-    if (providerSetupState !== 'ready' || composerPending) return
-
-    if (conversationId) {
-      startNewChat()
-      return
-    }
-
-    const queryToSend = pendingAskQuery
-    clearPendingAskQuery()
-    setPendingAskQuery(null)
-    void submitMessageText(queryToSend, true)
-  }, [
     composerPending,
-    conversationId,
-    pendingAskQuery,
-    providerSetupState,
+    conversations,
+    deletingConversation,
+    displayedMessages,
+    error,
+    historyUnavailable,
+    renamingConversation,
+    showThinking,
+    streamingMessageId,
+    waitingForHydration,
+  } = useChatState()
+  const {
+    attachImages,
+    deleteConversation,
+    handleToolApprovalResponse,
+    openConversation,
+    renameConversation,
     startNewChat,
-    submitMessageText,
-  ])
+    submitText,
+  } = useChatActions()
 
-  async function onSubmit(event: FormEvent): Promise<void> {
-    event.preventDefault()
-    await submitMessageText(draft, true)
-  }
-
-  async function handleRenameConversation(id: string, title: string): Promise<void> {
-    await renameConversation.mutateAsync({ id, title })
-  }
-
-  async function confirmDeleteConversation(id: string): Promise<void> {
-    await deleteConversation.mutateAsync(id)
-    if (id === conversationId) {
-      setDraft('')
-      setChatMessages([])
-      setDraftConversationId(createChatId())
-      setHydratedConversationId(null)
-      navigate({ kind: 'chat' })
+  function handleDragOver(event: DragEvent<HTMLDivElement>): void {
+    if (hasFileTransferTypes(event.dataTransfer)) {
+      event.preventDefault()
     }
   }
 
-  const displayedMessages = conversationHydrated ? messages : []
-  const showInitialLoading = waitingForHydration
+  function handleDrop(event: DragEvent<HTMLDivElement>): void {
+    if ((event.dataTransfer?.files?.length ?? 0) === 0) {
+      return
+    }
+    // Claim every file drop, matching or not: the webview's default for an
+    // unhandled file is to navigate to it, replacing the app.
+    event.preventDefault()
+    if (providerSetupState !== 'ready') return
+    const files = imageFilesFrom(event.dataTransfer)
+    if (files.length > 0) {
+      void attachImages(files)
+    }
+  }
+
   let chatContent: ReactNode
   if (providerSetupState === 'loading') {
     chatContent = (
@@ -392,11 +80,15 @@ export function ChatSurface({ conversationId }: { conversationId: string | undef
     )
   } else if (providerSetupState === 'error') {
     chatContent = (
-      <ProviderSettingsError onConfigure={() => navigate({ kind: 'settings', section: 'ai-providers' })} />
+      <ProviderSettingsError
+        onConfigure={() => navigate({ kind: 'settings', section: 'ai-providers' })}
+      />
     )
   } else if (providerSetupState === 'missing') {
     chatContent = (
-      <ConfigureProviderPrompt onConfigure={() => navigate({ kind: 'settings', section: 'ai-providers' })} />
+      <ConfigureProviderPrompt
+        onConfigure={() => navigate({ kind: 'settings', section: 'ai-providers' })}
+      />
     )
   } else {
     chatContent = (
@@ -409,7 +101,7 @@ export function ChatSurface({ conversationId }: { conversationId: string | undef
             Could not load this chat history.
           </Alert>
         ) : null}
-        {showInitialLoading ? (
+        {waitingForHydration ? (
           <div className="flex min-h-0 flex-1 items-center justify-center">
             <Loading />
           </div>
@@ -420,7 +112,7 @@ export function ChatSurface({ conversationId }: { conversationId: string | undef
             streamingMessageId={streamingMessageId}
             showThinking={showThinking}
             disabled={composerPending}
-            onSelectStarter={(prompt) => void submitMessageText(prompt, true)}
+            onSelectStarter={(prompt) => void submitText(prompt)}
             onToolApprovalResponse={handleToolApprovalResponse}
           />
         )}
@@ -429,35 +121,68 @@ export function ChatSurface({ conversationId }: { conversationId: string | undef
             {error.message}
           </Alert>
         ) : null}
-        <ChatComposer
-          draft={draft}
-          modelOptions={chatModelOptions}
-          pending={composerPending}
-          selectedModelValue={effectiveModelValue}
-          setDraft={setDraft}
-          setSelectedModelValue={setSelectedModelValue}
-          onSubmit={onSubmit}
-        />
+        <ChatComposerBar />
       </>
     )
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div
+      className="flex h-full min-h-0 flex-col"
+      onDragOver={handleDragOver}
+      onDrop={handleDrop}
+    >
       <ThreadSwitcher
-        activeId={conversationId}
-        conversations={conversations.data ?? []}
-        deleting={deleteConversation.isPending}
-        renaming={renameConversation.isPending}
+        activeId={activeConversationId}
+        conversations={conversations}
+        deleting={deletingConversation}
+        renaming={renamingConversation}
         onNew={startNewChat}
-        onOpen={(id) => navigate({ kind: 'chat', conversationId: id })}
-        onRename={handleRenameConversation}
-        onDelete={confirmDeleteConversation}
+        onOpen={openConversation}
+        onRename={renameConversation}
+        onDelete={deleteConversation}
       />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {chatContent}
       </div>
     </div>
+  )
+}
+
+function ChatComposerBar(): ReactNode {
+  const draft = useChatDraft()
+  const attachments = useChatAttachments()
+  const { modelOptions, selectedModelValue } = useChatModel()
+  const { composerPending, pending } = useChatState()
+  const {
+    attachImages,
+    removeAttachment,
+    setDraft,
+    setSelectedModelValue,
+    stop,
+    submitComposer,
+  } = useChatActions()
+
+  function onSubmit(event: FormEvent): void {
+    event.preventDefault()
+    void submitComposer()
+  }
+
+  return (
+    <ChatComposer
+      draft={draft}
+      modelOptions={modelOptions}
+      pending={composerPending}
+      streaming={pending}
+      onStop={stop}
+      selectedModelValue={selectedModelValue}
+      setDraft={setDraft}
+      setSelectedModelValue={setSelectedModelValue}
+      attachments={attachments}
+      onAttachImages={attachImages}
+      onRemoveAttachment={removeAttachment}
+      onSubmit={onSubmit}
+    />
   )
 }
 
