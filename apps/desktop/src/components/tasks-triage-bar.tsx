@@ -84,7 +84,7 @@ export function TasksTriageBar({
           <div
             role="group"
             aria-label="Task views"
-            className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border bg-secondary/50 p-0.5"
+            className="lb-segmented-track inline-flex flex-wrap items-center"
           >
             {TASK_VIEWS.map((option) => {
               const active = view === option.key
@@ -96,10 +96,8 @@ export function TasksTriageBar({
                   onClick={() => onViewChange(option.key)}
                   aria-pressed={active}
                   className={cn(
-                    'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
-                    active
-                      ? 'bg-card text-foreground shadow-2xs'
-                      : 'text-muted-foreground hover:text-foreground',
+                    'lb-segmented-item inline-flex cursor-default select-none items-center gap-1.5 px-2.5 py-1 text-xs font-medium',
+                    active && 'lb-segmented-item-active',
                   )}
                 >
                   <span>{option.label}</span>
@@ -107,10 +105,10 @@ export function TasksTriageBar({
                     <span
                       aria-hidden
                       className={cn(
-                        'lb-tabular rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none',
+                        'lb-tabular rounded-full border px-1.5 py-0.5 font-mono text-[10px] leading-none',
                         active
-                          ? 'bg-secondary text-foreground'
-                          : 'bg-background/60 text-muted-foreground',
+                          ? 'border-border/75 bg-secondary/80 text-foreground'
+                          : 'border-transparent bg-background/50 text-muted-foreground',
                       )}
                     >
                       {count}
@@ -121,7 +119,7 @@ export function TasksTriageBar({
             })}
           </div>
 
-          <p className="lb-tabular font-mono text-[11px] text-muted-foreground">
+          <p className="lb-tabular select-none font-mono text-[11px] text-muted-foreground">
             {formatTasksCountSummary(tasksState, visibleCount)}
           </p>
         </div>
@@ -137,10 +135,10 @@ export function TasksTriageBar({
               aria-pressed={projectFilter === PROJECT_FILTER_ALL}
               onClick={() => onProjectFilterChange(PROJECT_FILTER_ALL)}
               className={cn(
-                'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors',
+                'inline-flex h-7 shrink-0 cursor-default select-none items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.985]',
                 projectFilter === PROJECT_FILTER_ALL
-                  ? 'border-foreground/20 bg-foreground text-background'
-                  : 'border-border bg-card text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
+                  ? 'border-foreground/20 bg-foreground text-background shadow-2xs'
+                  : 'border-border/75 bg-card/55 text-muted-foreground backdrop-blur-xs hover:bg-foreground/[0.06] hover:text-foreground',
               )}
             >
               All
@@ -156,10 +154,10 @@ export function TasksTriageBar({
                   aria-pressed={active}
                   onClick={() => onProjectFilterChange(project.id)}
                   className={cn(
-                    'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors',
+                    'inline-flex h-7 shrink-0 cursor-default select-none items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.985]',
                     active
-                      ? 'border-primary/35 bg-accent text-accent-foreground'
-                      : 'border-border bg-card text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
+                      ? 'border-primary/35 bg-accent/80 text-accent-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                      : 'border-border/75 bg-card/55 text-muted-foreground backdrop-blur-xs hover:bg-foreground/[0.06] hover:text-foreground',
                   )}
                 >
                   <span aria-hidden className={cn('size-2 shrink-0 rounded-full', color.dot)} />
@@ -173,10 +171,10 @@ export function TasksTriageBar({
               aria-pressed={projectFilter === PROJECT_FILTER_NONE}
               onClick={() => onProjectFilterChange(PROJECT_FILTER_NONE)}
               className={cn(
-                'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors',
+                'inline-flex h-7 shrink-0 cursor-default select-none items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.985]',
                 projectFilter === PROJECT_FILTER_NONE
-                  ? 'border-primary/35 bg-accent text-accent-foreground'
-                  : 'border-border bg-card text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
+                  ? 'border-primary/35 bg-accent/80 text-accent-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                  : 'border-border/75 bg-card/55 text-muted-foreground backdrop-blur-xs hover:bg-foreground/[0.06] hover:text-foreground',
               )}
             >
               No project
@@ -186,7 +184,7 @@ export function TasksTriageBar({
       </div>
 
       {view === 'stale' && visibleCount > 0 ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/40 px-3 py-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] px-3.5 py-2.5 text-xs backdrop-blur-sm">
           <span className="text-muted-foreground">
             <span className="lb-tabular font-mono font-medium text-foreground">{visibleCount}</span>{' '}
             stale undated {taskNoun} with no updates in over 30 days.

@@ -16,7 +16,7 @@ export function UpdateNotice(): ReactNode {
 
   if (state.phase === 'downloading') {
     return (
-      <div role="status" className="px-6 py-1.5 text-xs font-medium text-muted-foreground tabular-nums">
+      <div role="status" className="select-none px-4 py-1.5 text-xs font-medium text-muted-foreground tabular-nums">
         Downloading update{state.percent !== null ? ` ${state.percent}%` : '...'}
       </div>
     )
@@ -32,11 +32,11 @@ export function UpdateNotice(): ReactNode {
   const action = ready ? restart : install
 
   return (
-    <div className="px-4 pb-2">
+    <div className="px-2.5 pb-1.5">
       <button
         type="button"
         onClick={() => void action()}
-        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-secondary/60"
+        className="flex h-8 w-full cursor-default select-none items-center gap-2 rounded-md border border-primary/20 bg-primary/[0.08] px-2.5 text-xs font-medium text-primary transition-colors hover:bg-primary/[0.14]"
       >
         <Icon className="size-3.5 shrink-0" />
         <span className="min-w-0 flex-1 truncate text-left">{label}</span>

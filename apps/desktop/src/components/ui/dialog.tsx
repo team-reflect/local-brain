@@ -33,7 +33,7 @@ function DialogOverlay({
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
       className={cn(
-        'fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-foreground/25 px-4 pt-[12vh] pb-10 backdrop-blur-[1px] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0',
+        'fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/30 px-4 pt-[12vh] pb-10 backdrop-blur-[3px] dark:bg-black/50 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0',
         className,
       )}
       {...props}
@@ -64,7 +64,7 @@ function DialogContent({
         <DialogPrimitive.Content
           data-slot="dialog-content"
           className={cn(
-            'relative z-50 my-auto flex max-h-full w-full max-w-[92vw] flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-[0_8px_28px_rgba(2,6,23,0.16)] outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95',
+            'lb-glass-popover relative z-50 my-auto flex max-h-full w-full max-w-[92vw] flex-col overflow-hidden rounded-xl text-popover-foreground outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95',
             className,
           )}
           {...props}
@@ -83,7 +83,7 @@ function DialogTitle({
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      className={cn('text-sm font-semibold text-foreground', className)}
+      className={cn('text-sm font-semibold tracking-[-0.015em] text-foreground', className)}
       {...props}
     />
   )

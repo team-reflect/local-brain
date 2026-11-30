@@ -184,7 +184,7 @@ export function ChatComposer({
   const empty = draft.trim().length === 0
   return (
     <form onSubmit={onSubmit} className="flex-none pt-3 pb-2">
-      <div className="mx-auto w-full max-w-3xl rounded-xl border border-border bg-card shadow-2xs transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/15">
+      <div className="lb-glass-input mx-auto w-full max-w-3xl rounded-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_4px_20px_rgba(0,0,0,0.06)] backdrop-blur-md transition-[border-color,box-shadow,background-color] focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20">
         <textarea
           ref={textareaRef}
           value={draft}
@@ -206,7 +206,7 @@ export function ChatComposer({
                   type="button"
                   aria-label="Model"
                   disabled={pending}
-                  className="inline-flex h-8 max-w-56 items-center gap-1.5 rounded-md border border-border/60 bg-secondary/50 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+                  className="inline-flex h-8 max-w-56 cursor-default select-none items-center gap-1.5 rounded-lg border border-border/75 bg-card/60 px-2.5 text-xs font-medium text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-[color,background-color,border-color,transform] duration-100 hover:bg-foreground/[0.06] hover:text-foreground active:scale-[0.985] disabled:pointer-events-none disabled:opacity-50"
                 >
                   <span className="truncate">{selectedOption.triggerLabel}</span>
                   <ChevronDown aria-hidden className="size-3.5 shrink-0 opacity-75" />
@@ -246,7 +246,7 @@ export function ChatComposer({
             variant="primary"
             disabled={empty || pending}
             aria-label="Send"
-            className="size-8 shrink-0 rounded-lg px-0"
+            className="size-8 shrink-0 rounded-xl px-0"
           >
             <ArrowUp aria-hidden className="size-4" />
           </Button>

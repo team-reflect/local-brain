@@ -22,6 +22,11 @@ export { call } from './ipc/invoke'
 export { appVersion, type AppInfo } from './ipc/commands'
 export { toggleDevtools } from './ipc/devtools'
 export {
+  setWindowAppearance,
+  type WindowAppearanceInput,
+  type WindowThemePreference,
+} from './ipc/window'
+export {
   cliInstall,
   cliStatus,
   cliUninstall,

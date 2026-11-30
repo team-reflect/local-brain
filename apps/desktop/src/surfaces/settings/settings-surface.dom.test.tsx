@@ -894,4 +894,34 @@ describe('SettingsSurface (Plan 08)', () => {
     expect(screen.getByText(/5d behind/)).toBeDefined()
     expect(screen.getByText(/4 stale open tasks/)).toBeDefined()
   })
+
+  it('lets the user toggle theme and window translucency in Appearance settings', () => {
+    localStorage.clear()
+    delete document.documentElement.dataset['translucent']
+
+    renderWithProviders(<SettingsSurface section="appearance" />)
+
+    expect(screen.getByText('Theme')).toBeDefined()
+    expect(screen.getByText('Window appearance')).toBeDefined()
+
+    const translucentRadio = screen.getByRole<HTMLInputElement>('radio', { name: /Translucent/ })
+    const solidRadio = screen.getByRole<HTMLInputElement>('radio', { name: /Solid/ })
+
+    expect(solidRadio.checked).toBe(true)
+    expect(translucentRadio.checked).toBe(false)
+    expect(document.documentElement.dataset['translucent']).toBe('false')
+
+    fireEvent.click(translucentRadio)
+
+    expect(translucentRadio.checked).toBe(true)
+    expect(solidRadio.checked).toBe(false)
+    expect(document.documentElement.dataset['translucent']).toBe('true')
+    expect(localStorage.getItem('appearance.translucent')).toBe('true')
+
+    fireEvent.click(solidRadio)
+
+    expect(solidRadio.checked).toBe(true)
+    expect(document.documentElement.dataset['translucent']).toBe('false')
+    expect(localStorage.getItem('appearance.translucent')).toBe('false')
+  })
 })

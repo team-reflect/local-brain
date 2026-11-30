@@ -6,12 +6,14 @@ import { registerAppCommands } from './lib/commands/app-commands'
 import { installModel } from './lib/ai/install-model'
 import { installTauriBridge } from './lib/ipc/tauri-bridge'
 import { installNativeMenu } from './lib/native-menu/menu'
+import { installNativeChromeBehaviors } from './lib/window-chrome'
 import { queryClient } from './lib/query-client'
 import { ThemeProvider } from './providers/theme-provider'
 import { UpdateProvider } from './providers/update-provider'
 import './app/globals.css'
 
 installTauriBridge()
+installNativeChromeBehaviors()
 registerAppCommands()
 installNativeMenu().catch((cause: unknown) => {
   console.error('failed to install native menu', cause)

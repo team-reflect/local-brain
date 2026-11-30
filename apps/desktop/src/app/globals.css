@@ -59,10 +59,119 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* ============================================================================
+ * Native macOS Vibrancy & Frosted-Glass Material Utilities
+ *
+ * Each utility reads surface CSS variables that resolve to crisp opaque tokens
+ * by default (and under `prefers-reduced-transparency: reduce`) and switch to
+ * calibrated frosted tints when `html[data-translucent="true"]` is active.
+ * ============================================================================ */
+
+@utility lb-sidebar-surface {
+  background-color: var(--lb-sidebar-surface-bg);
+  border-right: 1px solid var(--lb-sidebar-surface-border);
+}
+
+@utility lb-canvas-surface {
+  background-color: var(--lb-canvas-surface-bg);
+}
+
+@utility lb-topbar-surface {
+  background-color: var(--lb-topbar-surface-bg);
+  border-bottom: 1px solid var(--lb-topbar-surface-border);
+  -webkit-backdrop-filter: var(--lb-topbar-backdrop);
+  backdrop-filter: var(--lb-topbar-backdrop);
+}
+
 @utility lb-card-elevated {
-  background-color: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+  background-color: var(--lb-card-surface-bg);
+  border: 1px solid var(--lb-card-surface-border);
+  box-shadow: var(--lb-card-shadow);
+}
+
+@utility lb-empty-panel {
+  background-color: var(--lb-empty-panel-bg);
+  -webkit-backdrop-filter: var(--lb-empty-panel-backdrop);
+  backdrop-filter: var(--lb-empty-panel-backdrop);
+  box-shadow: var(--lb-empty-panel-shadow);
+}
+
+@utility lb-empty-medallion {
+  background-color: var(--lb-empty-medallion-bg);
+  -webkit-backdrop-filter: var(--lb-empty-medallion-backdrop);
+  backdrop-filter: var(--lb-empty-medallion-backdrop);
+  box-shadow: var(--lb-empty-medallion-shadow);
+}
+
+@utility lb-glass-popover {
+  background-color: var(--lb-popover-surface-bg);
+  border: 1px solid var(--lb-popover-surface-border);
+  -webkit-backdrop-filter: var(--lb-popover-backdrop);
+  backdrop-filter: var(--lb-popover-backdrop);
+  box-shadow: var(--lb-popover-shadow);
+}
+
+@utility lb-glass-input {
+  background-color: var(--lb-input-surface-bg);
+  border: 1px solid var(--lb-input-surface-border);
+  box-shadow: var(--lb-input-shadow);
+}
+
+@utility lb-segmented-track {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 0.5rem;
+  background-color: var(--lb-segmented-track-bg);
+  border: 1px solid var(--lb-segmented-track-border);
+}
+
+@utility lb-segmented-item {
+  border-radius: calc(0.5rem - 2px);
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+  transition:
+    color 120ms ease,
+    background-color 120ms ease,
+    box-shadow 120ms ease;
+
+  &:not(.lb-segmented-item-active) {
+    color: hsl(var(--muted-foreground));
+  }
+
+  &:not(.lb-segmented-item-active):hover {
+    color: hsl(var(--foreground));
+  }
+}
+
+@utility lb-segmented-item-active {
+  border-radius: calc(0.5rem - 2px);
+  background-color: var(--lb-segmented-active-bg);
+  color: hsl(var(--foreground));
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+  box-shadow: var(--lb-segmented-active-shadow);
+}
+
+@utility lb-nav-active {
+  background-color: hsl(var(--lb-nav-active-bg));
+  color: hsl(var(--foreground));
+  box-shadow: inset 0 0 0 1px hsl(var(--lb-nav-active-ring));
+}
+
+@utility lb-window-rim {
+  &::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 60;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px hsl(var(--lb-window-rim));
+  }
 }
 
 @utility lb-inline-code {
@@ -134,6 +243,46 @@
   --lb-status-danger: 0 72% 51%;
   --lb-scrollbar-thumb: 36 10% 80%;
   --lb-scrollbar-thumb-hover: 36 10% 66%;
+
+  /* Native glass & hairline tokens (Solid Light defaults). */
+  --lb-glass-border: 220 14% 12% / 0.08;
+  --lb-specular-top: 0 0% 100% / 0.78;
+  --lb-popover-ring: 0 0% 100% / 0.65;
+  --lb-window-rim: 220 14% 12% / 0.08;
+  --lb-nav-active-bg: 40 12% 91% / 0.9;
+  --lb-nav-active-ring: 220 14% 12% / 0.06;
+
+  --lb-sidebar-surface-bg: hsl(var(--lb-sidebar));
+  --lb-sidebar-surface-border: hsl(var(--border));
+  --lb-canvas-surface-bg: hsl(var(--background));
+  --lb-topbar-surface-bg: hsl(var(--background));
+  --lb-topbar-surface-border: hsl(var(--border));
+  --lb-topbar-backdrop: none;
+  --lb-card-surface-bg: hsl(var(--card));
+  --lb-card-surface-border: hsl(var(--border));
+  --lb-card-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+  --lb-empty-panel-bg: hsl(var(--card));
+  --lb-empty-panel-backdrop: none;
+  --lb-empty-panel-shadow: none;
+  --lb-empty-medallion-bg: hsl(var(--card));
+  --lb-empty-medallion-backdrop: none;
+  --lb-empty-medallion-shadow: 0 1px 3px rgb(0 0 0 / 0.05);
+  --lb-popover-surface-bg: hsl(var(--popover));
+  --lb-popover-surface-border: hsl(var(--border));
+  --lb-popover-backdrop: none;
+  --lb-popover-shadow:
+    0 12px 32px rgb(0 0 0 / 0.12),
+    0 2px 6px rgb(0 0 0 / 0.06),
+    inset 0 0 0 1px hsl(var(--lb-popover-ring));
+  --lb-input-surface-bg: hsl(var(--card));
+  --lb-input-surface-border: hsl(var(--input));
+  --lb-input-shadow: inset 0 1px 2px rgb(0 0 0 / 0.04);
+  --lb-segmented-track-bg: hsl(var(--secondary));
+  --lb-segmented-track-border: hsl(var(--border) / 0.8);
+  --lb-segmented-active-bg: hsl(var(--card));
+  --lb-segmented-active-shadow:
+    0 1px 2px rgb(0 0 0 / 0.08),
+    inset 0 1px 0 hsl(var(--lb-specular-top));
 }
 
 .dark {
@@ -178,6 +327,148 @@
   --lb-status-danger: 0 72% 58%;
   --lb-scrollbar-thumb: 240 5% 26%;
   --lb-scrollbar-thumb-hover: 240 5% 36%;
+
+  /* Native glass & hairline tokens (Solid Dark defaults). */
+  --lb-glass-border: 0 0% 100% / 0.09;
+  --lb-specular-top: 0 0% 100% / 0.07;
+  --lb-popover-ring: 0 0% 100% / 0.1;
+  --lb-window-rim: 0 0% 100% / 0.1;
+  --lb-nav-active-bg: 240 4% 16% / 0.9;
+  --lb-nav-active-ring: 0 0% 100% / 0.07;
+
+  --lb-card-shadow:
+    0 1px 3px rgb(0 0 0 / 0.28),
+    inset 0 1px 0 hsl(var(--lb-specular-top));
+  --lb-popover-shadow:
+    0 18px 48px rgb(0 0 0 / 0.52),
+    0 4px 12px rgb(0 0 0 / 0.3),
+    inset 0 0 0 1px hsl(var(--lb-popover-ring));
+  --lb-input-shadow: inset 0 1px 2px rgb(0 0 0 / 0.26);
+  --lb-segmented-active-bg: hsl(var(--lb-surface-elevated));
+  --lb-segmented-active-shadow:
+    0 1px 2px rgb(0 0 0 / 0.34),
+    inset 0 1px 0 hsl(var(--lb-specular-top));
+}
+
+/* ============================================================================
+ * Translucent Material Tier (macOS NSVisualEffectView Vibrancy)
+ * ============================================================================ */
+
+html[data-translucent='true'] {
+  --lb-sidebar-surface-bg: hsl(var(--lb-sidebar) / 0.62);
+  --lb-sidebar-surface-border: hsl(var(--lb-glass-border));
+  --lb-canvas-surface-bg: hsl(var(--background) / 0.84);
+  --lb-topbar-surface-bg: hsl(var(--background) / 0.72);
+  --lb-topbar-surface-border: hsl(var(--lb-glass-border));
+  --lb-topbar-backdrop: blur(16px) saturate(140%);
+  --lb-card-surface-bg: hsl(var(--card) / 0.78);
+  --lb-card-surface-border: hsl(var(--lb-glass-border));
+  --lb-card-shadow:
+    0 1px 3px rgb(0 0 0 / 0.05),
+    inset 0 1px 0 hsl(var(--lb-specular-top));
+  --lb-empty-panel-bg: hsl(var(--card) / 0.45);
+  --lb-empty-panel-backdrop: blur(4px);
+  --lb-empty-panel-shadow: inset 0 1px 0 hsl(0 0% 100% / 0.35);
+  --lb-empty-medallion-bg: hsl(var(--card) / 0.65);
+  --lb-empty-medallion-backdrop: blur(8px);
+  --lb-empty-medallion-shadow:
+    inset 0 1px 0 hsl(0 0% 100% / 0.45),
+    0 2px 8px rgb(0 0 0 / 0.06);
+  --lb-popover-surface-bg: hsl(var(--popover) / 0.86);
+  --lb-popover-surface-border: hsl(var(--lb-glass-border));
+  --lb-popover-backdrop: blur(24px) saturate(160%);
+  --lb-input-surface-bg: hsl(var(--card) / 0.68);
+  --lb-input-surface-border: hsl(var(--lb-glass-border));
+  --lb-input-shadow:
+    inset 0 1px 2px rgb(0 0 0 / 0.04),
+    inset 0 0 0 1px hsl(0 0% 100% / 0.35);
+  --lb-segmented-track-bg: hsl(220 14% 12% / 0.055);
+  --lb-segmented-track-border: hsl(var(--lb-glass-border));
+  --lb-segmented-active-bg: hsl(var(--card) / 0.9);
+  --lb-nav-active-bg: 220 14% 12% / 0.07;
+}
+
+html.dark[data-translucent='true'] {
+  --lb-sidebar-surface-bg: hsl(var(--lb-sidebar) / 0.56);
+  --lb-sidebar-surface-border: hsl(var(--lb-glass-border));
+  --lb-canvas-surface-bg: hsl(var(--background) / 0.78);
+  --lb-topbar-surface-bg: hsl(var(--background) / 0.62);
+  --lb-topbar-surface-border: hsl(var(--lb-glass-border));
+  --lb-topbar-backdrop: blur(16px) saturate(140%);
+  --lb-card-surface-bg: hsl(var(--card) / 0.72);
+  --lb-card-surface-border: hsl(var(--lb-glass-border));
+  --lb-card-shadow:
+    0 2px 6px rgb(0 0 0 / 0.28),
+    inset 0 1px 0 hsl(var(--lb-specular-top));
+  --lb-empty-panel-bg: hsl(var(--card) / 0.45);
+  --lb-empty-panel-backdrop: blur(4px);
+  --lb-empty-panel-shadow: inset 0 1px 0 hsl(0 0% 100% / 0.06);
+  --lb-empty-medallion-bg: hsl(var(--card) / 0.65);
+  --lb-empty-medallion-backdrop: blur(8px);
+  --lb-empty-medallion-shadow:
+    inset 0 1px 0 hsl(0 0% 100% / 0.12),
+    0 2px 8px rgb(0 0 0 / 0.18);
+  --lb-popover-surface-bg: hsl(var(--popover) / 0.86);
+  --lb-popover-surface-border: hsl(var(--lb-glass-border));
+  --lb-popover-backdrop: blur(24px) saturate(160%);
+  --lb-input-surface-bg: hsl(var(--card) / 0.58);
+  --lb-input-surface-border: hsl(var(--lb-glass-border));
+  --lb-input-shadow:
+    inset 0 1px 2px rgb(0 0 0 / 0.32),
+    inset 0 1px 0 hsl(0 0% 100% / 0.04);
+  --lb-segmented-track-bg: hsl(0 0% 100% / 0.055);
+  --lb-segmented-track-border: hsl(var(--lb-glass-border));
+  --lb-segmented-active-bg: hsl(0 0% 100% / 0.12);
+  --lb-nav-active-bg: 0 0% 100% / 0.09;
+}
+
+/* Native macOS unfocused-window chrome dimming. */
+html[data-window-focused='false'] {
+  --lb-nav-active-bg: 220 14% 12% / 0.04;
+  --lb-nav-active-ring: 220 14% 12% / 0.035;
+}
+
+html.dark[data-window-focused='false'] {
+  --lb-nav-active-bg: 0 0% 100% / 0.05;
+  --lb-nav-active-ring: 0 0% 100% / 0.04;
+}
+
+/* Respect macOS "Reduce transparency" accessibility preference with full solid fallbacks. */
+@media (prefers-reduced-transparency: reduce) {
+  html[data-translucent='true'],
+  html.dark[data-translucent='true'] {
+    --lb-sidebar-surface-bg: hsl(var(--lb-sidebar));
+    --lb-sidebar-surface-border: hsl(var(--border));
+    --lb-canvas-surface-bg: hsl(var(--background));
+    --lb-topbar-surface-bg: hsl(var(--background));
+    --lb-topbar-surface-border: hsl(var(--border));
+    --lb-topbar-backdrop: none;
+    --lb-card-surface-bg: hsl(var(--card));
+    --lb-card-surface-border: hsl(var(--border));
+    --lb-empty-panel-bg: hsl(var(--card));
+    --lb-empty-panel-backdrop: none;
+    --lb-empty-panel-shadow: none;
+    --lb-empty-medallion-bg: hsl(var(--card));
+    --lb-empty-medallion-backdrop: none;
+    --lb-popover-surface-bg: hsl(var(--popover));
+    --lb-popover-surface-border: hsl(var(--border));
+    --lb-popover-backdrop: none;
+    --lb-input-surface-bg: hsl(var(--card));
+    --lb-input-surface-border: hsl(var(--input));
+    --lb-segmented-track-bg: hsl(var(--secondary));
+    --lb-segmented-track-border: hsl(var(--border) / 0.8);
+    --lb-segmented-active-bg: hsl(var(--card));
+  }
+
+  html.dark[data-translucent='true'] {
+    --lb-segmented-active-bg: hsl(var(--lb-surface-elevated));
+  }
+
+  [data-slot='drawer-overlay'],
+  [data-slot='dialog-overlay'] {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 @theme inline {
@@ -207,8 +498,8 @@
   --radius-xl: calc(var(--radius) + 4px);
 
   --font-sans:
-    'Inter', 'Inter Variable', ui-sans-serif, system-ui, -apple-system,
-    'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Inter', 'Inter Variable',
+    ui-sans-serif, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   --font-mono:
     ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Monaco, Consolas,
     'Liberation Mono', monospace;
@@ -243,7 +534,8 @@
   [contenteditable='true'],
   [contenteditable=''],
   .lb-prose,
-  pre {
+  pre,
+  [data-selectable='true'] {
     -webkit-user-select: text;
     user-select: text;
   }
@@ -256,8 +548,59 @@
     font-size: 13px;
     line-height: 1.5;
     letter-spacing: -0.006em;
+    cursor: default;
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+  }
+
+  /* Let native macOS NSVisualEffectView vibrancy shine through when enabled. */
+  html[data-translucent='true'],
+  html[data-translucent='true'] body {
+    background-color: transparent;
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    html[data-translucent='true'],
+    html[data-translucent='true'] body {
+      background-color: hsl(var(--background));
+    }
+  }
+
+  /* Native macOS selection & cursor discipline: UI chrome is non-selectable
+     with an arrow cursor, while readable content and editable fields remain
+     cleanly text-selectable. */
+  button,
+  nav,
+  aside,
+  header,
+  th,
+  kbd,
+  [role='tablist'],
+  [role='tab'],
+  [role='menu'],
+  [role='menuitem'] {
+    -webkit-user-select: none;
+    user-select: none;
+    cursor: default;
+  }
+
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='button']):not(
+      [type='submit']
+    ),
+  textarea,
+  [contenteditable='true'] {
+    cursor: text;
+  }
+
+  aside nav,
+  header {
+    transition: opacity 150ms ease;
+  }
+
+  html[data-window-focused='false'] aside nav,
+  html[data-window-focused='false'] header {
+    opacity: 0.88;
   }
 
   /* Subtle custom scrollbars across scrollable workspace panes. */

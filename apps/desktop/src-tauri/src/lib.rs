@@ -15,6 +15,7 @@ mod embed;
 mod error;
 mod fs;
 mod skill;
+mod window;
 
 pub use error::{AppError, AppResult};
 
@@ -62,6 +63,7 @@ pub fn run() {
             commands::app_version,
             commands::database_path,
             devtools::toggle_devtools,
+            window::set_window_appearance,
             cli::cli_status,
             cli::cli_install,
             cli::cli_uninstall,

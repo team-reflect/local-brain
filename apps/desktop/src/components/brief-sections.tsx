@@ -156,11 +156,11 @@ export function BriefSections({ content }: { content: string }): ReactNode {
       {primarySection ? (
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center gap-2">
-            <h3 className="text-[13px] font-semibold tracking-tight text-foreground">
+            <h3 className="text-[13px] font-semibold tracking-[-0.01em] text-foreground">
               {primarySection.title}
             </h3>
             {primarySection.bulletCount > 0 ? (
-              <span className="lb-tabular rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
+              <span className="lb-tabular select-none rounded-full border border-border/75 bg-secondary/75 px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
                 {primarySection.bulletCount}
               </span>
             ) : null}
@@ -170,7 +170,7 @@ export function BriefSections({ content }: { content: string }): ReactNode {
       ) : null}
 
       {secondarySections.length > 0 ? (
-        <div className="divide-y divide-border/70 border-t border-border/70 pt-1">
+        <div className="divide-y divide-border/65 border-t border-border/65 pt-1">
           {secondarySections.map((section) => {
             const expanded = openSections.has(section.id)
             return (
@@ -179,7 +179,7 @@ export function BriefSections({ content }: { content: string }): ReactNode {
                   type="button"
                   aria-expanded={expanded}
                   onClick={() => toggleSection(section.id)}
-                  className="flex w-full items-center justify-between gap-2 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-secondary/60"
+                  className="flex w-full cursor-default select-none items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-foreground/[0.045]"
                 >
                   <span className="flex min-w-0 items-center gap-1.5">
                     {expanded ? (
@@ -194,10 +194,10 @@ export function BriefSections({ content }: { content: string }): ReactNode {
                   {section.bulletCount > 0 ? (
                     <span
                       className={cn(
-                        'lb-tabular shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none',
+                        'lb-tabular shrink-0 rounded-full border px-1.5 py-0.5 font-mono text-[10px] leading-none',
                         expanded
-                          ? 'bg-accent text-accent-foreground'
-                          : 'bg-secondary text-muted-foreground',
+                          ? 'border-primary/25 bg-accent/75 text-accent-foreground'
+                          : 'border-border/75 bg-secondary/70 text-muted-foreground',
                       )}
                     >
                       {section.bulletCount}
