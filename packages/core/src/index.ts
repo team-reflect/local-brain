@@ -117,8 +117,11 @@ export {
   type TaskAssignee,
 } from './domains/tasks/getters'
 export {
+  isOpenTaskStatus,
+  isTaskStale,
   isTaskStatus,
   OPEN_TASK_STATUSES,
+  STALE_TASK_DAYS,
   TASK_STATUSES,
   TERMINAL_TASK_STATUSES,
   type TaskStatus,
@@ -128,6 +131,9 @@ export {
   updateTask,
   completeTask,
   setTaskCompleted,
+  setTaskStatus,
+  bulkArchiveStaleTasks,
+  cancelTasks,
   archiveTask,
   type NewTask,
   type TaskPatch,
@@ -444,10 +450,18 @@ export {
   keychainDelete,
 } from './ipc/storage'
 
-// Destructive-operation maintenance (hard delete + derived-index rebuild)
+// Destructive-operation maintenance (hard delete + derived-index rebuild + brain health)
 export {
+  ACTIVE_SOURCE_WINDOW_DAYS,
+  MANUAL_SOURCE_SLUGS,
+  STALE_SOURCE_DAYS,
+  getBrainHealth,
   hardDeleteRecord,
   rebuildSearchIndexes,
+  type BrainHealth,
+  type BrainHealthEmbeddings,
+  type BrainHealthOptions,
+  type BrainHealthSource,
   type DeletableKind,
 } from './domains/maintenance'
 

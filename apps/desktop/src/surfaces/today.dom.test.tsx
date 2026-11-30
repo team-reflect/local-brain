@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { TodaySurface } from './today'
+import { useRouter } from '../routing/router'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
 
 const aiMocks = vi.hoisted(() => ({
@@ -35,6 +36,10 @@ function savedDailyBriefRows(): unknown[] {
   ]
 }
 
+function isDailyBriefNoteQuery(sql: string): boolean {
+  return sql.includes('select * from "ai_notes"')
+}
+
 function installTodayBridge({ hasBrief }: { hasBrief: boolean }): void {
   installFakeBridge({
     query: (sql, params) => {
@@ -51,7 +56,7 @@ function installTodayBridge({ hasBrief }: { hasBrief: boolean }): void {
       if (firstParam === 'model.defaultAiProviderId') {
         return [{ valueJson: JSON.stringify('provider-1') }]
       }
-      if (sql.includes('from "ai_notes"')) {
+      if (isDailyBriefNoteQuery(sql)) {
         return hasBrief ? savedDailyBriefRows() : []
       }
       return []
@@ -108,7 +113,7 @@ describe('TodaySurface daily brief', () => {
           return [{ valueJson: JSON.stringify([]) }]
         }
         if (firstParam === 'model.defaultAiProviderId') return []
-        if (sql.includes('from "ai_notes"')) {
+        if (isDailyBriefNoteQuery(sql)) {
           briefAttempts += 1
           return briefAttempts === 1
             ? Promise.reject(new Error('daily brief unavailable'))
@@ -145,7 +150,7 @@ describe('TodaySurface daily brief', () => {
         if (firstParam === 'model.defaultAiProviderId') {
           return [{ valueJson: JSON.stringify('provider-1') }]
         }
-        if (sql.includes('from "ai_notes"')) {
+        if (isDailyBriefNoteQuery(sql)) {
           briefAttempts += 1
           return briefAttempts === 1
             ? savedDailyBriefRows()
@@ -163,5 +168,128 @@ describe('TodaySurface daily brief', () => {
     expect(screen.getByText('ship the launch checklist.')).not.toBeNull()
     expect(screen.queryByText(/Generate a grounded brief/)).toBeNull()
     expect(briefAttempts).toBe(2)
+  })
+
+  it('renders CLI-written daily briefs without desktop providers or auto-regeneration', async () => {
+    installFakeBridge({
+      query: (sql, params) => {
+        const firstParam = params[0]
+        if (firstParam === 'model.aiProviders') {
+          return [{ valueJson: JSON.stringify([]) }]
+        }
+        if (firstParam === 'model.defaultAiProviderId') return []
+        if (isDailyBriefNoteQuery(sql)) {
+          return [
+            {
+              id: 'cli-brief-1',
+              kind: 'daily_brief',
+              interactionId: null,
+              documentId: null,
+              subjectType: 'daily_brief',
+              subjectId: '2026-11-30',
+              title: 'Daily brief - 2026-11-30',
+              content: '**CLI synthesis:** Reply to Maya before noon.',
+              contentFormat: 'markdown',
+              model: null,
+              promptFingerprint: null,
+              sourceId: null,
+              metadataJson: null,
+              generatedAt: '2026-11-30T07:30:00.000Z',
+              createdAt: '2026-11-30T07:30:00.000Z',
+              updatedAt: '2026-11-30T07:30:00.000Z',
+            },
+          ]
+        }
+        return []
+      },
+    })
+
+    renderWithProviders(<TodaySurface />)
+
+    expect(await screen.findByText('CLI synthesis:')).not.toBeNull()
+    expect(screen.getByText('Reply to Maya before noon.')).not.toBeNull()
+    expect(screen.getByText(/^Generated /)).not.toBeNull()
+    expect(aiMocks.generateTodayDailyBrief).not.toHaveBeenCalled()
+  })
+})
+
+function RouteProbe() {
+  const { route } = useRouter()
+  return <output data-testid="active-route">{JSON.stringify(route)}</output>
+}
+
+describe('TodaySurface brain health strip', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    aiMocks.generateTodayDailyBrief.mockResolvedValue(savedDailyBriefRows()[0])
+  })
+
+  it('renders a quiet healthy indicator when sync, embeddings, and tasks are fresh', async () => {
+    const freshIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString()
+    installFakeBridge({
+      query: (sql, params) => {
+        if (params[0] === 'model.aiProviders') return [{ valueJson: JSON.stringify([]) }]
+        if (isDailyBriefNoteQuery(sql)) return savedDailyBriefRows()
+        if (sql.includes('from "sources"')) {
+          return [{ id: 's-gmail', slug: 'gmail', name: 'Gmail' }]
+        }
+        if (sql.includes('inner join "interactions"')) {
+          return [{ source_id: 's-gmail', count: 25, latest_at: freshIso }]
+        }
+        if (sql.includes('inner join "chunk_embeddings"')) return [{ count: 100 }]
+        if (sql.includes('from "content_chunks"')) return [{ count: 100 }]
+        if (sql.includes('from "tasks"') && /count/i.test(sql)) return [{ count: 0 }]
+        return []
+      },
+    })
+
+    renderWithProviders(<TodaySurface />)
+
+    const strip = await screen.findByLabelText('Brain health')
+    expect(strip.getAttribute('data-health-state')).toBe('healthy')
+    expect(strip.textContent).toContain('Synced today')
+    expect(strip.textContent).toContain('100% indexed')
+  })
+
+  it('highlights attention states and routes to stale tasks and semantic search settings', async () => {
+    const staleIso = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString()
+    installFakeBridge({
+      query: (sql, params) => {
+        if (params[0] === 'model.aiProviders') return [{ valueJson: JSON.stringify([]) }]
+        if (isDailyBriefNoteQuery(sql)) return savedDailyBriefRows()
+        if (sql.includes('from "sources"')) {
+          return [{ id: 's-gmail', slug: 'gmail', name: 'Gmail' }]
+        }
+        if (sql.includes('inner join "interactions"')) {
+          return [{ source_id: 's-gmail', count: 12, latest_at: staleIso }]
+        }
+        if (sql.includes('inner join "chunk_embeddings"')) return [{ count: 40 }]
+        if (sql.includes('from "content_chunks"')) return [{ count: 100 }]
+        if (sql.includes('from "tasks"') && /count/i.test(sql)) return [{ count: 14 }]
+        return []
+      },
+    })
+
+    renderWithProviders(
+      <>
+        <RouteProbe />
+        <TodaySurface />
+      </>,
+    )
+
+    const strip = await screen.findByRole('status', { name: 'Brain health' })
+    expect(strip.getAttribute('data-health-state')).toBe('attention')
+    expect(strip.textContent).toContain('Synced 5d ago')
+    expect(strip.textContent).toContain('1 stale source')
+
+    fireEvent.click(screen.getByRole('button', { name: '14 stale tasks' }))
+    expect(screen.getByTestId('active-route').textContent).toBe(
+      JSON.stringify({ kind: 'tasks', view: 'stale' }),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '40% indexed' }))
+    expect(screen.getByTestId('active-route').textContent).toBe(
+      JSON.stringify({ kind: 'settings', section: 'search' }),
+    )
   })
 })

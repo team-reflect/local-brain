@@ -23,7 +23,7 @@ describe('TasksSurface completion', () => {
     expect(writes[0]?.completedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/)
     await waitFor(() => expect(screen.queryByText('Send the proposal')).toBeNull())
 
-    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Completed' }))
     expect(await screen.findByRole('checkbox', { name: 'Reopen Send the proposal' })).not.toBeNull()
   })
 
@@ -41,7 +41,7 @@ describe('TasksSurface completion', () => {
     renderWithProviders(<TasksSurface />)
 
     expect(await screen.findByText('No active tasks')).not.toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Completed' }))
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Reopen Review launch copy' }))
 
     await waitFor(() => expect(writes).toHaveLength(1))

@@ -27,9 +27,17 @@ export function latestDailyBriefNote(date: string): Promise<DailyBriefNote | und
     .selectFrom('aiNotes')
     .selectAll()
     .where('kind', '=', DAILY_BRIEF_NOTE_KIND)
-    .where('subjectType', '=', DAILY_BRIEF_SUBJECT_TYPE)
-    .where('subjectId', '=', date)
+    .where((eb) =>
+      eb.or([
+        eb.and([
+          eb('subjectType', '=', DAILY_BRIEF_SUBJECT_TYPE),
+          eb('subjectId', '=', date),
+        ]),
+        eb('title', '=', `Daily brief - ${date}`),
+      ]),
+    )
     .orderBy('generatedAt', 'desc')
+    .orderBy('updatedAt', 'desc')
     .orderBy('createdAt', 'desc')
     .executeTakeFirst()
 }

@@ -283,6 +283,17 @@ export async function hardDeleteRecord(kind: DeletableKind, id: string): Promise
  * content_chunks, assets, asset links, and asset_texts). Safe to run any time;
  * derived indexes are disposable.
  */
+export {
+  ACTIVE_SOURCE_WINDOW_DAYS,
+  MANUAL_SOURCE_SLUGS,
+  STALE_SOURCE_DAYS,
+  getBrainHealth,
+  type BrainHealth,
+  type BrainHealthEmbeddings,
+  type BrainHealthOptions,
+  type BrainHealthSource,
+} from './health'
+
 export async function rebuildSearchIndexes(): Promise<void> {
   await executeRaw("INSERT INTO documents_fts(documents_fts) VALUES('rebuild')")
   await executeRaw("INSERT INTO interactions_fts(interactions_fts) VALUES('rebuild')")
