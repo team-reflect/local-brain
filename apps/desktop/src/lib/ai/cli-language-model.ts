@@ -175,6 +175,9 @@ export function createCliLanguageModel(config: CliLanguageModelConfig): Language
         (options.toolChoice?.type === 'required' || options.toolChoice?.type === 'tool')
       if (prepared.toolsEnabled || (prepared.hasToolHistory && !isJsonOutput)) {
         const parsed = parseToolCallsFromText(result.text, prepared.allowedToolNames)
+        if (parsed.incompleteToolCall) {
+          throw new Error('CLI model response ended with an incomplete tool call.')
+        }
         if (requiresToolCall && parsed.toolCalls.length === 0) {
           const target =
             options.toolChoice?.type === 'tool' ? `tool "${options.toolChoice.toolName}"` : 'a declared tool'
@@ -291,12 +294,24 @@ export function createCliLanguageModel(config: CliLanguageModelConfig): Language
             feedText(event.text)
           } else if (event.type === 'done') {
             if (!isJsonOutput && !receivedAnyDelta && event.text) feedText(event.text)
-            if (parser) parser.flush()
-            else if (isJsonOutput) {
+            let incompleteToolCall = false
+            if (parser) {
+              incompleteToolCall = parser.flush().incompleteToolCall
+            } else if (isJsonOutput) {
               const normalized = normalizeStructuredJsonOutput(event.text || rawJsonBuffer)
               if (normalized) emitTextDelta(normalized)
             }
             closeTextIfStarted()
+            if (incompleteToolCall) {
+              streamController.enqueue({
+                type: 'error',
+                error: new Error('CLI model response ended with an incomplete tool call.'),
+              })
+              closed = true
+              cleanup()
+              streamController.close()
+              return
+            }
             if (requiresToolCall && emittedToolCalls === 0) {
               const target =
                 options.toolChoice?.type === 'tool'

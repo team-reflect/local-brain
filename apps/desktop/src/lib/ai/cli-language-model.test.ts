@@ -598,7 +598,7 @@ describe('createCliLanguageModel', () => {
     expect(streamedParts.some((part) => part.type === 'tool-call')).toBe(false)
   })
 
-  it('ignores </tool_call> inside JSON strings, preserves code-span tags, and discards unclosed frames', () => {
+  it('ignores </tool_call> inside JSON strings, handles longer closing fences, and reports unclosed frames', () => {
     const events: ParsedStreamEvent[] = []
     const parser = createToolCallStreamParser({
       allowedToolNames: new Set(['remember_fact']),
@@ -607,13 +607,13 @@ describe('createCliLanguageModel', () => {
     })
 
     const chunks = [
-      'Use `<tool_call>` syntax.\n',
+      'Use `<tool_call>` syntax.\n```\n<tool_call>{"name":"remember_fact","arguments":{"claim":"inside fence"}}</tool_call>\n````\n',
       '<tool_call>{"name":"remember_fact","arguments":{"claim":"Literal </tool_',
       'call> inside value"}}</tool_call>',
       '<tool_call>{"name":"remember_fact","arguments":{"claim":"truncated"}}',
     ]
     for (const chunk of chunks) parser.push(chunk)
-    parser.flush()
+    const flushResult = parser.flush()
 
     const visible = events
       .filter((event): event is Extract<ParsedStreamEvent, { type: 'text' }> => event.type === 'text')
@@ -624,7 +624,10 @@ describe('createCliLanguageModel', () => {
         event.type === 'tool-call',
     )
 
-    expect(visible).toBe('Use `<tool_call>` syntax.\n')
+    expect(flushResult).toEqual({ incompleteToolCall: true })
+    expect(visible).toBe(
+      'Use `<tool_call>` syntax.\n```\n<tool_call>{"name":"remember_fact","arguments":{"claim":"inside fence"}}</tool_call>\n````\n',
+    )
     expect(calls).toEqual([
       {
         type: 'tool-call',
@@ -633,6 +636,50 @@ describe('createCliLanguageModel', () => {
         input: '{"claim":"Literal </tool_call> inside value"}',
       },
     ])
+  })
+
+  it('reports an error in doGenerate and doStream when response ends with an unclosed tool call', async () => {
+    const harness = setupEventHarness()
+    const truncated = '<tool_call>{"name":"findRecords","arguments":{"query":"Maya"}'
+    cliMocks.cliAiStart.mockImplementation(async (request) => {
+      queueMicrotask(() => {
+        harness.emit(request.runId, { type: 'text-delta', text: truncated })
+        harness.emit(request.runId, { type: 'done', text: truncated })
+      })
+    })
+
+    const model = createCliLanguageModel({ provider: 'claude', model: 'sonnet' })
+    const tools = [
+      {
+        type: 'function' as const,
+        name: 'findRecords',
+        inputSchema: { type: 'object' as const, properties: { query: { type: 'string' as const } } },
+      },
+    ]
+
+    await expect(
+      model.doGenerate({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'Search' }] }],
+        tools,
+      }),
+    ).rejects.toThrow(/incomplete tool call/i)
+
+    const { stream } = await model.doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Search' }] }],
+      tools,
+    })
+    const parts: Array<{ type: string; error?: unknown }> = []
+    const reader = stream.getReader()
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      parts.push(value as { type: string; error?: unknown })
+    }
+    expect(parts).toContainEqual({
+      type: 'error',
+      error: expect.objectContaining({ message: expect.stringMatching(/incomplete tool call/i) }),
+    })
+    expect(parts.some((part) => part.type === 'finish')).toBe(false)
   })
 
   it('fails when toolChoice requires a tool call but the CLI returns plain text', async () => {

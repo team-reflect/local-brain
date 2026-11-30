@@ -31,6 +31,7 @@ const LOGIN_SHELL_TIMEOUT: Duration = Duration::from_secs(3);
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
 const AUTH_STATUS_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
+const STDERR_DRAIN_GRACE: Duration = Duration::from_millis(250);
 const MAX_STDERR_BYTES: usize = 64 * 1024;
 
 const CLAUDE_INSTALL_HINT: &str = "Install Claude Code CLI and run `claude auth login`.";
@@ -935,22 +936,32 @@ fn build_codex_stdin(system: Option<&str>, prompt: &str) -> String {
     }
 }
 
-fn read_bounded_and_drain(mut reader: impl Read, max_bytes: usize) -> Vec<u8> {
-    let mut captured = Vec::new();
+fn read_bounded_and_drain_into(mut reader: impl Read, max_bytes: usize, captured: &Mutex<Vec<u8>>) {
     let mut chunk = [0u8; 4096];
     loop {
         match reader.read(&mut chunk) {
             Ok(0) => break,
             Ok(n) => {
-                if captured.len() < max_bytes {
-                    let remaining = max_bytes - captured.len();
-                    captured.extend_from_slice(&chunk[..n.min(remaining)]);
+                let mut guard = captured
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if guard.len() < max_bytes {
+                    let remaining = max_bytes - guard.len();
+                    guard.extend_from_slice(&chunk[..n.min(remaining)]);
                 }
             }
             Err(_) => break,
         }
     }
+}
+
+#[cfg(test)]
+fn read_bounded_and_drain(reader: impl Read, max_bytes: usize) -> Vec<u8> {
+    let captured = Mutex::new(Vec::new());
+    read_bounded_and_drain_into(reader, max_bytes, &captured);
     captured
+        .into_inner()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn wait_for_active_child(active_run: &ActiveRun) -> Option<ExitStatus> {
@@ -1078,18 +1089,20 @@ fn run_cli_worker(
         *guard = Some(child);
     }
 
-    let stdin_thread = thread::spawn(move || {
+    let _stdin_thread = thread::spawn(move || {
         if let Some(mut pipe) = stdin {
             let _ = pipe.write_all(stdin_payload.as_bytes());
         }
     });
 
-    let stderr_thread = thread::spawn(move || {
-        let buf = match stderr {
-            Some(pipe) => read_bounded_and_drain(pipe, MAX_STDERR_BYTES),
-            None => Vec::new(),
-        };
-        String::from_utf8_lossy(&buf).into_owned()
+    let stderr_captured = Arc::new(Mutex::new(Vec::new()));
+    let stderr_captured_worker = Arc::clone(&stderr_captured);
+    let (stderr_done_tx, stderr_done_rx) = mpsc::channel::<()>();
+    let _stderr_thread = thread::spawn(move || {
+        if let Some(pipe) = stderr {
+            read_bounded_and_drain_into(pipe, MAX_STDERR_BYTES, &stderr_captured_worker);
+        }
+        let _ = stderr_done_tx.send(());
     });
 
     let requested_model = non_empty_trimmed(request.model.as_deref()).map(ToOwned::to_owned);
@@ -1115,10 +1128,20 @@ fn run_cli_worker(
         }
     }
 
-    let _ = stdin_thread.join();
-    let stderr_text = stderr_thread.join().unwrap_or_default();
-
     let exit_status = wait_for_active_child(&active_run);
+
+    // Give stderr a brief grace window to flush EOF after the child exits, but
+    // never block indefinitely if an inherited helper keeps stderr open or the
+    // run was cancelled.
+    if !active_run.is_cancelled() {
+        let _ = stderr_done_rx.recv_timeout(STDERR_DRAIN_GRACE);
+    }
+    let stderr_text = {
+        let guard = stderr_captured
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        String::from_utf8_lossy(&guard).into_owned()
+    };
 
     let (terminal_emitted, full_text, model, input_tokens, output_tokens, diagnostic_error) =
         match request.provider {
