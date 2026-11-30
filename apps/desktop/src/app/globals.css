@@ -21,6 +21,25 @@
 
 @utility scrollbar-thin {
   scrollbar-width: thin;
+  scrollbar-color: hsl(var(--lb-scrollbar-thumb)) transparent;
+
+  &::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background-color: hsl(var(--lb-scrollbar-thumb));
+  }
+
+  &::-webkit-scrollbar-thumb:hover {
+    background-color: hsl(var(--lb-scrollbar-thumb-hover));
+  }
 }
 
 @utility scrollbar-gutter-stable {
@@ -36,44 +55,61 @@
     linear-gradient(to right, transparent, black 1rem, black calc(100% - 1rem), transparent);
 }
 
+@utility lb-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@utility lb-card-elevated {
+  background-color: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.04),
+    inset 0 1px 0 hsl(var(--lb-ring-subtle));
+}
+
+@utility lb-inline-code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  line-height: 1.35;
+  padding: 0.06em 0.34em;
+  margin-inline: 0;
+  border-radius: 0.25rem;
+  background-color: hsl(var(--muted));
+  border: 1px solid hsl(var(--border) / 0.75);
+}
+
 /*
- * Reflect design-system tokens (see docs/design-system.md). Adapted from the
- * Reflect Open / Reflect Local design system: cool-grey neutrals, a single
- * indigo brand/action accent, dense spacing, small radii, and Inter/system
- * typography with mono reserved for metadata and shortcuts.
+ * Local Brain "Obsidian & Warm Paper" design-system tokens.
+ *
+ * Light mode uses Warm Editorial Paper (#FCFCFA canvas, #F7F6F3 sunken sidebar,
+ * crisp white cards, warm hairline borders). Dark mode uses Neutral Obsidian
+ * (#111113 canvas, #0D0D0F sunken sidebar, #18181B cards, neutral zinc borders)
+ * with a crisp indigo primary accent.
  *
  * Values are HSL triplets consumed as `hsl(var(--token))`; the @theme block
- * below maps them onto Tailwind color utilities and shadcn semantic roles.
- * Reference ramps (Tailwind cool grey + indigo) expressed as HSL:
- *   gray-50  210 20% 98%   gray-500 220 9% 46%
- *   gray-100 220 14% 96%   gray-600 215 14% 34%
- *   gray-200 220 13% 91%   gray-700 217 19% 27%
- *   gray-300 216 12% 84%   gray-800 215 28% 17%
- *   gray-400 218 11% 65%   gray-900 221 39% 11%
- *   indigo-100 226 100% 94%  indigo-500 239 84% 67%
- *   indigo-600 243 75% 59%   indigo-700 245 58% 51%
+ * maps them onto Tailwind color utilities and shadcn semantic roles.
  */
 :root {
-  /* White editor/content canvas on a faintly cool app field. */
-  --background: 210 20% 99%;
-  --foreground: 221 39% 11%;
+  /* Warm Editorial Paper canvas & surfaces. */
+  --background: 40 20% 99%;
+  --foreground: 224 24% 12%;
 
   --card: 0 0% 100%;
-  --card-foreground: 221 39% 11%;
+  --card-foreground: 224 24% 12%;
 
   --popover: 0 0% 100%;
-  --popover-foreground: 221 39% 11%;
+  --popover-foreground: 224 24% 12%;
 
-  /* Indigo is the sole saturated accent: every solid action. */
+  /* Indigo is the primary brand & solid-action accent. */
   --primary: 243 75% 59%;
   --primary-foreground: 0 0% 100%;
 
-  /* Soft cool-grey wash for hovers, active rows, and segmented controls. */
-  --secondary: 220 14% 96%;
-  --secondary-foreground: 217 19% 27%;
+  /* Warm neutral wash for hovers, active rows, and segmented controls. */
+  --secondary: 40 12% 95%;
+  --secondary-foreground: 220 15% 26%;
 
-  --muted: 220 14% 96%;
-  --muted-foreground: 220 9% 46%;
+  --muted: 40 12% 95%;
+  --muted-foreground: 220 9% 44%;
 
   /* Soft indigo tint for secondary/selected emphasis. */
   --accent: 226 100% 94%;
@@ -82,55 +118,70 @@
   --destructive: 0 72% 51%;
   --destructive-foreground: 0 0% 100%;
 
-  --border: 220 13% 91%;
-  --input: 220 13% 91%;
+  --border: 36 12% 90%;
+  --input: 36 12% 88%;
   --ring: 239 84% 67%;
 
   --radius: 0.5rem;
 
-  /* Local Brain surface aliases for recurring app chrome. */
-  --lb-bg-2: 220 14% 96%;
-  --lb-line-soft: 220 14% 96%;
-  --lb-ink-2: 215 14% 34%;
-  --lb-ink-3: 220 9% 46%;
-  --lb-sidebar: 210 20% 98%;
+  /* Local Brain surface & semantic chrome aliases. */
+  --lb-bg-2: 40 12% 95%;
+  --lb-line-soft: 36 12% 92%;
+  --lb-ink-2: 220 12% 34%;
+  --lb-ink-3: 220 9% 44%;
+  --lb-sidebar: 40 16% 96%;
+  --lb-surface-elevated: 0 0% 100%;
+  --lb-ring-subtle: 220 13% 15% / 0.05;
+  --lb-status-ok: 152 60% 38%;
+  --lb-status-warn: 35 88% 44%;
+  --lb-status-danger: 0 72% 51%;
+  --lb-scrollbar-thumb: 36 10% 80%;
+  --lb-scrollbar-thumb-hover: 36 10% 66%;
 }
 
 .dark {
-  --background: 224 45% 7%;
-  --foreground: 210 40% 98%;
+  /* Neutral Obsidian canvas & surfaces (#111113 canvas, #0D0D0F sidebar, #18181B cards). */
+  --background: 240 6% 7%;
+  --foreground: 240 5% 96%;
 
-  --card: 222 40% 11%;
-  --card-foreground: 210 40% 98%;
+  --card: 240 5% 10%;
+  --card-foreground: 240 5% 96%;
 
-  --popover: 222 40% 11%;
-  --popover-foreground: 210 40% 98%;
+  --popover: 240 5% 11%;
+  --popover-foreground: 240 5% 96%;
 
-  /* Brand shifts up to indigo-500 on dark surfaces. */
+  /* Crisp indigo accent on dark surfaces. */
   --primary: 239 84% 67%;
   --primary-foreground: 0 0% 100%;
 
-  --secondary: 215 28% 17%;
-  --secondary-foreground: 210 40% 98%;
+  --secondary: 240 4% 14%;
+  --secondary-foreground: 240 5% 92%;
 
-  --muted: 215 28% 17%;
-  --muted-foreground: 218 11% 65%;
+  --muted: 240 4% 14%;
+  --muted-foreground: 240 5% 60%;
 
-  --accent: 245 47% 34%;
-  --accent-foreground: 0 0% 100%;
+  --accent: 243 45% 24%;
+  --accent-foreground: 239 90% 84%;
 
-  --destructive: 0 72% 51%;
+  --destructive: 0 72% 58%;
   --destructive-foreground: 0 0% 100%;
 
-  --border: 215 20% 20%;
-  --input: 215 20% 20%;
+  --border: 240 4% 16%;
+  --input: 240 4% 18%;
   --ring: 239 84% 67%;
 
-  --lb-bg-2: 215 28% 17%;
-  --lb-line-soft: 215 20% 20%;
-  --lb-ink-2: 216 12% 76%;
-  --lb-ink-3: 218 11% 65%;
-  --lb-sidebar: 224 45% 9%;
+  --lb-bg-2: 240 4% 14%;
+  --lb-line-soft: 240 4% 15%;
+  --lb-ink-2: 240 5% 74%;
+  --lb-ink-3: 240 5% 60%;
+  --lb-sidebar: 240 7% 5.5%;
+  --lb-surface-elevated: 240 5% 12%;
+  --lb-ring-subtle: 0 0% 100% / 0.06;
+  --lb-status-ok: 152 62% 52%;
+  --lb-status-warn: 38 92% 56%;
+  --lb-status-danger: 0 72% 58%;
+  --lb-scrollbar-thumb: 240 5% 26%;
+  --lb-scrollbar-thumb-hover: 240 5% 36%;
 }
 
 @theme inline {
@@ -197,6 +248,51 @@
     letter-spacing: -0.006em;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+  }
+
+  /* Subtle custom scrollbars across scrollable workspace panes. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--lb-scrollbar-thumb)) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background-color: hsl(var(--lb-scrollbar-thumb));
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: hsl(var(--lb-scrollbar-thumb-hover));
+  }
+
+  /* Guarantee macOS WKWebView never renders a native disclosure triangle on
+     custom-styled selects that supply their own Lucide chevron. */
+  select.appearance-none {
+    -webkit-appearance: none;
+    appearance: none;
+    background-image: none;
+  }
+
+  /* Compact inline code inside editorial prose (briefs, notes, chat) without
+     awkward horizontal spacing inside parentheses. */
+  .lb-prose :not(pre) > code {
+    font-family: var(--font-mono);
+    font-size: 0.85em;
+    line-height: 1.35;
+    padding: 0.06em 0.34em;
+    margin-inline: 0;
+    border-radius: 0.25rem;
+    background-color: hsl(var(--muted));
+    border: 1px solid hsl(var(--border) / 0.75);
   }
 
   /* Accessibility (Plan 09): a visible, consistent keyboard focus ring on every
