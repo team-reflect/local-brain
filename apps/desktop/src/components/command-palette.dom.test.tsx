@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
-import { CommandPalette } from './command-palette'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { ASK_QUERY_EVENT, ASK_QUERY_STORAGE_KEY, CommandPalette } from './command-palette'
 import { registerAppCommands } from '../lib/commands/app-commands'
 import { resetCommands } from '../lib/commands/registry'
 import type { CommandContext } from '../lib/commands/types'
@@ -17,12 +17,22 @@ function context(): CommandContext {
   }
 }
 
+function getResultsList(): HTMLElement {
+  return screen.getByRole('listbox')
+}
+
+function getPreviewPane(): HTMLElement {
+  return screen.getByLabelText('Record preview')
+}
+
 describe('CommandPalette', () => {
   beforeEach(() => {
     resetCommands()
     registerAppCommands()
     installFakeBridge({ queryRows: [] })
     HTMLElement.prototype.scrollIntoView = vi.fn()
+    window.history.replaceState({}, '', '/today')
+    window.sessionStorage.removeItem(ASK_QUERY_STORAGE_KEY)
   })
 
   it('filters commands by query and runs the selected one on Enter', () => {
@@ -32,8 +42,9 @@ describe('CommandPalette', () => {
     const input = screen.getByPlaceholderText(/Search records or run a command/)
     fireEvent.change(input, { target: { value: 'graph' } })
 
-    expect(screen.getByText('Open Graph')).toBeDefined()
-    expect(screen.queryByText('Go to Today')).toBeNull()
+    const list = getResultsList()
+    expect(within(list).getByText('Open Graph')).toBeDefined()
+    expect(within(list).queryByText('Go to Today')).toBeNull()
 
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(ctx.navigate).toHaveBeenCalledWith({ kind: 'network', tab: 'graph' })
@@ -77,14 +88,15 @@ describe('CommandPalette', () => {
     const input = screen.getByPlaceholderText(/Search records or run a command/)
     fireEvent.change(input, { target: { value: 'Ada' } })
 
-    await waitFor(() => expect(screen.getByText('Ada Lovelace')).toBeDefined())
-    expect(screen.getByText('Records')).toBeDefined()
+    const list = getResultsList()
+    await waitFor(() => expect(within(list).getByText('Ada Lovelace')).toBeDefined())
+    expect(within(list).getByText('Records')).toBeDefined()
 
-    fireEvent.click(screen.getByText('Ada Lovelace'))
+    fireEvent.click(within(list).getByText('Ada Lovelace'))
     expect(ctx.navigate).toHaveBeenCalledWith({ kind: 'person', id: 'p1' })
   })
 
-  it('uses search snippets and lists records before commands', async () => {
+  it('uses sanitized snippets, avoids duplicate kind labels, and lists records before commands', async () => {
     installFakeBridge({
       query: (sql) =>
         sql.includes('documents_fts')
@@ -92,8 +104,8 @@ describe('CommandPalette', () => {
               {
                 id: 'd1',
                 title: 'Chat research note',
-                subtitle: 'note',
-                snippet: '[Chat] research',
+                subtitle: 'document',
+                snippet: '---\ntitle: raw\n---\ndeadbeef1234| [Chat] research 2026-06-01T10:15:00.000Z',
                 recordDate: '2026-06-01T00:00:00.000Z',
                 bm25: -8,
               },
@@ -105,12 +117,19 @@ describe('CommandPalette', () => {
     const input = screen.getByPlaceholderText(/Search records or run a command/)
     fireEvent.change(input, { target: { value: 'chat' } })
 
-    await waitFor(() => expect(screen.getByText('Chat research note')).toBeDefined())
-    expect(screen.getByText((_, element) => element?.textContent === 'Chat research')).toBeDefined()
-    expect(screen.getByText('Go to Chat')).toBeDefined()
+    const list = getResultsList()
+    await waitFor(() => expect(within(list).getByText('Chat research note')).toBeDefined())
+    expect(
+      within(list).getByText((_, element) => element?.textContent === 'Chat research'),
+    ).toBeDefined()
+    // Single concise kind label — never duplicated as "Document · document" + "Document".
+    expect(within(list).getAllByText('Document')).toHaveLength(1)
+    expect(within(list).queryByText(/deadbeef1234/)).toBeNull()
+    expect(within(list).queryByText(/2026-06-01T10:15/)).toBeNull()
+    expect(within(list).getByText('Go to Chat')).toBeDefined()
 
-    const records = screen.getByText('Records')
-    const commands = screen.getByText('Commands')
+    const records = within(list).getByText('Records')
+    const commands = within(list).getByText('Commands')
     expect(Boolean(records.compareDocumentPosition(commands) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
   })
 
@@ -150,10 +169,11 @@ describe('CommandPalette', () => {
     const input = screen.getByPlaceholderText(/Search records or run a command/)
     fireEvent.change(input, { target: { value: 'competitive moat' } })
 
-    await waitFor(() => expect(screen.getByText('Strategy memo')).toBeDefined())
-    expect(screen.getByText('semantic strategy context')).toBeDefined()
+    const list = getResultsList()
+    await waitFor(() => expect(within(list).getByText('Strategy memo')).toBeDefined())
+    expect(within(list).getByText('semantic strategy context')).toBeDefined()
 
-    fireEvent.click(screen.getByText('Strategy memo'))
+    fireEvent.click(within(list).getByText('Strategy memo'))
     expect(ctx.navigate).toHaveBeenCalledWith({ kind: 'document', id: 'd1' })
   })
 
@@ -191,7 +211,8 @@ describe('CommandPalette', () => {
     const input = screen.getByPlaceholderText(/Search records or run a command/)
     fireEvent.change(input, { target: { value: 'go' } })
 
-    expect(screen.getByText('Go to Today')).toBeDefined()
+    const list = getResultsList()
+    expect(within(list).getByText('Go to Today')).toBeDefined()
     fireEvent.keyDown(input, { key: 'ArrowDown' })
 
     resolveDocuments([
@@ -204,7 +225,7 @@ describe('CommandPalette', () => {
         bm25: -8,
       },
     ])
-    await waitFor(() => expect(screen.getByText('Go market notes')).toBeDefined())
+    await waitFor(() => expect(within(list).getByText('Go market notes')).toBeDefined())
 
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(ctx.navigate).toHaveBeenCalledWith({ kind: 'tasks' })
@@ -218,8 +239,151 @@ describe('CommandPalette', () => {
     const input = screen.getByPlaceholderText(/Search records or run a command/)
     fireEvent.change(input, { target: { value: '>graph' } })
 
-    expect(screen.getByText('Open Graph')).toBeDefined()
-    expect(screen.queryByText('Records')).toBeNull()
+    const list = getResultsList()
+    expect(within(list).getByText('Open Graph')).toBeDefined()
+    expect(within(list).queryByText('Records')).toBeNull()
     expect(query).not.toHaveBeenCalled()
+  })
+
+  it('filters results by type chips and cycles cleanly with Tab', async () => {
+    installFakeBridge({
+      query: (sql) => {
+        if (sql.includes('FROM people') && sql.includes('full_name LIKE')) {
+          return [{ id: 'p1', title: 'Vince Rivera', subtitle: 'Architect', recordDate: '2026-06-01T00:00:00.000Z' }]
+        }
+        if (sql.includes('FROM tasks') && sql.includes('title LIKE')) {
+          return [{ id: 't1', title: 'Vince countertop estimate', subtitle: 'open', recordDate: '2026-06-02T00:00:00.000Z' }]
+        }
+        if (sql.includes('interactions_fts')) {
+          return [
+            {
+              id: 'i1',
+              title: 'Vince email thread',
+              subtitle: 'email',
+              snippet: '[Vince] sent updated quote',
+              recordDate: '2026-06-03T00:00:00.000Z',
+              bm25: -6,
+            },
+          ]
+        }
+        return []
+      },
+    })
+
+    renderWithProviders(<CommandPalette open onClose={() => {}} context={context()} />)
+    const input = screen.getByPlaceholderText(/Search records or run a command/)
+    fireEvent.change(input, { target: { value: 'Vince' } })
+
+    const list = getResultsList()
+    await waitFor(() => expect(within(list).getByText('Vince Rivera')).toBeDefined())
+    expect(within(list).getByText('Vince countertop estimate')).toBeDefined()
+    expect(within(list).getByText('Vince email thread')).toBeDefined()
+
+    // Tab advances from All -> People
+    fireEvent.keyDown(input, { key: 'Tab' })
+    expect(screen.getByRole('tab', { name: /People/ }).getAttribute('aria-selected')).toBe('true')
+    expect(within(list).getByText('Vince Rivera')).toBeDefined()
+    expect(within(list).queryByText('Vince countertop estimate')).toBeNull()
+    expect(within(list).queryByText('Vince email thread')).toBeNull()
+
+    // Clicking Emails chip filters to email interactions only
+    fireEvent.click(screen.getByRole('tab', { name: /Emails/ }))
+    expect(screen.getByRole('tab', { name: /Emails/ }).getAttribute('aria-selected')).toBe('true')
+    expect(within(list).getByText('Vince email thread')).toBeDefined()
+    expect(within(list).queryByText('Vince Rivera')).toBeNull()
+  })
+
+  it('escalates typed query to Ask Brain on ⌘Enter and click', () => {
+    const ctx = context()
+    const onClose = vi.fn()
+    const receivedEvents: string[] = []
+    const listener = (event: Event): void => {
+      receivedEvents.push(String((event as CustomEvent<string>).detail))
+    }
+    window.addEventListener(ASK_QUERY_EVENT, listener)
+
+    try {
+      renderWithProviders(<CommandPalette open onClose={onClose} context={ctx} />)
+      const input = screen.getByPlaceholderText(/Search records or run a command/)
+      fireEvent.change(input, { target: { value: "What is Vince's phone?" } })
+
+      expect(screen.getByText(/Ask Brain:/)).toBeDefined()
+      fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
+
+      expect(onClose).toHaveBeenCalledTimes(1)
+      expect(ctx.navigate).toHaveBeenCalledWith({ kind: 'chat' })
+      expect(window.location.pathname).toBe('/chat')
+      expect(new URLSearchParams(window.location.search).get('q')).toBe("What is Vince's phone?")
+      expect(receivedEvents).toEqual(["What is Vince's phone?"])
+    } finally {
+      window.removeEventListener(ASK_QUERY_EVENT, listener)
+    }
+  })
+
+  it('shows live person preview with 1-click CopyChips for email and phone', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+
+    installFakeBridge({
+      query: (sql) => {
+        if (sql.includes('FROM people') && sql.includes('full_name LIKE')) {
+          return [{ id: 'p-vince', title: 'Vince Rivera', subtitle: 'Kitchen contractor', recordDate: '2026-06-05T00:00:00.000Z' }]
+        }
+        if (sql.includes('from "people"')) {
+          return [
+            {
+              id: 'p-vince',
+              fullName: 'Vince Rivera',
+              preferredName: null,
+              headline: 'Kitchen contractor',
+              summary: 'Handling kitchen renovation and quartz countertops.',
+              primaryEmail: 'vince@riverabuild.com',
+              primaryPhone: '+1 (415) 555-0192',
+              location: 'Austin, TX',
+              city: null,
+              region: null,
+              country: null,
+              timezone: null,
+              linkedinUrl: null,
+              website: null,
+              isSelf: 0,
+              importantDatesJson: null,
+              notes: null,
+              currentOrganizationId: null,
+              currentTitle: null,
+              currentDepartment: null,
+              roleFamily: null,
+              seniority: null,
+              createdAt: '2026-01-01T00:00:00.000Z',
+              updatedAt: '2026-06-05T00:00:00.000Z',
+              archivedAt: null,
+              relationshipStrength: 4,
+              lastInteractionAt: '2026-06-04T15:00:00.000Z',
+              lastSeenAt: '2026-06-04T15:00:00.000Z',
+            },
+          ]
+        }
+        return []
+      },
+    })
+
+    renderWithProviders(<CommandPalette open onClose={() => {}} context={context()} />)
+    const input = screen.getByPlaceholderText(/Search records or run a command/)
+    fireEvent.change(input, { target: { value: 'Vince' } })
+
+    const preview = getPreviewPane()
+    await waitFor(() => expect(within(preview).getByText('+1 (415) 555-0192')).toBeDefined())
+    expect(within(preview).getByText('vince@riverabuild.com')).toBeDefined()
+    expect(within(preview).getByText('VR')).toBeDefined()
+    expect(within(preview).getByText(/Handling kitchen renovation/)).toBeDefined()
+
+    fireEvent.click(within(preview).getByRole('button', { name: 'Copy +1 (415) 555-0192' }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('+1 (415) 555-0192'))
+    await waitFor(() =>
+      expect(within(preview).getByRole('button', { name: 'Copied +1 (415) 555-0192' })).toBeDefined(),
+    )
   })
 })
