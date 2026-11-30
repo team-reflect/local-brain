@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { localDateString } from '@local-brain/core'
+import { InspectorSheetProvider } from '../components/inspector-sheet'
 import { TasksSurface } from './tasks'
+import { addDaysToIsoDate } from './today-task-groups'
 import { rawTaskRow, type RawTaskRow } from '../test/task-completion-fixtures'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
 
@@ -54,10 +57,16 @@ function installTriageBridge({
 }): TriageWrite[] {
   const writes: TriageWrite[] = []
   const mutableTasks = tasks.map((task) => ({ ...task }))
+  const projectMap = new Map(projects.map((p) => [p.id, p.name]))
 
   installFakeBridge({
     query: (sql) => {
-      if (sql.includes('from "tasks"')) return mutableTasks.map((task) => ({ ...task }))
+      if (sql.includes('from "tasks"')) {
+        return mutableTasks.map((task) => ({
+          ...task,
+          project_name: task.project_id ? (projectMap.get(task.project_id) ?? null) : null,
+        }))
+      }
       if (sql.includes('from "projects"')) return projects
       return []
     },
@@ -68,13 +77,20 @@ function installTriageBridge({
       writes.push({ sql, params })
 
       if (sql.includes('update "tasks"')) {
-        const nextStatus = params[0]
-        if (typeof nextStatus === 'string') {
+        const nextVal = params[0]
+        if (sql.includes('"due_at" = ?') && typeof nextVal === 'string') {
+          const targetId = params.at(-1)
+          const row = mutableTasks.find((task) => task.id === targetId)
+          if (row) {
+            row.due_at = nextVal
+            row.updated_at = RECENT_ISO
+          }
+        } else if (typeof nextVal === 'string') {
           if (sql.includes('where "id" in')) {
             const targetIds = new Set(params.filter((param): param is string => typeof param === 'string'))
             for (const row of mutableTasks) {
               if (targetIds.has(row.id)) {
-                row.status = nextStatus
+                row.status = nextVal
                 row.updated_at = RECENT_ISO
               }
             }
@@ -82,7 +98,7 @@ function installTriageBridge({
             const targetId = params.at(-1)
             const row = mutableTasks.find((task) => task.id === targetId)
             if (row) {
-              row.status = nextStatus
+              row.status = nextVal
               row.updated_at = RECENT_ISO
             }
           }
@@ -96,7 +112,7 @@ function installTriageBridge({
 }
 
 describe('TasksSurface triage & filters', () => {
-  it('filters by Active, Waiting, Stale (>30d), Completed, and Project', async () => {
+  it('filters by Active, Waiting, Stale (>30d), Completed, and horizontal Project pills', async () => {
     installTriageBridge({
       projects: [projectRow('proj-house', 'House'), projectRow('proj-finance', 'Finance')],
       tasks: [
@@ -147,9 +163,15 @@ describe('TasksSurface triage & filters', () => {
     expect(screen.getByText('Organize garage shelves')).not.toBeNull()
     expect(screen.queryByText('Renew passport')).toBeNull()
 
+    // Assignee column is removed; Status column is hidden outside All view.
+    expect(screen.queryByRole('columnheader', { name: 'Assignee' })).toBeNull()
+    expect(screen.queryByRole('columnheader', { name: 'Status' })).toBeNull()
+    expect(screen.getAllByRole('columnheader', { name: 'Project' }).length).toBeGreaterThan(0)
+
     fireEvent.click(screen.getByRole('button', { name: 'Waiting' }))
     expect(screen.getByText('Waiting on CPA quote')).not.toBeNull()
     expect(screen.queryByText('Book plumber')).toBeNull()
+    expect(screen.queryByRole('columnheader', { name: 'Status' })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Stale (>30d)' }))
     expect(screen.getByText('Organize garage shelves')).not.toBeNull()
@@ -160,15 +182,110 @@ describe('TasksSurface triage & filters', () => {
     expect(screen.getByText('Renew passport')).not.toBeNull()
     expect(screen.queryByText('Organize garage shelves')).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Active' }))
-    const projectSelect = screen.getByLabelText('Filter by project')
-    fireEvent.change(projectSelect, { target: { value: 'proj-house' } })
+    // Status column appears only in All view.
+    const viewsGroup = screen.getByRole('group', { name: 'Task views' })
+    fireEvent.click(within(viewsGroup).getByRole('button', { name: 'All' }))
+    expect(screen.getByRole('columnheader', { name: 'Status' })).not.toBeNull()
+
+    fireEvent.click(within(viewsGroup).getByRole('button', { name: 'Active' }))
+    const projectBar = screen.getByRole('group', { name: 'Filter by project' })
+    fireEvent.click(within(projectBar).getByRole('button', { name: 'House' }))
     expect(screen.getByText('Book plumber')).not.toBeNull()
     expect(screen.queryByText('Waiting on CPA quote')).toBeNull()
 
-    fireEvent.change(projectSelect, { target: { value: '__none__' } })
+    fireEvent.click(within(projectBar).getByRole('button', { name: 'No project' }))
     expect(screen.getByText('Organize garage shelves')).not.toBeNull()
     expect(screen.queryByText('Book plumber')).toBeNull()
+  })
+
+  it('groups Active tasks into Due Soon, Upcoming, No Due Date, and collapsible Overdue Backlog', async () => {
+    const today = localDateString()
+    const tomorrow = addDaysToIsoDate(today, 1)
+    const nextMonth = addDaysToIsoDate(today, 25)
+    const pastOverdue = addDaysToIsoDate(today, -35)
+
+    installTriageBridge({
+      projects: [projectRow('proj-house', 'House')],
+      tasks: [
+        rawTaskRow({
+          id: 't-soon',
+          title: 'Confirm walkthrough',
+          project_id: 'proj-house',
+          due_at: tomorrow,
+          updated_at: RECENT_ISO,
+        }),
+        rawTaskRow({
+          id: 't-upcoming',
+          title: 'File quarterly estimate',
+          due_at: nextMonth,
+          updated_at: RECENT_ISO,
+        }),
+        rawTaskRow({
+          id: 't-undated',
+          title: 'Draft holiday card list',
+          due_at: null,
+          updated_at: RECENT_ISO,
+        }),
+        rawTaskRow({
+          id: 't-overdue',
+          title: 'Old overdue errand',
+          due_at: pastOverdue,
+          updated_at: RECENT_ISO,
+        }),
+      ],
+    })
+
+    renderWithProviders(
+      <InspectorSheetProvider
+        renderers={{
+          task: (id) => <div data-testid="inspected-task">{id}</div>,
+        }}
+      >
+        <TasksSurface />
+      </InspectorSheetProvider>,
+    )
+
+    expect(await screen.findByRole('region', { name: 'Due Soon & This Week' })).not.toBeNull()
+    expect(screen.getByRole('region', { name: 'Upcoming' })).not.toBeNull()
+    expect(screen.getByRole('region', { name: 'No Due Date' })).not.toBeNull()
+    expect(screen.getByRole('region', { name: 'Overdue Backlog (1)' })).not.toBeNull()
+
+    // Overdue Backlog is collapsible.
+    const overdueToggle = screen.getByRole('button', { name: 'Overdue Backlog (1)' })
+    expect(overdueToggle.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(overdueToggle)
+    expect(overdueToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByText('Old overdue errand')).toBeNull()
+
+    // Clicking a task row opens the slide-over inspector without leaving Tasks.
+    fireEvent.click(screen.getByText('Confirm walkthrough'))
+    expect(await screen.findByTestId('inspected-task')).not.toBeNull()
+    expect(screen.getByTestId('inspected-task').textContent).toBe('t-soon')
+  })
+
+  it('supports quick Snooze +7d action from a task row', async () => {
+    const today = localDateString()
+    const expectedSnooze = addDaysToIsoDate(today, 7)
+    const writes = installTriageBridge({
+      tasks: [
+        rawTaskRow({
+          id: 't-snooze',
+          title: 'Call insurance broker',
+          status: 'open',
+          due_at: null,
+          updated_at: RECENT_ISO,
+        }),
+      ],
+    })
+
+    renderWithProviders(<TasksSurface />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Snooze Call insurance broker +7d' }))
+
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]?.sql).toContain('update "tasks"')
+    expect(writes[0]?.params).toContain(expectedSnooze)
+    expect(writes[0]?.params).toContain('t-snooze')
   })
 
   it('supports bulk cancelling stale tasks through a confirmation dialog', async () => {

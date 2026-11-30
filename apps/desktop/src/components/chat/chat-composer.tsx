@@ -5,17 +5,27 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
-import { ArrowUp } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown } from 'lucide-react'
 import {
-  aiModelLabel,
-  aiProvider,
+  AI_PROVIDERS,
   defaultAiProvider,
   type AiProviderConfig,
+  type AiProviderInfo,
   type AiProvidersState,
 } from '@local-brain/core'
 import { Button } from '../button'
-import { NativeSelect } from '../ui/native-select'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '../ui/dropdown-menu'
 import type { LanguageModelSelection } from '../../lib/ai/provider'
+
+export const CHAT_COMPOSER_PLACEHOLDER =
+  'Ask anything across your emails, notes, calendar, tasks, and people…'
 
 export interface ChatModelOption {
   configId: string
@@ -23,37 +33,53 @@ export interface ChatModelOption {
   label: string
   modelId: string
   value: string
+  catalog: boolean
 }
 
 function modelValue(configId: string, modelId: string): string {
   return `${encodeURIComponent(configId)}:${encodeURIComponent(modelId)}`
 }
 
-function providerGroupLabel(config: AiProviderConfig, providers: readonly AiProviderConfig[]): string {
-  const providerLabel = aiProvider(config.provider).label
+function lookupProviderInfo(providerId: string): AiProviderInfo | null {
+  return AI_PROVIDERS.find((candidate) => candidate.id === providerId) ?? null
+}
+
+function providerGroupLabel(
+  config: AiProviderConfig,
+  providerLabel: string,
+  providers: readonly AiProviderConfig[],
+): string {
   const duplicated = providers.filter((entry) => entry.provider === config.provider).length > 1
   return duplicated && config.keyHint ? `${providerLabel} (${config.keyHint})` : providerLabel
 }
 
+/**
+ * Build selectable chat model options from configured providers, gracefully
+ * skipping unrecognized provider IDs or empty/missing saved model names.
+ */
 export function buildChatModelOptions(settings: AiProvidersState | undefined): ChatModelOption[] {
   if (!settings) return []
 
   return settings.providers.flatMap((config) => {
-    const provider = aiProvider(config.provider)
-    const configuredModel = provider.models.some((model) => model.id === config.model)
-      ? []
-      : [{ id: config.model, label: aiModelLabel(config.provider, config.model) }]
-
-    return [...configuredModel, ...provider.models].map((model) => ({
+    const provider = lookupProviderInfo(config.provider)
+    if (!provider) return []
+    const groupLabel = providerGroupLabel(config, provider.label, settings.providers)
+    return provider.models.map((model) => ({
       configId: config.id,
-      groupLabel: providerGroupLabel(config, settings.providers),
+      groupLabel,
       label: model.label,
       modelId: model.id,
       value: modelValue(config.id, model.id),
+      catalog: true,
     }))
   })
 }
 
+/**
+ * Pick the active default model value, falling back cleanly to the configured
+ * provider's first curated model whenever the saved model is missing,
+ * deprecated, or invalid.
+ */
 export function defaultModelValue(
   settings: AiProvidersState | undefined,
   options: readonly ChatModelOption[],
@@ -61,8 +87,14 @@ export function defaultModelValue(
   if (!settings || options.length === 0) return null
   const configured = defaultAiProvider(settings)
   if (!configured) return options[0]?.value ?? null
+  const trimmedModel = configured.model.trim()
+  if (trimmedModel.length > 0) {
+    const exactMatch = options.find(
+      (option) => option.configId === configured.id && option.modelId === trimmedModel,
+    )
+    if (exactMatch) return exactMatch.value
+  }
   return (
-    options.find((option) => option.configId === configured.id && option.modelId === configured.model)?.value ??
     options.find((option) => option.configId === configured.id)?.value ??
     options[0]?.value ??
     null
@@ -73,7 +105,7 @@ export function modelSelectionForValue(
   options: readonly ChatModelOption[],
   value: string | null,
 ): LanguageModelSelection | null {
-  const option = options.find((candidate) => candidate.value === value)
+  const option = options.find((candidate) => candidate.value === value) ?? options[0] ?? null
   return option ? { configId: option.configId, modelId: option.modelId } : null
 }
 
@@ -120,48 +152,75 @@ export function ChatComposer({
     return [...groups, [option]]
   }, [])
 
+  const selectedOption =
+    modelOptions.find((option) => option.value === selectedModelValue) ?? modelOptions[0] ?? null
+
   const empty = draft.trim().length === 0
   return (
-    <form onSubmit={onSubmit} className="flex-none px-6 pt-4 pb-6">
-      <div className="mx-auto w-full max-w-2xl rounded-xl border border-border bg-card focus-within:border-ring">
+    <form onSubmit={onSubmit} className="flex-none pt-3 pb-2">
+      <div className="mx-auto w-full max-w-3xl rounded-xl border border-border bg-card shadow-2xs transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/15">
         <textarea
           ref={textareaRef}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={onKeyDown}
           rows={2}
+          // eslint-disable-next-line jsx-a11y/no-autofocus
           autoFocus
           aria-label="Chat message"
+          placeholder={CHAT_COMPOSER_PLACEHOLDER}
           data-slot="textarea"
-          className="field-sizing-content max-h-48 min-h-16 w-full resize-none overflow-y-auto bg-transparent px-3.5 pt-3 text-sm text-foreground outline-none placeholder:text-muted-foreground"
+          className="field-sizing-content max-h-48 min-h-[60px] w-full resize-none overflow-y-auto bg-transparent px-4 pt-3.5 text-sm leading-6 text-foreground outline-none placeholder:text-muted-foreground"
         />
-        <div className="flex items-center gap-2 px-2.5 pb-2.5">
-          {modelOptions.length > 0 ? (
-            <NativeSelect
-              aria-label="Model"
-              value={selectedModelValue ?? ''}
-              disabled={pending}
-              onChange={(event) => setSelectedModelValue(event.target.value)}
-              className="h-10 w-auto max-w-64 border-none bg-transparent py-1 pr-7 pl-1 text-xs text-muted-foreground shadow-none"
-            >
-              {optionGroups.map((group) => (
-                <optgroup key={group[0]?.configId} label={group[0]?.groupLabel}>
-                  {group.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </NativeSelect>
+        <div className="flex items-center gap-2 px-3 pb-2.5">
+          {selectedOption ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="Model"
+                  disabled={pending}
+                  className="inline-flex h-8 max-w-56 items-center gap-1.5 rounded-md border border-border/60 bg-secondary/50 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+                >
+                  <span className="truncate">{selectedOption.label}</span>
+                  <ChevronDown aria-hidden className="size-3.5 shrink-0 opacity-75" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" side="top" className="w-56">
+                {optionGroups.map((group, groupIndex) => (
+                  <div key={group[0]?.configId ?? groupIndex}>
+                    {groupIndex > 0 ? <DropdownMenuSeparator /> : null}
+                    <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
+                      {group[0]?.groupLabel}
+                    </DropdownMenuLabel>
+                    {group.map((option) => {
+                      const active = option.value === selectedOption.value
+                      return (
+                        <DropdownMenuItem
+                          key={option.value}
+                          onSelect={() => setSelectedModelValue(option.value)}
+                          className="flex items-center justify-between gap-2 text-xs"
+                        >
+                          <span className="truncate">{option.label}</span>
+                          {active ? <Check aria-hidden className="size-3.5 shrink-0 text-primary" /> : null}
+                        </DropdownMenuItem>
+                      )
+                    })}
+                  </div>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
           ) : null}
           <div className="flex-1" />
+          <span className="hidden text-[11px] text-muted-foreground/80 select-none sm:inline">
+            ↵ Send · ⇧↵ New line
+          </span>
           <Button
             type="submit"
             variant="primary"
             disabled={empty || pending}
             aria-label="Send"
-            className="size-10 shrink-0 rounded-md px-0"
+            className="size-8 shrink-0 rounded-lg px-0"
           >
             <ArrowUp aria-hidden className="size-4" />
           </Button>

@@ -245,7 +245,9 @@ export async function getBrainHealth(
   database: Kysely<Database> = db,
   options: BrainHealthOptions = {},
 ): Promise<BrainHealth> {
-  const nowMs = (options.now ?? new Date()).getTime()
+  const now = options.now ?? new Date()
+  const nowMs = now.getTime()
+  const nowIso = now.toISOString()
   const staleTaskCutoffIso = new Date(nowMs - STALE_TASK_DAYS * MS_PER_DAY).toISOString()
 
   const [
@@ -267,7 +269,7 @@ export async function getBrainHealth(
       .select([
         'ei.sourceId as sourceId',
         sql<number>`count(*)`.as('count'),
-        sql<string | null>`max(coalesce(i.occurred_at, i.created_at))`.as('latestAt'),
+        sql<string | null>`max(case when i.occurred_at is not null and i.occurred_at <= ${nowIso} then i.occurred_at else coalesce(i.updated_at, i.created_at) end)`.as('latestAt'),
       ])
       .execute(),
     database
@@ -279,7 +281,7 @@ export async function getBrainHealth(
       .select([
         'ei.sourceId as sourceId',
         sql<number>`count(*)`.as('count'),
-        sql<string | null>`max(coalesce(d.occurred_at, d.authored_at, d.created_at))`.as('latestAt'),
+        sql<string | null>`max(case when coalesce(d.occurred_at, d.authored_at) is not null and coalesce(d.occurred_at, d.authored_at) <= ${nowIso} then coalesce(d.occurred_at, d.authored_at) else coalesce(d.updated_at, d.created_at) end)`.as('latestAt'),
       ])
       .execute(),
     database

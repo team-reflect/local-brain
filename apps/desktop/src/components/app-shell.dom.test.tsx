@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, type RenderResult } from '@testing-library/react'
+import type { BrainHealth, Task } from '@local-brain/core'
 import { UpdateProvider } from '../providers/update-provider'
 import type { Route } from '../routing/route'
 import { AppShell } from './app-shell'
+import { useInspector } from './inspector-sheet'
 
 const queryMocks = vi.hoisted(() => ({
   createProject: {
@@ -17,6 +19,84 @@ const queryMocks = vi.hoisted(() => ({
     mutateAsync: vi.fn(),
     reset: vi.fn(),
   },
+  tasks: [
+    {
+      id: 'task-1',
+      title: 'Inspect roof',
+      description: null,
+      status: 'open',
+      priority: 1,
+      dueAt: null,
+      scheduledFor: null,
+      completedAt: null,
+      projectId: 'project-1',
+      originDocumentId: null,
+      originInteractionId: null,
+      sourceRecordType: null,
+      sourceRecordId: null,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      archivedAt: null,
+    },
+    {
+      id: 'task-2',
+      title: 'Pay invoice',
+      description: null,
+      status: 'in_progress',
+      priority: 2,
+      dueAt: null,
+      scheduledFor: null,
+      completedAt: null,
+      projectId: null,
+      originDocumentId: null,
+      originInteractionId: null,
+      sourceRecordType: null,
+      sourceRecordId: null,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      archivedAt: null,
+    },
+    {
+      id: 'task-done',
+      title: 'Finished item',
+      description: null,
+      status: 'done',
+      priority: 2,
+      dueAt: null,
+      scheduledFor: null,
+      completedAt: '2026-01-02T00:00:00.000Z',
+      projectId: 'project-1',
+      originDocumentId: null,
+      originInteractionId: null,
+      sourceRecordType: null,
+      sourceRecordId: null,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-02T00:00:00.000Z',
+      archivedAt: null,
+    },
+  ] satisfies Task[],
+  health: {
+    sources: [
+      {
+        slug: 'gmail_gws',
+        name: 'Gmail',
+        count: 42,
+        latestAt: '2026-11-29T10:00:00.000Z',
+        daysStale: 0.2,
+        isRecurring: true,
+      },
+    ],
+    staleSourceCount: 0,
+    latestSyncAt: '2026-11-29T10:00:00.000Z',
+    daysSinceLastSync: 0.2,
+    embeddings: {
+      totalChunks: 100,
+      embeddedChunks: 100,
+      coveragePct: 100,
+    },
+    staleOpenTasks: 0,
+    latestBriefAt: '2026-11-29T08:00:00.000Z',
+  } as BrainHealth,
 }))
 
 const routerMocks = vi.hoisted(() => ({
@@ -47,7 +127,7 @@ vi.mock('../lib/queries', () => ({
     data: [
       {
         id: 'project-1',
-        name: 'Apollo',
+        name: 'House',
         status: 'active',
         kind: null,
         summary: null,
@@ -60,6 +140,14 @@ vi.mock('../lib/queries', () => ({
         archivedAt: null,
       },
     ],
+  }),
+  useTasks: () => ({
+    isLoading: false,
+    data: queryMocks.tasks,
+  }),
+  useBrainHealth: () => ({
+    isLoading: false,
+    data: queryMocks.health,
   }),
   useCreateProject: () => queryMocks.createProject,
   useCreateTask: () => queryMocks.createTask,
@@ -78,7 +166,12 @@ vi.mock('./first-run', () => ({
 }))
 
 vi.mock('./route-content', () => ({
-  RouteContent: () => <div data-testid="route-content" />,
+  RouteContent: () => {
+    const inspector = useInspector()
+    return (
+      <div data-testid="route-content" data-inspector-ready={typeof inspector.openInspector === 'function'} />
+    )
+  },
 }))
 
 afterEach(() => {
@@ -98,20 +191,28 @@ function renderShell(): RenderResult {
 }
 
 describe('AppShell', () => {
-  it('places Chat directly under Today in the sidebar', () => {
+  it('places Ask directly under Today in the sidebar and routes Ask to /chat', () => {
     renderShell()
 
-    const navItems = screen.getAllByRole('button').map((button) => button.textContent?.trim())
+    const nav = screen.getByRole('navigation')
+    const navLabels = Array.from(nav.querySelectorAll('button')).map((button) =>
+      button.textContent?.trim(),
+    )
 
-    expect(navItems.indexOf('Chat')).toBe(navItems.indexOf('Today') + 1)
+    expect(navLabels.indexOf('Ask')).toBe(navLabels.indexOf('Today') + 1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
+    expect(routerMocks.navigate).toHaveBeenCalledWith({ kind: 'chat' })
   })
 
-  it('marks only the active main navigation item as current', () => {
+  it('marks only the active main navigation item as current and displays live task count', () => {
     renderShell()
 
     expect(screen.getByRole('button', { name: 'Today' }).getAttribute('aria-current')).toBe('page')
-    expect(screen.getByRole('button', { name: 'Chat' }).getAttribute('aria-current')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Tasks' }).getAttribute('aria-current')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Ask' }).getAttribute('aria-current')).toBeNull()
+    const tasksButton = screen.getByRole('button', { name: /Tasks/ })
+    expect(tasksButton.getAttribute('aria-current')).toBeNull()
+    expect(tasksButton.textContent).toContain('2')
     expect(screen.getByRole('button', { name: 'Network' }).getAttribute('aria-current')).toBeNull()
   })
 
@@ -119,7 +220,7 @@ describe('AppShell', () => {
     routerMocks.route = { kind: 'task', id: 'task-1' }
     renderShell()
 
-    expect(screen.getByRole('button', { name: 'Tasks' }).getAttribute('aria-current')).toBe('location')
+    expect(screen.getByRole('button', { name: /Tasks/ }).getAttribute('aria-current')).toBe('location')
     expect(screen.getByRole('button', { name: 'Today' }).getAttribute('aria-current')).toBeNull()
   })
 
@@ -131,12 +232,22 @@ describe('AppShell', () => {
     const forward = screen.getByRole('button', { name: 'Forward' })
     const sidebar = screen.getByRole('complementary')
 
+    expect(search.textContent).toContain('Search or ask anything…')
     expect(search.closest('header')).toBeTruthy()
     expect(back.closest('header')).toBe(search.closest('header'))
     expect(forward.closest('header')).toBe(search.closest('header'))
     expect(back.closest('aside')).not.toBe(sidebar)
     expect(forward.closest('aside')).not.toBe(sidebar)
     expect(back.parentElement?.className).toContain('absolute')
+  })
+
+  it('renders the sync health pill in the sidebar footer and mounts InspectorSheetProvider', () => {
+    renderShell()
+
+    const sidebar = screen.getByRole('complementary')
+    const healthButton = screen.getByRole('button', { name: /Sync health: Synced today/ })
+    expect(healthButton.closest('aside')).toBe(sidebar)
+    expect(screen.getByTestId('route-content').getAttribute('data-inspector-ready')).toBe('true')
   })
 
   it('resets fresh routes, restores history scroll, and focuses route content', () => {
@@ -169,19 +280,21 @@ describe('AppShell', () => {
     expect(main.scrollTop).toBe(240)
   })
 
-  it('navigates to Projects separately from expanding and collapsing its children', () => {
+  it('navigates to Projects separately from expanding and collapsing its children and shows open task counts', () => {
     renderShell()
 
     const projects = screen.getByRole('button', { name: 'Projects' })
     const collapse = screen.getByRole('button', { name: 'Collapse projects' })
     expect(projects.querySelectorAll('svg')).toHaveLength(1)
     expect(projects.querySelector('svg')?.classList.contains('lucide-folder-open')).toBe(true)
-    expect(screen.getByRole('button', { name: 'Apollo' })).toBeDefined()
+
+    const houseButton = screen.getByRole('button', { name: /House/ })
+    expect(houseButton.textContent).toContain('1')
 
     fireEvent.click(projects)
 
     expect(routerMocks.navigate).toHaveBeenCalledWith({ kind: 'projects' })
-    expect(screen.getByRole('button', { name: 'Apollo' })).toBeDefined()
+    expect(screen.getByRole('button', { name: /House/ })).toBeDefined()
     expect(collapse.getAttribute('aria-expanded')).toBe('true')
 
     fireEvent.click(collapse)
@@ -189,7 +302,7 @@ describe('AppShell', () => {
     expect(screen.getByRole('button', { name: 'Expand projects' }).getAttribute('aria-expanded')).toBe('false')
     expect(projects.querySelectorAll('svg')).toHaveLength(1)
     expect(projects.querySelector('svg')?.classList.contains('lucide-folder-closed')).toBe(true)
-    expect(screen.queryByRole('button', { name: 'Apollo' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /House/ })).toBeNull()
     expect(screen.getByRole('button', { name: 'Create project' })).toBeDefined()
   })
 })

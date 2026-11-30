@@ -1,0 +1,110 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import type { BrainHealth } from '@local-brain/core'
+import { SyncHealthPill } from './sync-health-pill'
+
+const navigateMock = vi.hoisted(() => vi.fn())
+const healthDataMock = vi.hoisted(() => ({ current: undefined as BrainHealth | undefined }))
+
+vi.mock('../routing/router', () => ({
+  useRouter: () => ({
+    navigate: navigateMock,
+  }),
+}))
+
+vi.mock('../lib/queries', () => ({
+  useBrainHealth: () => ({
+    data: healthDataMock.current,
+    isLoading: false,
+  }),
+}))
+
+function makeHealth(overrides: Partial<BrainHealth> = {}): BrainHealth {
+  return {
+    sources: [
+      {
+        slug: 'gmail_gws',
+        name: 'Gmail',
+        count: 120,
+        latestAt: '2026-11-29T09:15:00.000Z',
+        daysStale: 0.1,
+        isRecurring: true,
+      },
+      {
+        slug: 'reflect',
+        name: 'Reflect',
+        count: 35,
+        latestAt: '2026-11-28T22:00:00.000Z',
+        daysStale: 0.5,
+        isRecurring: true,
+      },
+    ],
+    staleSourceCount: 0,
+    latestSyncAt: '2026-11-29T09:15:00.000Z',
+    daysSinceLastSync: 0.1,
+    embeddings: {
+      totalChunks: 2000,
+      embeddedChunks: 2000,
+      coveragePct: 100,
+    },
+    staleOpenTasks: 0,
+    latestBriefAt: '2026-11-29T08:00:00.000Z',
+    ...overrides,
+  }
+}
+
+afterEach(() => {
+  cleanup()
+  vi.clearAllMocks()
+  healthDataMock.current = undefined
+})
+
+describe('SyncHealthPill', () => {
+  it('shows healthy status and opens popover with source details and Semantic search link', () => {
+    healthDataMock.current = makeHealth()
+    render(<SyncHealthPill />)
+
+    const trigger = screen.getByRole('button', { name: 'Sync health: Synced today' })
+    expect(trigger.getAttribute('data-health-state')).toBe('healthy')
+
+    fireEvent.click(trigger)
+
+    expect(screen.getByText('Sync & brain health')).toBeDefined()
+    expect(screen.getByText('Gmail')).toBeDefined()
+    expect(screen.getByText('Reflect')).toBeDefined()
+    expect(screen.getByText('100% indexed')).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Semantic search' }))
+    expect(navigateMock).toHaveBeenCalledWith({ kind: 'settings', section: 'search' })
+  })
+
+  it('highlights stale sources and links to stale open tasks', () => {
+    healthDataMock.current = makeHealth({
+      staleSourceCount: 2,
+      staleOpenTasks: 4,
+      sources: [
+        {
+          slug: 'whatsapp',
+          name: 'WhatsApp',
+          count: 88,
+          latestAt: '2026-11-20T09:00:00.000Z',
+          daysStale: 9,
+          isRecurring: true,
+        },
+      ],
+    })
+    render(<SyncHealthPill />)
+
+    const trigger = screen.getByRole('button', { name: 'Sync health: 2 stale sources' })
+    expect(trigger.getAttribute('data-health-state')).toBe('attention')
+
+    fireEvent.click(trigger)
+
+    expect(screen.getByText('WhatsApp')).toBeDefined()
+    expect(screen.getByText('2026-11-20')).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: '4 stale tasks' }))
+    expect(navigateMock).toHaveBeenCalledWith({ kind: 'tasks', view: 'stale' })
+  })
+})

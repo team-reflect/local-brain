@@ -2,7 +2,15 @@ import { sql, type Selectable } from 'kysely'
 import type { Tasks } from '@local-brain/db'
 import { db } from '../../db/client'
 
-export type Task = Selectable<Tasks>
+export type Task = Selectable<Tasks> & {
+  /** Joined non-archived project name when fetched via {@link listTasks}. */
+  projectName?: string | null
+}
+
+/** Task row returned by {@link listTasks}, always enriched with `projectName`. */
+export type TaskListItem = Selectable<Tasks> & {
+  projectName: string | null
+}
 
 /** The `task_people.role` value that marks a person as the task's assignee. */
 export const TASK_PERSON_ROLE_ASSIGNEE = 'assignee'
@@ -20,23 +28,35 @@ export interface ListTasksOptions {
   limit?: number
 }
 
-/** Tasks ordered by due date (nulls last), optionally scoped by status/project. */
-export function listTasks(options: ListTasksOptions = {}): Promise<Task[]> {
-  let query = db.selectFrom('tasks').selectAll()
+/** Tasks ordered by due date (nulls last), joined with non-archived project name. */
+export async function listTasks(options: ListTasksOptions = {}): Promise<TaskListItem[]> {
+  let query = db
+    .selectFrom('tasks')
+    .leftJoin('projects', (join) =>
+      join.onRef('projects.id', '=', 'tasks.projectId').on('projects.archivedAt', 'is', null),
+    )
+    .selectAll('tasks')
+    .select('projects.name as projectName')
+
   if (!options.includeArchived) {
-    query = query.where('archivedAt', 'is', null)
+    query = query.where('tasks.archivedAt', 'is', null)
   }
   if (options.status !== undefined) {
-    query = query.where('status', '=', options.status)
+    query = query.where('tasks.status', '=', options.status)
   }
   if (options.projectId !== undefined) {
-    query = query.where('projectId', '=', options.projectId)
+    query = query.where('tasks.projectId', '=', options.projectId)
   }
-  query = query.orderBy(sql<boolean>`due_at IS NULL`, 'asc').orderBy('dueAt', 'asc')
+  query = query.orderBy(sql<boolean>`"tasks"."due_at" IS NULL`, 'asc').orderBy('tasks.dueAt', 'asc')
   if (options.limit !== undefined) {
     query = query.limit(options.limit)
   }
-  return query.execute()
+
+  const rows = await query.execute()
+  return rows.map((row) => ({
+    ...row,
+    projectName: row.projectName ?? null,
+  }))
 }
 
 export function getTask(id: string): Promise<Task | undefined> {

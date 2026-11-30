@@ -4,6 +4,7 @@ import { globalSearch } from './search'
 import type { SearchHit } from './search-types'
 import { retrieve, type RetrievedChunk, type SourceRecordType } from './retrieve'
 import { RRF_K } from '../embeddings/semantic'
+import { sanitizeSnippet } from '../text/sanitize-snippet'
 
 const DEFAULT_LIMIT = 20
 
@@ -33,12 +34,13 @@ function semanticSearchHits(chunks: readonly RetrievedChunk[]): SearchHit[] {
     const kind = navigableKind(chunk.recordType)
     if (!kind) continue
 
+    const sanitized = sanitizeSnippet(chunk.snippet)
     const hit: SearchHit = {
       kind,
       id: chunk.recordId,
       title: chunk.recordTitle ?? '(untitled)',
       subtitle: null,
-      snippet: chunk.snippet || null,
+      snippet: sanitized.length > 0 ? sanitized : null,
       score: chunk.semanticScore ?? chunk.score,
     }
     const existing = byRecord.get(keyOf(hit))

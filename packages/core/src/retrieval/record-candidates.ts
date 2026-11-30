@@ -14,6 +14,7 @@ import {
   chunkVisibilityFilter,
   type ChunkFilters,
 } from './chunk-sources'
+import { sanitizeSnippet } from '../text/sanitize-snippet'
 import { toMatchQuery } from './match-query'
 import {
   candidateQueryTerms,
@@ -71,8 +72,7 @@ function buildChunkFilters(
 }
 
 function preview(text: string, max = 240): string {
-  const trimmed = text.trim()
-  return trimmed.length <= max ? trimmed : `${trimmed.slice(0, max)}…`
+  return sanitizeSnippet(text, { maxLength: max })
 }
 
 function quantitativePreview(
@@ -106,7 +106,7 @@ function scoreCandidateEvidence(candidate: InternalCandidate, query: string): vo
     chunkIndex: Number(hit.chunkIndex),
     snippet: answerStrength > 0
       ? quantitativePreview(hit.text, answerValueStart, answerValueEnd)
-      : (hit.snippet ?? preview(hit.text)),
+      : (hit.snippet ? sanitizeSnippet(hit.snippet) : preview(hit.text)),
   }))
 }
 

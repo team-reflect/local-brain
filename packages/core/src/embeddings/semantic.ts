@@ -13,6 +13,7 @@ import {
 import { normalizedEvidenceText } from '../retrieval/record-candidate-evidence'
 import type { NavigableRecordType } from '../retrieval/record-candidate-types'
 import type { RetrievedChunk, SourceRecordType } from '../retrieval/retrieve'
+import { sanitizeSnippet } from '../text/sanitize-snippet'
 import { EMBEDDING_MODEL_ID } from './model'
 
 /**
@@ -77,8 +78,7 @@ export interface SemanticHitOptions {
 
 /** A short preview when there is no FTS snippet (semantic-only hits). */
 function previewOf(text: string, max = 240): string {
-  const trimmed = text.trim()
-  return trimmed.length <= max ? trimmed : `${trimmed.slice(0, max)}…`
+  return sanitizeSnippet(text, { maxLength: max })
 }
 
 /**

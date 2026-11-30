@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { screen, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { InspectorSheetProvider } from '../components/inspector-sheet'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
 import { NetworkSurface } from './network'
 
@@ -24,77 +25,212 @@ Element.prototype.getBoundingClientRect = () => ({
   toJSON: () => ({}),
 })
 
+const PEOPLE_ROWS = [
+  {
+    id: 'p-alice',
+    fullName: 'Alice Vance',
+    preferredName: 'Alice',
+    headline: 'Co-founder at Northwind',
+    summary: null,
+    primaryEmail: 'alice@northwind.example',
+    primaryPhone: null,
+    location: 'San Francisco',
+    city: null,
+    region: null,
+    country: null,
+    timezone: null,
+    linkedinUrl: null,
+    website: null,
+    isSelf: 0,
+    importantDatesJson: null,
+    notes: null,
+    currentOrganizationId: null,
+    currentTitle: 'Co-founder',
+    currentDepartment: null,
+    roleFamily: null,
+    seniority: null,
+    lastInteractionAt: '2026-06-15T12:00:00.000Z',
+    relationshipStrength: 5,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-06-15T00:00:00.000Z',
+    archivedAt: null,
+  },
+  {
+    id: 'p-aadil',
+    fullName: 'Aadil Razvi',
+    preferredName: null,
+    headline: null,
+    summary: null,
+    primaryEmail: 'aadil@example.com',
+    primaryPhone: null,
+    location: null,
+    city: null,
+    region: null,
+    country: null,
+    timezone: null,
+    linkedinUrl: null,
+    website: null,
+    isSelf: 0,
+    importantDatesJson: null,
+    notes: null,
+    currentOrganizationId: null,
+    currentTitle: null,
+    currentDepartment: null,
+    roleFamily: null,
+    seniority: null,
+    lastInteractionAt: null,
+    relationshipStrength: null,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    archivedAt: null,
+  },
+]
+
+const ORG_ROWS = [
+  {
+    id: 'org-1',
+    name: 'Northwind Labs',
+    kind: 'company',
+    domain: 'northwind.example',
+    headline: 'Local-first research studio',
+    summary: null,
+    website: null,
+    industry: null,
+    location: null,
+    hqCity: null,
+    hqRegion: null,
+    hqCountry: null,
+    notes: null,
+    createdAt: '2026-06-21T00:00:00.000Z',
+    updatedAt: '2026-06-21T00:00:00.000Z',
+    archivedAt: null,
+  },
+  {
+    id: 'org-2',
+    name: 'Quiet Studio',
+    kind: 'company',
+    domain: null,
+    headline: null,
+    summary: null,
+    website: null,
+    industry: null,
+    location: null,
+    hqCity: null,
+    hqRegion: null,
+    hqCountry: null,
+    notes: null,
+    createdAt: '2026-06-21T00:00:00.000Z',
+    updatedAt: '2026-06-21T00:00:00.000Z',
+    archivedAt: null,
+  },
+]
+
 describe('NetworkSurface', () => {
-  it('lets the graph use the full network content width', async () => {
+  it('renders horizontal segmented tabs in the header and gives graph full-bleed width', async () => {
     installFakeBridge({ queryRows: [] })
 
     const { container } = renderWithProviders(<NetworkSurface tab="graph" />)
 
     expect(await screen.findByText('Nothing to graph yet')).toBeDefined()
-    expect(screen.getByRole('navigation', { name: 'Network' })).toBeDefined()
+    const nav = screen.getByRole('navigation', { name: 'Network' })
+    expect(nav.closest('header')).not.toBeNull()
+    expect(nav.className).not.toContain('absolute')
+    expect(nav.className).not.toContain('border-l')
+    expect(within(nav).getByRole('button', { name: 'Graph' }).getAttribute('aria-current')).toBe(
+      'page',
+    )
+
     const graphLayout = container.querySelector('[data-testid="network-graph-layout"]')
-    expect(graphLayout).toBeDefined()
+    expect(graphLayout).not.toBeNull()
     expect(graphLayout?.className).toContain('overflow-hidden')
-    expect(screen.getByRole('navigation', { name: 'Network' }).className).toContain('top-0')
+    expect(graphLayout?.className).toContain('h-full')
+    expect(graphLayout?.className).toContain('min-h-0')
     expect(container.querySelector('[data-testid="network-list-layout"]')).toBeNull()
   })
 
-  it('keeps the subnavigation column for network lists', async () => {
-    installFakeBridge({ queryRows: [] })
-
-    const { container } = renderWithProviders(<NetworkSurface tab="people" />)
-
-    expect(await screen.findByText('No people yet')).toBeDefined()
-    expect(container.querySelector('[data-testid="network-list-layout"]')).toBeDefined()
-    expect(container.querySelector('[data-testid="network-graph-layout"]')).toBeNull()
-  })
-
-  it('shows organization headlines in the organizations table', async () => {
+  it('uses full width for people directory with strength sort default, quick filter, and inspector slide-over', async () => {
+    const queries: string[] = []
     installFakeBridge({
-      query: (sql) =>
-        sql.includes('from "organizations"')
-          ? [
-              {
-                id: 'org-1',
-                name: 'Northwind Labs',
-                kind: 'company',
-                domain: 'northwind.example',
-                headline: 'Local-first research studio',
-                summary: null,
-                website: null,
-                industry: null,
-                location: null,
-                hqCity: null,
-                hqRegion: null,
-                hqCountry: null,
-                notes: null,
-                createdAt: '2026-06-21T00:00:00.000Z',
-                updatedAt: '2026-06-21T00:00:00.000Z',
-                archivedAt: null,
-              },
-            ]
-          : [],
+      query: (sql) => {
+        queries.push(sql)
+        if (sql.includes('from "people"')) return PEOPLE_ROWS
+        return []
+      },
     })
 
-    renderWithProviders(<NetworkSurface tab="organizations" />)
+    const { container } = renderWithProviders(
+      <InspectorSheetProvider
+        renderers={{
+          person: (id) => <div data-testid="inspector-person">Person dossier {id}</div>,
+        }}
+      >
+        <NetworkSurface tab="people" />
+      </InspectorSheetProvider>,
+    )
+
+    expect(await screen.findByText('Alice Vance')).toBeDefined()
+    expect(container.querySelector('[data-testid="network-list-layout"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="network-graph-layout"]')).toBeNull()
+
+    // Defaults to Closest (strength) sort in both UI toggle and SQL ordering.
+    const closestButton = screen.getByRole('button', { name: 'Closest' })
+    expect(closestButton.getAttribute('aria-pressed')).toBe('true')
+    expect(queries.some((sql) => sql.includes('relationship_strength'))).toBe(true)
+
+    // Shows 5-dot visual strength meter and hides noisy em-dash placeholders.
+    expect(screen.getByRole('img', { name: 'Relationship strength 5 of 5' })).toBeDefined()
+    expect(screen.queryByText('—')).toBeNull()
+
+    // Switching sort updates active pressed state before opening inspector.
+    fireEvent.click(screen.getByRole('button', { name: 'A–Z' }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'A–Z' }).getAttribute('aria-pressed')).toBe('true')
+    })
+
+    // Live quick-filter narrows the directory cleanly.
+    const filterInput = screen.getByRole('textbox', { name: 'Filter people' })
+    fireEvent.change(filterInput, { target: { value: 'northwind' } })
+    expect(screen.getByText('Alice Vance')).toBeDefined()
+    expect(screen.queryByText('Aadil Razvi')).toBeNull()
+
+    // Clicking a row opens the slide-over inspector without navigating away.
+    fireEvent.click(screen.getByText('Alice Vance'))
+    expect(await screen.findByTestId('inspector-person')).toBeDefined()
+    expect(screen.getByText('Person dossier p-alice')).toBeDefined()
+  })
+
+  it('shows organization headlines, domain pills, quick filter, and opens inspector on row click', async () => {
+    installFakeBridge({
+      query: (sql) => (sql.includes('from "organizations"') ? ORG_ROWS : []),
+    })
+
+    renderWithProviders(
+      <InspectorSheetProvider
+        renderers={{
+          organization: (id) => <div data-testid="inspector-org">Org dossier {id}</div>,
+        }}
+      >
+        <NetworkSurface tab="organizations" />
+      </InspectorSheetProvider>,
+    )
 
     expect(await screen.findByRole('columnheader', { name: 'Headline' })).toBeDefined()
     expect(await screen.findByText('Local-first research studio')).toBeDefined()
+    expect(screen.getByText('northwind.example')).toBeDefined()
+    expect(screen.queryByText('—')).toBeNull()
     expect(screen.queryByRole('columnheader', { name: 'Kind' })).toBeNull()
-  })
 
-  it('bounds the graph layout to the available route height', async () => {
-    installFakeBridge({ queryRows: [] })
+    // Filter by domain
+    fireEvent.change(screen.getByRole('textbox', { name: 'Filter organizations' }), {
+      target: { value: 'northwind.example' },
+    })
+    expect(screen.getByText('Northwind Labs')).toBeDefined()
+    expect(screen.queryByText('Quiet Studio')).toBeNull()
 
-    const { container } = renderWithProviders(<NetworkSurface tab="graph" />)
-
-    await screen.findByText('Nothing to graph yet')
-    const layout = container.querySelector('[data-testid="network-graph-layout"]')
-    expect(layout).not.toBeNull()
-    // h-full + min-h-0 keep the tab inside the scroll container so the page
-    // does not grow taller than the route and scroll under the header.
-    expect(layout?.className).toContain('h-full')
-    expect(layout?.className).toContain('min-h-0')
+    // Row click opens inspector
+    fireEvent.click(screen.getByText('Northwind Labs'))
+    expect(await screen.findByTestId('inspector-org')).toBeDefined()
+    expect(screen.getByText('Org dossier org-1')).toBeDefined()
   })
 
   it('renders the graph empty state without a panel background or border', async () => {
@@ -107,30 +243,6 @@ describe('NetworkSurface', () => {
     expect(emptyState).not.toBeNull()
     expect(emptyState?.className).not.toContain('border')
     expect(emptyState?.className).not.toContain('bg-secondary')
-  })
-
-  it('overlays the graph tabs at the list-tab position to avoid a jump on switch', async () => {
-    installFakeBridge({ queryRows: [] })
-
-    const graph = renderWithProviders(<NetworkSurface tab="graph" />)
-    expect(await within(graph.container).findByText('Nothing to graph yet')).toBeDefined()
-    const graphNav = within(graph.container).getByRole('navigation', { name: 'Network' })
-    // Overlaid on the graph, but anchored to the top so it lines up with the
-    // in-flow list tabs rather than sitting 9 units lower.
-    expect(graphNav.className).toContain('absolute')
-    expect(graphNav.className).toContain('top-0')
-    expect(graphNav.className).toContain('border-l')
-    expect(graphNav.className).not.toContain('border border-border')
-    expect(graphNav.className).not.toContain('top-9')
-    expect(graphNav.className).not.toContain('shadow-')
-
-    const list = renderWithProviders(<NetworkSurface tab="people" />)
-    expect(await within(list.container).findByText('No people yet')).toBeDefined()
-    const listNav = within(list.container).getByRole('navigation', { name: 'Network' })
-    // The list tabs flow at the top of the layout grid (no absolute offset),
-    // which is the position the graph overlay now matches.
-    expect(listNav.className).not.toContain('absolute')
-    expect(listNav.className).not.toContain('top-9')
   })
 
   it('sizes person and organization detail sheets for their content density', () => {

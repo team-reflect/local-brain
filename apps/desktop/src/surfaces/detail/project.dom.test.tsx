@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { useState, type ReactNode } from 'react'
 import { describe, expect, it } from 'vitest'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { InspectorSheetProvider, useInspector } from '../../components/inspector-sheet'
 import { ProjectDetail } from './project'
 import { installFakeBridge, renderWithProviders } from '../../test/utils'
 
@@ -31,57 +31,91 @@ const projectRow: ProjectRow = {
   created_at: '2026-06-01T00:00:00.000Z',
   updated_at: '2026-06-01T00:00:00.000Z',
   kind: null,
-  notes: null,
+  notes: 'Keep launch narrow and evidence-backed.',
   started_on: null,
 }
 
-const secondProjectRow = {
-  ...projectRow,
-  id: 'pr2',
-  name: 'Second project',
-  summary: 'A different project',
-}
-
-const taskRow = {
-  id: 't1',
-  title: 'Send deck',
-  description: 'Draft for Alex',
-  status: 'open',
-  priority: null,
-  project_id: 'pr1',
-  due_at: null,
-  scheduled_for: null,
-  completed_at: null,
-  origin_document_id: null,
-  origin_interaction_id: null,
-  created_at: '2026-06-01T00:00:00.000Z',
-  updated_at: '2026-06-01T00:00:00.000Z',
-  archived_at: null,
-}
+const TODAY = new Date()
+const PAST_DATE = new Date(TODAY.getTime() - 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+const FUTURE_DUE = new Date(TODAY.getTime() + 5 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+const PAST_INTERACTION = new Date(TODAY.getTime() - 2 * 24 * 60 * 60 * 1000).toISOString()
 
 function installProjectBridge(overrides: Partial<ProjectRow> = {}): void {
   const row = { ...projectRow, ...overrides }
   installFakeBridge({
-    query: (sql, params) => {
+    query: (sql) => {
       if (sql.includes('from "projects"') && sql.includes('where "id" = ?')) {
-        return params[0] === 'pr2' ? [secondProjectRow] : [row]
+        return [row]
       }
-      if (sql.includes('from "tasks"') && sql.includes('where "id" = ?')) return [taskRow]
+      if (sql.includes('from "projects"') && !sql.includes('inner join')) {
+        return [row]
+      }
       if (sql.includes('from "tasks"') && sql.includes('"tasks"."project_id" = ?')) {
-        return [{
-          id: 't1',
-          title: 'Send deck',
-          status: 'open',
-          dueAt: null,
-          scheduledFor: null,
-          priority: null,
-        }]
+        return [
+          {
+            id: 't-done-1',
+            title: 'Register domain',
+            status: 'done',
+            dueAt: '2026-01-01',
+            scheduledFor: null,
+            priority: null,
+          },
+          {
+            id: 't-done-2',
+            title: 'Reserve handle',
+            status: 'done',
+            dueAt: '2026-01-02',
+            scheduledFor: null,
+            priority: null,
+          },
+          {
+            id: 't-wait',
+            title: 'Wait on legal review',
+            status: 'waiting',
+            dueAt: null,
+            scheduledFor: null,
+            priority: null,
+          },
+          {
+            id: 't-open',
+            title: 'Polish onboarding copy',
+            status: 'open',
+            dueAt: null,
+            scheduledFor: null,
+            priority: null,
+          },
+          {
+            id: 't-due',
+            title: 'Send deck',
+            status: 'open',
+            dueAt: FUTURE_DUE,
+            scheduledFor: null,
+            priority: null,
+          },
+          {
+            id: 't-overdue',
+            title: 'Confirm billing webhook',
+            status: 'open',
+            dueAt: PAST_DATE,
+            scheduledFor: null,
+            priority: null,
+          },
+        ]
       }
       if (sql.includes('from "people"') && sql.includes('inner join "project_people"')) {
         return [{ id: 'p1', title: 'Ada Lovelace', subtitle: 'advisor' }]
       }
-      if (sql.includes('from "tags"') && sql.includes('inner join "taggings"')) {
-        return [{ id: 'tag1', name: 'launch', slug: 'launch', color: '#4f46e5', description: 'Launch work' }]
+      if (sql.includes('from "organizations"') && sql.includes('inner join "project_organizations"')) {
+        return [{ id: 'o1', title: 'Analytical Engines', subtitle: 'partner' }]
+      }
+      if (sql.includes('from "documents"') && sql.includes('inner join "project_documents"')) {
+        return [{ id: 'd1', title: 'Launch brief', subtitle: 'note' }]
+      }
+      if (sql.includes('from "interactions"') && sql.includes('inner join "project_interactions"')) {
+        return [
+          { id: 'i-future', title: '2027 Annual Review', subtitle: '2027-09-15T15:00:00.000Z' },
+          { id: 'i-past', title: 'Kickoff call', subtitle: PAST_INTERACTION },
+        ]
       }
       if (sql.includes('from "memories"') && sql.includes('inner join "memory_links"')) {
         return [
@@ -99,128 +133,131 @@ function installProjectBridge(overrides: Partial<ProjectRow> = {}): void {
           },
         ]
       }
-      if (sql.includes('from "extracted_facts"')) {
-        return [
-          {
-            id: 'f1',
-            subject_type: 'project',
-            subject_id: 'pr1',
-            key: 'risk',
-            value_text: 'Credential review is the launch blocker.',
-            value_json: null,
-            confidence: 0.72,
-            source_record_type: 'interaction',
-            source_record_id: 'i1',
-            source_excerpt: 'Credential review still needs a security pass.',
-            observed_at: '2026-06-02',
-            model: null,
-            prompt_fingerprint: null,
-            metadata_json: null,
-            created_at: '2026-06-03T00:00:00.000Z',
-            updated_at: '2026-06-03T00:00:00.000Z',
-            archived_at: null,
-          },
-        ]
-      }
-      if (sql.includes('from "ai_notes"')) {
-        return [
-          {
-            id: 'a1',
-            kind: 'risk',
-            interaction_id: null,
-            document_id: null,
-            subject_type: 'project',
-            subject_id: 'pr1',
-            title: 'Launch risks',
-            content: 'Credential work and onboarding copy need one more pass.',
-            content_format: 'markdown',
-            model: 'test-model',
-            prompt_fingerprint: null,
-            source_id: null,
-            metadata_json: null,
-            generated_at: '2026-06-04T00:00:00.000Z',
-            created_at: '2026-06-04T00:00:00.000Z',
-            updated_at: '2026-06-04T00:00:00.000Z',
-          },
-        ]
-      }
-      if (sql.includes('from "evidence_refs"')) {
-        return [
-          {
-            id: 'e1',
-            note: 'Kickoff call',
-            quote: 'We agreed to keep launch invite-only.',
-            sourceType: 'interaction',
-            sourceId: 'i1',
-            sourceTitle: 'Launch kickoff',
-          },
-        ]
-      }
-      if (sql.includes('from "projects"') && !sql.includes('inner join')) return [row]
       return []
     },
   })
 }
 
-function ProjectSwitcher(): ReactNode {
-  const [id, setId] = useState('pr1')
-  return (
-    <>
-      <button type="button" onClick={() => setId('pr2')}>
-        Switch project
-      </button>
-      <ProjectDetail id={id} />
-    </>
-  )
-}
-
-describe('ProjectDetail task drawer', () => {
-  it('opens linked project tasks in a drawer and closes back to the project', async () => {
-    installProjectBridge()
+describe('ProjectDetail action-first 2-column workspace', () => {
+  it('hides empty metadata rows by default, renders populated chips, and shows active tasks sorted before collapsed completed tasks', async () => {
+    installProjectBridge({ target_date: '2026-12-31' })
     renderWithProviders(<ProjectDetail id="pr1" />)
 
     expect(await screen.findByRole('heading', { name: 'Launch' })).toBeDefined()
-    fireEvent.click(screen.getByText('Send deck').closest('button')!)
+    expect(screen.getByText('Ship the first version')).toBeDefined()
 
-    expect(await screen.findByText('Draft for Alex')).toBeDefined()
-    expect(screen.getByRole('button', { name: 'Close task details' })).toBeDefined()
+    // Populated Target chip is shown inline; empty Kind/Started/Completed dashes are hidden behind disclosure.
+    expect(screen.getByText('2026-12-31')).toBeDefined()
+    expect(screen.queryByText('—')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Project details' })).toBeDefined()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Close task details' }))
+    // Active & waiting tasks appear in priority order: overdue -> due soonest -> open -> waiting.
+    const activeSection = screen.getByRole('region', { name: 'Active tasks' })
+    const activeTaskTitles = within(activeSection)
+      .getAllByRole('listitem')
+      .map((item) => item.textContent)
+    expect(activeTaskTitles[0]).toContain('Confirm billing webhook')
+    expect(activeTaskTitles[0]).toContain('Overdue')
+    expect(activeTaskTitles[1]).toContain('Send deck')
+    expect(activeTaskTitles[2]).toContain('Polish onboarding copy')
+    expect(activeTaskTitles[3]).toContain('Wait on legal review')
 
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Close task details' })).toBeNull())
-    expect(screen.getByRole('heading', { name: 'Launch' })).toBeDefined()
+    // Completed tasks are collapsed by default so they never bury active work.
+    expect(screen.queryByText('Register domain')).toBeNull()
+    expect(screen.queryByText('Reserve handle')).toBeNull()
+
+    const completedToggle = screen.getByRole('button', { name: /Completed tasks/ })
+    expect(completedToggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(completedToggle)
+
+    expect(await screen.findByText('Register domain')).toBeDefined()
+    expect(screen.getByText('Reserve handle')).toBeDefined()
   })
 
-  it('does not open the task drawer for non-task linked records', async () => {
+  it('filters out future 2027 interactions from Recent activity and shows remembered facts & decisions', async () => {
     installProjectBridge()
     renderWithProviders(<ProjectDetail id="pr1" />)
 
-    fireEvent.click((await screen.findByText('Ada Lovelace')).closest('button')!)
+    expect(await screen.findByText('Kickoff call')).toBeDefined()
+    expect(screen.queryByText('2027 Annual Review')).toBeNull()
 
-    expect(screen.queryByRole('button', { name: 'Close task details' })).toBeNull()
+    expect(screen.getByText('Keep launch narrow and evidence-backed.')).toBeDefined()
+    expect(screen.getByText('Launch should stay invite-only.')).toBeDefined()
   })
 
-  it('closes an open task drawer when navigating to another project', async () => {
+  it('opens tasks, people, organizations, documents, and interactions in the inspector sheet', async () => {
     installProjectBridge()
-    renderWithProviders(<ProjectSwitcher />)
+    renderWithProviders(
+      <InspectorSheetProvider
+        renderers={{
+          task: (id) => <div data-testid="inspector-body">task:{id}</div>,
+          person: (id) => <div data-testid="inspector-body">person:{id}</div>,
+          organization: (id) => <div data-testid="inspector-body">organization:{id}</div>,
+          document: (id) => <div data-testid="inspector-body">document:{id}</div>,
+          interaction: (id) => <div data-testid="inspector-body">interaction:{id}</div>,
+        }}
+      >
+        <ProjectDetail id="pr1" />
+      </InspectorSheetProvider>,
+    )
 
     fireEvent.click((await screen.findByText('Send deck')).closest('button')!)
-    expect(await screen.findByRole('button', { name: 'Close task details' })).toBeDefined()
+    expect((await screen.findByTestId('inspector-body')).textContent).toBe('task:t-due')
 
-    fireEvent.click(screen.getByText('Switch project').closest('button')!)
+    fireEvent.click(screen.getByText('Ada Lovelace').closest('button')!)
+    await waitFor(() =>
+      expect(screen.getByTestId('inspector-body').textContent).toBe('person:p1'),
+    )
 
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Close task details' })).toBeNull())
-    expect(await screen.findByRole('heading', { name: 'Second project' })).toBeDefined()
+    fireEvent.click(screen.getByText('Analytical Engines').closest('button')!)
+    await waitFor(() =>
+      expect(screen.getByTestId('inspector-body').textContent).toBe('organization:o1'),
+    )
+
+    fireEvent.click(screen.getByText('Launch brief').closest('button')!)
+    await waitFor(() =>
+      expect(screen.getByTestId('inspector-body').textContent).toBe('document:d1'),
+    )
+
+    fireEvent.click(screen.getByText('Kickoff call').closest('button')!)
+    await waitFor(() =>
+      expect(screen.getByTestId('inspector-body').textContent).toBe('interaction:i-past'),
+    )
   })
 
-  it('shows project notes without the project knowledge block', async () => {
-    installProjectBridge({ notes: 'Keep launch narrow and evidence-backed.' })
+  it('opens the project-scoped Add task dialog', async () => {
+    installProjectBridge()
     renderWithProviders(<ProjectDetail id="pr1" />)
 
-    expect(await screen.findByText('Keep launch narrow and evidence-backed.')).toBeDefined()
-    expect(screen.queryByText('Knowledge')).toBeNull()
-    expect(screen.queryByText('Launch should stay invite-only.')).toBeNull()
-    expect(screen.queryByText('Credential review is the launch blocker.')).toBeNull()
-    expect(screen.queryByText('Launch risks')).toBeNull()
+    await screen.findByRole('heading', { name: 'Launch' })
+    fireEvent.click(screen.getByRole('button', { name: 'Add task' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'New task' })
+    const projectSelect = within(dialog).getByLabelText<HTMLSelectElement>('Project')
+    await waitFor(() => expect(projectSelect.value).toBe('pr1'))
+  })
+
+  it('switches to single-column layout when rendered inside InspectorSheet', async () => {
+    installProjectBridge()
+    function Trigger() {
+      const { openInspector } = useInspector()
+      return (
+        <button type="button" onClick={() => openInspector({ kind: 'project', id: 'pr1' })}>
+          Inspect launch
+        </button>
+      )
+    }
+
+    renderWithProviders(
+      <InspectorSheetProvider renderers={{ project: (id) => <ProjectDetail id={id} /> }}>
+        <Trigger />
+      </InspectorSheetProvider>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Inspect launch' }))
+    await screen.findByRole('heading', { name: 'Launch' })
+    const layoutGrid = document.querySelector('[data-layout="inspector"]')
+    expect(layoutGrid).not.toBeNull()
+    expect(layoutGrid?.className).not.toContain('lg:grid-cols-')
   })
 })

@@ -12,6 +12,8 @@ interface MarkerPosition {
 
 interface SettingsNavigatorProps {
   className?: string
+  /** Optional deep-linked section to highlight initially. */
+  initialSection?: SettingsSectionId | undefined
 }
 
 /**
@@ -20,10 +22,13 @@ interface SettingsNavigatorProps {
  * to the section currently being read. Clicking an entry smooth-scrolls the
  * page to its card. (Adapted from Reflect Open's `SettingsNavigator`.)
  */
-export function SettingsNavigator({ className }: SettingsNavigatorProps): ReactNode {
+export function SettingsNavigator({
+  className,
+  initialSection,
+}: SettingsNavigatorProps): ReactNode {
   const navRef = useRef<HTMLElement | null>(null)
   const itemRefs = useRef(new Map<SettingsSectionId, HTMLButtonElement>())
-  const activeId = useActiveSettingsSection(navRef)
+  const { activeId, selectSection } = useActiveSettingsSection(navRef, initialSection)
   const [marker, setMarker] = useState<MarkerPosition | null>(null)
 
   const measure = useCallback((): void => {
@@ -41,7 +46,7 @@ export function SettingsNavigator({ className }: SettingsNavigatorProps): ReactN
 
   useEffect(() => {
     const nav = navRef.current
-    if (!nav) {
+    if (!nav || typeof ResizeObserver !== 'function') {
       return
     }
     const resizeObserver = new ResizeObserver(() => measure())
@@ -74,6 +79,7 @@ export function SettingsNavigator({ className }: SettingsNavigatorProps): ReactN
               }}
               aria-current={isActive ? 'location' : undefined}
               onClick={() => {
+                selectSection(section.id)
                 if (navRef.current) {
                   scrollToSettingsSection(navRef.current, section.id)
                 }
@@ -81,7 +87,7 @@ export function SettingsNavigator({ className }: SettingsNavigatorProps): ReactN
               className={cn(
                 'truncate rounded-r-md py-1 pl-4 pr-2 text-left outline-none transition-colors duration-200',
                 'focus-visible:ring-2 focus-visible:ring-ring/50',
-                isActive ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                isActive ? 'font-medium text-foreground' : 'text-muted-foreground hover:text-foreground',
               )}
             >
               {section.title}

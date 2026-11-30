@@ -1,4 +1,14 @@
-import type { ReactNode } from 'react'
+import type { ComponentType, ReactNode } from 'react'
+import {
+  Building2,
+  CheckSquare,
+  FileText,
+  Folder,
+  MessageSquare,
+  Paperclip,
+  User,
+} from 'lucide-react'
+import { useInspector, type InspectorTarget } from '../inspector-sheet'
 import {
   chatSourceDateLabel,
   chatSourcesFromToolPart,
@@ -8,44 +18,78 @@ import {
   type ChatSourceToolPart,
 } from './chat-sources'
 
-function SourceRow({
+/** Convert a navigable {@link ChatSource} to an {@link InspectorTarget} when supported. */
+export function inspectorTargetForChatSource(source: ChatSource): InspectorTarget | null {
+  if (!source.available || !source.navigationRecordType || !source.navigationRecordId) return null
+  if (source.navigationRecordType === 'asset') return null
+  return {
+    kind: source.navigationRecordType,
+    id: source.navigationRecordId,
+  }
+}
+
+function sourceIcon(recordType: string): ComponentType<{ className?: string }> {
+  switch (recordType) {
+    case 'person':
+      return User
+    case 'organization':
+    case 'organization_profile':
+      return Building2
+    case 'project':
+      return Folder
+    case 'task':
+      return CheckSquare
+    case 'interaction':
+    case 'interaction_transcript':
+      return MessageSquare
+    case 'asset':
+      return Paperclip
+    default:
+      return FileText
+  }
+}
+
+function SourcePill({
   source,
-  onOpenSource,
+  onActivate,
 }: {
   source: ChatSource
-  onOpenSource?: (source: ChatSource) => void
+  onActivate: ((source: ChatSource) => void) | null
 }): ReactNode {
-  const route = routeForChatSource(source)
+  const Icon = sourceIcon(source.navigationRecordType ?? source.recordType)
   const title = source.title ?? source.recordRef
   const date = chatSourceDateLabel(source.date)
   const metadata = [chatSourceTypeLabel(source.recordType), date].filter(Boolean).join(' · ')
   const content = (
     <>
-      <span className="min-w-0 flex-1 truncate text-foreground">{title}</span>
-      <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+      <Icon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+      <span className="max-w-[220px] truncate font-medium text-foreground">{title}</span>
+      <span className="lb-tabular shrink-0 font-mono text-[10px] text-muted-foreground">
         {source.available ? metadata : 'Unavailable'}
       </span>
     </>
   )
 
   return (
-    <li className="min-w-0">
-      {route && onOpenSource ? (
+    <li className="min-w-0 max-w-full">
+      {onActivate ? (
         <button
           type="button"
-          className="flex w-full min-w-0 items-baseline gap-2 rounded-sm px-1.5 py-0.5 text-left hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          onClick={() => onOpenSource(source)}
+          className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/80 bg-card px-2.5 py-1 text-left text-xs transition-colors hover:border-primary/40 hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={() => onActivate(source)}
         >
           {content}
         </button>
       ) : (
-        <span className="flex min-w-0 items-baseline gap-2 px-1.5 py-0.5">{content}</span>
+        <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/60 bg-secondary/40 px-2.5 py-1 text-xs">
+          {content}
+        </span>
       )}
     </li>
   )
 }
 
-/** Render compact source rows extracted from one settled Chat read-tool result. */
+/** Render interactive citation pills extracted from one settled Chat read-tool result. */
 export function ChatToolSources({
   part,
   onOpenSource,
@@ -53,33 +97,43 @@ export function ChatToolSources({
   part: ChatSourceToolPart
   onOpenSource?: (source: ChatSource) => void
 }): ReactNode {
+  const { openInspector } = useInspector()
   const sources = chatSourcesFromToolPart(part)
   if (sources.length === 0) return null
   const visible = sources.slice(0, 4)
   const remaining = sources.slice(4)
 
+  function resolveHandler(source: ChatSource): ((next: ChatSource) => void) | null {
+    const route = routeForChatSource(source)
+    if (!route) return null
+    if (onOpenSource) return onOpenSource
+    const target = inspectorTargetForChatSource(source)
+    if (!target) return null
+    return () => openInspector(target)
+  }
+
   return (
-    <div className="mt-1 ml-[18px] max-w-xl border-l border-primary/25 pl-1.5 text-xs">
-      <ul className="min-w-0">
+    <div className="mt-1.5 ml-[18px] max-w-2xl border-l border-primary/25 pl-2.5 text-xs">
+      <ul className="flex flex-wrap gap-1.5">
         {visible.map((source) => (
-          <SourceRow
+          <SourcePill
             key={source.recordRef}
             source={source}
-            {...(onOpenSource ? { onOpenSource } : {})}
+            onActivate={resolveHandler(source)}
           />
         ))}
       </ul>
       {remaining.length > 0 ? (
-        <details>
-          <summary className="cursor-pointer px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground">
+        <details className="mt-1.5">
+          <summary className="cursor-pointer text-[11px] font-medium text-muted-foreground hover:text-foreground">
             Show {remaining.length} more
           </summary>
-          <ul className="min-w-0">
+          <ul className="mt-1.5 flex flex-wrap gap-1.5">
             {remaining.map((source) => (
-              <SourceRow
+              <SourcePill
                 key={source.recordRef}
                 source={source}
-                {...(onOpenSource ? { onOpenSource } : {})}
+                onActivate={resolveHandler(source)}
               />
             ))}
           </ul>

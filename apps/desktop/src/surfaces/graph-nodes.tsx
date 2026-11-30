@@ -1,24 +1,26 @@
 import type { ReactNode } from 'react'
-import type { GraphNodeKind } from '@local-brain/core'
+import type { Graph, GraphNodeKind } from '@local-brain/core'
 import { X } from 'lucide-react'
 import { Button } from '../components/button'
-import type { GraphLayout, PositionedNode } from './graph-layout'
+import type { InspectorTarget } from '../components/inspector-sheet'
+import { getProjectColor } from '../lib/project-colors'
 import type { Route } from '../routing/route'
+import type { GraphLayout, PositionedNode } from './graph-layout'
 
 export type GraphFilterKind = GraphNodeKind | 'interaction'
 export type VisibleGraphNodeKind = Exclude<GraphNodeKind, 'memory'>
 export type VisibleGraphFilterKind = VisibleGraphNodeKind | 'interaction'
 
-/** A calm, distinguishable color per kind (Reflect cool palette, indigo self). */
+/** Curated Obsidian & Warm Paper palette per graph entity kind. */
 export const KIND_COLOR: Record<GraphFilterKind, string> = {
-  self: '#4f46e5',
-  person: '#2563eb',
-  organization: '#7c3aed',
-  project: '#059669',
-  task: '#0891b2',
+  self: '#6366f1',
+  person: '#3b82f6',
+  organization: '#8b5cf6',
+  project: '#10b981',
+  task: '#06b6d4',
   document: '#64748b',
-  interaction: '#db2777',
-  memory: '#d97706',
+  interaction: '#ec4899',
+  memory: '#f59e0b',
 }
 
 export const KIND_LABEL: Record<VisibleGraphFilterKind, string> = {
@@ -29,6 +31,17 @@ export const KIND_LABEL: Record<VisibleGraphFilterKind, string> = {
   task: 'Tasks',
   document: 'Documents',
   interaction: 'Interactions',
+}
+
+/** Compact labels used in the floating control dock pills. */
+export const DOCK_KIND_LABEL: Record<VisibleGraphFilterKind, string> = {
+  self: 'You',
+  person: 'People',
+  organization: 'Orgs',
+  project: 'Projects',
+  task: '+ Tasks',
+  document: '+ Docs',
+  interaction: '+ Interactions',
 }
 
 /** A singular label for a single selected node (the filter labels are plural). */
@@ -44,7 +57,152 @@ const KIND_SINGULAR: Record<VisibleGraphNodeKind, string> = {
 export const ALL_KINDS = Object.keys(KIND_LABEL) as VisibleGraphFilterKind[]
 export const HIDDEN_NODE_KINDS = new Set<GraphNodeKind>(['memory'])
 
+/** Primary node types enabled by default for a clean, legible constellation. */
+export const DEFAULT_VISIBLE_KINDS: readonly VisibleGraphFilterKind[] = [
+  'person',
+  'organization',
+  'project',
+]
+
+/** Primary toggle kinds shown first in the floating dock. */
+export const PRIMARY_DOCK_KINDS: readonly VisibleGraphFilterKind[] = [
+  'person',
+  'organization',
+  'project',
+]
+
+/** Secondary opt-in kinds shown after a subtle divider in the floating dock. */
+export const OPT_IN_DOCK_KINDS: readonly VisibleGraphFilterKind[] = [
+  'task',
+  'document',
+  'interaction',
+]
+
+/** Number of highest-importance node labels visible at default zoom (scale <= 1). */
+export const DEFAULT_VISIBLE_LABELS = 28
+
+/** Return the fill/accent color for a graph node (projects use their deterministic brand color). */
+export function nodeAccentColor(node: Pick<PositionedNode, 'kind' | 'label'>): string {
+  if (node.kind === 'project') {
+    return getProjectColor(node.label).hex
+  }
+  return KIND_COLOR[node.kind]
+}
+
+/** Return the singular human label for a graph node kind. */
+export function singularKindLabel(kind: GraphNodeKind): string {
+  if (kind === 'memory') return 'Memory'
+  return KIND_SINGULAR[kind]
+}
+
+/** How many ranked node labels to reveal at a given zoom scale. */
+export function maxVisibleLabelsForScale(scale: number): number {
+  if (scale <= 1.05) return DEFAULT_VISIBLE_LABELS
+  if (scale >= 2.1) return Number.POSITIVE_INFINITY
+  return Math.round(DEFAULT_VISIBLE_LABELS * Math.pow(scale, 2.4))
+}
+
+export interface FilteredGraphView {
+  filtered: Graph
+  /** Count of non-self nodes matching the active kinds that have 0 connecting edges. */
+  unlinkedCount: number
+}
+
+/**
+ * Filter the full knowledge graph according to active kinds and orphan visibility.
+ *
+ * - Always excludes `memory` nodes.
+ * - Includes `self` automatically whenever at least one non-self node kind is
+ *   enabled (or if `self` is explicitly toggled on), so the constellation stays
+ *   centered on the user.
+ * - Computes connectivity across non-memory edges (respecting the `interaction`
+ *   toggle) and hides 0-edge non-self orphan nodes unless `showUnlinked` is true.
+ */
+export function filterGraphForView(
+  graph: Graph,
+  visibleKinds: ReadonlySet<VisibleGraphFilterKind>,
+  showUnlinked: boolean,
+): FilteredGraphView {
+  const showInteractions = visibleKinds.has('interaction')
+  const hasAnyNodeKind =
+    visibleKinds.has('person') ||
+    visibleKinds.has('organization') ||
+    visibleKinds.has('project') ||
+    visibleKinds.has('task') ||
+    visibleKinds.has('document') ||
+    visibleKinds.has('self')
+
+  const nonMemoryNodeIds = new Set(
+    graph.nodes.filter((node) => !HIDDEN_NODE_KINDS.has(node.kind)).map((node) => node.id),
+  )
+
+  const connectedNodeIds = new Set<string>()
+  for (const edge of graph.edges) {
+    if (!showInteractions && edge.kind === 'interaction') continue
+    if (!nonMemoryNodeIds.has(edge.source) || !nonMemoryNodeIds.has(edge.target)) continue
+    connectedNodeIds.add(edge.source)
+    connectedNodeIds.add(edge.target)
+  }
+
+  const kindMatchedNodes = hasAnyNodeKind
+    ? graph.nodes.filter((node) => {
+        if (HIDDEN_NODE_KINDS.has(node.kind)) return false
+        if (node.kind === 'self') return true
+        return visibleKinds.has(node.kind as VisibleGraphNodeKind)
+      })
+    : []
+
+  let unlinkedCount = 0
+  const nodes = kindMatchedNodes.filter((node) => {
+    if (node.kind === 'self') return true
+    const connected = connectedNodeIds.has(node.id)
+    if (!connected) {
+      unlinkedCount += 1
+      return showUnlinked
+    }
+    return true
+  })
+
+  const nodeIds = new Set(nodes.map((node) => node.id))
+  const edges = graph.edges.filter(
+    (edge) =>
+      (showInteractions || edge.kind !== 'interaction') &&
+      nodeIds.has(edge.source) &&
+      nodeIds.has(edge.target),
+  )
+
+  return {
+    filtered: {
+      ...graph,
+      nodes,
+      edges,
+    },
+    unlinkedCount,
+  }
+}
+
 export function routeForNode(node: PositionedNode): Route | null {
+  switch (node.kind) {
+    case 'self':
+    case 'person':
+      return { kind: 'person', id: node.id }
+    case 'organization':
+      return { kind: 'organization', id: node.id }
+    case 'project':
+      return { kind: 'project', id: node.id }
+    case 'task':
+      return { kind: 'task', id: node.id }
+    case 'document':
+      return { kind: 'document', id: node.id }
+    case 'memory':
+      return null
+  }
+}
+
+/** Convert a graph node into an InspectorSheet target, or `null` for non-inspectable kinds. */
+export function inspectorTargetForNode(
+  node: Pick<PositionedNode, 'id' | 'kind'>,
+): InspectorTarget | null {
   switch (node.kind) {
     case 'self':
     case 'person':
@@ -78,7 +236,7 @@ export function clip(label: string): string {
 
 /** Thicken an interaction edge by how many interactions connect the pair. */
 export function interactionEdgeWidth(weight: number | undefined): number {
-  return Math.min(6, 1.25 + Math.log2((weight ?? 1) + 1) * 1.1)
+  return Math.min(5.5, 1.25 + Math.log2((weight ?? 1) + 1) * 1.05)
 }
 
 /** Distinct neighbours of a node among the edges currently drawn. */
@@ -114,7 +272,7 @@ export function NodeDetailsPanel({
           <span
             aria-hidden="true"
             className="inline-block size-2 shrink-0 rounded-full"
-            style={{ backgroundColor: KIND_COLOR[node.kind] }}
+            style={{ backgroundColor: nodeAccentColor(node) }}
           />
           {KIND_SINGULAR[node.kind as VisibleGraphNodeKind]}
         </span>

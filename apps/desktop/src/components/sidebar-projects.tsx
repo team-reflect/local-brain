@@ -1,18 +1,25 @@
 import { useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight, FolderClosed, FolderOpen, Plus } from 'lucide-react'
 import type { Project } from '@local-brain/core'
+import { getProjectColor } from '../lib/project-colors'
 import { useProjects } from '../lib/queries'
 import { cn } from '../lib/utils'
 import type { Route } from '../routing/route'
 import { useRouter } from '../routing/router'
 import { ProjectCreateDialog } from './project-create-dialog'
 
-interface SidebarProjectsProps {
+export interface SidebarProjectsProps {
   activeSection: string
   route: Route
+  /** Map of project id to open-task count, rendered as a quiet right-aligned pill. */
+  openTaskCounts?: ReadonlyMap<string, number>
 }
 
-export function SidebarProjects({ activeSection, route }: SidebarProjectsProps): ReactNode {
+export function SidebarProjects({
+  activeSection,
+  route,
+  openTaskCounts,
+}: SidebarProjectsProps): ReactNode {
   const { navigate } = useRouter()
   const projects = useProjects()
   const [open, setOpen] = useState(true)
@@ -29,7 +36,7 @@ export function SidebarProjects({ activeSection, route }: SidebarProjectsProps):
     <section aria-label="Projects" className="flex flex-col gap-1">
       <div
         className={cn(
-          'flex items-center gap-1 rounded-md transition-colors',
+          'flex items-center gap-0.5 rounded-md transition-colors',
           active ? 'bg-secondary text-foreground' : 'text-[hsl(var(--lb-ink-2))] hover:bg-secondary/60',
         )}
       >
@@ -37,7 +44,7 @@ export function SidebarProjects({ activeSection, route }: SidebarProjectsProps):
           type="button"
           onClick={() => navigate({ kind: 'projects' })}
           aria-current={route.kind === 'projects' ? 'page' : active ? 'location' : undefined}
-          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm font-medium"
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] font-medium"
         >
           <ProjectsIcon className={cn('size-4 shrink-0', active ? 'text-primary' : 'text-muted-foreground')} />
           <span className="min-w-0 flex-1 truncate">Projects</span>
@@ -47,7 +54,7 @@ export function SidebarProjects({ activeSection, route }: SidebarProjectsProps):
           aria-label={open ? 'Collapse projects' : 'Expand projects'}
           aria-expanded={open}
           onClick={() => setOpen((current) => !current)}
-          className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-background/70 hover:text-foreground"
         >
           <ExpandIcon className="size-3.5" />
         </button>
@@ -56,19 +63,21 @@ export function SidebarProjects({ activeSection, route }: SidebarProjectsProps):
           onClick={() => setCreateOpen(true)}
           aria-label="Create project"
           title="Create project"
-          className="mr-1 inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+          className="mr-1 inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-background/70 hover:text-foreground"
         >
           <Plus className="size-3.5" />
         </button>
       </div>
 
       {open ? (
-        <div className="ml-4 flex flex-col gap-0.5 border-l border-border/80 pl-2">
+        <div className="ml-3 flex flex-col gap-0.5 border-l border-border/80 pl-2">
           {projects.isLoading ? (
-            <div className="px-2.5 py-1.5 text-xs text-muted-foreground">Loading projects</div>
+            <div className="px-2 py-1.5 text-xs text-muted-foreground">Loading projects</div>
           ) : null}
           {projects.data?.map((project) => {
             const projectActive = route.kind === 'project' && route.id === project.id
+            const color = getProjectColor(project.name)
+            const openCount = openTaskCounts?.get(project.id) ?? 0
             return (
               <button
                 key={project.id}
@@ -76,18 +85,35 @@ export function SidebarProjects({ activeSection, route }: SidebarProjectsProps):
                 onClick={() => openProject(project)}
                 aria-current={projectActive ? 'page' : undefined}
                 className={cn(
-                  'flex h-7 min-w-0 items-center rounded-md px-2.5 text-left text-xs transition-colors',
+                  'flex h-7 min-w-0 items-center gap-2 rounded-md px-2 text-left text-xs transition-colors',
                   projectActive
-                    ? 'bg-secondary text-foreground'
+                    ? 'bg-secondary font-medium text-foreground'
                     : 'text-[hsl(var(--lb-ink-2))] hover:bg-secondary/60 hover:text-foreground',
                 )}
               >
-                <span className="truncate">{project.name}</span>
+                <span
+                  aria-hidden
+                  className={cn('size-2 shrink-0 rounded-full', color.dot)}
+                />
+                <span className="min-w-0 flex-1 truncate">{project.name}</span>
+                {openCount > 0 ? (
+                  <span
+                    aria-label={`${openCount} open ${openCount === 1 ? 'task' : 'tasks'}`}
+                    className={cn(
+                      'shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums',
+                      projectActive
+                        ? 'bg-background/80 text-foreground'
+                        : 'bg-secondary/80 text-muted-foreground',
+                    )}
+                  >
+                    {openCount}
+                  </span>
+                ) : null}
               </button>
             )
           })}
           {!projects.isLoading && projects.data?.length === 0 ? (
-            <div className="px-2.5 py-1.5 text-xs text-muted-foreground">No projects yet</div>
+            <div className="px-2 py-1.5 text-xs text-muted-foreground">No projects yet</div>
           ) : null}
         </div>
       ) : null}

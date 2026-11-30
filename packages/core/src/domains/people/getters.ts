@@ -1,9 +1,12 @@
-import type { Selectable } from 'kysely'
+import { sql, type RawBuilder, type Selectable } from 'kysely'
 import type { Affiliations, People, PersonEmails, PersonPhones } from '@local-brain/db'
 import { db } from '../../db/client'
+import { nowIso } from '../../db/time'
 
 export type Person = Selectable<People> & {
   relationshipStrength: number | null
+  /** Most recent non-archived past interaction timestamp (`<= now`), null when none. */
+  lastSeenAt: string | null
 }
 export type PersonEmail = Selectable<PersonEmails>
 export type PersonPhone = Selectable<PersonPhones>
@@ -11,7 +14,10 @@ export type PersonAffiliation = Selectable<Affiliations> & {
   organizationName: string | null
 }
 
-const PERSON_SELECT = [
+/** Sort order for {@link listPeople}. */
+export type PeopleSort = 'strength' | 'recent' | 'name'
+
+const PERSON_BASE_SELECT = [
   'people.id as id',
   'people.fullName as fullName',
   'people.preferredName as preferredName',
@@ -27,7 +33,6 @@ const PERSON_SELECT = [
   'people.linkedinUrl as linkedinUrl',
   'people.website as website',
   'people.isSelf as isSelf',
-  'relationshipStrengths.lastInteractionAt as lastInteractionAt',
   'people.importantDatesJson as importantDatesJson',
   'people.notes as notes',
   'people.currentOrganizationId as currentOrganizationId',
@@ -44,42 +49,152 @@ const PERSON_SELECT = [
 export interface ListPeopleOptions {
   /** Include archived people (default: false). */
   includeArchived?: boolean
+  /**
+   * Ordering for returned people (default: `'name'` for backwards compatibility):
+   * - `'strength'`: `relationshipStrength DESC NULLS LAST, lastSeenAt DESC NULLS LAST, fullName ASC`
+   * - `'recent'`: `lastSeenAt DESC NULLS LAST, relationshipStrength DESC NULLS LAST, fullName ASC`
+   * - `'name'`: `fullName ASC`
+   */
+  sort?: PeopleSort
+  /** Reference ISO 8601 timestamp for `lastSeenAt`/`lastInteractionAt` (defaults to current time). */
+  asOf?: string
   limit?: number
 }
 
-/** People ordered by name. Hides archived rows unless asked. */
-export function listPeople(options: ListPeopleOptions = {}): Promise<Person[]> {
-  let query = db
+export interface GetPersonOptions {
+  /** Reference ISO 8601 timestamp for `lastSeenAt`/`lastInteractionAt` (defaults to current time). */
+  asOf?: string
+}
+
+function cutoffSql(asOf?: string): RawBuilder<string> {
+  return asOf !== undefined
+    ? sql<string>`${asOf}`
+    : sql.raw<string>("strftime('%Y-%m-%dT%H:%M:%fZ', 'now')")
+}
+
+function buildPersonQuery(asOf?: string) {
+  const cutoff = cutoffSql(asOf)
+  const pastInteractions = db
+    .selectFrom('interactionParticipants')
+    .innerJoin('interactions', 'interactions.id', 'interactionParticipants.interactionId')
+    .where('interactionParticipants.personId', 'is not', null)
+    .groupBy('interactionParticipants.personId')
+    .select((eb) => [
+      'interactionParticipants.personId as personId',
+      sql<string | null>`MAX(CASE WHEN ${eb.ref('interactions.archivedAt')} IS NULL AND ${eb.ref('interactions.occurredAt')} IS NOT NULL AND ${eb.ref('interactions.occurredAt')} <= ${cutoff} THEN ${eb.ref('interactions.occurredAt')} END)`.as(
+        'lastPastAt',
+      ),
+    ])
+    .as('pastInteractions')
+
+  return db
     .selectFrom('people')
     .leftJoin('relationshipStrengths', 'relationshipStrengths.personId', 'people.id')
-    .select(PERSON_SELECT)
+    .leftJoin(pastInteractions, 'pastInteractions.personId', 'people.id')
+    .select(PERSON_BASE_SELECT)
+    .select((eb) =>
+      sql<string | null>`CASE
+        WHEN ${eb.ref('pastInteractions.personId')} IS NOT NULL THEN ${eb.ref('pastInteractions.lastPastAt')}
+        WHEN ${eb.ref('people.lastInteractionAt')} IS NOT NULL AND ${eb.ref('people.lastInteractionAt')} <= ${cutoff} THEN ${eb.ref('people.lastInteractionAt')}
+        ELSE NULL
+      END`.as('lastInteractionAt'),
+    )
+}
+
+function withSafeLastSeen<
+  Row extends Selectable<People> & { relationshipStrength: number | null },
+>(row: Row, asOf: string): Person {
+  const raw = row.lastInteractionAt ?? null
+  const safeLastSeen = raw !== null && raw <= asOf ? raw : null
+  return {
+    ...row,
+    lastInteractionAt: safeLastSeen,
+    lastSeenAt: safeLastSeen,
+  }
+}
+
+/** People ordered by name (default), relationship strength, or recent interaction. Hides archived rows unless asked. */
+export async function listPeople(options: ListPeopleOptions = {}): Promise<Person[]> {
+  const cutoffIso = options.asOf ?? nowIso()
+  const cutoff = cutoffSql(options.asOf)
+  let query = buildPersonQuery(options.asOf)
   if (!options.includeArchived) {
     query = query.where('people.archivedAt', 'is', null)
   }
-  query = query.orderBy('people.fullName', 'asc')
+
+  const sort = options.sort ?? 'name'
+  if (sort === 'strength') {
+    query = query
+      .orderBy(sql<number>`"relationship_strengths"."relationship_strength" IS NULL`, 'asc')
+      .orderBy('relationshipStrengths.relationshipStrength', 'desc')
+      .orderBy(
+        (eb) =>
+          sql<number>`(CASE
+            WHEN ${eb.ref('pastInteractions.personId')} IS NOT NULL THEN ${eb.ref('pastInteractions.lastPastAt')}
+            WHEN ${eb.ref('people.lastInteractionAt')} IS NOT NULL AND ${eb.ref('people.lastInteractionAt')} <= ${cutoff} THEN ${eb.ref('people.lastInteractionAt')}
+            ELSE NULL
+          END) IS NULL`,
+        'asc',
+      )
+      .orderBy(
+        (eb) =>
+          sql<string | null>`CASE
+            WHEN ${eb.ref('pastInteractions.personId')} IS NOT NULL THEN ${eb.ref('pastInteractions.lastPastAt')}
+            WHEN ${eb.ref('people.lastInteractionAt')} IS NOT NULL AND ${eb.ref('people.lastInteractionAt')} <= ${cutoff} THEN ${eb.ref('people.lastInteractionAt')}
+            ELSE NULL
+          END`,
+        'desc',
+      )
+      .orderBy('people.fullName', 'asc')
+  } else if (sort === 'recent') {
+    query = query
+      .orderBy(
+        (eb) =>
+          sql<number>`(CASE
+            WHEN ${eb.ref('pastInteractions.personId')} IS NOT NULL THEN ${eb.ref('pastInteractions.lastPastAt')}
+            WHEN ${eb.ref('people.lastInteractionAt')} IS NOT NULL AND ${eb.ref('people.lastInteractionAt')} <= ${cutoff} THEN ${eb.ref('people.lastInteractionAt')}
+            ELSE NULL
+          END) IS NULL`,
+        'asc',
+      )
+      .orderBy(
+        (eb) =>
+          sql<string | null>`CASE
+            WHEN ${eb.ref('pastInteractions.personId')} IS NOT NULL THEN ${eb.ref('pastInteractions.lastPastAt')}
+            WHEN ${eb.ref('people.lastInteractionAt')} IS NOT NULL AND ${eb.ref('people.lastInteractionAt')} <= ${cutoff} THEN ${eb.ref('people.lastInteractionAt')}
+            ELSE NULL
+          END`,
+        'desc',
+      )
+      .orderBy(sql<number>`"relationship_strengths"."relationship_strength" IS NULL`, 'asc')
+      .orderBy('relationshipStrengths.relationshipStrength', 'desc')
+      .orderBy('people.fullName', 'asc')
+  } else {
+    query = query.orderBy('people.fullName', 'asc')
+  }
+
   if (options.limit !== undefined) {
     query = query.limit(options.limit)
   }
-  return query.execute()
+
+  const rows = await query.execute()
+  return rows.map((row) => withSafeLastSeen(row, cutoffIso))
 }
 
-export function getPerson(id: string): Promise<Person | undefined> {
-  return db
-    .selectFrom('people')
-    .leftJoin('relationshipStrengths', 'relationshipStrengths.personId', 'people.id')
-    .select(PERSON_SELECT)
-    .where('people.id', '=', id)
-    .executeTakeFirst()
+export async function getPerson(
+  id: string,
+  options: GetPersonOptions = {},
+): Promise<Person | undefined> {
+  const cutoffIso = options.asOf ?? nowIso()
+  const row = await buildPersonQuery(options.asOf).where('people.id', '=', id).executeTakeFirst()
+  return row ? withSafeLastSeen(row, cutoffIso) : undefined
 }
 
 /** The user's own profile (the `is_self = 1` row), if one exists. */
-export function getSelf(): Promise<Person | undefined> {
-  return db
-    .selectFrom('people')
-    .leftJoin('relationshipStrengths', 'relationshipStrengths.personId', 'people.id')
-    .select(PERSON_SELECT)
-    .where('people.isSelf', '=', 1)
-    .executeTakeFirst()
+export async function getSelf(options: GetPersonOptions = {}): Promise<Person | undefined> {
+  const cutoffIso = options.asOf ?? nowIso()
+  const row = await buildPersonQuery(options.asOf).where('people.isSelf', '=', 1).executeTakeFirst()
+  return row ? withSafeLastSeen(row, cutoffIso) : undefined
 }
 
 export function listPersonEmails(personId: string): Promise<PersonEmail[]> {

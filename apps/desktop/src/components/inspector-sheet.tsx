@@ -1,0 +1,237 @@
+import {
+  Suspense,
+  createContext,
+  lazy,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from 'react'
+import { ArrowUpRight, X } from 'lucide-react'
+import type { Route } from '../routing/route'
+import { useRouter } from '../routing/router'
+import { Loading } from './loading'
+import { Drawer, DrawerContent, DrawerTitle } from './ui/drawer'
+
+/** Record kinds supported by the unified slide-over inspector sheet. */
+export type InspectorTargetKind =
+  | 'task'
+  | 'person'
+  | 'organization'
+  | 'document'
+  | 'interaction'
+  | 'project'
+
+/** Active record displayed in the slide-over inspector sheet. */
+export interface InspectorTarget {
+  kind: InspectorTargetKind
+  id: string
+}
+
+/** Optional custom renderer override for a record kind inside {@link InspectorSheetProvider}. */
+export type InspectorRenderer = (id: string) => ReactNode
+export type InspectorRenderers = Partial<Record<InspectorTargetKind, InspectorRenderer>>
+
+/** Context value returned by {@link useInspector}. */
+export interface InspectorContextValue {
+  target: InspectorTarget | null
+  openInspector: (target: InspectorTarget) => void
+  closeInspector: () => void
+}
+
+const KIND_LABELS: Record<InspectorTargetKind, string> = {
+  task: 'Task',
+  person: 'Person',
+  organization: 'Organization',
+  document: 'Document',
+  interaction: 'Interaction',
+  project: 'Project',
+}
+
+const DEFAULT_DETAIL_COMPONENTS: Record<
+  InspectorTargetKind,
+  ComponentType<{ id: string }>
+> = {
+  task: lazy(() =>
+    import('../surfaces/detail/task').then((module) => ({ default: module.TaskDetail })),
+  ),
+  person: lazy(() =>
+    import('../surfaces/detail/person').then((module) => ({ default: module.PersonDetail })),
+  ),
+  organization: lazy(() =>
+    import('../surfaces/detail/organization').then((module) => ({
+      default: module.OrganizationDetail,
+    })),
+  ),
+  document: lazy(() =>
+    import('../surfaces/detail/document').then((module) => ({ default: module.DocumentDetail })),
+  ),
+  interaction: lazy(() =>
+    import('../surfaces/detail/interaction').then((module) => ({
+      default: module.InteractionDetail,
+    })),
+  ),
+  project: lazy(() =>
+    import('../surfaces/detail/project').then((module) => ({ default: module.ProjectDetail })),
+  ),
+}
+
+const NOOP_CONTEXT: InspectorContextValue = {
+  target: null,
+  openInspector: () => {},
+  closeInspector: () => {},
+}
+
+const InspectorContext = createContext<InspectorContextValue>(NOOP_CONTEXT)
+
+/** Convert an {@link InspectorTarget} to its full-page {@link Route}. */
+export function routeForInspectorTarget(target: InspectorTarget): Route {
+  switch (target.kind) {
+    case 'task':
+      return { kind: 'task', id: target.id }
+    case 'person':
+      return { kind: 'person', id: target.id }
+    case 'organization':
+      return { kind: 'organization', id: target.id }
+    case 'document':
+      return { kind: 'document', id: target.id }
+    case 'interaction':
+      return { kind: 'interaction', id: target.id }
+    case 'project':
+      return { kind: 'project', id: target.id }
+  }
+}
+
+/**
+ * Provides the unified right-hand slide-over inspector sheet across every
+ * surface in {@link AppShell}. Call {@link useInspector} from any surface to
+ * inspect a record without losing scroll or list context, then click Expand ↗
+ * to promote it to a full route.
+ */
+export function InspectorSheetProvider({
+  children,
+  renderers,
+}: {
+  children: ReactNode
+  renderers?: InspectorRenderers
+}): ReactNode {
+  const { navigate, entryKey } = useRouter()
+  const [target, setTarget] = useState<InspectorTarget | null>(null)
+  const previousEntryKeyRef = useRef(entryKey)
+
+  const openInspector = useCallback((next: InspectorTarget) => {
+    setTarget(next)
+  }, [])
+
+  const closeInspector = useCallback(() => {
+    setTarget(null)
+  }, [])
+
+  // Close the sheet when a full route navigation occurs so the new destination
+  // is immediately visible.
+  useEffect(() => {
+    if (previousEntryKeyRef.current !== entryKey) {
+      previousEntryKeyRef.current = entryKey
+      setTarget(null)
+    }
+  }, [entryKey])
+
+  const expandTarget = useCallback(() => {
+    if (!target) return
+    const destination = routeForInspectorTarget(target)
+    setTarget(null)
+    navigate(destination)
+  }, [navigate, target])
+
+  const value = useMemo<InspectorContextValue>(
+    () => ({ target, openInspector, closeInspector }),
+    [target, openInspector, closeInspector],
+  )
+
+  return (
+    <InspectorContext.Provider value={value}>
+      {children}
+      <Drawer
+        open={target !== null}
+        direction="right"
+        onOpenChange={(next) => {
+          if (!next) closeInspector()
+        }}
+      >
+        <DrawerContent
+          aria-describedby={undefined}
+          className="h-full max-h-full rounded-none rounded-l-xl border-y-0 border-r-0 border-l border-border bg-card text-card-foreground shadow-2xl data-[vaul-drawer-direction=right]:w-[520px] data-[vaul-drawer-direction=right]:max-w-[92vw] data-[vaul-drawer-direction=right]:sm:max-w-[92vw]"
+        >
+          {target ? (
+            <>
+              <DrawerTitle className="sr-only">
+                {KIND_LABELS[target.kind]} inspector
+              </DrawerTitle>
+              <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-5">
+                <span className="text-xs font-medium text-muted-foreground">
+                  {KIND_LABELS[target.kind]}
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={expandTarget}
+                    aria-label="Expand to full page"
+                    className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                  >
+                    <span>Expand</span>
+                    <ArrowUpRight aria-hidden className="size-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={closeInspector}
+                    aria-label="Close inspector"
+                    title="Close (Esc)"
+                    className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                  >
+                    <X aria-hidden className="size-4" />
+                  </button>
+                </div>
+              </div>
+              <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+                <InspectorBody key={`${target.kind}:${target.id}`} target={target} renderers={renderers} />
+              </div>
+            </>
+          ) : null}
+        </DrawerContent>
+      </Drawer>
+    </InspectorContext.Provider>
+  )
+}
+
+function InspectorBody({
+  target,
+  renderers,
+}: {
+  target: InspectorTarget
+  renderers?: InspectorRenderers | undefined
+}): ReactNode {
+  const customRenderer = renderers?.[target.kind]
+  if (customRenderer) {
+    return customRenderer(target.id)
+  }
+
+  const DetailComponent = DEFAULT_DETAIL_COMPONENTS[target.kind]
+  return (
+    <Suspense fallback={<Loading />}>
+      <DetailComponent id={target.id} />
+    </Suspense>
+  )
+}
+
+/**
+ * Access the active inspector sheet state and controls (`target`,
+ * `openInspector`, `closeInspector`). Returns a safe no-op implementation when
+ * rendered outside {@link InspectorSheetProvider} (for example, isolated tests).
+ */
+export function useInspector(): InspectorContextValue {
+  return useContext(InspectorContext)
+}
