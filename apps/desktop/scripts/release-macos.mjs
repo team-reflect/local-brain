@@ -433,6 +433,33 @@ export function resolveSigningCertificateEnv(env = process.env) {
 }
 
 /**
+ * Format a single command line for `security -i` (stdin mode) so secrets
+ * such as keychain and `.p12` passphrases never appear in process argv.
+ * Rejects CR, LF, and NUL characters that could split commands on stdin.
+ */
+export function formatSecurityInteractiveCommand(args) {
+  if (!Array.isArray(args) || args.length === 0) {
+    throw new Error('security interactive command requires at least one argument')
+  }
+  return args
+    .map((arg) => {
+      const value = String(arg)
+      if (value.includes('\r') || value.includes('\n') || value.includes('\0')) {
+        throw new Error('security interactive command arguments cannot contain CR, LF, or NUL')
+      }
+      return `"${value.replace(/([\\"])/g, '\\$1')}"`
+    })
+    .join(' ')
+}
+
+/** Run one `security` subcommand via stdin (`security -i`) so secrets stay out of argv. */
+function runSecurityInteractive(args) {
+  const input = `${formatSecurityInteractiveCommand(args)}\n`
+  const result = spawnSync('security', ['-i'], { encoding: 'utf8', input })
+  return { status: result.status, output: `${result.stdout ?? ''}${result.stderr ?? ''}` }
+}
+
+/**
  * Import `APPLE_CERTIFICATE` into a temporary keychain for signing steps that
  * run after Tauri deletes its own temporary keychain. When the CI certificate
  * environment variables are unset, fall back to the default login keychain.
@@ -453,26 +480,34 @@ async function runWithSigningKeychain(tempDir, action) {
   const previous = [...searchList.output.matchAll(/"([^"]+)"/g)].map((match) => match[1])
   writeFileSync(certificate, Buffer.from(certEnv.certificate, 'base64'), { mode: 0o600 })
 
+  // Pass secret-bearing subcommands over stdin (`security -i`) so neither
+  // `APPLE_CERTIFICATE_PASSWORD` nor the temporary keychain password appears in argv.
   const steps = [
-    ['create-keychain', '-p', password, keychain],
+    { args: ['create-keychain', '-p', password, keychain], interactive: true },
     // Notarization or signing can outlast the default five-minute auto-lock.
-    ['set-keychain-settings', '-lut', '21600', keychain],
-    ['unlock-keychain', '-p', password, keychain],
-    ['list-keychains', '-d', 'user', '-s', keychain, ...previous],
-    ['import', certificate, '-k', keychain, '-P', certEnv.password, '-T', '/usr/bin/codesign'],
-    ['set-key-partition-list', '-S', 'apple-tool:,apple:,codesign:', '-s', '-k', password, keychain],
+    { args: ['set-keychain-settings', '-lut', '21600', keychain], interactive: false },
+    { args: ['unlock-keychain', '-p', password, keychain], interactive: true },
+    { args: ['list-keychains', '-d', 'user', '-s', keychain, ...previous], interactive: false },
+    {
+      args: ['import', certificate, '-k', keychain, '-P', certEnv.password, '-T', '/usr/bin/codesign'],
+      interactive: true,
+    },
+    {
+      args: ['set-key-partition-list', '-S', 'apple-tool:,apple:,codesign:', '-s', '-k', password, keychain],
+      interactive: true,
+    },
   ]
 
   let keychainCreated = false
   let searchListUpdated = false
   try {
-    for (const step of steps) {
-      const result = run('security', step)
+    for (const { args, interactive } of steps) {
+      const result = interactive ? runSecurityInteractive(args) : run('security', args)
       if (result.status !== 0) {
-        throw new Error(`security ${step[0]} failed:\n${result.output.trim()}`)
+        throw new Error(`security ${args[0]} failed:\n${result.output.trim()}`)
       }
-      if (step[0] === 'create-keychain') keychainCreated = true
-      if (step[0] === 'list-keychains') searchListUpdated = true
+      if (args[0] === 'create-keychain') keychainCreated = true
+      if (args[0] === 'list-keychains') searchListUpdated = true
     }
     return await action(keychain)
   } finally {

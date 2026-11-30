@@ -8,6 +8,7 @@ import {
   createReleaseArgs,
   createTauriBuildArgs,
   createUpdaterManifest,
+  formatSecurityInteractiveCommand,
   githubAssetName,
   missingUpdaterAssetUrls,
   releaseAssetUrlForTag,
@@ -375,4 +376,26 @@ test('resolveSigningCertificateEnv throws when only one certificate variable is 
   expect(() => resolveSigningCertificateEnv({ APPLE_CERTIFICATE_PASSWORD: 'secret-password' })).toThrow(
     'APPLE_CERTIFICATE_PASSWORD is set without APPLE_CERTIFICATE',
   )
+})
+
+test('formatSecurityInteractiveCommand quotes arguments and escapes backslashes and quotes', () => {
+  expect(
+    formatSecurityInteractiveCommand([
+      'import',
+      '/tmp/Local Brain/cert.p12',
+      '-P',
+      'p@ss "with" \\slash\\ $var',
+    ]),
+  ).toBe('"import" "/tmp/Local Brain/cert.p12" "-P" "p@ss \\"with\\" \\\\slash\\\\ $var"')
+})
+
+test('formatSecurityInteractiveCommand rejects empty args and control characters', () => {
+  expect(() => formatSecurityInteractiveCommand([])).toThrow(
+    'security interactive command requires at least one argument',
+  )
+  for (const bad of ['line1\nline2', 'line1\rline2', 'bad\0arg']) {
+    expect(() => formatSecurityInteractiveCommand(['import', '-P', bad])).toThrow(
+      'security interactive command arguments cannot contain CR, LF, or NUL',
+    )
+  }
 })
