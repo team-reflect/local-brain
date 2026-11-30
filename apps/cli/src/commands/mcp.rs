@@ -12,6 +12,7 @@ use serde_json::{json, Map, Value};
 
 use super::add::{get_daily_brief_value, insert_chunks, insert_evidence_refs};
 use super::maintenance::health_value;
+use super::read::{retrieve_value, RetrieveArgs};
 use super::record_ref::record_table;
 use super::report::daily_brief_value;
 use super::{
@@ -20,6 +21,42 @@ use super::{
 };
 use crate::error::CliError;
 use crate::id::new_id;
+
+/// Process-local lazy embedding model handle kept warm across `brain mcp` tool calls.
+enum WarmEmbedder {
+    Uninitialized,
+    Ready(Box<brain_embed::LocalEmbedder>),
+    Unavailable,
+}
+
+impl WarmEmbedder {
+    fn get_or_load(&mut self, conn: &Connection) -> Option<&mut brain_embed::LocalEmbedder> {
+        if matches!(self, Self::Uninitialized) {
+            if !brain_embed::has_embeddings(conn).unwrap_or(false) {
+                return None;
+            }
+            match brain_embed::LocalEmbedder::load_default() {
+                Ok(embedder) => {
+                    eprintln!(
+                        "brain mcp: loaded local embedding model ({})",
+                        embedder.model_id()
+                    );
+                    *self = Self::Ready(Box::new(embedder));
+                }
+                Err(err) => {
+                    eprintln!(
+                        "brain mcp: semantic embeddings unavailable, falling back to lexical: {err}"
+                    );
+                    *self = Self::Unavailable;
+                }
+            }
+        }
+        match self {
+            Self::Ready(embedder) => Some(embedder.as_mut()),
+            Self::Uninitialized | Self::Unavailable => None,
+        }
+    }
+}
 
 const DEFAULT_PROTOCOL_VERSION: &str = "2024-11-05";
 const SERVER_NAME: &str = "local-brain";
@@ -108,6 +145,7 @@ pub fn serve(conn: &mut Connection, db_path: &Path) -> Result<(), CliError> {
     let stdout = io::stdout();
     let mut reader = io::BufReader::new(stdin.lock());
     let mut writer = BufWriter::new(stdout.lock());
+    let mut embedder = WarmEmbedder::Uninitialized;
     let mut line = String::new();
 
     loop {
@@ -122,7 +160,7 @@ pub fn serve(conn: &mut Connection, db_path: &Path) -> Result<(), CliError> {
         if trimmed.is_empty() {
             continue;
         }
-        if let Some(response) = handle_raw_line(conn, db_path, trimmed) {
+        if let Some(response) = handle_raw_line(conn, db_path, &mut embedder, trimmed) {
             let encoded = serde_json::to_string(&response)?;
             writeln!(writer, "{encoded}")
                 .map_err(|e| CliError::Runtime(format!("stdout write failed: {e}")))?;
@@ -153,7 +191,12 @@ fn jsonrpc_error(id: Value, code: i64, message: impl Into<String>) -> Value {
     })
 }
 
-fn handle_raw_line(conn: &mut Connection, db_path: &Path, raw: &str) -> Option<Value> {
+fn handle_raw_line(
+    conn: &mut Connection,
+    db_path: &Path,
+    embedder: &mut WarmEmbedder,
+    raw: &str,
+) -> Option<Value> {
     let request: Value = match serde_json::from_str(raw) {
         Ok(value) => value,
         Err(err) => {
@@ -209,7 +252,7 @@ fn handle_raw_line(conn: &mut Connection, db_path: &Path, raw: &str) -> Option<V
         }
         "ping" => jsonrpc_ok(id, json!({})),
         "tools/list" => jsonrpc_ok(id, json!({ "tools": tool_definitions() })),
-        "tools/call" => handle_tool_call(conn, db_path, id, &params),
+        "tools/call" => handle_tool_call(conn, db_path, embedder, id, &params),
         "resources/list" => jsonrpc_ok(id, json!({ "resources": resource_definitions() })),
         "resources/read" => handle_resource_read(conn, db_path, id, &params),
         other => jsonrpc_error(id, -32601, format!("method not found: {other}")),
@@ -325,7 +368,8 @@ fn tool_definitions() -> Value {
                     "after": { "type": "string", "description": "Only records on/after this ISO timestamp or YYYY-MM-DD date." },
                     "before": { "type": "string", "description": "Only records on/before this ISO timestamp or YYYY-MM-DD date." },
                     "sort": { "type": "string", "enum": ["relevance", "recency"], "default": "relevance" },
-                    "limit": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 }
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 },
+                    "lexicalOnly": { "type": "boolean", "default": false, "description": "Skip semantic vector search and run FTS5 lexical retrieval only." }
                 }
             }
         },
@@ -497,7 +541,13 @@ fn tool_definitions() -> Value {
     ])
 }
 
-fn handle_tool_call(conn: &mut Connection, db_path: &Path, id: Value, params: &Value) -> Value {
+fn handle_tool_call(
+    conn: &mut Connection,
+    db_path: &Path,
+    embedder: &mut WarmEmbedder,
+    id: Value,
+    params: &Value,
+) -> Value {
     let Some(name) = params.get("name").and_then(Value::as_str) else {
         return jsonrpc_error(id, -32602, "missing tool name");
     };
@@ -508,7 +558,7 @@ fn handle_tool_call(conn: &mut Connection, db_path: &Path, id: Value, params: &V
         .unwrap_or(&empty_args);
 
     let outcome = match name {
-        "brain_retrieve" => tool_retrieve(conn, args),
+        "brain_retrieve" => tool_retrieve(conn, embedder, args),
         "brain_get_records" => tool_get_records(conn, args),
         "brain_search" => tool_search(conn, args),
         "brain_show" => tool_show(conn, args),
@@ -607,17 +657,6 @@ fn combined_score(lexical: f64, age_days: Option<f64>) -> f64 {
     lexical * 0.7 + recency_score(age_days) * 0.3
 }
 
-fn inclusive_upper_bound(value: &str) -> String {
-    if value.len() == 10
-        && value.as_bytes().get(4) == Some(&b'-')
-        && value.as_bytes().get(7) == Some(&b'-')
-    {
-        format!("{value}T23:59:59.999Z")
-    } else {
-        value.to_string()
-    }
-}
-
 fn truncate_to_boundary(value: &str, max: usize) -> &str {
     value
         .char_indices()
@@ -625,16 +664,11 @@ fn truncate_to_boundary(value: &str, max: usize) -> &str {
         .map_or(value, |(index, _)| &value[..index])
 }
 
-fn preview_of(text: &str, max: usize) -> String {
-    let trimmed = text.trim();
-    if trimmed.chars().count() <= max {
-        trimmed.to_string()
-    } else {
-        format!("{}...", truncate_to_boundary(trimmed, max).trim_end())
-    }
-}
-
-fn tool_retrieve(conn: &Connection, args: &Map<String, Value>) -> Result<Value, CliError> {
+fn tool_retrieve(
+    conn: &Connection,
+    embedder: &mut WarmEmbedder,
+    args: &Map<String, Value>,
+) -> Result<Value, CliError> {
     let query = opt_str(args, "query");
     let record_types = str_array(args, "recordTypes")?;
     let kinds = str_array(args, "kinds")?;
@@ -642,202 +676,34 @@ fn tool_retrieve(conn: &Connection, args: &Map<String, Value>) -> Result<Value, 
     let before = opt_str(args, "before");
     let sort = opt_str(args, "sort").unwrap_or("relevance");
     let limit = opt_usize(args, "limit", 20).clamp(1, 100);
+    let lexical_only = args
+        .get("lexicalOnly")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
 
-    // TODO(coordinator): pass warm embedder after embed-engine merge
-    retrieve_lexical_or_browse(
+    let record_type_refs: Vec<&str> = record_types.iter().map(String::as_str).collect();
+    let kind_refs: Vec<&str> = kinds.iter().map(String::as_str).collect();
+    let warm = if !lexical_only && sort != "recency" && query.is_some_and(|q| !q.trim().is_empty())
+    {
+        embedder.get_or_load(conn)
+    } else {
+        None
+    };
+
+    retrieve_value(
         conn,
-        query,
-        &record_types,
-        &kinds,
-        after,
-        before,
-        sort,
-        limit,
+        RetrieveArgs {
+            query,
+            record_types: record_type_refs,
+            kinds: kind_refs,
+            after,
+            before,
+            sort,
+            limit,
+            lexical_only,
+        },
+        warm,
     )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn retrieve_lexical_or_browse(
-    conn: &Connection,
-    query: Option<&str>,
-    record_types: &[String],
-    kinds: &[String],
-    after: Option<&str>,
-    before: Option<&str>,
-    sort: &str,
-    limit: usize,
-) -> Result<Value, CliError> {
-    let query_str = query.unwrap_or("").trim();
-    let match_query = to_match_query(query_str, true);
-    let has_filter =
-        !record_types.is_empty() || !kinds.is_empty() || after.is_some() || before.is_some();
-    if match_query.is_none() && !has_filter {
-        return Err(CliError::Runtime(
-            "provide a query or at least one filter (recordTypes, kinds, after, before)".into(),
-        ));
-    }
-    let sort = match sort {
-        "relevance" | "" => "relevance",
-        "recency" => "recency",
-        other => return Err(CliError::Runtime(format!("unsupported sort '{other}'"))),
-    };
-
-    let mut clauses = Vec::new();
-    let mut filter_params: Vec<SqlValue> = Vec::new();
-    if !record_types.is_empty() {
-        for rt in record_types {
-            if record_table(rt).is_none() {
-                return Err(CliError::Runtime(format!("unsupported recordType '{rt}'")));
-            }
-        }
-        let placeholders = std::iter::repeat_n("?", record_types.len())
-            .collect::<Vec<_>>()
-            .join(", ");
-        clauses.push(format!("cc.record_type IN ({placeholders})"));
-        filter_params.extend(record_types.iter().cloned().map(SqlValue::from));
-    }
-    if !kinds.is_empty() {
-        let placeholders = std::iter::repeat_n("?", kinds.len())
-            .collect::<Vec<_>>()
-            .join(", ");
-        clauses.push(format!(
-            "(i.kind IN ({placeholders}) OR transcript_interaction.kind IN ({placeholders}))"
-        ));
-        filter_params.extend(kinds.iter().cloned().map(SqlValue::from));
-        filter_params.extend(kinds.iter().cloned().map(SqlValue::from));
-    }
-    if let Some(after) = after {
-        clauses.push(format!("{CHUNK_RECORD_DATE} >= ?"));
-        filter_params.push(SqlValue::from(after.to_string()));
-    }
-    if let Some(before) = before {
-        clauses.push(format!("{CHUNK_RECORD_DATE} <= ?"));
-        filter_params.push(SqlValue::from(inclusive_upper_bound(before)));
-    }
-    let filter_sql = if clauses.is_empty() {
-        String::new()
-    } else {
-        format!(" AND {}", clauses.join(" AND "))
-    };
-
-    let (mode, hits): (&str, Vec<Value>) = if let Some(mq) = match_query {
-        let order_by = if sort == "recency" {
-            format!("{CHUNK_RECORD_DATE} DESC")
-        } else {
-            "bm25(content_chunks_fts)".to_string()
-        };
-        let query_limit = if sort == "recency" {
-            limit
-        } else {
-            limit.saturating_mul(4).min(1000).max(limit)
-        };
-        let sql = format!(
-            "SELECT cc.id,
-                    snippet(content_chunks_fts, 0, '[', ']', '…', 12),
-                    cc.record_type,
-                    cc.record_id,
-                    cc.chunk_index,
-                    {CHUNK_RECORD_TITLE} AS title,
-                    {CHUNK_RECORD_DATE} AS record_date,
-                    bm25(content_chunks_fts),
-                    julianday('now') - julianday({CHUNK_RECORD_DATE})
-             FROM content_chunks_fts
-             JOIN content_chunks cc ON cc.rowid = content_chunks_fts.rowid
-             {CHUNK_RECORD_JOINS}
-             WHERE content_chunks_fts MATCH ?
-               AND {CHUNK_VISIBILITY_FILTER}
-               {filter_sql}
-             ORDER BY {order_by}
-             LIMIT ?"
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let mut qparams = vec![SqlValue::from(mq)];
-        qparams.extend(filter_params);
-        qparams.push(SqlValue::from(query_limit as i64));
-        let mut rows: Vec<(f64, Value)> = stmt
-            .query_map(params_from_iter(qparams), |row| {
-                let record_type: String = row.get(2)?;
-                let record_id: String = row.get(3)?;
-                let bm25: f64 = row.get(7)?;
-                let age_days: Option<f64> = row.get(8)?;
-                let score = combined_score(lexical_score(bm25), age_days);
-                let val = json!({
-                    "chunkId": row.get::<_, String>(0)?,
-                    "chunkIndex": row.get::<_, i64>(4)?,
-                    "recordType": record_type,
-                    "recordId": record_id,
-                    "recordRef": format!("{record_type}:{record_id}"),
-                    "title": row.get::<_, Option<String>>(5)?,
-                    "date": row.get::<_, Option<String>>(6)?,
-                    "snippet": row.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                    "score": score,
-                });
-                Ok((score, val))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        if sort == "relevance" {
-            rows.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-        }
-        rows.truncate(limit);
-        ("lexical", rows.into_iter().map(|(_, v)| v).collect())
-    } else {
-        let sql = format!(
-            "WITH first_chunks AS (
-               SELECT *,
-                      ROW_NUMBER() OVER (
-                        PARTITION BY record_type, record_id
-                        ORDER BY chunk_index ASC
-                      ) AS rn
-               FROM content_chunks
-             )
-             SELECT cc.id,
-                    cc.text,
-                    cc.record_type,
-                    cc.record_id,
-                    cc.chunk_index,
-                    {CHUNK_RECORD_TITLE} AS title,
-                    {CHUNK_RECORD_DATE} AS record_date,
-                    julianday('now') - julianday({CHUNK_RECORD_DATE})
-             FROM first_chunks cc
-             {CHUNK_RECORD_JOINS}
-             WHERE cc.rn = 1
-               AND {CHUNK_VISIBILITY_FILTER}
-               {filter_sql}
-             ORDER BY {CHUNK_RECORD_DATE} DESC
-             LIMIT ?"
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let mut qparams = filter_params;
-        qparams.push(SqlValue::from(limit as i64));
-        let rows: Vec<Value> = stmt
-            .query_map(params_from_iter(qparams), |row| {
-                let text: String = row.get(1)?;
-                let record_type: String = row.get(2)?;
-                let record_id: String = row.get(3)?;
-                let age_days: Option<f64> = row.get(7)?;
-                Ok(json!({
-                    "chunkId": row.get::<_, String>(0)?,
-                    "chunkIndex": row.get::<_, i64>(4)?,
-                    "recordType": record_type,
-                    "recordId": record_id,
-                    "recordRef": format!("{record_type}:{record_id}"),
-                    "title": row.get::<_, Option<String>>(5)?,
-                    "date": row.get::<_, Option<String>>(6)?,
-                    "snippet": preview_of(&text, 240),
-                    "score": recency_score(age_days),
-                }))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        ("browse", rows)
-    };
-
-    Ok(json!({
-        "query": query_str,
-        "mode": mode,
-        "semanticAvailable": false,
-        "hits": hits,
-        "count": hits.len(),
-    }))
 }
 
 fn tool_get_records(conn: &Connection, args: &Map<String, Value>) -> Result<Value, CliError> {
