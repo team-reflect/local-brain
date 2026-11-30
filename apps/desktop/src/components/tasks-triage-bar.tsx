@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from 'react'
 import { XCircle } from 'lucide-react'
 import type { Project } from '@local-brain/core'
-import { Button } from './button'
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog'
-import { NativeSelect } from './ui/native-select'
+import { getProjectColor } from '../lib/project-colors'
 import { cn } from '../lib/utils'
 import type { TaskRouteView } from '../routing/route'
+import { Button } from './button'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog'
 
 /** Sentinel project filter matching every task regardless of project. */
 export const PROJECT_FILTER_ALL = '__all__'
@@ -43,8 +43,10 @@ export interface TasksTriageBarProps {
   projectFilter: string
   /** Called when the user picks a different project filter. */
   onProjectFilterChange: (projectFilter: string) => void
-  /** Projects offered in the project filter dropdown. */
+  /** Projects offered in the horizontal project filter bar. */
   projects: readonly Project[]
+  /** Optional counts per view for subtle tab pills. */
+  viewCounts?: Partial<Record<TaskView, number>>
   /** Number of tasks currently visible after applying view and project filters. */
   visibleCount: number
   /** Whether the underlying task query is loading, errored, or ready. */
@@ -56,8 +58,9 @@ export interface TasksTriageBarProps {
 }
 
 /**
- * Filter bar and stale-task triage controls for the Tasks surface: count summary,
- * project dropdown, view pills, stale (>30d) callout banner, and confirmation dialog.
+ * Filter bar and stale-task triage controls for the Tasks surface: segmented
+ * view tabs, horizontal scrollable project filter pills with color dots, count
+ * summary, stale (>30d) callout banner, and bulk confirmation dialog.
  */
 export function TasksTriageBar({
   view,
@@ -65,6 +68,7 @@ export function TasksTriageBar({
   projectFilter,
   onProjectFilterChange,
   projects,
+  viewCounts,
   visibleCount,
   tasksState,
   bulkCancelPending,
@@ -75,51 +79,116 @@ export function TasksTriageBar({
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <p className="font-mono text-[11px] text-muted-foreground">
+      <div className="flex flex-col gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div
+            role="group"
+            aria-label="Task views"
+            className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border bg-secondary/50 p-0.5"
+          >
+            {TASK_VIEWS.map((option) => {
+              const active = view === option.key
+              const count = viewCounts?.[option.key]
+              return (
+                <button
+                  key={option.key}
+                  type="button"
+                  onClick={() => onViewChange(option.key)}
+                  aria-pressed={active}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                    active
+                      ? 'bg-card text-foreground shadow-2xs'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <span>{option.label}</span>
+                  {count !== undefined && count > 0 ? (
+                    <span
+                      aria-hidden
+                      className={cn(
+                        'lb-tabular rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none',
+                        active
+                          ? 'bg-secondary text-foreground'
+                          : 'bg-background/60 text-muted-foreground',
+                      )}
+                    >
+                      {count}
+                    </span>
+                  ) : null}
+                </button>
+              )
+            })}
+          </div>
+
+          <p className="lb-tabular font-mono text-[11px] text-muted-foreground">
             {formatTasksCountSummary(tasksState, visibleCount)}
           </p>
-          <NativeSelect
-            aria-label="Filter by project"
-            value={projectFilter}
-            onChange={(event) => onProjectFilterChange(event.target.value)}
-            className="h-7 w-auto min-w-36 py-0 text-xs"
-          >
-            <option value={PROJECT_FILTER_ALL}>All projects</option>
-            {projects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-            <option value={PROJECT_FILTER_NONE}>No project</option>
-          </NativeSelect>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1" aria-label="Task views">
-          {TASK_VIEWS.map((option) => (
+        {projects.length > 0 ? (
+          <div
+            role="group"
+            aria-label="Filter by project"
+            className="scrollbar-none flex items-center gap-1.5 overflow-x-auto py-0.5"
+          >
             <button
-              key={option.key}
               type="button"
-              onClick={() => onViewChange(option.key)}
-              aria-pressed={view === option.key}
+              aria-pressed={projectFilter === PROJECT_FILTER_ALL}
+              onClick={() => onProjectFilterChange(PROJECT_FILTER_ALL)}
               className={cn(
-                'rounded-md px-2 py-1 text-xs font-medium transition-colors',
-                view === option.key
-                  ? 'bg-secondary text-foreground'
-                  : 'text-muted-foreground hover:bg-secondary/60',
+                'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors',
+                projectFilter === PROJECT_FILTER_ALL
+                  ? 'border-foreground/20 bg-foreground text-background'
+                  : 'border-border bg-card text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
               )}
             >
-              {option.label}
+              All
             </button>
-          ))}
-        </div>
+
+            {projects.map((project) => {
+              const active = projectFilter === project.id
+              const color = getProjectColor(project.name)
+              return (
+                <button
+                  key={project.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onProjectFilterChange(project.id)}
+                  className={cn(
+                    'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors',
+                    active
+                      ? 'border-primary/35 bg-accent text-accent-foreground'
+                      : 'border-border bg-card text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
+                  )}
+                >
+                  <span aria-hidden className={cn('size-2 shrink-0 rounded-full', color.dot)} />
+                  <span>{project.name}</span>
+                </button>
+              )
+            })}
+
+            <button
+              type="button"
+              aria-pressed={projectFilter === PROJECT_FILTER_NONE}
+              onClick={() => onProjectFilterChange(PROJECT_FILTER_NONE)}
+              className={cn(
+                'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors',
+                projectFilter === PROJECT_FILTER_NONE
+                  ? 'border-primary/35 bg-accent text-accent-foreground'
+                  : 'border-border bg-card text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
+              )}
+            >
+              No project
+            </button>
+          </div>
+        ) : null}
       </div>
 
       {view === 'stale' && visibleCount > 0 ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/40 px-3 py-2 text-xs">
           <span className="text-muted-foreground">
-            <span className="font-mono font-medium text-foreground">{visibleCount}</span>{' '}
+            <span className="lb-tabular font-mono font-medium text-foreground">{visibleCount}</span>{' '}
             stale undated {taskNoun} with no updates in over 30 days.
           </span>
           <Button
