@@ -2,14 +2,18 @@
 //! the same FTS5 contract as the app (the SQL is the shared layer), reimplemented
 //! here in Rust so the CLI runs standalone.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use brain_embed::{
+    has_embeddings, vector_json, LocalEmbedder, TextEmbedder, MAX_COSINE_DISTANCE, MODEL_ID, RRF_K,
+};
 use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection, OptionalExtension};
 use serde_json::{json, Value};
+use unicode_normalization::UnicodeNormalization;
 
 use super::{to_like_pattern, to_like_pattern_lower, to_match_query};
 use crate::error::CliError;
-use crate::output::print_json;
+use crate::output::{diag, print_json};
 
 /// bm25 (more-negative is better) -> bounded [0,1] lexical score (mirrors core).
 fn lexical_score(bm25: f64) -> f64 {
@@ -22,6 +26,9 @@ const NAME_HIT_SCORE: f64 = 0.6;
 const TAG_HIT_SCORE: f64 = 0.58;
 const DEFAULT_RECORD_DETAIL_CHARS: usize = 4000;
 const MAX_RECORD_DETAIL_CHARS: usize = 12000;
+const HYBRID_CANDIDATE_MULTIPLIER: usize = 4;
+const MIN_VEC0_K: usize = 24;
+const MAX_VEC0_K: usize = 4096;
 fn recency_score(age_days: Option<f64>) -> f64 {
     match age_days {
         Some(age) if age.is_finite() => 0.5_f64.powf(age.max(0.0) / RECENCY_HALF_LIFE_DAYS),
@@ -614,6 +621,7 @@ pub struct RetrieveArgs<'a> {
     pub before: Option<&'a str>,
     pub sort: &'a str,
     pub limit: usize,
+    pub lexical_only: bool,
 }
 
 #[derive(Default)]
@@ -630,6 +638,8 @@ struct RetrievalFilter {
 
 struct RetrievedChunkRow {
     chunk_id: String,
+    text: String,
+    content_hash: Option<String>,
     snippet: String,
     record_type: String,
     record_id: String,
@@ -637,6 +647,7 @@ struct RetrievedChunkRow {
     record_date: Option<String>,
     chunk_index: i64,
     score: f64,
+    lexical_score: f64,
 }
 
 const CHUNK_RECORD_JOINS: &str = "
@@ -793,8 +804,153 @@ fn retrieve_hit_json(hit: &RetrievedChunkRow) -> Value {
     })
 }
 
-/// `brain retrieve` — agent-oriented grounded recall over universal chunks.
-pub fn retrieve(conn: &Connection, json: bool, args: RetrieveArgs<'_>) -> Result<(), CliError> {
+/// Normalize chunk text for content-level deduplication across distinct chunk
+/// ids (mirrors `normalizedEvidenceText` in `@local-brain/core`).
+fn normalized_evidence_text(text: &str) -> String {
+    let nfkc: String = text.nfkc().collect();
+    nfkc.to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Fuse lexical FTS5 and semantic `vec0` ranked lists via Reciprocal Rank
+/// Fusion (`1.0 / (60.0 + rank)`), deduplicating by `chunk_id`, non-empty
+/// `content_hash`, and normalized text.
+fn fuse_rrf(
+    lexical: Vec<RetrievedChunkRow>,
+    semantic: Vec<RetrievedChunkRow>,
+    limit: usize,
+) -> Vec<RetrievedChunkRow> {
+    if limit == 0 {
+        return Vec::new();
+    }
+
+    struct FusedEntry {
+        hit: RetrievedChunkRow,
+        rrf: f64,
+    }
+
+    let mut by_chunk: HashMap<String, FusedEntry> = HashMap::new();
+
+    for (index, hit) in lexical.into_iter().enumerate() {
+        let contribution = 1.0 / (RRF_K + (index + 1) as f64);
+        match by_chunk.get_mut(&hit.chunk_id) {
+            Some(entry) => {
+                entry.rrf += contribution;
+                if entry.hit.lexical_score <= 0.0 && hit.lexical_score > 0.0 {
+                    entry.hit.snippet = hit.snippet;
+                    entry.hit.lexical_score = hit.lexical_score;
+                }
+            }
+            None => {
+                by_chunk.insert(
+                    hit.chunk_id.clone(),
+                    FusedEntry {
+                        hit,
+                        rrf: contribution,
+                    },
+                );
+            }
+        }
+    }
+
+    for (index, hit) in semantic.into_iter().enumerate() {
+        let contribution = 1.0 / (RRF_K + (index + 1) as f64);
+        match by_chunk.get_mut(&hit.chunk_id) {
+            Some(entry) => {
+                entry.rrf += contribution;
+                // Keep the FTS5 highlighted snippet when lexical contributed.
+                if entry.hit.lexical_score <= 0.0 {
+                    entry.hit.snippet = hit.snippet;
+                }
+            }
+            None => {
+                by_chunk.insert(
+                    hit.chunk_id.clone(),
+                    FusedEntry {
+                        hit,
+                        rrf: contribution,
+                    },
+                );
+            }
+        }
+    }
+
+    let mut entries: Vec<FusedEntry> = by_chunk.into_values().collect();
+    entries.sort_by(|a, b| {
+        b.rrf
+            .partial_cmp(&a.rrf)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.hit.chunk_id.cmp(&b.hit.chunk_id))
+    });
+
+    let mut seen_hashes: HashSet<String> = HashSet::new();
+    let mut seen_texts: HashSet<String> = HashSet::new();
+    let mut selected: Vec<RetrievedChunkRow> = Vec::with_capacity(limit.min(entries.len()));
+
+    for mut entry in entries {
+        let content_hash = entry
+            .hit
+            .content_hash
+            .as_deref()
+            .map(str::trim)
+            .filter(|h| !h.is_empty());
+        let normalized = normalized_evidence_text(&entry.hit.text);
+        if content_hash.is_some_and(|h| seen_hashes.contains(h))
+            || (!normalized.is_empty() && seen_texts.contains(&normalized))
+        {
+            continue;
+        }
+        if let Some(h) = content_hash {
+            seen_hashes.insert(h.to_string());
+        }
+        if !normalized.is_empty() {
+            seen_texts.insert(normalized);
+        }
+        entry.hit.score = entry.rrf;
+        selected.push(entry.hit);
+        if selected.len() >= limit {
+            break;
+        }
+    }
+
+    selected
+}
+
+struct RetrieveOutcome {
+    query: String,
+    mode: &'static str,
+    semantic_available: bool,
+    hits: Vec<RetrievedChunkRow>,
+}
+
+/// Reusable hybrid retrieval returning the structured JSON response payload.
+///
+/// Pass an already-loaded `LocalEmbedder` (for example from a long-lived
+/// `brain mcp` server) to avoid cold-loading ONNX per call, or `None` to
+/// lazily load the local model only when embeddings exist in the database.
+pub fn retrieve_value(
+    conn: &Connection,
+    args: RetrieveArgs<'_>,
+    embedder: Option<&mut LocalEmbedder>,
+) -> Result<Value, CliError> {
+    let outcome = retrieve_outcome(conn, args, embedder, true)?;
+    Ok(json!({
+        "query": outcome.query,
+        "mode": outcome.mode,
+        "semanticAvailable": outcome.semantic_available,
+        "hits": outcome.hits.iter().map(retrieve_hit_json).collect::<Vec<_>>(),
+        "count": outcome.hits.len(),
+    }))
+}
+
+fn retrieve_outcome<E: TextEmbedder>(
+    conn: &Connection,
+    args: RetrieveArgs<'_>,
+    embedder: Option<&mut E>,
+    allow_lazy_load: bool,
+) -> Result<RetrieveOutcome, CliError> {
     let query = args.query.unwrap_or("").trim();
     let match_query = to_match_query(query, true);
     let has_filter = !args.record_types.is_empty()
@@ -815,33 +971,204 @@ pub fn retrieve(conn: &Connection, json: bool, args: RetrieveArgs<'_>) -> Result
     };
 
     let filter = retrieval_filter(&args)?;
-    let (mode, hits) = if let Some(match_query) = match_query {
-        (
-            "lexical",
-            retrieve_lexical(conn, query, &match_query, &filter, sort, args.limit)?,
-        )
-    } else {
-        ("browse", retrieve_browse(conn, query, &filter, args.limit)?)
+    let Some(match_query) = match_query else {
+        let hits = retrieve_browse(conn, query, &filter, args.limit)?;
+        return Ok(RetrieveOutcome {
+            query: query.to_string(),
+            mode: "browse",
+            semantic_available: false,
+            hits,
+        });
     };
 
+    let should_try_semantic = sort == "relevance"
+        && !args.lexical_only
+        && args.limit > 0
+        && has_embeddings(conn).unwrap_or(false);
+
+    if should_try_semantic {
+        let query_vector = match embedder {
+            Some(warm) => warm.embed_batch(&[query.to_string()]).and_then(|mut vecs| {
+                vecs.pop()
+                    .ok_or_else(|| brain_embed::EmbedError::Model("empty query vector".into()))
+            }),
+            None if allow_lazy_load => {
+                LocalEmbedder::load_default().and_then(|mut loaded| loaded.embed_query(query))
+            }
+            None => Err(brain_embed::EmbedError::Model(
+                "semantic embedder not provided".into(),
+            )),
+        };
+
+        match query_vector {
+            Ok(vector) => {
+                let candidate_limit = args
+                    .limit
+                    .saturating_mul(HYBRID_CANDIDATE_MULTIPLIER)
+                    .min(1000)
+                    .max(args.limit);
+                match retrieve_semantic(conn, &vector, &filter, has_filter, candidate_limit) {
+                    Ok(semantic_hits) if !semantic_hits.is_empty() => {
+                        let lexical_hits = retrieve_lexical(
+                            conn,
+                            query,
+                            &match_query,
+                            &filter,
+                            sort,
+                            candidate_limit,
+                        )?;
+                        let fused = fuse_rrf(lexical_hits, semantic_hits, args.limit);
+                        return Ok(RetrieveOutcome {
+                            query: query.to_string(),
+                            mode: "hybrid",
+                            semantic_available: true,
+                            hits: fused,
+                        });
+                    }
+                    Ok(_) => {
+                        // Semantic leg ran cleanly, but no vectors fell within the
+                        // cosine-distance threshold / filters; fall back to lexical.
+                    }
+                    Err(err) => {
+                        diag(&format!(
+                            "warning: semantic query failed, falling back to lexical: {err}"
+                        ));
+                    }
+                }
+            }
+            Err(err) => {
+                diag(&format!(
+                    "warning: semantic search unavailable, falling back to lexical: {err}"
+                ));
+            }
+        }
+    }
+
+    let hits = retrieve_lexical(conn, query, &match_query, &filter, sort, args.limit)?;
+    Ok(RetrieveOutcome {
+        query: query.to_string(),
+        mode: "lexical",
+        semantic_available: false,
+        hits,
+    })
+}
+
+/// `brain retrieve` — agent-oriented grounded recall over universal chunks.
+pub fn retrieve(conn: &Connection, json: bool, args: RetrieveArgs<'_>) -> Result<(), CliError> {
+    let value = retrieve_value(conn, args, None)?;
     if json {
-        print_json(&json!({
-            "query": query,
-            "mode": mode,
-            "semanticAvailable": false,
-            "hits": hits.iter().map(retrieve_hit_json).collect::<Vec<_>>(),
-            "count": hits.len(),
-        }))
+        print_json(&value)
     } else {
-        for hit in &hits {
-            println!(
-                "{:>22}  {}  {}",
-                record_ref(&hit.record_type, &hit.record_id),
-                hit.chunk_id,
-                hit.record_title.as_deref().unwrap_or("(untitled)")
-            );
+        if let Some(hits) = value["hits"].as_array() {
+            for hit in hits {
+                println!(
+                    "{:>22}  {}  {}",
+                    hit["recordRef"].as_str().unwrap_or(""),
+                    hit["chunkId"].as_str().unwrap_or(""),
+                    hit["title"].as_str().unwrap_or("(untitled)")
+                );
+            }
         }
         Ok(())
+    }
+}
+
+fn retrieve_semantic(
+    conn: &Connection,
+    query_vector: &[f32],
+    filter: &RetrievalFilter,
+    has_filter: bool,
+    limit: usize,
+) -> Result<Vec<RetrievedChunkRow>, CliError> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let total_vectors = conn.query_row(
+        "SELECT COUNT(*) FROM chunk_embeddings WHERE model_id = ?1",
+        params![MODEL_ID],
+        |row| row.get::<_, i64>(0),
+    )? as usize;
+    if total_vectors == 0 {
+        return Ok(Vec::new());
+    }
+
+    let query_vec_json = vector_json(query_vector);
+    let max_k = total_vectors.min(MAX_VEC0_K);
+    let mut k = limit
+        .saturating_mul(HYBRID_CANDIDATE_MULTIPLIER)
+        .max(MIN_VEC0_K)
+        .min(max_k);
+
+    let sql = format!(
+        "WITH knn AS (
+           SELECT rowid, distance
+           FROM chunk_vectors
+           WHERE embedding MATCH ? AND k = ?
+         )
+         SELECT cc.id,
+                cc.text,
+                cc.content_hash,
+                cc.record_type,
+                cc.record_id,
+                cc.chunk_index,
+                {CHUNK_RECORD_TITLE} AS title,
+                {CHUNK_RECORD_DATE} AS record_date,
+                knn.distance
+         FROM knn
+         JOIN chunk_embeddings ce
+           ON ce.id = knn.rowid AND ce.model_id = ?
+         JOIN content_chunks cc
+           ON cc.id = ce.chunk_id AND cc.content_hash = ce.content_hash
+         {CHUNK_RECORD_JOINS}
+         WHERE {CHUNK_VISIBILITY_FILTER}
+           {}
+         ORDER BY knn.distance ASC",
+        filter.sql
+    );
+
+    loop {
+        let mut stmt = conn.prepare(&sql)?;
+        let mut query_params = vec![
+            SqlValue::from(query_vec_json.clone()),
+            SqlValue::from(k as i64),
+            SqlValue::from(MODEL_ID.to_string()),
+        ];
+        query_params.extend(filter.params.iter().cloned());
+
+        let rows = stmt.query_map(params_from_iter(query_params), |row| {
+            let text: String = row.get(1)?;
+            let distance: f64 = row.get(8)?;
+            Ok((
+                distance,
+                RetrievedChunkRow {
+                    chunk_id: row.get(0)?,
+                    snippet: preview_of(&text, 240),
+                    text,
+                    content_hash: row.get(2)?,
+                    record_type: row.get(3)?,
+                    record_id: row.get(4)?,
+                    chunk_index: row.get(5)?,
+                    record_title: row.get(6)?,
+                    record_date: row.get(7)?,
+                    score: 1.0 - distance,
+                    lexical_score: 0.0,
+                },
+            ))
+        })?;
+
+        let mut hits = Vec::new();
+        for row in rows {
+            let (distance, hit) = row?;
+            if distance <= MAX_COSINE_DISTANCE {
+                hits.push(hit);
+            }
+        }
+
+        if !has_filter || hits.len() >= limit || k >= max_k {
+            hits.truncate(limit);
+            return Ok(hits);
+        }
+        k = (k.saturating_mul(2)).min(max_k);
     }
 }
 
@@ -869,6 +1196,7 @@ fn retrieve_lexical(
     let sql = format!(
         "SELECT cc.id,
                 cc.text,
+                cc.content_hash,
                 snippet(content_chunks_fts, 0, '[', ']', '…', 12),
                 cc.record_type,
                 cc.record_id,
@@ -892,17 +1220,21 @@ fn retrieve_lexical(
     query_params.extend(filter.params.iter().cloned());
     query_params.push(SqlValue::from(query_limit as i64));
     let rows = stmt.query_map(params_from_iter(query_params), |row| {
-        let bm25 = row.get::<_, f64>(8)?;
-        let age_days = row.get::<_, Option<f64>>(9)?;
+        let bm25 = row.get::<_, f64>(9)?;
+        let age_days = row.get::<_, Option<f64>>(10)?;
+        let lex = lexical_score(bm25);
         Ok(RetrievedChunkRow {
             chunk_id: row.get(0)?,
-            snippet: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
-            record_type: row.get(3)?,
-            record_id: row.get(4)?,
-            chunk_index: row.get(5)?,
-            record_title: row.get(6)?,
-            record_date: row.get(7)?,
-            score: combined_search_score(lexical_score(bm25), age_days),
+            text: row.get(1)?,
+            content_hash: row.get(2)?,
+            snippet: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+            record_type: row.get(4)?,
+            record_id: row.get(5)?,
+            chunk_index: row.get(6)?,
+            record_title: row.get(7)?,
+            record_date: row.get(8)?,
+            score: combined_search_score(lex, age_days),
+            lexical_score: lex,
         })
     })?;
     let mut hits = rows.collect::<Result<Vec<_>, _>>()?;
@@ -937,6 +1269,7 @@ fn retrieve_browse(
          )
          SELECT cc.id,
                 cc.text,
+                cc.content_hash,
                 cc.record_type,
                 cc.record_id,
                 cc.chunk_index,
@@ -957,16 +1290,19 @@ fn retrieve_browse(
     query_params.push(SqlValue::from(limit as i64));
     let rows = stmt.query_map(params_from_iter(query_params), |row| {
         let text = row.get::<_, String>(1)?;
-        let age_days = row.get::<_, Option<f64>>(7)?;
+        let age_days = row.get::<_, Option<f64>>(8)?;
         Ok(RetrievedChunkRow {
             chunk_id: row.get(0)?,
             snippet: preview_of(&text, 240),
-            record_type: row.get(2)?,
-            record_id: row.get(3)?,
-            chunk_index: row.get(4)?,
-            record_title: row.get(5)?,
-            record_date: row.get(6)?,
+            text,
+            content_hash: row.get(2)?,
+            record_type: row.get(3)?,
+            record_id: row.get(4)?,
+            chunk_index: row.get(5)?,
+            record_title: row.get(6)?,
+            record_date: row.get(7)?,
             score: recency_score(age_days),
+            lexical_score: 0.0,
         })
     })?;
     rows.collect::<Result<Vec<_>, _>>().map_err(CliError::from)
@@ -1390,7 +1726,76 @@ fn snake_to_camel(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{combined_search_score, parse_search_query};
+    use super::{
+        combined_search_score, fuse_rrf, normalized_evidence_text, parse_search_query,
+        retrieve_outcome, RetrieveArgs, RetrievedChunkRow,
+    };
+    use brain_embed::{
+        apply_chunks, EmbedError, EmbeddedChunk, TextEmbedder, MODEL_ID, VECTOR_DIM,
+    };
+    use rusqlite::{params, Connection};
+
+    struct FixedQueryEmbedder {
+        vector: Result<Vec<f32>, String>,
+    }
+
+    impl TextEmbedder for FixedQueryEmbedder {
+        fn embed_batch(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedError> {
+            match &self.vector {
+                Ok(vec) => Ok(texts.iter().map(|_| vec.clone()).collect()),
+                Err(msg) => Err(EmbedError::Model(msg.clone())),
+            }
+        }
+    }
+
+    fn basis(axis: usize) -> Vec<f32> {
+        let mut v = vec![0.0f32; VECTOR_DIM];
+        v[axis] = 1.0;
+        v
+    }
+
+    struct SeedInteraction<'a> {
+        interaction_id: &'a str,
+        kind: &'a str,
+        title: &'a str,
+        occurred_at: &'a str,
+        chunk_id: &'a str,
+        text: &'a str,
+        vector: Vec<f32>,
+    }
+
+    fn seed_interaction_chunk(conn: &Connection, seed: SeedInteraction<'_>) {
+        let hash = crate::text::content_hash(seed.text);
+        conn.execute(
+            "INSERT INTO interactions (id, kind, title, occurred_at, body_text)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                seed.interaction_id,
+                seed.kind,
+                seed.title,
+                seed.occurred_at,
+                seed.text
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO content_chunks
+             (id, record_type, record_id, chunk_index, text, content_hash)
+             VALUES (?1, 'interaction', ?2, 0, ?3, ?4)",
+            params![seed.chunk_id, seed.interaction_id, seed.text, hash],
+        )
+        .unwrap();
+        apply_chunks(
+            conn,
+            &[EmbeddedChunk {
+                chunk_id: seed.chunk_id.into(),
+                content_hash: hash,
+                model_id: MODEL_ID.into(),
+                vector: seed.vector,
+            }],
+        )
+        .unwrap();
+    }
 
     #[test]
     fn parses_search_query_like_core() {
@@ -1430,5 +1835,217 @@ mod tests {
 
         assert!(fresh > recent);
         assert!(recent > undated);
+    }
+
+    #[test]
+    fn hybrid_retrieve_fuses_fts_and_vec0_with_filters_and_dedupe() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        // Matches both lexically ("revenue") and semantically (axis 0).
+        seed_interaction_chunk(
+            &conn,
+            SeedInteraction {
+                interaction_id: "i-both",
+                kind: "meeting",
+                title: "Board sync",
+                occurred_at: "2026-06-15T10:00:00Z",
+                chunk_id: "c-both",
+                text: "Quarterly revenue accelerated across enterprise accounts.",
+                vector: basis(0),
+            },
+        );
+        // Semantic-only match (no "revenue" keyword, but identical vector axis 0).
+        seed_interaction_chunk(
+            &conn,
+            SeedInteraction {
+                interaction_id: "i-sem",
+                kind: "email",
+                title: "Finance digest",
+                occurred_at: "2026-06-18T10:00:00Z",
+                chunk_id: "c-sem",
+                text: "Annual recurring bookings and top-line sales beat forecast.",
+                vector: basis(0),
+            },
+        );
+        // Near-duplicate normalized text of `c-sem` under a different chunk id.
+        seed_interaction_chunk(
+            &conn,
+            SeedInteraction {
+                interaction_id: "i-dup",
+                kind: "email",
+                title: "Finance digest fwd",
+                occurred_at: "2026-06-19T10:00:00Z",
+                chunk_id: "c-dup",
+                text: "  ANNUAL   recurring bookings and top-line sales beat forecast. ",
+                vector: basis(0),
+            },
+        );
+        // Lexical-only match (orthogonal vector axis 1 -> excluded by cosine cutoff).
+        seed_interaction_chunk(
+            &conn,
+            SeedInteraction {
+                interaction_id: "i-lex",
+                kind: "meeting",
+                title: "Old revenue note",
+                occurred_at: "2025-01-01T10:00:00Z",
+                chunk_id: "c-lex",
+                text: "Legacy revenue recognition worksheet.",
+                vector: basis(1),
+            },
+        );
+
+        let mut embedder = FixedQueryEmbedder {
+            vector: Ok(basis(0)),
+        };
+
+        let outcome = retrieve_outcome(
+            &conn,
+            RetrieveArgs {
+                query: Some("revenue"),
+                sort: "relevance",
+                limit: 10,
+                ..Default::default()
+            },
+            Some(&mut embedder),
+            false,
+        )
+        .unwrap();
+        assert_eq!(outcome.mode, "hybrid");
+        assert!(outcome.semantic_available);
+        let ids: Vec<&str> = outcome.hits.iter().map(|h| h.chunk_id.as_str()).collect();
+        // `c-both` gets RRF contributions from BOTH lists so it ranks #1.
+        assert_eq!(ids[0], "c-both");
+        // Semantic-only `c-sem` (or `c-dup`) is included, and the normalized-text duplicate is dropped.
+        assert_eq!(
+            ids.iter()
+                .filter(|id| **id == "c-sem" || **id == "c-dup")
+                .count(),
+            1,
+            "normalized duplicate text must be deduplicated"
+        );
+        assert!(ids.contains(&"c-lex"));
+        // Preserves FTS5 highlighted snippet for dual-matched chunk.
+        assert!(outcome.hits[0].snippet.contains('['));
+
+        // Respects `--kind email` and `--after 2026-06-01` across both legs.
+        let filtered = retrieve_outcome(
+            &conn,
+            RetrieveArgs {
+                query: Some("revenue"),
+                kinds: vec!["email"],
+                after: Some("2026-06-01"),
+                sort: "relevance",
+                limit: 10,
+                ..Default::default()
+            },
+            Some(&mut embedder),
+            false,
+        )
+        .unwrap();
+        assert_eq!(filtered.mode, "hybrid");
+        assert!(filtered.semantic_available);
+        assert_eq!(filtered.hits.len(), 1);
+        assert!(filtered.hits[0].chunk_id == "c-sem" || filtered.hits[0].chunk_id == "c-dup");
+
+        // `--lexical-only` skips semantic even when embeddings are present.
+        let lex_only = retrieve_outcome(
+            &conn,
+            RetrieveArgs {
+                query: Some("revenue"),
+                sort: "relevance",
+                limit: 10,
+                lexical_only: true,
+                ..Default::default()
+            },
+            Some(&mut embedder),
+            false,
+        )
+        .unwrap();
+        assert_eq!(lex_only.mode, "lexical");
+        assert!(!lex_only.semantic_available);
+        assert!(!lex_only.hits.iter().any(|h| h.chunk_id == "c-sem"));
+
+        // `--sort recency` stays lexical so chronological ordering is preserved.
+        let recency = retrieve_outcome(
+            &conn,
+            RetrieveArgs {
+                query: Some("revenue"),
+                sort: "recency",
+                limit: 10,
+                ..Default::default()
+            },
+            Some(&mut embedder),
+            false,
+        )
+        .unwrap();
+        assert_eq!(recency.mode, "lexical");
+        assert!(!recency.semantic_available);
+    }
+
+    #[test]
+    fn hybrid_retrieve_falls_back_gracefully_when_embedder_fails() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        seed_interaction_chunk(
+            &conn,
+            SeedInteraction {
+                interaction_id: "i-1",
+                kind: "note",
+                title: "Launch plan",
+                occurred_at: "2026-06-15T10:00:00Z",
+                chunk_id: "c-1",
+                text: "Northwind launch checklist and owners.",
+                vector: basis(0),
+            },
+        );
+
+        let mut broken = FixedQueryEmbedder {
+            vector: Err("simulated model load failure".into()),
+        };
+        let outcome = retrieve_outcome(
+            &conn,
+            RetrieveArgs {
+                query: Some("Northwind"),
+                sort: "relevance",
+                limit: 10,
+                ..Default::default()
+            },
+            Some(&mut broken),
+            false,
+        )
+        .unwrap();
+        assert_eq!(outcome.mode, "lexical");
+        assert!(!outcome.semantic_available);
+        assert_eq!(outcome.hits.len(), 1);
+        assert_eq!(outcome.hits[0].chunk_id, "c-1");
+    }
+
+    #[test]
+    fn normalized_evidence_text_and_rrf_dedupe_collapse_equivalent_passages() {
+        assert_eq!(
+            normalized_evidence_text("  Hello\t\nWORLD  "),
+            "hello world"
+        );
+        let mk = |id: &str, text: &str, lex: f64| RetrievedChunkRow {
+            chunk_id: id.into(),
+            text: text.into(),
+            content_hash: None,
+            snippet: text.into(),
+            record_type: "document".into(),
+            record_id: id.into(),
+            record_title: Some(id.into()),
+            record_date: None,
+            chunk_index: 0,
+            score: lex,
+            lexical_score: lex,
+        };
+        let fused = fuse_rrf(
+            vec![mk("c1", "Quoted Block", 0.9)],
+            vec![
+                mk("c2", "  quoted   block ", 0.0),
+                mk("c3", "Distinct", 0.0),
+            ],
+            5,
+        );
+        let ids: Vec<&str> = fused.iter().map(|h| h.chunk_id.as_str()).collect();
+        assert_eq!(ids, vec!["c1", "c3"]);
     }
 }

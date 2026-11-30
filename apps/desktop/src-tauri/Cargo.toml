@@ -19,16 +19,17 @@ tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }
+brain-embed = { workspace = true }
 brain-schema = { workspace = true }
 rusqlite = { workspace = true }
 sha2 = { workspace = true }
 time = { version = "0.3.49", features = ["formatting"] }
 # Local embedding runtime (Reflect-embeddings port): fastembed (ONNX) in-process,
-# off the UI thread. Semantic search is desktop-only; the model is downloaded on
-# demand into app data, never bundled. hf-hub pre-fetches the model files with
-# byte-level progress (fastembed downloads silently inside `try_new`).
-fastembed = "5"
-hf-hub = { version = "0.5.0", default-features = false, features = ["ureq", "native-tls"] }
+# off the UI thread. The model is downloaded on demand into app data, never
+# bundled. hf-hub pre-fetches the model files with byte-level progress
+# (fastembed downloads silently inside `try_new`).
+fastembed = { workspace = true }
+hf-hub = { workspace = true }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"

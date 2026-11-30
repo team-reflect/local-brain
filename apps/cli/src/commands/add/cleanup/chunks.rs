@@ -6,7 +6,7 @@ use rusqlite::Connection;
 use serde_json::json;
 
 use super::super::links::{dedupe_exact_chunks_for_record, ExactChunkDedupeStats};
-use super::super::record_ref::{parse_record_ref, require_record};
+use crate::commands::record_ref::{parse_record_ref, require_record};
 use crate::error::CliError;
 use crate::output::print_json;
 

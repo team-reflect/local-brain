@@ -4,6 +4,7 @@
 //! timestamps) live here.
 
 pub mod add;
+pub mod embed;
 pub mod graph;
 pub mod read;
 mod record_ref;

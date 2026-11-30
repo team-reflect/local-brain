@@ -23,8 +23,8 @@ use clap::{Parser, Subcommand};
 use serde_json::json;
 
 use commands::{
-    add, graph as graph_cmd, parse_evidence_refs, parse_links, read, report, resolve_optional_text,
-    resolve_text, source,
+    add, embed as embed_cmd, graph as graph_cmd, parse_evidence_refs, parse_links, read, report,
+    resolve_optional_text, resolve_text, source,
 };
 use error::CliError;
 use output::{diag, print_json};
@@ -139,6 +139,8 @@ enum Command {
     },
     /// Full-text search across your records.
     Search(SearchArgs),
+    /// Compute and maintain local semantic embeddings for content chunks.
+    Embed(EmbedArgs),
     /// Agent-oriented grounded recall over universal content chunks.
     Retrieve(RetrieveArgs),
     /// Load bounded context for records found by retrieve.
@@ -1072,6 +1074,22 @@ struct SearchArgs {
 }
 
 #[derive(Parser)]
+struct EmbedArgs {
+    /// Report embedding coverage without loading the ONNX model.
+    #[arg(long, conflicts_with = "rebuild")]
+    status: bool,
+    /// Number of content chunks to embed per batch.
+    #[arg(long, default_value_t = brain_embed::DEFAULT_BATCH_SIZE)]
+    batch_size: usize,
+    /// Optional cap on how many pending chunks to embed in this run.
+    #[arg(long)]
+    limit: Option<usize>,
+    /// Clear existing embeddings before backfilling.
+    #[arg(long, conflicts_with = "status")]
+    rebuild: bool,
+}
+
+#[derive(Parser)]
 struct RetrieveArgs {
     /// Topic or keywords. Omit only when browsing with filters.
     query: Option<String>,
@@ -1092,6 +1110,9 @@ struct RetrieveArgs {
     sort: String,
     #[arg(long, default_value_t = 20)]
     limit: usize,
+    /// Force lexical FTS5-only retrieval without running semantic vector search.
+    #[arg(long)]
+    lexical_only: bool,
 }
 
 #[derive(Parser)]
@@ -1798,6 +1819,16 @@ impl RememberArgs {
     }
 }
 
+impl EmbedArgs {
+    fn to_command(&self) -> embed_cmd::EmbedRunArgs {
+        embed_cmd::EmbedRunArgs {
+            batch_size: self.batch_size,
+            limit: self.limit,
+            rebuild: self.rebuild,
+        }
+    }
+}
+
 impl RetrieveArgs {
     fn to_command(&self) -> read::RetrieveArgs<'_> {
         read::RetrieveArgs {
@@ -1808,6 +1839,7 @@ impl RetrieveArgs {
             before: self.before.as_deref(),
             sort: &self.sort,
             limit: self.limit,
+            lexical_only: self.lexical_only,
         }
     }
 }
@@ -2167,6 +2199,15 @@ fn run(cli: Cli) -> Result<(), CliError> {
             let conn = db::open_existing(&db_path)?;
             read::search(&conn, json, &a.query, a.limit)
         }
+        Command::Embed(a) => {
+            if a.status {
+                let conn = db::open_existing(&db_path)?;
+                embed_cmd::status(&conn, json)
+            } else {
+                let mut conn = db::open_existing(&db_path)?;
+                embed_cmd::run(&mut conn, json, a.to_command())
+            }
+        }
         Command::Retrieve(a) => {
             let conn = db::open_existing(&db_path)?;
             read::retrieve(&conn, json, a.to_command())
@@ -2352,9 +2393,13 @@ fn contract(storage: &db::StoragePaths, _json: bool) -> Result<(), CliError> {
                 "returns": "ranked navigational records with kind, id, title, snippet, and score",
                 "use": "Use for quick lookup/navigation. Use retrieve + get-records for grounded agent answer context.",
             },
+            "embed": {
+                "usage": "brain --json embed [--status] [--batch-size 64] [--limit <n>] [--rebuild]",
+                "returns": "incremental local ONNX embedding backfill summary (modelId, embedded, skipped, pruned, remaining, totalChunks, coveragePct, elapsedMs) or read-only --status summary",
+            },
             "retrieve": {
                 "usage": "brain --json retrieve [query] [--record-type <type>...] [--kind <interaction-kind>...] [--after <iso|date>] [--before <iso|date>] [--sort relevance|recency] [--limit 20]",
-                "returns": "chunk-oriented hits with recordType, recordId, recordRef, chunkId, chunkIndex, title, date, snippet, score, and semanticAvailable:false for the standalone CLI",
+                "returns": "chunk-oriented hits with recordType, recordId, recordRef, chunkId, chunkIndex, title, date, snippet, score, mode (hybrid|lexical|browse), and semanticAvailable. Pass --lexical-only to force FTS5-only retrieval.",
                 "use": "Agent grounding path over universal content_chunks. To list recent records, omit query and pass filters such as --record-type interaction --kind email --sort recency --after YYYY-MM-DD.",
             },
             "getRecords": {
