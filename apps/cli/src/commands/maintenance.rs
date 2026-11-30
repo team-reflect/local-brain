@@ -4,6 +4,7 @@
 //! - `brain maintenance stale-tasks`
 //! - `brain maintenance clean-quotes`
 //! - `brain maintenance index-tasks`
+//! - `brain maintenance refresh-recency`
 //! - `brain maintenance vacuum`
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -953,6 +954,98 @@ pub fn index_tasks(
     }
 }
 
+pub fn refresh_recency(
+    conn: &mut Connection,
+    json_output: bool,
+    dry_run: bool,
+) -> Result<(), CliError> {
+    struct RecencyRow {
+        person_id: String,
+        full_name: String,
+        previous: Option<String>,
+        computed: Option<String>,
+    }
+
+    let now = now_iso(conn)?;
+    let rows: Vec<RecencyRow> = {
+        let mut stmt = conn.prepare(
+            "SELECT p.id,
+                    p.full_name,
+                    p.last_interaction_at,
+                    (
+                      SELECT MAX(COALESCE(i.occurred_at, i.created_at))
+                      FROM interaction_participants ip
+                      JOIN interactions i ON i.id = ip.interaction_id
+                      WHERE ip.person_id = p.id
+                        AND i.archived_at IS NULL
+                        AND COALESCE(i.occurred_at, i.created_at) <= ?1
+                    ) AS computed_last_interaction_at
+             FROM people p
+             WHERE p.archived_at IS NULL
+             ORDER BY p.full_name ASC, p.id ASC",
+        )?;
+        let iter = stmt.query_map(params![&now], |row| {
+            Ok(RecencyRow {
+                person_id: row.get(0)?,
+                full_name: row.get(1)?,
+                previous: row.get(2)?,
+                computed: row.get(3)?,
+            })
+        })?;
+        iter.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+
+    let checked_people = rows.len();
+    let changed: Vec<RecencyRow> = rows
+        .into_iter()
+        .filter(|row| row.previous != row.computed)
+        .collect();
+
+    if !dry_run && !changed.is_empty() {
+        let tx = conn.transaction()?;
+        for row in &changed {
+            tx.execute(
+                "UPDATE people
+                 SET last_interaction_at = ?2,
+                     updated_at = ?3
+                 WHERE id = ?1",
+                params![row.person_id, row.computed.as_deref(), &now],
+            )?;
+        }
+        tx.commit()?;
+    }
+
+    let updates: Vec<Value> = changed
+        .iter()
+        .map(|row| {
+            json!({
+                "personId": row.person_id,
+                "fullName": row.full_name,
+                "previousLastInteractionAt": row.previous,
+                "newLastInteractionAt": row.computed,
+            })
+        })
+        .collect();
+
+    let report = json!({
+        "dryRun": dry_run,
+        "checkedPeople": checked_people,
+        "updatedPeople": updates.len(),
+        "updates": updates,
+    });
+    if json_output {
+        print_json(&report)
+    } else {
+        let mode = if dry_run { "dry-run" } else { "applied" };
+        println!(
+            "refresh-recency ({mode}): {} of {} active person(s) updated",
+            changed.len(),
+            checked_people
+        );
+        Ok(())
+    }
+}
+
 pub fn vacuum(conn: &mut Connection, db_path: &Path, json_output: bool) -> Result<(), CliError> {
     let before_bytes = db_file_bytes(conn, Some(db_path))?;
     conn.execute_batch(
@@ -1123,5 +1216,76 @@ mod tests {
             )
             .unwrap();
         assert_eq!(due_status, "open");
+    }
+
+    #[test]
+    fn refresh_recency_recalculates_from_non_archived_past_interactions() {
+        let mut conn = brain_schema::open_in_memory().unwrap();
+        conn.execute(
+            "INSERT INTO people (id, full_name, last_interaction_at)
+             VALUES ('p-vince', 'Vince Garcia', '2026-06-04T00:00:00Z'),
+                    ('p-none', 'No Interactions', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        // Past valid interaction (should become new last_interaction_at)
+        conn.execute(
+            "INSERT INTO interactions (id, kind, title, occurred_at)
+             VALUES ('i-past', 'email', 'Recent catchup', '2026-11-07T15:30:00Z')",
+            [],
+        )
+        .unwrap();
+        // Newer archived interaction (must be ignored)
+        conn.execute(
+            "INSERT INTO interactions (id, kind, title, occurred_at, archived_at)
+             VALUES ('i-arch', 'email', 'Archived thread', '2026-11-20T15:30:00Z', '2026-11-21T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        // Future scheduled event (must be ignored because > now)
+        conn.execute(
+            "INSERT INTO interactions (id, kind, title, occurred_at)
+             VALUES ('i-future', 'event', 'Future summit', '2099-05-01T10:00:00Z')",
+            [],
+        )
+        .unwrap();
+        for (pid, iid) in [("ip1", "i-past"), ("ip2", "i-arch"), ("ip3", "i-future")] {
+            conn.execute(
+                "INSERT INTO interaction_participants (id, interaction_id, person_id, role)
+                 VALUES (?1, ?2, 'p-vince', 'attendee')",
+                params![pid, iid],
+            )
+            .unwrap();
+        }
+
+        // Dry run must not mutate.
+        refresh_recency(&mut conn, true, true).unwrap();
+        let before: Option<String> = conn
+            .query_row(
+                "SELECT last_interaction_at FROM people WHERE id = 'p-vince'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(before.as_deref(), Some("2026-06-04T00:00:00Z"));
+
+        // Apply recalculates Vince -> 2026-11-07 and clears stale cache on p-none -> NULL.
+        refresh_recency(&mut conn, true, false).unwrap();
+        let vince_after: Option<String> = conn
+            .query_row(
+                "SELECT last_interaction_at FROM people WHERE id = 'p-vince'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(vince_after.as_deref(), Some("2026-11-07T15:30:00Z"));
+        let none_after: Option<String> = conn
+            .query_row(
+                "SELECT last_interaction_at FROM people WHERE id = 'p-none'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(none_after.is_none());
     }
 }

@@ -101,6 +101,7 @@ brain --json maintenance health
 brain --json maintenance dedupe-notes [--dry-run] [--all-matching-titles]
 brain --json maintenance clean-quotes [--dry-run]
 brain --json maintenance index-tasks [--dry-run]
+brain --json maintenance refresh-recency [--dry-run]
 brain --json maintenance stale-tasks [--older-than-days 30] [--include-with-due] [--project <name>] [--archive --reason "..."] [--dry-run]
 brain --json maintenance vacuum
 ```
@@ -109,7 +110,9 @@ brain --json maintenance vacuum
 (and their embeddings/vectors) while preserving any chunk referenced by
 `evidence_refs`. `brain maintenance index-tasks` backfills `content_chunks` for
 active tasks that do not have chunks yet (new and updated tasks are automatically
-chunked on write).
+chunked on write). `brain maintenance refresh-recency` recalculates
+`people.last_interaction_at` from `MAX(COALESCE(i.occurred_at, i.created_at))`
+across non-archived past/current linked interactions.
 
 Use `brain --json add ai-note --upsert` to update an existing AI note in place
 when the anchor, kind, and title match (exact identical repeats are returned as
@@ -384,6 +387,8 @@ brain --json merge person --from <duplicate-person-id> --to <canonical-person-id
 brain --json unlink person:<person-id> organization:<org-id> \
   --reason "org field contained a city, not an employer"
 brain --json archive organization <org-id> --reason "mistaken organization import"
+brain --json archive interaction <interaction-id> [--reason "duplicate import"]
+brain --json archive document <document-id> [--reason "obsolete draft"]
 
 brain --json person rename <person-id> --full-name "Juvy Lastname"
 brain --json person email add <person-id> --email juvy@example.com
