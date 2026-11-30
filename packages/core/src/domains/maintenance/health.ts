@@ -76,10 +76,27 @@ export interface BrainHealthOptions {
   now?: Date
 }
 
+interface SourceRow {
+  id: string
+  slug: string
+  name: string
+}
+
+interface SourceStatRow {
+  sourceId: string
+  count: number
+  latestAt: string | null
+}
+
 interface SourceAggregate {
   sourceId: string
   count: number
   latestAt: string | null
+}
+
+interface SourceFreshnessSummary {
+  staleSourceCount: number
+  latestSyncAt: string | null
 }
 
 function maxIso(a: string | null, b: string | null): string | null {
@@ -116,6 +133,108 @@ function isNewerTimestamp(candidate: string | null, baseline: string | null): bo
   const baselineMs = Date.parse(baseline)
   if (Number.isNaN(baselineMs)) return true
   return candidateMs > baselineMs
+}
+
+function aggregateSourceStats(
+  interactionStats: readonly SourceStatRow[],
+  documentStats: readonly SourceStatRow[],
+): Map<string, SourceAggregate> {
+  const statsBySource = new Map<string, SourceAggregate>()
+  for (const row of [...interactionStats, ...documentStats]) {
+    const existing = statsBySource.get(row.sourceId)
+    const rowCount = Number(row.count ?? 0)
+    if (!existing) {
+      statsBySource.set(row.sourceId, {
+        sourceId: row.sourceId,
+        count: rowCount,
+        latestAt: row.latestAt ?? null,
+      })
+    } else {
+      existing.count += rowCount
+      existing.latestAt = maxIso(existing.latestAt, row.latestAt ?? null)
+    }
+  }
+  return statsBySource
+}
+
+function compareHealthSources(a: BrainHealthSource, b: BrainHealthSource): number {
+  if (a.latestAt && b.latestAt && a.latestAt !== b.latestAt) {
+    const diff = Date.parse(b.latestAt) - Date.parse(a.latestAt)
+    if (!Number.isNaN(diff) && diff !== 0) return diff
+  }
+  if (a.latestAt && !b.latestAt) return -1
+  if (!a.latestAt && b.latestAt) return 1
+  return a.slug.localeCompare(b.slug)
+}
+
+function buildHealthSources(
+  sourcesList: readonly SourceRow[],
+  statsBySource: ReadonlyMap<string, SourceAggregate>,
+  nowMs: number,
+): BrainHealthSource[] {
+  const baseSources = sourcesList.map((source) => {
+    const aggregate = statsBySource.get(source.id)
+    const latestAt = aggregate?.latestAt ?? null
+    return {
+      slug: source.slug,
+      name: source.name,
+      count: aggregate?.count ?? 0,
+      latestAt,
+      daysStale: computeDaysStale(latestAt, nowMs),
+    }
+  })
+
+  const latestAtBySlug = new Map<string, string | null>()
+  for (const source of baseSources) {
+    const normalized = normalizeSourceSlug(source.slug)
+    const existing = latestAtBySlug.get(normalized) ?? null
+    latestAtBySlug.set(normalized, maxIso(existing, source.latestAt))
+  }
+
+  return baseSources
+    .map((source): BrainHealthSource => {
+      const normalized = normalizeSourceSlug(source.slug)
+      const replacementSlug = SUPERSEDED_SOURCE_SLUGS[normalized]
+      const supersededBy =
+        replacementSlug &&
+        latestAtBySlug.has(replacementSlug) &&
+        isNewerTimestamp(latestAtBySlug.get(replacementSlug) ?? null, source.latestAt)
+          ? replacementSlug
+          : null
+      return {
+        ...source,
+        isRecurring: isRecurringSource(source.slug),
+        supersededBy,
+      }
+    })
+    .sort(compareHealthSources)
+}
+
+function summarizeSourceFreshness(sources: readonly BrainHealthSource[]): SourceFreshnessSummary {
+  let staleSourceCount = 0
+  let latestSyncAt: string | null = null
+  for (const source of sources) {
+    if (!source.isRecurring || source.supersededBy) continue
+    latestSyncAt = maxIso(latestSyncAt, source.latestAt)
+    if (
+      source.daysStale !== null &&
+      source.daysStale > STALE_SOURCE_DAYS &&
+      source.daysStale <= ACTIVE_SOURCE_WINDOW_DAYS
+    ) {
+      staleSourceCount += 1
+    }
+  }
+  return { staleSourceCount, latestSyncAt }
+}
+
+function computeEmbeddingCoverage(
+  rawTotalChunks: number,
+  rawEmbeddedChunks: number,
+): BrainHealthEmbeddings {
+  const totalChunks = Math.max(0, Number(rawTotalChunks))
+  const embeddedChunks = Math.min(totalChunks, Math.max(0, Number(rawEmbeddedChunks)))
+  const coveragePct = totalChunks === 0 ? 100 : Math.round((embeddedChunks / totalChunks) * 100)
+  return { totalChunks, embeddedChunks, coveragePct }
 }
 
 /**
@@ -190,94 +309,20 @@ export async function getBrainHealth(
       .executeTakeFirst(),
   ])
 
-  const statsBySource = new Map<string, SourceAggregate>()
-  for (const row of [...interactionStats, ...documentStats]) {
-    const existing = statsBySource.get(row.sourceId)
-    const rowCount = Number(row.count ?? 0)
-    if (!existing) {
-      statsBySource.set(row.sourceId, {
-        sourceId: row.sourceId,
-        count: rowCount,
-        latestAt: row.latestAt ?? null,
-      })
-    } else {
-      existing.count += rowCount
-      existing.latestAt = maxIso(existing.latestAt, row.latestAt ?? null)
-    }
-  }
-
-  const baseSources = sourcesList.map((source) => {
-    const aggregate = statsBySource.get(source.id)
-    const latestAt = aggregate?.latestAt ?? null
-    return {
-      slug: source.slug,
-      name: source.name,
-      count: aggregate?.count ?? 0,
-      latestAt,
-      daysStale: computeDaysStale(latestAt, nowMs),
-    }
-  })
-
-  const latestAtBySlug = new Map<string, string | null>()
-  for (const source of baseSources) {
-    const normalized = normalizeSourceSlug(source.slug)
-    const existing = latestAtBySlug.get(normalized) ?? null
-    latestAtBySlug.set(normalized, maxIso(existing, source.latestAt))
-  }
-
-  const sources: BrainHealthSource[] = baseSources
-    .map((source) => {
-      const normalized = normalizeSourceSlug(source.slug)
-      const replacementSlug = SUPERSEDED_SOURCE_SLUGS[normalized]
-      const supersededBy =
-        replacementSlug &&
-        latestAtBySlug.has(replacementSlug) &&
-        isNewerTimestamp(latestAtBySlug.get(replacementSlug) ?? null, source.latestAt)
-          ? replacementSlug
-          : null
-      return {
-        ...source,
-        isRecurring: isRecurringSource(source.slug),
-        supersededBy,
-      }
-    })
-    .sort((a, b) => {
-      if (a.latestAt && b.latestAt && a.latestAt !== b.latestAt) {
-        return Date.parse(b.latestAt) - Date.parse(a.latestAt)
-      }
-      if (a.latestAt && !b.latestAt) return -1
-      if (!a.latestAt && b.latestAt) return 1
-      return a.slug.localeCompare(b.slug)
-    })
-
-  let staleSourceCount = 0
-  let latestSyncAt: string | null = null
-  for (const source of sources) {
-    if (!source.isRecurring || source.supersededBy) continue
-    latestSyncAt = maxIso(latestSyncAt, source.latestAt)
-    if (
-      source.daysStale !== null &&
-      source.daysStale > STALE_SOURCE_DAYS &&
-      source.daysStale <= ACTIVE_SOURCE_WINDOW_DAYS
-    ) {
-      staleSourceCount += 1
-    }
-  }
-
-  const totalChunks = Number(totalChunksRow?.count ?? 0)
-  const embeddedChunks = Math.min(totalChunks, Number(embeddedChunksRow?.count ?? 0))
-  const coveragePct = totalChunks === 0 ? 100 : Math.round((embeddedChunks / totalChunks) * 100)
+  const statsBySource = aggregateSourceStats(interactionStats, documentStats)
+  const sources = buildHealthSources(sourcesList, statsBySource, nowMs)
+  const { staleSourceCount, latestSyncAt } = summarizeSourceFreshness(sources)
+  const embeddings = computeEmbeddingCoverage(
+    totalChunksRow?.count ?? 0,
+    embeddedChunksRow?.count ?? 0,
+  )
 
   return {
     sources,
     staleSourceCount,
     latestSyncAt,
     daysSinceLastSync: computeDaysStale(latestSyncAt, nowMs),
-    embeddings: {
-      totalChunks,
-      embeddedChunks,
-      coveragePct,
-    },
+    embeddings,
     staleOpenTasks: Number(staleTasksRow?.count ?? 0),
     latestBriefAt: latestBriefRow?.latestBriefAt ?? null,
   }
