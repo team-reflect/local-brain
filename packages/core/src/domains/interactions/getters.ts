@@ -9,7 +9,12 @@ import type {
   People,
 } from '@local-brain/db'
 import { db } from '../../db/client'
-import { nowIso } from '../../db/time'
+import { localDateString, nowIso } from '../../db/time'
+import {
+  DAY_MS,
+  parseChannelFromMetadata,
+  selectUpcomingCandidates,
+} from './upcoming-events'
 
 export type Interaction = Selectable<Interactions>
 export type InteractionParticipant = Selectable<People>
@@ -87,10 +92,10 @@ export interface ListUpcomingEventsOptions {
   asOf?: string
 }
 
-const DAY_MS = 86_400_000
 const DEFAULT_UPCOMING_DAYS = 7
 const MIN_UPCOMING_DAYS = 1
 const MAX_UPCOMING_DAYS = 365
+const UPCOMING_INTERACTION_KINDS = ['event', 'meeting'] as const
 
 /** Interactions ordered by occurrence (newest first, or soonest first for `timeframe: 'upcoming'`). */
 export function listInteractions(options: ListInteractionsOptions = {}): Promise<Interaction[]> {
@@ -132,44 +137,42 @@ export function listRecentInteractions(
   return listInteractions({ ...options, timeframe: 'past' })
 }
 
-function parseChannelFromMetadata(metadataJson: string | null): string | null {
-  if (!metadataJson) return null
-  try {
-    const parsed: unknown = JSON.parse(metadataJson)
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
-    const record = parsed as Record<string, unknown>
-    for (const key of ['channel', 'calendarName', 'calendar', 'provider', 'source']) {
-      const value = record[key]
-      if (typeof value === 'string' && value.trim().length > 0) {
-        return value.trim()
-      }
-    }
-    return null
-  } catch {
-    return null
-  }
-}
-
 /**
- * Upcoming calendar/event interactions in `[asOf, asOf + days]`, ordered
- * soonest first, enriched with linked projects and participants in two batched
- * queries.
+ * Upcoming calendar/event/meeting interactions in `[asOf, asOf + days]`,
+ * deduplicated across overlapping calendar imports and ordered soonest first by
+ * true start timestamp, enriched with linked projects and participants in two
+ * batched queries.
  */
 export async function listUpcomingEvents(
   options: ListUpcomingEventsOptions = {},
 ): Promise<UpcomingEvent[]> {
   const startIso = options.asOf ?? nowIso()
-  const startMs = Date.parse(startIso)
+  const parsedStartMs = Date.parse(startIso)
+  const startMs = Number.isNaN(parsedStartMs) ? Date.now() : parsedStartMs
   const rawDays = options.days ?? DEFAULT_UPCOMING_DAYS
   const days = Math.max(
     MIN_UPCOMING_DAYS,
     Math.min(MAX_UPCOMING_DAYS, Number.isFinite(rawDays) ? Math.floor(rawDays) : DEFAULT_UPCOMING_DAYS),
   )
-  const endIso = new Date((Number.isNaN(startMs) ? Date.now() : startMs) + days * DAY_MS).toISOString()
+  const endMs = startMs + days * DAY_MS
+  const startLocalDate = localDateString(new Date(startMs))
+  const endLocalDate = localDateString(new Date(endMs))
 
-  let query = db
+  // Pad the SQL lexicographical bounds by +/- 1 day so rows stored with local
+  // timezone offsets up to +/-14h or date-only YYYY-MM-DD strings are never
+  // dropped before exact timestamp filtering, deduping, and sorting in TS.
+  const sqlLowerBound = new Date(startMs - DAY_MS).toISOString().slice(0, 10)
+  const sqlUpperBound = `${new Date(endMs + DAY_MS).toISOString().slice(0, 10)}T23:59:59.999Z`
+
+  const rows = await db
     .selectFrom('interactions')
     .leftJoin('interactionEventDetails', 'interactionEventDetails.interactionId', 'interactions.id')
+    .leftJoin('interactionEventBookings', 'interactionEventBookings.interactionId', 'interactions.id')
+    .leftJoin(
+      'interactionEventLodgingStays',
+      'interactionEventLodgingStays.interactionId',
+      'interactions.id',
+    )
     .select([
       'interactions.id as id',
       'interactions.kind as kind',
@@ -181,26 +184,35 @@ export async function listUpcomingEvents(
       'interactions.summary as summary',
       'interactions.metadataJson as metadataJson',
       'interactions.originalUrl as originalUrl',
+      'interactions.updatedAt as updatedAt',
+      'interactionEventDetails.interactionId as eventDetailsId',
+      'interactionEventBookings.interactionId as bookingId',
+      'interactionEventLodgingStays.interactionId as lodgingStayId',
       'interactionEventDetails.providerName as providerName',
       'interactionEventDetails.isAllDay as isAllDay',
       'interactionEventDetails.subtype as subtype',
       'interactionEventDetails.venueName as venueName',
     ])
     .where('interactions.archivedAt', 'is', null)
-    .where('interactions.kind', '=', 'event')
+    .where('interactions.kind', 'in', [...UPCOMING_INTERACTION_KINDS])
     .where('interactions.occurredAt', 'is not', null)
-    .where('interactions.occurredAt', '>=', startIso)
-    .where('interactions.occurredAt', '<=', endIso)
+    .where('interactions.occurredAt', '>=', sqlLowerBound)
+    .where('interactions.occurredAt', '<=', sqlUpperBound)
     .orderBy('interactions.occurredAt', 'asc')
+    .execute()
 
-  if (options.limit !== undefined) {
-    query = query.limit(options.limit)
-  }
-
-  const rows = await query.execute()
   if (rows.length === 0) return []
 
-  const eventIds = rows.map((row) => row.id)
+  const selected = selectUpcomingCandidates(rows, {
+    startMs,
+    endMs,
+    startLocalDate,
+    endLocalDate,
+    ...(options.limit !== undefined ? { limit: options.limit } : {}),
+  })
+  if (selected.length === 0) return []
+
+  const eventIds = selected.map((item) => item.row.id)
   const [projectRows, participantRows] = await Promise.all([
     db
       .selectFrom('projectInteractions')
@@ -254,26 +266,24 @@ export async function listUpcomingEvents(
     }
   }
 
-  return rows
-    .filter((row): row is typeof row & { occurredAt: string } => row.occurredAt !== null)
-    .map((row) => ({
-      id: row.id,
-      kind: row.kind,
-      title: row.title,
-      occurredAt: row.occurredAt,
-      endedAt: row.endedAt,
-      durationSeconds: row.durationSeconds,
-      location: row.location,
-      summary: row.summary,
-      channel: row.providerName ?? parseChannelFromMetadata(row.metadataJson),
-      metadataJson: row.metadataJson,
-      originalUrl: row.originalUrl,
-      isAllDay: row.isAllDay === 1,
-      subtype: row.subtype,
-      venueName: row.venueName,
-      projects: projectsByEvent.get(row.id) ?? [],
-      people: peopleByEvent.get(row.id) ?? [],
-    }))
+  return selected.map(({ row, isDateOnly }) => ({
+    id: row.id,
+    kind: row.kind,
+    title: row.title,
+    occurredAt: row.occurredAt,
+    endedAt: row.endedAt,
+    durationSeconds: row.durationSeconds,
+    location: row.location,
+    summary: row.summary,
+    channel: row.providerName ?? parseChannelFromMetadata(row.metadataJson),
+    metadataJson: row.metadataJson,
+    originalUrl: row.originalUrl,
+    isAllDay: row.isAllDay === 1 || isDateOnly,
+    subtype: row.subtype,
+    venueName: row.venueName,
+    projects: projectsByEvent.get(row.id) ?? [],
+    people: peopleByEvent.get(row.id) ?? [],
+  }))
 }
 
 export function getInteraction(id: string): Promise<Interaction | undefined> {

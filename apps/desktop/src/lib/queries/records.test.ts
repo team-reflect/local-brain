@@ -234,8 +234,9 @@ describe('core data hooks (interactions, upcoming events, project summaries, peo
     expect(seen[0]?.params).toContain(5)
   })
 
-  it('useUpcomingEvents queries upcoming events ordered ascending within the day window', async () => {
+  it('useUpcomingEvents queries upcoming events and meetings ordered ascending within the day window', async () => {
     const sqlSeen: string[] = []
+    const upcomingAt = new Date(Date.now() + 2 * 86_400_000).toISOString()
     setBridge({
       invoke: (command, args) => {
         if (command !== 'db_query') return Promise.reject(new Error(`Unexpected command: ${command}`))
@@ -245,15 +246,19 @@ describe('core data hooks (interactions, upcoming events, project summaries, peo
           return Promise.resolve([
             {
               id: 'ev-1',
-              kind: 'event',
+              kind: 'meeting',
               title: 'Dentist',
-              occurred_at: '2026-12-02T14:00:00.000Z',
+              occurred_at: upcomingAt,
               ended_at: null,
               duration_seconds: null,
               location: 'Austin',
               summary: null,
               metadata_json: null,
               original_url: null,
+              updated_at: upcomingAt,
+              event_details_id: 'ev-1',
+              booking_id: null,
+              lodging_stay_id: null,
               provider_name: 'Google Calendar',
               is_all_day: 0,
               subtype: 'appointment',
@@ -268,9 +273,16 @@ describe('core data hooks (interactions, upcoming events, project summaries, peo
     const { result } = renderHook(() => useUpcomingEvents(14), { wrapper: Wrapper })
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
     expect(result.current.data).toMatchObject([
-      { id: 'ev-1', title: 'Dentist', channel: 'Google Calendar', projects: [], people: [] },
+      {
+        id: 'ev-1',
+        kind: 'meeting',
+        title: 'Dentist',
+        channel: 'Google Calendar',
+        projects: [],
+        people: [],
+      },
     ])
-    expect(sqlSeen[0]).toContain('"interactions"."kind" = ?')
+    expect(sqlSeen[0]).toContain('"interactions"."kind" in (?, ?)')
     expect(sqlSeen[0]).toContain('"interactions"."occurred_at" >= ?')
     expect(sqlSeen[0]).toContain('"interactions"."occurred_at" <= ?')
     expect(sqlSeen[0]).toContain('order by "interactions"."occurred_at" asc')
