@@ -338,11 +338,13 @@ async function interactionSourceMap(interactionIds: readonly string[]): Promise<
   return byInteraction
 }
 
-async function recentInteractions(limit: number): Promise<BriefInteraction[]> {
+async function recentInteractions(limit: number, asOfIso: string): Promise<BriefInteraction[]> {
   const rows: RecentInteractionRow[] = await db
     .selectFrom('interactions')
     .select(['id', 'title', 'kind', 'occurredAt', 'summary', 'bodyText'])
     .where('archivedAt', 'is', null)
+    .where('occurredAt', 'is not', null)
+    .where('occurredAt', '<=', asOfIso)
     .orderBy('occurredAt', 'desc')
     .orderBy('updatedAt', 'desc')
     .limit(limit)
@@ -459,7 +461,7 @@ export async function getDailyBrief(options: DailyBriefOptions = {}): Promise<Da
 
   const [tasks, interactions, recentChanges, relationships] = await Promise.all([
     bucketedBriefTasks(now, soonDays),
-    recentInteractions(recentLimit),
+    recentInteractions(recentLimit, recentChangeUntil),
     getChangesSince(recentChangeSince, changeLimit, recentChangeUntil),
     relationshipContext(now, relationshipLimit),
   ])

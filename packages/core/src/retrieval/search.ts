@@ -1,6 +1,7 @@
 import { sql } from 'kysely'
 import { db } from '../db/client'
 import type { RecordKind } from '../domains/relations/types'
+import { sanitizeSnippet } from '../text/sanitize-snippet'
 import { combineScore, lexicalScore, recencyScore } from './ranking'
 import { toLikePattern, toMatchQuery } from './match-query'
 import { parseSearchQuery } from './search-query'
@@ -211,12 +212,13 @@ function ftsHit(kind: RecordKind, row: FtsRecordRow, now: Date): SearchHit {
   // the link boost — global search has no "current context" to boost against.
   const lexical = lexicalScore(Number(row.bm25))
   const recency = recencyScore(row.recordDate, now)
+  const sanitized = sanitizeSnippet(row.snippet)
   return {
     kind,
     id: row.id,
     title: row.title ?? '(untitled)',
     subtitle: row.subtitle,
-    snippet: row.snippet ?? null,
+    snippet: sanitized.length > 0 ? sanitized : null,
     score: combineScore({ lexical, recency }),
   }
 }

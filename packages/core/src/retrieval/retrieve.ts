@@ -12,6 +12,7 @@ import {
   chunkVisibilityFilter,
   type ChunkFilters,
 } from './chunk-sources'
+import { sanitizeSnippet } from '../text/sanitize-snippet'
 import { toMatchQuery } from './match-query'
 import { combineScore, lexicalScore, recencyScore } from './ranking'
 
@@ -152,8 +153,7 @@ function byRecency(a: RetrievedChunk, b: RetrievedChunk): number {
 
 /** A short plain preview for a chunk that has no FTS snippet (browse hits). */
 function previewOf(text: string, max = 240): string {
-  const trimmed = text.trim()
-  return trimmed.length <= max ? trimmed : `${trimmed.slice(0, max)}…`
+  return sanitizeSnippet(text, { maxLength: max })
 }
 
 /**
@@ -204,7 +204,7 @@ async function lexicalHits(
     return {
       chunkId: row.chunkId,
       text: row.text,
-      snippet: row.snippet,
+      snippet: sanitizeSnippet(row.snippet),
       recordType: row.recordType,
       recordId: row.recordId,
       recordTitle: row.recordTitle,

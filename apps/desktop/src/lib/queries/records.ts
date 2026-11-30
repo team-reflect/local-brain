@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   activeDatabaseIdentity,
   archiveTask,
@@ -19,6 +19,7 @@ import {
   getPersonLinks,
   getProject,
   getProjectLinks,
+  getRecordPreview,
   getSelf,
   getTask,
   getTaskLinks,
@@ -32,22 +33,36 @@ import {
   listPersonAffiliations,
   listPersonEmails,
   listPersonPhones,
+  listProjectSummaries,
+  listRecentInteractions,
   listRecordProvenanceForRecord,
   listProjects,
   listTasks,
+  listUpcomingEvents,
   setTaskCompleted,
   updateTask,
   type DatabaseIdentity,
-  type LinkedTask,
+  type ListInteractionsOptions,
+  type ListPeopleOptions,
+  type ListProjectSummariesOptions,
+  type ListRecentInteractionsOptions,
   type ListTasksOptions,
+  type ListUpcomingEventsOptions,
   type NewProject,
   type NewTask,
-  type SearchHit,
+  type RecordPreviewKind,
   type Task,
   type TaskPatch,
 } from '@local-brain/core'
-import { BRAIN_HEALTH_KEY } from './health'
-import { PALETTE_SEARCH_QUERY_KEY } from './search'
+import {
+  applyOptimisticCompletion,
+  cancelTaskViews,
+  completionSnapshots,
+  invalidateTaskViews,
+  type SetTaskCompletedInput,
+} from './optimistic-tasks'
+
+export { invalidateTaskViews, type SetTaskCompletedInput } from './optimistic-tasks'
 
 /**
  * Read hooks for the typed records and their linked-record neighborhoods, plus
@@ -55,158 +70,16 @@ import { PALETTE_SEARCH_QUERY_KEY } from './search'
  * SQL directly.
  */
 
-/** Input accepted by the reversible task-completion mutation. */
-export interface SetTaskCompletedInput {
-  id: string
-  completed: boolean
-}
-
 interface SetTaskCompletedCallbacks {
   onError?: (error: Error, input: SetTaskCompletedInput) => void
-}
-
-interface QuerySnapshot {
-  queryKey: QueryKey
-  data: unknown
-}
-
-interface TaskLinkedNeighborhood {
-  tasks: LinkedTask[]
-}
-
-const TASK_LINK_OWNER_KEYS = new Set(['person', 'organization', 'project', 'document', 'interaction'])
-
-function isTaskLinkedNeighborhoodKey(queryKey: QueryKey): boolean {
-  return queryKey.length === 3 && queryKey[2] === 'links' && TASK_LINK_OWNER_KEYS.has(String(queryKey[0]))
-}
-
-function completionStatus(completed: boolean): 'done' | 'open' {
-  return completed ? 'done' : 'open'
-}
-
-function optimisticTask(task: Task, input: SetTaskCompletedInput, changedAt: string): Task {
-  return {
-    ...task,
-    status: completionStatus(input.completed),
-    completedAt: input.completed ? changedAt : null,
-    updatedAt: changedAt,
-  }
-}
-
-function optimisticTaskList(
-  tasks: Task[],
-  queryKey: QueryKey,
-  input: SetTaskCompletedInput,
-  changedAt: string,
-): Task[] {
-  const options = queryKey[1]
-  const filteredStatus =
-    typeof options === 'object' && options !== null && 'status' in options
-      ? (options as ListTasksOptions).status
-      : undefined
-  const nextStatus = completionStatus(input.completed)
-
-  return tasks.flatMap((task) => {
-    if (task.id !== input.id) return [task]
-    if (filteredStatus !== undefined && filteredStatus !== nextStatus) return []
-    return [optimisticTask(task, input, changedAt)]
-  })
-}
-
-function optimisticLinkedNeighborhood(
-  value: TaskLinkedNeighborhood,
-  input: SetTaskCompletedInput,
-): TaskLinkedNeighborhood {
-  const status = completionStatus(input.completed)
-  return {
-    ...value,
-    tasks: value.tasks.map((task) =>
-      task.id === input.id ? { ...task, status, subtitle: status } : task,
-    ),
-  }
-}
-
-function optimisticSearchResults(results: SearchHit[], input: SetTaskCompletedInput): SearchHit[] {
-  const status = completionStatus(input.completed)
-  return results.map((hit) =>
-    hit.kind === 'task' && hit.id === input.id ? { ...hit, subtitle: status } : hit,
-  )
-}
-
-function completionSnapshots(queryClient: QueryClient, id: string): QuerySnapshot[] {
-  const entries = [
-    ...queryClient.getQueriesData({ queryKey: ['tasks'] }),
-    ...queryClient.getQueriesData({ queryKey: ['task', id], exact: true }),
-    ...queryClient.getQueriesData({
-      predicate: (query) => isTaskLinkedNeighborhoodKey(query.queryKey),
-    }),
-    ...queryClient.getQueriesData({ queryKey: PALETTE_SEARCH_QUERY_KEY }),
-  ]
-  return entries.map(([queryKey, data]) => ({ queryKey, data }))
-}
-
-async function cancelTaskViews(queryClient: QueryClient, id: string): Promise<void> {
-  await Promise.all([
-    queryClient.cancelQueries({ queryKey: ['tasks'] }),
-    queryClient.cancelQueries({ queryKey: ['task', id], exact: true }),
-    queryClient.cancelQueries({
-      predicate: (query) => isTaskLinkedNeighborhoodKey(query.queryKey),
-    }),
-    queryClient.cancelQueries({ queryKey: PALETTE_SEARCH_QUERY_KEY }),
-  ])
-}
-
-export async function invalidateTaskViews(queryClient: QueryClient, id?: string): Promise<void> {
-  await Promise.all([
-    queryClient.invalidateQueries({ queryKey: ['tasks'] }),
-    ...(id ? [queryClient.invalidateQueries({ queryKey: ['task', id] })] : []),
-    queryClient.invalidateQueries({
-      predicate: (query) => isTaskLinkedNeighborhoodKey(query.queryKey),
-    }),
-    queryClient.invalidateQueries({ queryKey: ['graph'] }),
-    queryClient.invalidateQueries({ queryKey: BRAIN_HEALTH_KEY }),
-    queryClient.invalidateQueries({ queryKey: PALETTE_SEARCH_QUERY_KEY }),
-  ])
-}
-
-function applyOptimisticCompletion(
-  queryClient: QueryClient,
-  snapshots: QuerySnapshot[],
-  input: SetTaskCompletedInput,
-): void {
-  const changedAt = new Date().toISOString()
-  for (const snapshot of snapshots) {
-    const [scope, keyId] = snapshot.queryKey
-    if (scope === 'tasks' && Array.isArray(snapshot.data)) {
-      queryClient.setQueryData(
-        snapshot.queryKey,
-        optimisticTaskList(snapshot.data as Task[], snapshot.queryKey, input, changedAt),
-      )
-    } else if (scope === 'task' && keyId === input.id && snapshot.data) {
-      queryClient.setQueryData(
-        snapshot.queryKey,
-        optimisticTask(snapshot.data as Task, input, changedAt),
-      )
-    } else if (isTaskLinkedNeighborhoodKey(snapshot.queryKey) && snapshot.data) {
-      queryClient.setQueryData(
-        snapshot.queryKey,
-        optimisticLinkedNeighborhood(snapshot.data as TaskLinkedNeighborhood, input),
-      )
-    } else if (scope === PALETTE_SEARCH_QUERY_KEY[0] && Array.isArray(snapshot.data)) {
-      queryClient.setQueryData(
-        snapshot.queryKey,
-        optimisticSearchResults(snapshot.data as SearchHit[], input),
-      )
-    }
-  }
 }
 
 export function useSelf() {
   return useQuery({ queryKey: ['self'], queryFn: () => getSelf().then((p) => p ?? null) })
 }
 
-export function usePeople() {
-  return useQuery({ queryKey: ['people'], queryFn: () => listPeople() })
+export function usePeople(options: ListPeopleOptions = {}) {
+  return useQuery({ queryKey: ['people', options], queryFn: () => listPeople(options) })
 }
 
 export function usePerson(id: string) {
@@ -232,6 +105,13 @@ export function useProjects() {
   return useQuery({ queryKey: ['projects'], queryFn: () => listProjects() })
 }
 
+export function useProjectSummaries(options: ListProjectSummariesOptions = {}) {
+  return useQuery({
+    queryKey: ['project-summaries', options],
+    queryFn: () => listProjectSummaries(options),
+  })
+}
+
 export function useCreateProject() {
   const queryClient = useQueryClient()
   return useMutation({
@@ -239,6 +119,7 @@ export function useCreateProject() {
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['projects'] }),
+        queryClient.invalidateQueries({ queryKey: ['project-summaries'] }),
         queryClient.invalidateQueries({ queryKey: ['graph'] }),
       ])
     },
@@ -298,17 +179,68 @@ export function useUpdateTask(id: string, databaseIdentity: DatabaseIdentity) {
         queryClient.invalidateQueries({ queryKey: ['task', id, 'links'] }),
         queryClient.invalidateQueries({ queryKey: ['task-assignees'] }),
         queryClient.invalidateQueries({ queryKey: ['projects'] }),
+        queryClient.invalidateQueries({ queryKey: ['project-summaries'] }),
         queryClient.invalidateQueries({ queryKey: ['project'] }),
+        queryClient.invalidateQueries({ queryKey: ['record-preview'] }),
         queryClient.invalidateQueries({ queryKey: ['graph'] }),
       ])
     },
   })
 }
 
-export function useInteractions(limit?: number) {
+/**
+ * Interactions list. Defaults to `timeframe: 'past'` (`occurred_at <= now`) so
+ * future calendar events never leak into "Recent interactions". Pass
+ * `{ timeframe: 'all' }` or `{ timeframe: 'upcoming' }` to override.
+ */
+export function useInteractions(limitOrOptions?: number | ListInteractionsOptions) {
+  const options: ListInteractionsOptions =
+    typeof limitOrOptions === 'number'
+      ? { limit: limitOrOptions, timeframe: 'past' }
+      : { timeframe: 'past', ...limitOrOptions }
   return useQuery({
-    queryKey: ['interactions', limit ?? null],
-    queryFn: () => listInteractions(limit !== undefined ? { limit } : {}),
+    queryKey: ['interactions', options],
+    queryFn: () => listInteractions(options),
+  })
+}
+
+/** Past interactions (`occurred_at <= now`), most recent first. */
+export function useRecentInteractions(
+  limit?: number,
+  options: Omit<ListRecentInteractionsOptions, 'limit'> = {},
+) {
+  const queryOptions: ListRecentInteractionsOptions =
+    limit !== undefined ? { ...options, limit } : { ...options }
+  return useQuery({
+    queryKey: ['interactions', 'recent', queryOptions],
+    queryFn: () => listRecentInteractions(queryOptions),
+  })
+}
+
+/** Upcoming calendar/event interactions in the next `days` days (default 7), soonest first. */
+export function useUpcomingEvents(
+  days = 7,
+  options: Omit<ListUpcomingEventsOptions, 'days'> = {},
+) {
+  const queryOptions: ListUpcomingEventsOptions = { ...options, days }
+  return useQuery({
+    queryKey: ['upcoming-events', days, options.limit ?? null, options.asOf ?? null],
+    queryFn: () => listUpcomingEvents(queryOptions),
+  })
+}
+
+/**
+ * Unified record + neighborhood preview hook for Spotlight 2.0 and Inspector Sheets.
+ * Idle until both `kind` and `id` are provided.
+ */
+export function useRecordPreview(
+  kind: RecordPreviewKind | null | undefined,
+  id: string | null | undefined,
+) {
+  return useQuery({
+    queryKey: ['record-preview', kind ?? null, id ?? null],
+    queryFn: () => (kind && id ? getRecordPreview(kind, id) : Promise.resolve(null)),
+    enabled: Boolean(kind && id),
   })
 }
 

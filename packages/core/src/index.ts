@@ -16,6 +16,7 @@ export {
   squish,
   trimToNull,
 } from './text/normalize'
+export { sanitizeSnippet, type SanitizeSnippetOptions } from './text/sanitize-snippet'
 export { type IpcBridge, setBridge, getBridge, hasBridge } from './ipc/bridge'
 export { call } from './ipc/invoke'
 export { appVersion, type AppInfo } from './ipc/commands'
@@ -60,7 +61,9 @@ export {
   type PersonAffiliation,
   type PersonEmail,
   type PersonPhone,
+  type PeopleSort,
   type ListPeopleOptions,
+  type GetPersonOptions,
 } from './domains/people/getters'
 export {
   createPerson,
@@ -73,9 +76,14 @@ export {
 // Projects
 export {
   listProjects,
+  listProjectSummaries,
   getProject,
   type Project,
+  type ProjectSummary,
+  type ProjectSummaryNextTask,
+  type ProjectSummaryPerson,
   type ListProjectsOptions,
+  type ListProjectSummariesOptions,
 } from './domains/projects/getters'
 export {
   getProjectIntelligence,
@@ -113,6 +121,7 @@ export {
   listAllTaskAssignees,
   TASK_PERSON_ROLE_ASSIGNEE,
   type Task,
+  type TaskListItem,
   type ListTasksOptions,
   type TaskAssignee,
 } from './domains/tasks/getters'
@@ -157,11 +166,14 @@ export {
 // Interactions
 export {
   listInteractions,
+  listRecentInteractions,
+  listUpcomingEvents,
   getInteraction,
   getInteractionEventDetail,
   listInteractionParticipants,
   listInteractionParticipantRows,
   type Interaction,
+  type InteractionTimeframe,
   type InteractionEventBooking,
   type InteractionEventDetail,
   type InteractionEventDetailsRow,
@@ -170,6 +182,9 @@ export {
   type InteractionParticipant,
   type InteractionParticipantRow,
   type ListInteractionsOptions,
+  type ListRecentInteractionsOptions,
+  type ListUpcomingEventsOptions,
+  type UpcomingEvent,
 } from './domains/interactions/getters'
 export {
   createInteraction,
@@ -258,6 +273,13 @@ export {
   type InteractionLinks,
 } from './domains/relations/getters'
 export { unlinkRecords, type LinkRef, type LinkableKind } from './domains/relations/setters'
+export {
+  getRecordPreview,
+  type RecordPreview,
+  type RecordPreviewBase,
+  type RecordPreviewKind,
+  type RecordPreviewMeta,
+} from './domains/relations/preview'
 
 // Citations / evidence
 export {
