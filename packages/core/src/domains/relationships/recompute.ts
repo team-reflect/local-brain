@@ -48,6 +48,7 @@ export async function recomputeRelationshipIntelligence(
     .where('interactionParticipants.personId', '=', personId)
     .where('interactions.archivedAt', 'is', null)
     .where('interactions.occurredAt', 'is not', null)
+    .where('interactions.occurredAt', '<=', asOf)
     .select((eb) => eb.fn.max('interactions.occurredAt').as('lastAt'))
     .executeTakeFirst()
 
