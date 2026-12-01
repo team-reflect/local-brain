@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 use crate::error::CliError;
@@ -171,8 +171,11 @@ fn derive_interaction_edges(
         }
     }
 
-    interaction_edges
-        .into_values()
+    let mut ordered_edges: Vec<(String, String, i64, String)> =
+        interaction_edges.into_values().collect();
+    ordered_edges.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    ordered_edges
+        .into_iter()
         .map(|(source, target, weight, interaction_id)| {
             json!({
                 "source": source,
@@ -242,7 +245,7 @@ pub fn graph(conn: &Connection, json: bool) -> Result<(), CliError> {
             [],
             |row| row.get(0),
         )
-        .ok();
+        .optional()?;
 
     let mut nodes: Vec<Value> = Vec::new();
 
@@ -251,7 +254,7 @@ pub fn graph(conn: &Connection, json: bool) -> Result<(), CliError> {
             .query_row("SELECT full_name FROM people WHERE id = ?1", [id], |row| {
                 row.get(0)
             })
-            .ok();
+            .optional()?;
         nodes.push(json!({ "id": id, "kind": "self", "label": label(raw_label, "You") }));
     }
 

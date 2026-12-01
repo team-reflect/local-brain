@@ -4,8 +4,10 @@
 
 use rusqlite::{params, types::Value as SqlValue, Connection, OptionalExtension};
 
+use super::super::escape_like_chars;
 use super::super::record_ref::record_table;
 use crate::error::CliError;
+use crate::text::truncate_to_char_boundary;
 
 pub(crate) const RECENCY_HALF_LIFE_DAYS: f64 = 90.0;
 pub(crate) const NAME_HIT_SCORE: f64 = 0.6;
@@ -180,15 +182,7 @@ pub(crate) fn like_prefix_lower(raw: &str) -> Option<String> {
     if needle.is_empty() {
         return None;
     }
-    let mut pattern = String::with_capacity(needle.len() + 1);
-    for ch in needle.chars() {
-        if matches!(ch, '\\' | '%' | '_') {
-            pattern.push('\\');
-        }
-        pattern.push(ch);
-    }
-    pattern.push('%');
-    Some(pattern)
+    Some(format!("{}%", escape_like_chars(&needle)))
 }
 
 /// Return a compact preview bounded to `max` Unicode scalar values.
@@ -203,10 +197,7 @@ pub(crate) fn preview_of(text: &str, max: usize) -> String {
 
 /// Truncate a string slice at a UTF-8 character boundary after at most `max` chars.
 pub(crate) fn truncate_to_boundary(value: &str, max: usize) -> &str {
-    value
-        .char_indices()
-        .nth(max)
-        .map_or(value, |(index, _)| &value[..index])
+    truncate_to_char_boundary(value, max)
 }
 
 /// Build a compact snippet from chunk text with `[matched]` highlights centered
@@ -325,26 +316,6 @@ pub(crate) fn is_retrievable_record_type(record_type: &str) -> bool {
 
 pub(crate) fn record_ref(record_type: &str, record_id: &str) -> String {
     format!("{record_type}:{record_id}")
-}
-
-/// Parse a `kind:id` record reference and validate that `kind` is a known record type.
-pub(crate) fn parse_record_ref(raw: &str) -> Result<(&str, &str), CliError> {
-    let Some((record_type, record_id)) = raw.split_once(':') else {
-        return Err(CliError::Runtime(format!(
-            "record ref '{raw}' must use kind:id syntax"
-        )));
-    };
-    if !is_retrievable_record_type(record_type) {
-        return Err(CliError::Runtime(format!(
-            "unsupported record type '{record_type}'"
-        )));
-    }
-    if record_id.trim().is_empty() {
-        return Err(CliError::Runtime(format!(
-            "record ref '{raw}' is missing an id"
-        )));
-    }
-    Ok((record_type, record_id))
 }
 
 pub(crate) struct ParsedSearchQuery {

@@ -13,6 +13,7 @@ use serde_json::json;
 
 use super::identity::{insert_record_provenance, RecordProvenanceWrite};
 use super::links::replace_chunks;
+use super::person_profile_text;
 use super::text::normalize_optional;
 use crate::error::CliError;
 
@@ -20,7 +21,7 @@ pub use archive::archive_record;
 pub use chunks::{repair_exact_chunks, RepairExactChunksArgs};
 pub use contacts::{
     person_email_add, person_email_remove, person_phone_add, person_phone_remove, rename_person,
-    repair_person_phone_move,
+    repair_person_email_move, repair_person_phone_move,
 };
 pub use merge::merge_person;
 pub use unlink::unlink_records;
@@ -82,69 +83,18 @@ pub struct PersonContactArgs<'a> {
     pub value: &'a str,
 }
 
-pub struct PersonPhoneMoveArgs<'a> {
-    pub phone: &'a str,
+pub struct PersonEmailMoveArgs<'a> {
+    pub email: &'a str,
     pub from_person_id: &'a str,
     pub to_person_id: &'a str,
     pub relink_participants: bool,
 }
 
-fn require_active_person(conn: &Connection, person_id: &str) -> Result<(), CliError> {
-    let exists: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM people WHERE id = ?1 AND archived_at IS NULL)",
-        params![person_id],
-        |row| row.get(0),
-    )?;
-    if exists {
-        Ok(())
-    } else {
-        Err(CliError::NotFound(format!("person {person_id} not found")))
-    }
-}
-
-fn require_active_organization(conn: &Connection, organization_id: &str) -> Result<(), CliError> {
-    let exists: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM organizations WHERE id = ?1 AND archived_at IS NULL)",
-        params![organization_id],
-        |row| row.get(0),
-    )?;
-    if exists {
-        Ok(())
-    } else {
-        Err(CliError::NotFound(format!(
-            "organization {organization_id} not found"
-        )))
-    }
-}
-
-fn require_active_interaction(conn: &Connection, interaction_id: &str) -> Result<(), CliError> {
-    let exists: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM interactions WHERE id = ?1 AND archived_at IS NULL)",
-        params![interaction_id],
-        |row| row.get(0),
-    )?;
-    if exists {
-        Ok(())
-    } else {
-        Err(CliError::NotFound(format!(
-            "interaction {interaction_id} not found"
-        )))
-    }
-}
-
-fn require_active_document(conn: &Connection, document_id: &str) -> Result<(), CliError> {
-    let exists: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM documents WHERE id = ?1 AND archived_at IS NULL)",
-        params![document_id],
-        |row| row.get(0),
-    )?;
-    if exists {
-        Ok(())
-    } else {
-        Err(CliError::NotFound(format!(
-            "document {document_id} not found"
-        )))
-    }
+pub struct PersonPhoneMoveArgs<'a> {
+    pub phone: &'a str,
+    pub from_person_id: &'a str,
+    pub to_person_id: &'a str,
+    pub relink_participants: bool,
 }
 
 fn reason_metadata(reason: Option<&str>) -> Option<String> {
@@ -173,30 +123,6 @@ fn insert_cleanup_provenance(
             metadata_json: metadata.as_deref(),
         },
     )
-}
-
-fn person_profile_text(conn: &Connection, id: &str) -> Result<String, CliError> {
-    conn.query_row(
-        "SELECT trim(
-            COALESCE(full_name, '') || ' ' ||
-            COALESCE(preferred_name, '') || ' ' ||
-            COALESCE(headline, '') || ' ' ||
-            COALESCE(summary, '') || ' ' ||
-            COALESCE(location, '') || ' ' ||
-            COALESCE(city, '') || ' ' ||
-            COALESCE(region, '') || ' ' ||
-            COALESCE(country, '') || ' ' ||
-            COALESCE(timezone, '') || ' ' ||
-            COALESCE(current_title, '') || ' ' ||
-            COALESCE(current_department, '') || ' ' ||
-            COALESCE(role_family, '') || ' ' ||
-            COALESCE(seniority, '') || ' ' ||
-            COALESCE(notes, '')
-         ) FROM people WHERE id = ?1",
-        params![id],
-        |row| row.get::<_, String>(0),
-    )
-    .map_err(CliError::from)
 }
 
 fn refresh_person_chunks(conn: &Connection, person_id: &str) -> Result<usize, CliError> {

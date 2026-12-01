@@ -5,9 +5,10 @@ use super::super::text::{
     normalize_email, normalize_optional, normalize_phone, normalize_title, valid_email,
 };
 use super::{
-    insert_cleanup_provenance, refresh_person_chunks, require_active_person, PersonContactArgs,
+    insert_cleanup_provenance, refresh_person_chunks, PersonContactArgs, PersonEmailMoveArgs,
     PersonPhoneMoveArgs, PersonRenameArgs,
 };
+use crate::commands::record_ref::require_record;
 use crate::error::CliError;
 use crate::id::new_id;
 use crate::output::print_json;
@@ -185,7 +186,7 @@ pub fn rename_person(
     json_output: bool,
     args: PersonRenameArgs,
 ) -> Result<(), CliError> {
-    require_active_person(conn, args.person_id)?;
+    require_record(conn, "person", args.person_id)?;
     let full_name = normalize_title(Some(args.full_name))
         .ok_or_else(|| CliError::Runtime("--full-name cannot be blank".into()))?;
     let tx = conn.transaction()?;
@@ -272,16 +273,33 @@ pub(super) fn active_contact_owner_excluding(
         .optional()?)
 }
 
-fn active_phone_owners(conn: &Connection, normalized_phone: &str) -> Result<Vec<String>, CliError> {
+/// Whether any *other* active person already owns `normalized_email` (via a
+/// `person_emails` row or `people.primary_email`).
+pub(crate) fn email_owned_by_other(
+    conn: &Connection,
+    person_id: &str,
+    normalized_email: &str,
+) -> Result<bool, CliError> {
+    handle_owned_by_other(conn, person_id, normalized_email, &EMAIL)
+}
+
+fn active_handle_owners(
+    conn: &Connection,
+    normalized: &str,
+    kind: &ContactKind,
+) -> Result<Vec<String>, CliError> {
     let mut stmt = conn.prepare(&format!(
         "SELECT DISTINCT p.id
          FROM people p
-         LEFT JOIN person_phones pp ON pp.person_id = p.id
+         LEFT JOIN {table} h ON h.person_id = p.id
          WHERE p.archived_at IS NULL
-           AND (pp.normalized_phone = ?1 OR {PHONE_PRIMARY_NORMALIZED_SQL} = ?1)
+           AND (h.{normalized_col} = ?1 OR {primary_expr} = ?1)
          ORDER BY p.id",
+        table = kind.table,
+        normalized_col = kind.normalized_col,
+        primary_expr = kind.primary_normalized_sql,
     ))?;
-    let rows = stmt.query_map(params![normalized_phone], |row| row.get::<_, String>(0))?;
+    let rows = stmt.query_map(params![normalized], |row| row.get::<_, String>(0))?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
@@ -293,7 +311,7 @@ fn person_handle_add(
     args: PersonContactArgs,
     kind: &ContactKind,
 ) -> Result<(), CliError> {
-    require_active_person(conn, args.person_id)?;
+    require_record(conn, "person", args.person_id)?;
     let display = normalize_optional(Some(args.value))
         .ok_or_else(|| CliError::Runtime(kind.blank_error.into()))?;
     let normalized = (kind.normalize)(Some(&display))
@@ -355,7 +373,7 @@ fn person_handle_remove(
     args: PersonContactArgs,
     kind: &ContactKind,
 ) -> Result<(), CliError> {
-    require_active_person(conn, args.person_id)?;
+    require_record(conn, "person", args.person_id)?;
     let normalized = (kind.normalize)(Some(args.value))
         .ok_or_else(|| CliError::Runtime(kind.normalize_error.into()))?;
     let tx = conn.transaction()?;
@@ -450,119 +468,186 @@ pub fn person_phone_remove(
     person_handle_remove(conn, json_output, args, &PHONE)
 }
 
-pub fn repair_person_phone_move(
+struct HandleMoveRequest<'a> {
+    raw_value: &'a str,
+    from_person_id: &'a str,
+    to_person_id: &'a str,
+    relink_participants: bool,
+    json_kind: &'static str,
+    rows_moved_key: &'static str,
+    attached_key: &'static str,
+}
+
+fn repair_person_handle_move(
     conn: &mut Connection,
     json_output: bool,
-    args: PersonPhoneMoveArgs,
+    req: HandleMoveRequest<'_>,
+    kind: &ContactKind,
 ) -> Result<(), CliError> {
-    require_active_person(conn, args.from_person_id)?;
-    require_active_person(conn, args.to_person_id)?;
-    if args.from_person_id == args.to_person_id {
+    let display = normalize_optional(Some(req.raw_value))
+        .ok_or_else(|| CliError::Runtime(kind.blank_error.into()))?;
+    let normalized = (kind.normalize)(Some(&display))
+        .ok_or_else(|| CliError::Runtime(kind.normalize_error.into()))?;
+    if let Some(validate) = kind.validate {
+        if !validate(&normalized) {
+            return Err(CliError::Runtime(kind.validate_error.into()));
+        }
+    }
+
+    let tx = conn.transaction()?;
+    require_record(&tx, "person", req.from_person_id)?;
+    require_record(&tx, "person", req.to_person_id)?;
+    if req.from_person_id == req.to_person_id {
         return Err(CliError::Runtime(
             "--from and --to must be different people".into(),
         ));
     }
-    let display_phone = normalize_optional(Some(args.phone))
-        .ok_or_else(|| CliError::Runtime("--phone cannot be blank".into()))?;
-    let normalized_phone = normalize_phone(Some(&display_phone))
-        .ok_or_else(|| CliError::Runtime("--phone must contain digits".into()))?;
-    let tx = conn.transaction()?;
-    let owners = active_phone_owners(&tx, &normalized_phone)?;
-    let outside_owners = owners
+
+    let owners = active_handle_owners(&tx, &normalized, kind)?;
+    let outside_owners: Vec<String> = owners
         .iter()
-        .filter(|owner| {
-            owner.as_str() != args.from_person_id && owner.as_str() != args.to_person_id
-        })
+        .filter(|owner| owner.as_str() != req.from_person_id && owner.as_str() != req.to_person_id)
         .cloned()
-        .collect::<Vec<_>>();
+        .collect();
     if !outside_owners.is_empty() {
         return Err(CliError::Runtime(format!(
-            "phone {normalized_phone} is also owned by active person(s): {}",
+            "{} {normalized} is also owned by active person(s): {}",
+            kind.noun,
             outside_owners.join(", ")
         )));
     }
-    // Match how `active_phone_owners` decides ownership: a handle row OR the
-    // denormalized primary column, so a source that holds the number only on
-    // `primary_phone` still counts as the owner.
-    let owned_by_from: bool = tx.query_row(
-        "SELECT EXISTS(
-           SELECT 1
-           FROM people p
-           LEFT JOIN person_phones pp ON pp.person_id = p.id
-           WHERE p.id = ?1
-             AND (pp.normalized_phone = ?2 OR normalize_phone(p.primary_phone) = ?2)
-         )",
-        params![args.from_person_id, normalized_phone],
-        |row| row.get(0),
-    )?;
-    if !owned_by_from {
+    if !owners.iter().any(|owner| owner == req.from_person_id) {
         return Err(CliError::Runtime(format!(
-            "person {} does not own phone {normalized_phone}",
-            args.from_person_id
+            "person {} does not own {} {normalized}",
+            req.from_person_id, kind.noun
         )));
     }
-    let stored_phone: String = tx
+
+    let stored_value: String = tx
         .query_row(
-            "SELECT phone FROM person_phones
-             WHERE person_id = ?1 AND normalized_phone = ?2
-             ORDER BY is_primary DESC, created_at ASC, id ASC
-             LIMIT 1",
-            params![args.from_person_id, normalized_phone],
+            &format!(
+                "SELECT {value_col} FROM {table}
+                 WHERE person_id = ?1 AND {normalized_col} = ?2
+                 ORDER BY is_primary DESC, created_at ASC, id ASC
+                 LIMIT 1",
+                value_col = kind.value_col,
+                table = kind.table,
+                normalized_col = kind.normalized_col,
+            ),
+            params![req.from_person_id, normalized],
             |row| row.get(0),
         )
         .optional()?
-        .unwrap_or_else(|| display_phone.clone());
+        .unwrap_or_else(|| display.clone());
     let deleted_rows = tx.execute(
-        "DELETE FROM person_phones WHERE person_id = ?1 AND normalized_phone = ?2",
-        params![args.from_person_id, normalized_phone],
+        &format!(
+            "DELETE FROM {table} WHERE person_id = ?1 AND {normalized_col} = ?2",
+            table = kind.table,
+            normalized_col = kind.normalized_col,
+        ),
+        params![req.from_person_id, normalized],
     )?;
-    normalize_primary_phone(&tx, args.from_person_id)?;
+    normalize_primary_handle(&tx, req.from_person_id, kind)?;
+
     let existed_on_target: bool = tx.query_row(
-        "SELECT EXISTS(
-           SELECT 1 FROM person_phones
-           WHERE person_id = ?1 AND normalized_phone = ?2
-         )",
-        params![args.to_person_id, normalized_phone],
+        &format!(
+            "SELECT EXISTS(
+               SELECT 1 FROM {table}
+               WHERE person_id = ?1 AND {normalized_col} = ?2
+             )",
+            table = kind.table,
+            normalized_col = kind.normalized_col,
+        ),
+        params![req.to_person_id, normalized],
         |row| row.get(0),
     )?;
     if !existed_on_target {
         tx.execute(
-            "INSERT INTO person_phones (id, person_id, phone, normalized_phone, is_primary)
-             VALUES (?1,?2,?3,?4,0)",
-            params![new_id(), args.to_person_id, stored_phone, normalized_phone],
+            &format!(
+                "INSERT INTO {table} (id, person_id, {value_col}, {normalized_col}, is_primary)
+                 VALUES (?1,?2,?3,?4,0)",
+                table = kind.table,
+                value_col = kind.value_col,
+                normalized_col = kind.normalized_col,
+            ),
+            params![new_id(), req.to_person_id, stored_value, normalized],
         )?;
     }
-    normalize_primary_phone(&tx, args.to_person_id)?;
-    let relink = if args.relink_participants {
+    normalize_primary_handle(&tx, req.to_person_id, kind)?;
+
+    let relink = if req.relink_participants {
         super::super::participants::relink_participants_for_handle(
             &tx,
-            &normalized_phone,
-            args.to_person_id,
-            Some(args.from_person_id),
+            &normalized,
+            req.to_person_id,
+            Some(req.from_person_id),
             false,
-            Some(&stored_phone),
+            Some(&stored_value),
             None,
         )?
     } else {
         super::super::participants::RelinkResult::default()
     };
     tx.commit()?;
+
     if json_output {
-        print_json(&json!({
-            "kind": "person_phone_move",
-            "phone": normalized_phone,
-            "fromPersonId": args.from_person_id,
-            "toPersonId": args.to_person_id,
-            "phoneRowsMoved": deleted_rows,
-            "phoneAttached": !existed_on_target,
-            "participantsRelinked": relink.updated_rows,
-            "participantsMerged": relink.merged_rows,
-        }))
+        let mut obj = Map::new();
+        obj.insert("kind".into(), json!(req.json_kind));
+        obj.insert(kind.noun.into(), json!(normalized));
+        obj.insert("fromPersonId".into(), json!(req.from_person_id));
+        obj.insert("toPersonId".into(), json!(req.to_person_id));
+        obj.insert(req.rows_moved_key.into(), json!(deleted_rows));
+        obj.insert(req.attached_key.into(), json!(!existed_on_target));
+        obj.insert("participantsRelinked".into(), json!(relink.updated_rows));
+        obj.insert("participantsMerged".into(), json!(relink.merged_rows));
+        print_json(&Value::Object(obj))
     } else {
         println!(
-            "phone {} moved {} -> {}",
-            normalized_phone, args.from_person_id, args.to_person_id
+            "{} {} moved {} -> {} ({} participant rows relinked)",
+            kind.noun, normalized, req.from_person_id, req.to_person_id, relink.updated_rows
         );
         Ok(())
     }
+}
+
+pub fn repair_person_email_move(
+    conn: &mut Connection,
+    json_output: bool,
+    args: PersonEmailMoveArgs,
+) -> Result<(), CliError> {
+    repair_person_handle_move(
+        conn,
+        json_output,
+        HandleMoveRequest {
+            raw_value: args.email,
+            from_person_id: args.from_person_id,
+            to_person_id: args.to_person_id,
+            relink_participants: args.relink_participants,
+            json_kind: "person_email_move",
+            rows_moved_key: "emailRowsMoved",
+            attached_key: "emailAttached",
+        },
+        &EMAIL,
+    )
+}
+
+pub fn repair_person_phone_move(
+    conn: &mut Connection,
+    json_output: bool,
+    args: PersonPhoneMoveArgs,
+) -> Result<(), CliError> {
+    repair_person_handle_move(
+        conn,
+        json_output,
+        HandleMoveRequest {
+            raw_value: args.phone,
+            from_person_id: args.from_person_id,
+            to_person_id: args.to_person_id,
+            relink_participants: args.relink_participants,
+            json_kind: "person_phone_move",
+            rows_moved_key: "phoneRowsMoved",
+            attached_key: "phoneAttached",
+        },
+        &PHONE,
+    )
 }

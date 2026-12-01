@@ -134,6 +134,7 @@ pub fn add_document(
             return report_record(json, "document", existing, true, chunk_count);
         }
     }
+    let force_duplicate = existing.is_some();
     let body_text = if body.is_empty() {
         None
     } else {
@@ -166,7 +167,7 @@ pub fn add_document(
             kind: &identity_kind,
             external_id: args.external_id,
             url: args.original_url,
-            force_duplicate: false,
+            force_duplicate,
         },
     )?;
     insert_record_provenance(

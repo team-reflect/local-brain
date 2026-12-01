@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::json;
 
 use super::text::{normalize_optional, safe_filename};
@@ -47,7 +47,7 @@ fn find_duplicate_asset(conn: &Connection, hash: &str) -> Result<Option<Duplicat
                 })
             },
         )
-        .ok();
+        .optional()?;
     Ok(asset)
 }
 
@@ -160,16 +160,12 @@ fn asset_destination(assets_path: &Path, storage_path: &str) -> Result<PathBuf, 
             "invalid asset storage path '{storage_path}' (expected assets/...)"
         ))
     })?;
-    Ok(assets_path.join(relative))
+    brain_schema::validate_contained_relative_path(assets_path, Path::new(relative))
+        .map_err(|e| CliError::Runtime(format!("invalid asset storage path '{storage_path}': {e}")))
 }
 
 fn ensure_asset_file(assets_path: &Path, storage_path: &str, bytes: &[u8]) -> Result<(), CliError> {
     let destination = asset_destination(assets_path, storage_path)?;
-    if let Some(parent) = destination.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| {
-            CliError::Runtime(format!("could not create {}: {e}", parent.display()))
-        })?;
-    }
     let needs_write = match std::fs::read(&destination) {
         Ok(existing) => existing != bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
@@ -181,7 +177,7 @@ fn ensure_asset_file(assets_path: &Path, storage_path: &str, bytes: &[u8]) -> Re
         }
     };
     if needs_write {
-        std::fs::write(&destination, bytes).map_err(|e| {
+        brain_schema::atomic_write_bytes(&destination, bytes).map_err(|e| {
             CliError::Runtime(format!("could not write {}: {e}", destination.display()))
         })?;
     }
@@ -296,15 +292,10 @@ pub fn add_asset(
     if let Some((text, source)) = asset_text.as_ref() {
         upsert_asset_text(&tx, &id, text, source)?;
     }
+    // Write bytes atomically before committing the manifest row so a crash or
+    // write failure can never leave SQLite pointing at a missing asset file.
+    ensure_asset_file(assets_path, &relative_path, &bytes)?;
     tx.commit()?;
-    if let Err(err) = ensure_asset_file(assets_path, &relative_path, &bytes) {
-        if let Err(cleanup_err) = conn.execute("DELETE FROM assets WHERE id = ?1", params![&id]) {
-            return Err(CliError::Runtime(format!(
-                "{err}; additionally could not remove asset manifest {id}: {cleanup_err}"
-            )));
-        }
-        return Err(err);
-    }
     report_asset(json, &id, false, linked)
 }
 

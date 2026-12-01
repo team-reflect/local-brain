@@ -10,7 +10,8 @@ use serde_json::{json, Value};
 use super::super::{to_like_pattern, to_like_pattern_lower, to_match_query};
 use super::query::{
     combined_search_score, entity_search_score, lexical_score, parse_search_query,
-    should_search_tag_hits, tag_filter_sql, tag_filter_sql_for_expr, NAME_HIT_SCORE, TAG_HIT_SCORE,
+    should_search_tag_hits, tag_filter_sql, tag_filter_sql_for_expr, CHUNK_RECORD_JOINS,
+    CHUNK_RECORD_TITLE, CHUNK_VISIBILITY_FILTER, NAME_HIT_SCORE, TAG_HIT_SCORE,
 };
 use crate::error::CliError;
 use crate::output::print_json;
@@ -136,18 +137,7 @@ pub fn search_value(conn: &Connection, query: &str, limit: usize) -> Result<Valu
         let chunk_sql = format!(
             "SELECT cc.record_type,
                     cc.record_id,
-                    COALESCE(
-                      p.full_name,
-                      o.name,
-                      op.one_line_description,
-                      pr.name,
-                      t.title,
-                      ti.title,
-                      an.title,
-                      ef.key,
-                      m.claim,
-                      '(untitled)'
-                    ) AS title,
+                    COALESCE({CHUNK_RECORD_TITLE}, '(untitled)') AS title,
                     snippet(content_chunks_fts, 0, '[', ']', '…', 10),
                     bm25(content_chunks_fts),
                     julianday('now') - julianday(COALESCE(
@@ -156,47 +146,18 @@ pub fn search_value(conn: &Connection, query: &str, limit: usize) -> Result<Valu
                       op.updated_at,
                       pr.updated_at,
                       t.updated_at,
-                      ti.updated_at,
+                      transcript_interaction.updated_at,
                       an.updated_at,
                       ef.updated_at,
                       m.updated_at
                     ))
              FROM content_chunks_fts
              JOIN content_chunks cc ON cc.rowid = content_chunks_fts.rowid
-             LEFT JOIN people p
-               ON cc.record_type = 'person' AND p.id = cc.record_id
-             LEFT JOIN organizations o
-               ON cc.record_type = 'organization' AND o.id = cc.record_id
-             LEFT JOIN organization_profiles op
-               ON cc.record_type = 'organization_profile' AND op.id = cc.record_id
-             LEFT JOIN projects pr
-               ON cc.record_type = 'project' AND pr.id = cc.record_id
-             LEFT JOIN tasks t
-               ON cc.record_type = 'task' AND t.id = cc.record_id
-             LEFT JOIN interaction_transcripts tr
-               ON cc.record_type = 'interaction_transcript' AND tr.id = cc.record_id
-             LEFT JOIN interactions ti
-               ON ti.id = tr.interaction_id
-             LEFT JOIN ai_notes an
-               ON cc.record_type = 'ai_note' AND an.id = cc.record_id
-             LEFT JOIN extracted_facts ef
-               ON cc.record_type = 'extracted_fact' AND ef.id = cc.record_id
-             LEFT JOIN memories m
-               ON cc.record_type = 'memory' AND m.id = cc.record_id
+             {CHUNK_RECORD_JOINS}
              WHERE content_chunks_fts MATCH ?
                AND cc.record_type NOT IN ('document', 'interaction', 'asset')
                {}
-               AND (
-                 (cc.record_type = 'person' AND p.archived_at IS NULL)
-                 OR (cc.record_type = 'organization' AND o.archived_at IS NULL)
-                 OR (cc.record_type = 'organization_profile' AND op.id IS NOT NULL)
-                 OR (cc.record_type = 'project' AND pr.archived_at IS NULL)
-                 OR (cc.record_type = 'task' AND t.archived_at IS NULL)
-                 OR (cc.record_type = 'interaction_transcript' AND tr.id IS NOT NULL AND ti.archived_at IS NULL)
-                 OR (cc.record_type = 'ai_note' AND an.id IS NOT NULL)
-                 OR (cc.record_type = 'extracted_fact' AND ef.archived_at IS NULL)
-                 OR (cc.record_type = 'memory' AND m.archived_at IS NULL)
-               )
+               AND {CHUNK_VISIBILITY_FILTER}
              ORDER BY bm25(content_chunks_fts)
              LIMIT ?",
             chunk_tag_filter.sql

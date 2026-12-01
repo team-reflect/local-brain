@@ -2,12 +2,11 @@ use rusqlite::{params, Connection};
 use serde_json::json;
 
 use super::super::identity::{insert_record_provenance, RecordProvenanceWrite};
+use super::super::links::delete_record_chunks_and_vectors;
 use super::super::text::normalize_optional;
-use super::{
-    require_active_document, require_active_interaction, require_active_organization,
-    require_active_person, ArchiveArgs, ArchiveKind,
-};
+use super::{ArchiveArgs, ArchiveKind};
 use crate::commands::now_iso;
+use crate::commands::record_ref::require_record;
 use crate::error::CliError;
 use crate::output::print_json;
 
@@ -22,83 +21,28 @@ fn cleanup_archived_record_chunks(
 ) -> Result<(usize, usize), CliError> {
     match kind {
         ArchiveKind::Interaction => {
-            conn.execute(
-                "DELETE FROM chunk_vectors
-                 WHERE rowid IN (
-                   SELECT ce.id
-                   FROM chunk_embeddings ce
-                   JOIN content_chunks cc ON cc.id = ce.chunk_id
-                   WHERE (cc.record_type = 'interaction' AND cc.record_id = ?1)
-                      OR (
-                        cc.record_type = 'interaction_transcript'
-                        AND cc.record_id IN (
-                          SELECT id FROM interaction_transcripts WHERE interaction_id = ?1
-                        )
-                      )
-                 )",
-                params![record_id],
-            )?;
-            let embeddings_removed = conn.execute(
-                "DELETE FROM chunk_embeddings
-                 WHERE chunk_id IN (
-                   SELECT id FROM content_chunks
-                   WHERE (record_type = 'interaction' AND record_id = ?1)
-                      OR (
-                        record_type = 'interaction_transcript'
-                        AND record_id IN (
-                          SELECT id FROM interaction_transcripts WHERE interaction_id = ?1
-                        )
-                      )
-                 )",
-                params![record_id],
-            )?;
-            let chunks_removed = conn.execute(
-                "DELETE FROM content_chunks
-                 WHERE (
-                   (record_type = 'interaction' AND record_id = ?1)
-                   OR (
-                     record_type = 'interaction_transcript'
-                     AND record_id IN (
-                       SELECT id FROM interaction_transcripts WHERE interaction_id = ?1
-                     )
-                   )
-                 )
-                   AND NOT EXISTS (
-                     SELECT 1 FROM evidence_refs er WHERE er.chunk_id = content_chunks.id
-                   )",
-                params![record_id],
-            )?;
+            let (mut embeddings_removed, mut chunks_removed) =
+                delete_record_chunks_and_vectors(conn, "interaction", record_id, true)?;
+            let transcript_ids: Vec<String> = {
+                let mut stmt = conn
+                    .prepare("SELECT id FROM interaction_transcripts WHERE interaction_id = ?1")?;
+                let rows = stmt.query_map(params![record_id], |row| row.get::<_, String>(0))?;
+                rows.collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            for transcript_id in transcript_ids {
+                let (emb, chk) = delete_record_chunks_and_vectors(
+                    conn,
+                    "interaction_transcript",
+                    &transcript_id,
+                    true,
+                )?;
+                embeddings_removed += emb;
+                chunks_removed += chk;
+            }
             Ok((embeddings_removed, chunks_removed))
         }
         ArchiveKind::Document => {
-            conn.execute(
-                "DELETE FROM chunk_vectors
-                 WHERE rowid IN (
-                   SELECT ce.id
-                   FROM chunk_embeddings ce
-                   JOIN content_chunks cc ON cc.id = ce.chunk_id
-                   WHERE cc.record_type = 'document' AND cc.record_id = ?1
-                 )",
-                params![record_id],
-            )?;
-            let embeddings_removed = conn.execute(
-                "DELETE FROM chunk_embeddings
-                 WHERE chunk_id IN (
-                   SELECT id FROM content_chunks
-                   WHERE record_type = 'document' AND record_id = ?1
-                 )",
-                params![record_id],
-            )?;
-            let chunks_removed = conn.execute(
-                "DELETE FROM content_chunks
-                 WHERE record_type = 'document'
-                   AND record_id = ?1
-                   AND NOT EXISTS (
-                     SELECT 1 FROM evidence_refs er WHERE er.chunk_id = content_chunks.id
-                   )",
-                params![record_id],
-            )?;
-            Ok((embeddings_removed, chunks_removed))
+            delete_record_chunks_and_vectors(conn, "document", record_id, true)
         }
         ArchiveKind::Person | ArchiveKind::Organization => Ok((0, 0)),
     }
@@ -127,9 +71,9 @@ pub fn archive_record(
             None
         }
     };
+    require_record(conn, args.kind.record_type(), args.id)?;
     match args.kind {
         ArchiveKind::Person => {
-            require_active_person(conn, args.id)?;
             let is_self: bool = conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM people WHERE id = ?1 AND is_self = 1)",
                 params![args.id],
@@ -140,7 +84,6 @@ pub fn archive_record(
             }
         }
         ArchiveKind::Organization => {
-            require_active_organization(conn, args.id)?;
             let current_affiliations: i64 = conn.query_row(
                 "SELECT COUNT(*)
                  FROM affiliations a
@@ -156,12 +99,7 @@ pub fn archive_record(
                 )));
             }
         }
-        ArchiveKind::Interaction => {
-            require_active_interaction(conn, args.id)?;
-        }
-        ArchiveKind::Document => {
-            require_active_document(conn, args.id)?;
-        }
+        ArchiveKind::Interaction | ArchiveKind::Document => {}
     }
     let tx = conn.transaction()?;
     let now = now_iso(&tx)?;

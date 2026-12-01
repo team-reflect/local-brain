@@ -230,10 +230,10 @@ pub fn add_organization(
             args.domain,
         )?;
     }
-    let existing =
-        existing_by_external
-            .clone()
-            .or(find_duplicate_organization(conn, &name, args.domain)?);
+    let existing = match existing_by_external {
+        Some(id) => Some(id),
+        None => find_duplicate_organization(conn, &name, args.domain)?,
+    };
 
     if let Some(existing) = existing.as_deref() {
         if !args.allow_duplicate {

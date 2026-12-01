@@ -82,11 +82,9 @@ fn run_inner<E: TextEmbedder>(
         tx.commit()?;
     }
 
+    // Fast path: check once before paying ONNX model startup cost.
     ensure_chunk_hashes(conn).map_err(|err| CliError::Runtime(err.to_string()))?;
     let before = embedding_status(conn).map_err(|err| CliError::Runtime(err.to_string()))?;
-
-    // Fast path: if nothing needs inference, prune any orphans without paying
-    // ONNX model startup cost.
     if before.pending_chunks == 0 || args.limit == Some(0) {
         let pruned_orphans = if before.orphan_embeddings > 0 {
             let tx = conn.transaction()?;
@@ -96,7 +94,11 @@ fn run_inner<E: TextEmbedder>(
         } else {
             0
         };
-        let after = embedding_status(conn).map_err(|err| CliError::Runtime(err.to_string()))?;
+        let after = if pruned_orphans > 0 {
+            embedding_status(conn).map_err(|err| CliError::Runtime(err.to_string()))?
+        } else {
+            before.clone()
+        };
         return Ok(EmbedRunSummary {
             model_id: MODEL_ID.to_string(),
             embedded: 0,

@@ -158,24 +158,18 @@ pub(super) fn dedupe_exact_chunks_for_record(
         return Ok(stats);
     }
 
-    for (duplicate_id, canonical_id) in duplicates {
+    for (duplicate_id, canonical_id) in &duplicates {
         conn.execute(
             "UPDATE evidence_refs SET chunk_id = ?1 WHERE chunk_id = ?2",
             params![canonical_id, duplicate_id],
         )?;
-        conn.execute(
-            "DELETE FROM chunk_vectors
-             WHERE rowid IN (SELECT id FROM chunk_embeddings WHERE chunk_id = ?1)",
-            params![duplicate_id],
-        )?;
-        conn.execute(
-            "DELETE FROM chunk_embeddings WHERE chunk_id = ?1",
-            params![duplicate_id],
-        )?;
-        conn.execute(
-            "DELETE FROM content_chunks WHERE id = ?1",
-            params![duplicate_id],
-        )?;
+    }
+    let duplicate_id_strings: Vec<String> = duplicates
+        .iter()
+        .map(|(duplicate_id, _)| (*duplicate_id).to_string())
+        .collect();
+    if !duplicate_id_strings.is_empty() {
+        delete_chunks_by_ids(conn, &duplicate_id_strings)?;
     }
 
     // Deleting a later duplicate leaves a hole. Moving survivors in ascending
@@ -268,6 +262,57 @@ pub(super) fn replace_chunks(
     Ok(chunks.len())
 }
 
+/// Delete `chunk_vectors`, `chunk_embeddings`, and `content_chunks` for
+/// `(record_type, record_id)`. When `preserve_cited` is true, chunks still
+/// referenced by `evidence_refs` are kept in `content_chunks` (while their
+/// rebuildable embeddings/vectors are still dropped). Returns
+/// `(embeddings_removed, chunks_removed)`.
+pub(crate) fn delete_record_chunks_and_vectors(
+    conn: &Connection,
+    record_type: &str,
+    record_id: &str,
+    preserve_cited: bool,
+) -> Result<(usize, usize), CliError> {
+    let embeddings_removed = brain_embed::delete_record_embeddings(conn, record_type, record_id)
+        .map_err(|err| CliError::Runtime(err.to_string()))?;
+    let chunks_removed = if preserve_cited {
+        conn.execute(
+            "DELETE FROM content_chunks
+             WHERE record_type = ?1
+               AND record_id = ?2
+               AND NOT EXISTS (
+                 SELECT 1 FROM evidence_refs er WHERE er.chunk_id = content_chunks.id
+               )",
+            params![record_type, record_id],
+        )?
+    } else {
+        conn.execute(
+            "DELETE FROM content_chunks WHERE record_type = ?1 AND record_id = ?2",
+            params![record_type, record_id],
+        )?
+    };
+    Ok((embeddings_removed, chunks_removed))
+}
+
+/// Delete specific `content_chunks` rows and their associated embeddings and
+/// vectors. Returns `(embeddings_removed, chunks_removed)`.
+pub(crate) fn delete_chunks_by_ids(
+    conn: &Connection,
+    chunk_ids: &[String],
+) -> Result<(usize, usize), CliError> {
+    if chunk_ids.is_empty() {
+        return Ok((0, 0));
+    }
+    let embeddings_removed = brain_embed::delete_chunks(conn, chunk_ids)
+        .map_err(|err| CliError::Runtime(err.to_string()))?;
+    let mut chunks_removed = 0usize;
+    let mut stmt = conn.prepare_cached("DELETE FROM content_chunks WHERE id = ?1")?;
+    for chunk_id in chunk_ids {
+        chunks_removed += stmt.execute(params![chunk_id])?;
+    }
+    Ok((embeddings_removed, chunks_removed))
+}
+
 /// Attach exact chunk evidence to a memory, task, fact, or AI artifact.
 pub(super) fn insert_evidence_refs(
     conn: &Connection,
@@ -286,7 +331,8 @@ pub(super) fn insert_evidence_refs(
                     params![record_type, reference.id, chunk_index],
                     |row| row.get::<_, String>(0),
                 )
-                .map_err(|_| {
+                .optional()?
+                .ok_or_else(|| {
                     CliError::Runtime(format!(
                         "could not find evidence chunk {record_type}:{}#{chunk_index}",
                         reference.id
@@ -298,18 +344,20 @@ pub(super) fn insert_evidence_refs(
                 // knowing chunk boundaries. LIKE wildcards in the quote are escaped.
                 // A blank pattern or no matching chunk both collapse to the same
                 // "not found" error rather than silently matching everything.
-                let chunk = to_like_pattern_lower(quote).and_then(|pattern| {
-                    conn.query_row(
-                        "SELECT id FROM content_chunks
-                         WHERE record_type = ?1 AND record_id = ?2
-                           AND lower(text) LIKE ?3 ESCAPE '\\'
-                         ORDER BY chunk_index ASC
-                         LIMIT 1",
-                        params![record_type, reference.id, pattern],
-                        |row| row.get::<_, String>(0),
-                    )
-                    .ok()
-                });
+                let chunk = match to_like_pattern_lower(quote) {
+                    Some(pattern) => conn
+                        .query_row(
+                            "SELECT id FROM content_chunks
+                             WHERE record_type = ?1 AND record_id = ?2
+                               AND lower(text) LIKE ?3 ESCAPE '\\'
+                             ORDER BY chunk_index ASC
+                             LIMIT 1",
+                            params![record_type, reference.id, pattern],
+                            |row| row.get::<_, String>(0),
+                        )
+                        .optional()?,
+                    None => None,
+                };
                 chunk.ok_or_else(|| {
                     CliError::Runtime(format!(
                         "could not find a {record_type}:{} chunk containing quote {quote:?}",

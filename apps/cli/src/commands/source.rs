@@ -1,7 +1,7 @@
 //! Source commands: provider-neutral upstream system registry used for
 //! idempotent imports.
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::json;
 
 use super::now_iso;
@@ -27,7 +27,7 @@ pub fn ensure(conn: &mut Connection, json: bool, args: EnsureSourceArgs) -> Resu
             params![slug],
             |row| row.get::<_, String>(0),
         )
-        .ok();
+        .optional()?;
     let (id, created) = if let Some(id) = existing {
         conn.execute(
             "UPDATE sources

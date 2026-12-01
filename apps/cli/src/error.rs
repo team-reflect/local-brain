@@ -15,8 +15,7 @@ pub enum CliError {
         existing_record_id: String,
         conflicting_fields: Vec<String>,
     },
-    /// A requested record was not found (exit 3). Reserved for Plan 07 commands.
-    #[allow(dead_code)]
+    /// A requested record was not found (exit 3).
     NotFound(String),
     /// The database is missing or unusable (exit 4).
     NoDatabase(String),
@@ -90,7 +89,12 @@ impl std::error::Error for CliError {}
 
 impl From<brain_schema::SchemaError> for CliError {
     fn from(err: brain_schema::SchemaError) -> Self {
-        CliError::NoDatabase(err.to_string())
+        match err {
+            brain_schema::SchemaError::Open(_) => CliError::NoDatabase(err.to_string()),
+            brain_schema::SchemaError::Pragma(_)
+            | brain_schema::SchemaError::Migration(_)
+            | brain_schema::SchemaError::VecRegistration(_) => CliError::Runtime(err.to_string()),
+        }
     }
 }
 

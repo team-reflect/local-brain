@@ -6,10 +6,44 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::json;
 
+use super::organization::find_or_create_organization;
 use super::text::normalize_optional;
+use crate::commands::record_ref::require_record;
 use crate::error::CliError;
 use crate::id::new_id;
 use crate::output::print_json;
+
+/// Find-or-create `org` (when non-blank) and upsert an affiliation for
+/// `person_id`. Shared by `add person`, `add person-from-email`, and
+/// `import participants promote`.
+pub(super) fn apply_affiliation(
+    conn: &Connection,
+    person_id: &str,
+    org: Option<&str>,
+    org_domain: Option<&str>,
+    title: Option<&str>,
+    role: Option<&str>,
+    current: bool,
+) -> Result<(), CliError> {
+    let Some(org) = org.map(str::trim).filter(|org| !org.is_empty()) else {
+        return Ok(());
+    };
+    let org_id = find_or_create_organization(conn, org, org_domain, None)?;
+    upsert_affiliation(
+        conn,
+        AffiliateArgs {
+            person_id,
+            organization_id: &org_id,
+            title,
+            department: None,
+            role,
+            role_family: None,
+            seniority: None,
+            is_current: current,
+            is_primary: current,
+        },
+    )
+}
 
 pub struct AffiliateArgs<'a> {
     pub person_id: &'a str,
@@ -23,17 +57,7 @@ pub struct AffiliateArgs<'a> {
     pub is_primary: bool,
 }
 
-pub(super) struct AffiliationUpsert<'a> {
-    pub person_id: &'a str,
-    pub organization_id: &'a str,
-    pub title: Option<&'a str>,
-    pub department: Option<&'a str>,
-    pub role: Option<&'a str>,
-    pub role_family: Option<&'a str>,
-    pub seniority: Option<&'a str>,
-    pub is_current: bool,
-    pub is_primary: bool,
-}
+pub(super) type AffiliationUpsert<'a> = AffiliateArgs<'a>;
 
 /// Upsert one person<->org affiliation. Deduped by (person, org, title): an
 /// existing row has blank enrichment fields filled and is promoted to current
@@ -182,57 +206,25 @@ pub(super) fn upsert_affiliation(
 }
 
 pub fn affiliate(conn: &mut Connection, json: bool, args: AffiliateArgs) -> Result<(), CliError> {
-    let person_exists: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM people WHERE id = ?1 AND archived_at IS NULL)",
-        params![args.person_id],
-        |row| row.get(0),
-    )?;
-    if !person_exists {
-        return Err(CliError::NotFound(format!(
-            "no active person {}",
-            args.person_id
-        )));
-    }
-    let org_exists: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM organizations WHERE id = ?1 AND archived_at IS NULL)",
-        params![args.organization_id],
-        |row| row.get(0),
-    )?;
-    if !org_exists {
-        return Err(CliError::NotFound(format!(
-            "no active organization {}",
-            args.organization_id
-        )));
-    }
+    require_record(conn, "person", args.person_id)?;
+    require_record(conn, "organization", args.organization_id)?;
+    let person_id = args.person_id;
+    let organization_id = args.organization_id;
+    let is_current = args.is_current;
+    let is_primary = args.is_primary;
     let tx = conn.transaction()?;
-    upsert_affiliation(
-        &tx,
-        AffiliationUpsert {
-            person_id: args.person_id,
-            organization_id: args.organization_id,
-            title: args.title,
-            department: args.department,
-            role: args.role,
-            role_family: args.role_family,
-            seniority: args.seniority,
-            is_current: args.is_current,
-            is_primary: args.is_primary,
-        },
-    )?;
+    upsert_affiliation(&tx, args)?;
     tx.commit()?;
     if json {
         print_json(&json!({
             "kind": "affiliation",
-            "personId": args.person_id,
-            "organizationId": args.organization_id,
-            "isCurrent": args.is_current,
-            "isPrimary": args.is_primary,
+            "personId": person_id,
+            "organizationId": organization_id,
+            "isCurrent": is_current,
+            "isPrimary": is_primary,
         }))
     } else {
-        println!(
-            "affiliated person {} with organization {}",
-            args.person_id, args.organization_id
-        );
+        println!("affiliated person {person_id} with organization {organization_id}");
         Ok(())
     }
 }

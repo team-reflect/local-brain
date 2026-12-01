@@ -11,10 +11,11 @@ use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
 use super::db_file_bytes;
-use crate::commands::now_iso;
+use crate::commands::add::{delete_chunks_by_ids, delete_record_chunks_and_vectors};
+use crate::commands::{compute_last_interaction_at, now_iso};
 use crate::error::CliError;
 use crate::output::print_json;
-use crate::text::normalize_text;
+use crate::text::{is_quote_boundary, normalize_text};
 
 pub struct DedupeNotesArgs {
     pub dry_run: bool,
@@ -148,23 +149,6 @@ pub fn dedupe_notes(
     } else if !to_remove.is_empty() {
         let tx = conn.transaction()?;
         for note_id in &to_remove {
-            tx.execute(
-                "DELETE FROM chunk_vectors
-                 WHERE rowid IN (
-                   SELECT ce.id FROM chunk_embeddings ce
-                   JOIN content_chunks cc ON cc.id = ce.chunk_id
-                   WHERE cc.record_type = 'ai_note' AND cc.record_id = ?1
-                 )",
-                params![note_id],
-            )?;
-            embeddings_removed += tx.execute(
-                "DELETE FROM chunk_embeddings
-                 WHERE chunk_id IN (
-                   SELECT id FROM content_chunks
-                   WHERE record_type = 'ai_note' AND record_id = ?1
-                 )",
-                params![note_id],
-            )?;
             evidence_refs_removed += tx.execute(
                 "DELETE FROM evidence_refs
                  WHERE (subject_type = 'ai_note' AND subject_id = ?1)
@@ -174,11 +158,9 @@ pub fn dedupe_notes(
                     )",
                 params![note_id],
             )?;
-            chunks_removed += tx.execute(
-                "DELETE FROM content_chunks
-                 WHERE record_type = 'ai_note' AND record_id = ?1",
-                params![note_id],
-            )?;
+            let (emb, chk) = delete_record_chunks_and_vectors(&tx, "ai_note", note_id, false)?;
+            embeddings_removed += emb;
+            chunks_removed += chk;
             tx.execute("DELETE FROM ai_notes WHERE id = ?1", params![note_id])?;
         }
         tx.commit()?;
@@ -235,52 +217,6 @@ fn is_boilerplate_email_line(line: &str) -> bool {
         || lower.starts_with("to:")
         || lower.starts_with("cc:")
         || lower.starts_with("subject:")
-}
-
-/// Return true if `lines[idx]` starts an email reply/forward boundary
-/// (`--- Original Message ---`, `On ... wrote:`, or a `From:/Sent:/To:` block).
-fn is_quote_boundary(lines: &[&str], idx: usize) -> bool {
-    let trimmed = lines[idx].trim();
-    let lower = trimmed.to_lowercase();
-    if (trimmed.starts_with("--") || trimmed.starts_with("__"))
-        && lower.contains("original message")
-    {
-        return true;
-    }
-    if lower.starts_with("on ")
-        && (trimmed.contains(',') || trimmed.chars().any(|c| c.is_ascii_digit()))
-    {
-        if lower.ends_with("wrote:") || lower.ends_with("wrote :") {
-            return true;
-        }
-        if idx + 1 < lines.len() {
-            let next = lines[idx + 1].trim().to_lowercase();
-            if next.ends_with("wrote:") || next.ends_with("wrote :") {
-                return true;
-            }
-        }
-    }
-    if lower.starts_with("from:") {
-        let end = (idx + 6).min(lines.len());
-        let mut has_sent_or_date = false;
-        let mut has_to_or_subject = false;
-        for look in &lines[idx + 1..end] {
-            let l = look.trim().to_lowercase();
-            if l.is_empty() {
-                break;
-            }
-            if l.starts_with("sent:") || l.starts_with("date:") {
-                has_sent_or_date = true;
-            }
-            if l.starts_with("to:") || l.starts_with("subject:") {
-                has_to_or_subject = true;
-            }
-        }
-        if has_sent_or_date && has_to_or_subject {
-            return true;
-        }
-    }
-    false
 }
 
 fn looks_like_quote_header_or_chain(lines: &[&str]) -> bool {
@@ -389,21 +325,7 @@ pub fn clean_quotes(
 
     if !dry_run && !to_delete.is_empty() {
         let tx = conn.transaction()?;
-        for chunk_id in &to_delete {
-            tx.execute(
-                "DELETE FROM chunk_vectors
-                 WHERE rowid IN (SELECT id FROM chunk_embeddings WHERE chunk_id = ?1)",
-                params![chunk_id],
-            )?;
-            tx.execute(
-                "DELETE FROM chunk_embeddings WHERE chunk_id = ?1",
-                params![chunk_id],
-            )?;
-            tx.execute(
-                "DELETE FROM content_chunks WHERE id = ?1",
-                params![chunk_id],
-            )?;
-        }
+        delete_chunks_by_ids(&tx, &to_delete)?;
         tx.commit()?;
     }
 
@@ -442,33 +364,27 @@ pub fn refresh_recency(
     }
 
     let now = now_iso(conn)?;
-    let rows: Vec<RecencyRow> = {
+    let people: Vec<(String, String, Option<String>)> = {
         let mut stmt = conn.prepare(
-            "SELECT p.id,
-                    p.full_name,
-                    p.last_interaction_at,
-                    (
-                      SELECT MAX(COALESCE(i.occurred_at, i.created_at))
-                      FROM interaction_participants ip
-                      JOIN interactions i ON i.id = ip.interaction_id
-                      WHERE ip.person_id = p.id
-                        AND i.archived_at IS NULL
-                        AND COALESCE(i.occurred_at, i.created_at) <= ?1
-                    ) AS computed_last_interaction_at
+            "SELECT p.id, p.full_name, p.last_interaction_at
              FROM people p
              WHERE p.archived_at IS NULL
              ORDER BY p.full_name ASC, p.id ASC",
         )?;
-        let iter = stmt.query_map(params![&now], |row| {
-            Ok(RecencyRow {
-                person_id: row.get(0)?,
-                full_name: row.get(1)?,
-                previous: row.get(2)?,
-                computed: row.get(3)?,
-            })
-        })?;
+        let iter = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
         iter.collect::<rusqlite::Result<Vec<_>>>()?
     };
+
+    let mut rows = Vec::with_capacity(people.len());
+    for (person_id, full_name, previous) in people {
+        let computed = compute_last_interaction_at(conn, &person_id)?;
+        rows.push(RecencyRow {
+            person_id,
+            full_name,
+            previous,
+            computed,
+        });
+    }
 
     let checked_people = rows.len();
     let changed: Vec<RecencyRow> = rows

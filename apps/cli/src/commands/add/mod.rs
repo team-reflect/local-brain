@@ -94,9 +94,10 @@ pub use affiliation::{affiliate, AffiliateArgs};
 pub use asset::{add_asset, set_asset_text, AddAssetArgs};
 pub use cleanup::{
     archive_record, merge_person, person_email_add, person_email_remove, person_phone_add,
-    person_phone_remove, rename_person, repair_exact_chunks, repair_person_phone_move,
-    unlink_records, ArchiveArgs, ArchiveKind, MergePersonArgs, PersonContactArgs,
-    PersonPhoneMoveArgs, PersonRenameArgs, RepairExactChunksArgs, UnlinkArgs,
+    person_phone_remove, rename_person, repair_exact_chunks, repair_person_email_move,
+    repair_person_phone_move, unlink_records, ArchiveArgs, ArchiveKind, MergePersonArgs,
+    PersonContactArgs, PersonEmailMoveArgs, PersonPhoneMoveArgs, PersonRenameArgs,
+    RepairExactChunksArgs, UnlinkArgs,
 };
 pub use document::{add_document, AddDocumentArgs};
 pub use import_completion::{import_audit, import_finalize, ImportAuditArgs, ImportFinalizeArgs};
@@ -117,32 +118,69 @@ pub(crate) fn insert_chunks(
     links::insert_chunks(conn, record_type, record_id, body)
 }
 
-pub(crate) fn replace_chunks(
-    conn: &Connection,
-    record_type: &str,
-    record_id: &str,
-    body: &str,
-) -> Result<usize, CliError> {
-    links::replace_chunks(conn, record_type, record_id, body)
-}
-
 pub(crate) fn task_chunk_body(title: &str, description: Option<&str>) -> String {
     task::task_chunk_body(title, description)
 }
 
-pub(crate) fn insert_evidence_refs(
+pub(crate) fn delete_record_chunks_and_vectors(
     conn: &Connection,
-    subject_type: &str,
-    subject_id: &str,
-    evidence: &[crate::commands::EvidenceRef],
-) -> Result<(), CliError> {
-    links::insert_evidence_refs(conn, subject_type, subject_id, evidence)
+    record_type: &str,
+    record_id: &str,
+    preserve_cited: bool,
+) -> Result<(usize, usize), CliError> {
+    links::delete_record_chunks_and_vectors(conn, record_type, record_id, preserve_cited)
 }
+
+pub(crate) fn delete_chunks_by_ids(
+    conn: &Connection,
+    chunk_ids: &[String],
+) -> Result<(usize, usize), CliError> {
+    links::delete_chunks_by_ids(conn, chunk_ids)
+}
+
+/// Concatenate a person's searchable profile fields into one string for
+/// `content_chunks` projection. Shared across enrichment, rename, and merge.
+pub(super) fn person_profile_text(conn: &Connection, id: &str) -> Result<String, CliError> {
+    conn.query_row(
+        "SELECT trim(
+            COALESCE(full_name, '') || ' ' ||
+            COALESCE(preferred_name, '') || ' ' ||
+            COALESCE(headline, '') || ' ' ||
+            COALESCE(summary, '') || ' ' ||
+            COALESCE(location, '') || ' ' ||
+            COALESCE(city, '') || ' ' ||
+            COALESCE(region, '') || ' ' ||
+            COALESCE(country, '') || ' ' ||
+            COALESCE(timezone, '') || ' ' ||
+            COALESCE(current_title, '') || ' ' ||
+            COALESCE(current_department, '') || ' ' ||
+            COALESCE(role_family, '') || ' ' ||
+            COALESCE(seniority, '') || ' ' ||
+            COALESCE(notes, '')
+         ) FROM people WHERE id = ?1",
+        rusqlite::params![id],
+        |row| row.get::<_, String>(0),
+    )
+    .map_err(CliError::from)
+}
+
+/// Validate and normalize an optional JSON string argument, returning an error
+/// naming `flag` if the JSON is malformed.
+pub(super) fn normalize_json(raw: Option<&str>, flag: &str) -> Result<Option<String>, CliError> {
+    let Some(raw) = text::normalize_optional(raw) else {
+        return Ok(None);
+    };
+    serde_json::from_str::<serde_json::Value>(&raw)
+        .map_err(|err| CliError::Runtime(format!("{flag} must be valid JSON: {err}")))?;
+    Ok(Some(raw))
+}
+
 pub use memory::{remember, RememberArgs};
+pub(crate) use memory::{remember_value, VALID_MEMORY_KINDS};
 pub use organization::{add_organization, AddOrganizationArgs};
 pub use participants::{
-    audit_participants, promote_participant, repair_participants_relink, repair_person_email_move,
-    ParticipantAuditArgs, ParticipantPromoteArgs, ParticipantRelinkArgs, PersonEmailMoveArgs,
+    audit_participants, promote_participant, repair_participants_relink, ParticipantAuditArgs,
+    ParticipantPromoteArgs, ParticipantRelinkArgs,
 };
 pub use person::{
     add_person, add_person_from_email, set_self, show_self, AddPersonArgs, AddPersonFromEmailArgs,
@@ -154,6 +192,9 @@ pub use suggestion::{
 };
 pub use task::{
     add_task, complete_task, update_task, AddTaskArgs, CompleteTaskArgs, UpdateTaskArgs,
+};
+pub(crate) use task::{
+    add_task_value, complete_task_value, normalize_task_status, update_task_value,
 };
 
 /// Find the first active (non-archived) row in `table` whose `name_col`,

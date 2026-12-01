@@ -6,6 +6,8 @@
 //! re-raises something the user already accepted or declined. This is a curation
 //! queue awaiting ratification, not an automation log.
 
+use std::collections::HashMap;
+
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -169,45 +171,94 @@ pub fn suggest(conn: &mut Connection, json: bool, args: SuggestArgs) -> Result<(
     report_suggestion(json, &id, kind, "open", false)
 }
 
-pub fn list_suggestions(conn: &Connection, json: bool, status: &str) -> Result<(), CliError> {
-    let all = status.eq_ignore_ascii_case("all");
+/// Batch-load cited records for a set of suggestions in one query.
+fn suggestion_links_batch(
+    conn: &Connection,
+    suggestion_ids: &[&str],
+) -> Result<HashMap<String, Vec<LinkRef>>, CliError> {
+    let mut map: HashMap<String, Vec<LinkRef>> = HashMap::new();
+    if suggestion_ids.is_empty() {
+        return Ok(map);
+    }
+    let ids_json = serde_json::to_string(suggestion_ids)?;
     let mut stmt = conn.prepare(
-        "SELECT id, kind, title, rationale, status, payload_json, created_at
-         FROM suggestions
-         WHERE (?1 = 1 OR status = ?2)
-         ORDER BY created_at DESC, id DESC",
+        "SELECT suggestion_id, record_type, record_id
+         FROM suggestion_links
+         WHERE suggestion_id IN (SELECT value FROM json_each(?1))
+         ORDER BY created_at ASC, id ASC",
     )?;
-    let rows = stmt.query_map(params![i64::from(all), status.to_lowercase()], |row| {
+    let rows = stmt.query_map(params![ids_json], |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
             row.get::<_, String>(2)?,
-            row.get::<_, Option<String>>(3)?,
-            row.get::<_, String>(4)?,
-            row.get::<_, Option<String>>(5)?,
-            row.get::<_, String>(6)?,
         ))
     })?;
-    let mut out = Vec::new();
     for row in rows {
-        let (id, kind, title, rationale, status, payload_json, created_at) = row?;
-        let payload: Value = payload_json
+        let (suggestion_id, record_type, id) = row?;
+        if let Some(kind) = LinkKind::from_record_type(&record_type) {
+            map.entry(suggestion_id)
+                .or_default()
+                .push(LinkRef { kind, id });
+        }
+    }
+    Ok(map)
+}
+
+struct SuggestionListRow {
+    id: String,
+    kind: String,
+    title: String,
+    rationale: Option<String>,
+    status: String,
+    payload_json: Option<String>,
+    created_at: String,
+}
+
+pub fn list_suggestions(conn: &Connection, json: bool, status: &str) -> Result<(), CliError> {
+    let all = status.eq_ignore_ascii_case("all");
+    let raw_rows: Vec<SuggestionListRow> = {
+        let mut stmt = conn.prepare(
+            "SELECT id, kind, title, rationale, status, payload_json, created_at
+             FROM suggestions
+             WHERE (?1 = 1 OR status = ?2)
+             ORDER BY created_at DESC, id DESC",
+        )?;
+        let rows = stmt.query_map(params![i64::from(all), status.to_lowercase()], |row| {
+            Ok(SuggestionListRow {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                title: row.get(2)?,
+                rationale: row.get(3)?,
+                status: row.get(4)?,
+                payload_json: row.get(5)?,
+                created_at: row.get(6)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let ids: Vec<&str> = raw_rows.iter().map(|row| row.id.as_str()).collect();
+    let mut links_by_id = suggestion_links_batch(conn, &ids)?;
+    let mut out = Vec::with_capacity(raw_rows.len());
+    for row in raw_rows {
+        let payload: Value = row
+            .payload_json
             .as_deref()
             .and_then(|raw| serde_json::from_str(raw).ok())
             .unwrap_or(Value::Null);
-        let links = suggestion_links(conn, &id)?;
+        let links = links_by_id.remove(&row.id).unwrap_or_default();
         out.push(json!({
-            "id": id,
-            "kind": kind,
-            "title": title,
-            "rationale": rationale,
-            "status": status,
+            "id": row.id,
+            "kind": row.kind,
+            "title": row.title,
+            "rationale": row.rationale,
+            "status": row.status,
             "payload": payload,
             "links": links.iter().map(|link| json!({
                 "recordType": link.kind.as_str(),
                 "recordId": link.id,
             })).collect::<Vec<_>>(),
-            "createdAt": created_at,
+            "createdAt": row.created_at,
         }));
     }
     if json {

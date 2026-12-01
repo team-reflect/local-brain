@@ -6,7 +6,7 @@ use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection};
 use serde_json::{json, Value};
 
 use super::round1;
-use crate::commands::add::{insert_chunks, task_chunk_body};
+use crate::commands::add::{delete_record_chunks_and_vectors, insert_chunks, task_chunk_body};
 use crate::commands::now_iso;
 use crate::error::CliError;
 use crate::id::new_id;
@@ -118,6 +118,7 @@ pub fn stale_tasks(
                  VALUES (?1, 'task', ?2, 'archived', ?3, ?4)",
                 params![new_id(), row.id, &prov_meta, &now],
             )?;
+            delete_record_chunks_and_vectors(&tx, "task", &row.id, true)?;
         }
         tx.commit()?;
     }

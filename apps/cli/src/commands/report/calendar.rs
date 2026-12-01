@@ -4,14 +4,14 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection, OptionalExtension};
+use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection};
 use serde_json::{json, Value};
 
 use super::{
-    clip_text, interaction_excerpt, interaction_participants, soon_cutoff,
+    clip_text, interaction_excerpts_batch, interaction_participants_batch, soon_cutoff,
     INTERACTION_EXCERPT_CHARS,
 };
-use crate::commands::{to_like_pattern_lower, today};
+use crate::commands::{inclusive_upper_bound, to_like_pattern_lower, today};
 use crate::error::CliError;
 use crate::output::print_json;
 
@@ -21,17 +21,6 @@ pub struct CalendarArgs<'a> {
     pub before: Option<&'a str>,
     pub limit: usize,
     pub query: Option<&'a str>,
-}
-
-fn inclusive_date_upper_bound(value: &str) -> String {
-    if value.len() == 10
-        && value.as_bytes().get(4) == Some(&b'-')
-        && value.as_bytes().get(7) == Some(&b'-')
-    {
-        format!("{value}T23:59:59.999Z")
-    } else {
-        value.to_string()
-    }
 }
 
 fn normalized_calendar_dedupe_key(
@@ -224,9 +213,11 @@ pub(super) fn upcoming_events(conn: &Connection, limit: i64) -> Result<Vec<Value
         .collect::<rusqlite::Result<Vec<_>>>()?;
     drop(stmt);
 
+    let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+    let mut participants_by_id = interaction_participants_batch(conn, &ids)?;
     let mut candidates = Vec::with_capacity(rows.len());
     for row in rows {
-        let participants = interaction_participants(conn, &row.id)?;
+        let participants = participants_by_id.remove(&row.id).unwrap_or_default();
         candidates.push((
             json!({
                 "id": row.id,
@@ -245,58 +236,85 @@ pub(super) fn upcoming_events(conn: &Connection, limit: i64) -> Result<Vec<Value
     Ok(dedupe_calendar_events(candidates, limit.max(0) as usize))
 }
 
-fn event_lodging_stay(conn: &Connection, interaction_id: &str) -> Result<Option<Value>, CliError> {
-    conn.query_row(
-        "SELECT property_name, check_in_local_at, check_out_local_at, nights, room_count, arrival_notes
+fn event_lodging_stays_batch(
+    conn: &Connection,
+    interaction_ids: &[&str],
+) -> Result<HashMap<String, Value>, CliError> {
+    let mut map = HashMap::new();
+    if interaction_ids.is_empty() {
+        return Ok(map);
+    }
+    let ids_json = serde_json::to_string(interaction_ids)?;
+    let mut stmt = conn.prepare(
+        "SELECT interaction_id, property_name, check_in_local_at, check_out_local_at, nights, room_count, arrival_notes
          FROM interaction_event_lodging_stays
-         WHERE interaction_id = ?1",
-        params![interaction_id],
-        |row| {
-            Ok(json!({
-                "propertyName": row.get::<_, Option<String>>(0)?,
-                "checkInLocalAt": row.get::<_, Option<String>>(1)?,
-                "checkOutLocalAt": row.get::<_, Option<String>>(2)?,
-                "nights": row.get::<_, Option<i64>>(3)?,
-                "roomCount": row.get::<_, Option<i64>>(4)?,
-                "arrivalNotes": row.get::<_, Option<String>>(5)?,
-            }))
-        },
-    )
-    .optional()
-    .map_err(CliError::from)
+         WHERE interaction_id IN (SELECT value FROM json_each(?1))",
+    )?;
+    let rows = stmt.query_map(params![ids_json], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            json!({
+                "propertyName": row.get::<_, Option<String>>(1)?,
+                "checkInLocalAt": row.get::<_, Option<String>>(2)?,
+                "checkOutLocalAt": row.get::<_, Option<String>>(3)?,
+                "nights": row.get::<_, Option<i64>>(4)?,
+                "roomCount": row.get::<_, Option<i64>>(5)?,
+                "arrivalNotes": row.get::<_, Option<String>>(6)?,
+            }),
+        ))
+    })?;
+    for row in rows {
+        let (interaction_id, stay) = row?;
+        map.insert(interaction_id, stay);
+    }
+    Ok(map)
 }
 
-fn event_flight_segments(conn: &Connection, interaction_id: &str) -> Result<Vec<Value>, CliError> {
+fn event_flight_segments_batch(
+    conn: &Connection,
+    interaction_ids: &[&str],
+) -> Result<HashMap<String, Vec<Value>>, CliError> {
+    let mut map: HashMap<String, Vec<Value>> = HashMap::new();
+    if interaction_ids.is_empty() {
+        return Ok(map);
+    }
+    let ids_json = serde_json::to_string(interaction_ids)?;
     let mut stmt = conn.prepare(
-        "SELECT segment_index, carrier_name, carrier_code, flight_number, service_class,
+        "SELECT interaction_id, segment_index, carrier_name, carrier_code, flight_number, service_class,
                 origin_code, origin_name, destination_code, destination_name,
                 departure_local_at, arrival_local_at, departure_at, arrival_at,
                 duration_minutes, confirmation_reference
          FROM interaction_event_flight_segments
-         WHERE interaction_id = ?1
-         ORDER BY segment_index ASC",
+         WHERE interaction_id IN (SELECT value FROM json_each(?1))
+         ORDER BY interaction_id ASC, segment_index ASC",
     )?;
-    let rows = stmt.query_map(params![interaction_id], |row| {
-        Ok(json!({
-            "segmentIndex": row.get::<_, i64>(0)?,
-            "carrierName": row.get::<_, Option<String>>(1)?,
-            "carrierCode": row.get::<_, Option<String>>(2)?,
-            "flightNumber": row.get::<_, Option<String>>(3)?,
-            "serviceClass": row.get::<_, Option<String>>(4)?,
-            "originCode": row.get::<_, Option<String>>(5)?,
-            "originName": row.get::<_, Option<String>>(6)?,
-            "destinationCode": row.get::<_, Option<String>>(7)?,
-            "destinationName": row.get::<_, Option<String>>(8)?,
-            "departureLocalAt": row.get::<_, Option<String>>(9)?,
-            "arrivalLocalAt": row.get::<_, Option<String>>(10)?,
-            "departureAt": row.get::<_, Option<String>>(11)?,
-            "arrivalAt": row.get::<_, Option<String>>(12)?,
-            "durationMinutes": row.get::<_, Option<i64>>(13)?,
-            "confirmationReference": row.get::<_, Option<String>>(14)?,
-        }))
+    let rows = stmt.query_map(params![ids_json], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            json!({
+                "segmentIndex": row.get::<_, i64>(1)?,
+                "carrierName": row.get::<_, Option<String>>(2)?,
+                "carrierCode": row.get::<_, Option<String>>(3)?,
+                "flightNumber": row.get::<_, Option<String>>(4)?,
+                "serviceClass": row.get::<_, Option<String>>(5)?,
+                "originCode": row.get::<_, Option<String>>(6)?,
+                "originName": row.get::<_, Option<String>>(7)?,
+                "destinationCode": row.get::<_, Option<String>>(8)?,
+                "destinationName": row.get::<_, Option<String>>(9)?,
+                "departureLocalAt": row.get::<_, Option<String>>(10)?,
+                "arrivalLocalAt": row.get::<_, Option<String>>(11)?,
+                "departureAt": row.get::<_, Option<String>>(12)?,
+                "arrivalAt": row.get::<_, Option<String>>(13)?,
+                "durationMinutes": row.get::<_, Option<i64>>(14)?,
+                "confirmationReference": row.get::<_, Option<String>>(15)?,
+            }),
+        ))
     })?;
-    rows.collect::<rusqlite::Result<_>>()
-        .map_err(CliError::from)
+    for row in rows {
+        let (interaction_id, seg) = row?;
+        map.entry(interaction_id).or_default().push(seg);
+    }
+    Ok(map)
 }
 
 /// Chronological ascending calendar/events payload shared by `brain calendar`
@@ -310,7 +328,7 @@ pub fn calendar_value(conn: &Connection, args: CalendarArgs<'_>) -> Result<Value
         Some(v) => v.to_string(),
         None => soon_cutoff(conn, 14)?,
     };
-    let before_bound = inclusive_date_upper_bound(&before);
+    let before_bound = inclusive_upper_bound(&before);
     let limit = if args.limit == 0 { 30 } else { args.limit };
     let query = args.query.map(str::trim).filter(|s| !s.is_empty());
 
@@ -446,12 +464,22 @@ pub fn calendar_value(conn: &Connection, args: CalendarArgs<'_>) -> Result<Value
         .collect::<rusqlite::Result<Vec<_>>>()?;
     drop(stmt);
 
+    let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+    let mut participants_by_id = interaction_participants_batch(conn, &ids)?;
+    let mut chunks_by_id = interaction_excerpts_batch(conn, &ids)?;
+    let mut lodging_by_id = event_lodging_stays_batch(conn, &ids)?;
+    let mut flights_by_id = event_flight_segments_batch(conn, &ids)?;
+
     let mut candidates = Vec::with_capacity(rows.len());
     for row in rows {
-        let participants = interaction_participants(conn, &row.id)?;
-        let excerpt = interaction_excerpt(conn, &row.id, row.body_preview)?;
-        let lodging_stay = event_lodging_stay(conn, &row.id)?;
-        let flight_segments = event_flight_segments(conn, &row.id)?;
+        let participants = participants_by_id.remove(&row.id).unwrap_or_default();
+        let excerpt_text = match chunks_by_id.remove(&row.id) {
+            Some(chunks) if !chunks.is_empty() => Some(chunks.join("\n\n")),
+            _ => row.body_preview,
+        };
+        let excerpt = clip_text(excerpt_text, INTERACTION_EXCERPT_CHARS);
+        let lodging_stay = lodging_by_id.remove(&row.id);
+        let flight_segments = flights_by_id.remove(&row.id).unwrap_or_default();
         let event_details = row.details_subtype.as_ref().map(|subtype| {
             json!({
                 "subtype": subtype,

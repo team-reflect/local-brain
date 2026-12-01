@@ -67,6 +67,22 @@ pub(super) fn assess_person_import(raw_name: &str, email: &str) -> PersonImportA
     }
 }
 
+/// Find the last byte offset of an ASCII needle inside `haystack` using
+/// ASCII case-insensitive matching. Because every needle begins and ends with
+/// ASCII bytes (`' '`), any matched byte index is guaranteed to lie on a UTF-8
+/// character boundary in `haystack` even when Unicode characters elsewhere in
+/// the string change byte length under case folding (e.g. `İ` -> `i\u{307}`).
+fn rfind_ascii_ci(haystack: &str, needle: &str) -> Option<usize> {
+    let hay = haystack.as_bytes();
+    let ndl = needle.as_bytes();
+    if ndl.is_empty() || ndl.len() > hay.len() {
+        return None;
+    }
+    (0..=hay.len() - ndl.len())
+        .rev()
+        .find(|&idx| hay[idx..idx + ndl.len()].eq_ignore_ascii_case(ndl))
+}
+
 /// Normalize an untrusted display name: strip quotes, collapse whitespace, drop a
 /// trailing routing marker, and invert a plausible `Last, First` directory form.
 /// Returns the cleaned name and whether a routing marker was present.
@@ -77,10 +93,9 @@ fn normalize_untrusted_name(raw: &str) -> (String, bool) {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    let lower = cleaned.to_lowercase();
     let mut route_index = None;
     for needle in [" via ", " from ", " at "] {
-        if let Some(index) = lower.rfind(needle) {
+        if let Some(index) = rfind_ascii_ci(&cleaned, needle) {
             route_index = Some(route_index.map_or(index, |current: usize| current.min(index)));
         }
     }
@@ -278,9 +293,7 @@ fn is_machine_email(email: &str) -> bool {
 }
 
 fn has_numeric_or_token_noise(name: &str) -> bool {
-    let compact: String = name.chars().filter(|c| c.is_alphanumeric()).collect();
     name.chars().any(|c| c.is_ascii_digit())
-        || (compact.chars().count() >= 24 && compact.chars().any(|c| c.is_ascii_digit()))
 }
 
 /// Whether a normalized name reads like a capitalized person name (2–6 words, each
@@ -425,5 +438,19 @@ mod tests {
             "{:?}",
             noise.reason_codes
         );
+    }
+
+    #[test]
+    fn route_phrase_stripping_handles_unicode_case_expansion_without_panicking() {
+        // `İ` (U+0130, 2 UTF-8 bytes) lowercases to `i\u{307}` (3 UTF-8 bytes).
+        // Slicing the original string with an index from `.to_lowercase()` panics
+        // or slices mid-character.
+        let (name, had_route) = normalize_untrusted_name("İbrahim Yılmaz VIA LinkedIn");
+        assert_eq!(name, "İbrahim Yılmaz");
+        assert!(had_route);
+
+        let (multi, had_route_multi) = normalize_untrusted_name("İİİ Özgür from Acme");
+        assert_eq!(multi, "İİİ Özgür");
+        assert!(had_route_multi);
     }
 }

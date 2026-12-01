@@ -11,9 +11,12 @@
 mod calendar;
 mod today;
 
+use std::collections::HashMap;
+
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
+use crate::commands::add::text::squish as compact_text;
 use crate::error::CliError;
 use crate::output::print_json;
 
@@ -31,16 +34,12 @@ pub(super) fn soon_cutoff(conn: &Connection, days: i64) -> Result<String, CliErr
     )?)
 }
 
-pub(super) fn compact_text(value: &str) -> String {
-    value.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 pub(super) fn clip_text(value: Option<String>, limit: usize) -> Option<String> {
     let compact = compact_text(value.as_deref()?);
     if compact.is_empty() {
         return None;
     }
-    if compact.len() <= limit {
+    if compact.chars().count() <= limit {
         return Some(compact);
     }
     let mut clipped = compact
@@ -50,6 +49,75 @@ pub(super) fn clip_text(value: Option<String>, limit: usize) -> Option<String> {
     clipped = clipped.trim_end().to_string();
     clipped.push('…');
     Some(clipped)
+}
+
+pub(super) fn interaction_excerpts_batch(
+    conn: &Connection,
+    interaction_ids: &[&str],
+) -> Result<HashMap<String, Vec<String>>, CliError> {
+    let mut map: HashMap<String, Vec<String>> = HashMap::new();
+    if interaction_ids.is_empty() {
+        return Ok(map);
+    }
+    let ids_json = serde_json::to_string(interaction_ids)?;
+    let mut stmt = conn.prepare(
+        "SELECT record_id, text FROM content_chunks
+         WHERE record_type = 'interaction'
+           AND record_id IN (SELECT value FROM json_each(?1))
+         ORDER BY record_id ASC, chunk_index ASC",
+    )?;
+    let rows = stmt.query_map(params![ids_json], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    for row in rows {
+        let (record_id, text) = row?;
+        let entry = map.entry(record_id).or_default();
+        if entry.len() < 2 {
+            entry.push(text);
+        }
+    }
+    Ok(map)
+}
+
+pub(super) fn interaction_participants_batch(
+    conn: &Connection,
+    interaction_ids: &[&str],
+) -> Result<HashMap<String, Vec<Value>>, CliError> {
+    let mut map: HashMap<String, Vec<Value>> = HashMap::new();
+    if interaction_ids.is_empty() {
+        return Ok(map);
+    }
+    let ids_json = serde_json::to_string(interaction_ids)?;
+    let mut stmt = conn.prepare(
+        "SELECT ip.interaction_id,
+                ip.person_id,
+                COALESCE(p.full_name, ip.display_name, ip.handle, 'Unknown participant') AS name,
+                ip.role,
+                ip.handle
+         FROM interaction_participants ip
+         LEFT JOIN people p ON p.id = ip.person_id
+         WHERE ip.interaction_id IN (SELECT value FROM json_each(?1))
+         ORDER BY ip.interaction_id ASC, ip.created_at ASC",
+    )?;
+    let rows = stmt.query_map(params![ids_json], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            json!({
+                "id": row.get::<_, Option<String>>(1)?,
+                "name": row.get::<_, String>(2)?,
+                "role": row.get::<_, Option<String>>(3)?,
+                "handle": row.get::<_, Option<String>>(4)?,
+            }),
+        ))
+    })?;
+    for row in rows {
+        let (interaction_id, participant) = row?;
+        let entry = map.entry(interaction_id).or_default();
+        if entry.len() < 8 {
+            entry.push(participant);
+        }
+    }
+    Ok(map)
 }
 
 pub(super) fn interaction_excerpt(

@@ -86,60 +86,19 @@ pub fn resolve_storage_with_manifest_fallback(
     }
 }
 
-#[derive(serde::Deserialize)]
-struct ManifestEntry {
-    #[serde(alias = "rootPath", alias = "root_path")]
-    root_path: String,
-    #[serde(default, alias = "isActive", alias = "is_active")]
-    is_active: bool,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(untagged)]
-enum BrainsManifest {
-    Wrapped { brains: Vec<ManifestEntry> },
-    List(Vec<ManifestEntry>),
-}
-
 fn resolve_active_brain_from_manifest() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")
+    let manifest_path = std::env::var_os("HOME")
         .map(PathBuf::from)
-        .filter(|path| !path.as_os_str().is_empty())?;
-    let manifest_path = home
-        .join(".agents")
-        .join("skills")
-        .join("brain")
-        .join("brains.json");
-    resolve_active_brain_from_manifest_path(&manifest_path)
-}
-
-fn resolve_active_brain_from_manifest_path(manifest_path: &Path) -> Option<PathBuf> {
-    let raw = std::fs::read_to_string(manifest_path).ok()?;
-    let parsed: BrainsManifest = serde_json::from_str(&raw).ok()?;
-    let entries = match parsed {
-        BrainsManifest::Wrapped { brains } => brains,
-        BrainsManifest::List(brains) => brains,
-    };
-    let chosen = entries
-        .iter()
-        .find(|entry| entry.is_active && !entry.root_path.trim().is_empty())
-        .or_else(|| {
-            entries
-                .iter()
-                .find(|entry| !entry.root_path.trim().is_empty())
-        })?;
-    Some(PathBuf::from(chosen.root_path.trim()))
+        .filter(|path| !path.as_os_str().is_empty())
+        .map(|home| brain_schema::brains_manifest_path_for_home(&home))
+        .or_else(brain_schema::brains_manifest_path)?;
+    brain_schema::read_brains_manifest(&manifest_path)
+        .ok()?
+        .active_root_path()
 }
 
 /// Open + migrate the database at `path`. Creates the file/parent dir if needed.
 pub fn open(path: &Path) -> Result<Connection, CliError> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                CliError::NoDatabase(format!("could not create {}: {e}", parent.display()))
-            })?;
-        }
-    }
     let conn = brain_schema::open_and_migrate(path)?;
     register_sql_functions(&conn)?;
     Ok(conn)

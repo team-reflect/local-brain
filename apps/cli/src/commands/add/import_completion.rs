@@ -113,37 +113,189 @@ pub fn import_finalize(
     emit_finalize(json_output, &kind, &id, missing, policy)
 }
 
+struct AuditRecordChecks {
+    id: String,
+    title: String,
+    is_finalized: bool,
+    has_external_identity: bool,
+    has_raw_text: bool,
+    has_entities: bool,
+    has_ai_note: bool,
+    has_extracted_fact: bool,
+    has_project_or_task_link: bool,
+    has_evidence_backed_task_or_memory: bool,
+    has_tags: bool,
+    has_chunks: bool,
+}
+
+impl AuditRecordChecks {
+    fn missing_fields(&self) -> Vec<String> {
+        let mut missing = Vec::new();
+        if !self.has_external_identity {
+            missing.push("sourceIdentity".to_string());
+        }
+        if !self.has_raw_text {
+            missing.push("rawText".to_string());
+        }
+        if !self.has_entities {
+            missing.push("participantsOrEntities".to_string());
+        }
+        if !self.has_ai_note {
+            missing.push("aiNote".to_string());
+        }
+        if !self.has_extracted_fact {
+            missing.push("extractedFacts".to_string());
+        }
+        if !self.has_project_or_task_link {
+            missing.push("projectOrTaskLinks".to_string());
+        }
+        if !self.has_evidence_backed_task_or_memory {
+            missing.push("evidenceBackedTasksOrMemories".to_string());
+        }
+        if !self.has_tags {
+            missing.push("tags".to_string());
+        }
+        if !self.has_chunks {
+            missing.push("chunks".to_string());
+        }
+        missing
+    }
+}
+
+fn fetch_audit_checks_for_kind(
+    conn: &Connection,
+    kind: &str,
+    limit: usize,
+) -> Result<Vec<AuditRecordChecks>, CliError> {
+    let sql = match kind {
+        "interaction" => {
+            "WITH candidates AS (
+               SELECT id, COALESCE(title, '(untitled)') AS title, body_text
+               FROM interactions
+               WHERE archived_at IS NULL
+               ORDER BY updated_at DESC
+               LIMIT ?1
+             )
+             SELECT c.id,
+                    c.title,
+                    EXISTS(SELECT 1 FROM record_provenance rp WHERE rp.record_type = 'interaction' AND rp.record_id = c.id AND rp.provenance_kind = 'finalized'),
+                    EXISTS(SELECT 1 FROM external_identities ei WHERE ei.entity_type = 'interaction' AND ei.entity_id = c.id),
+                    (
+                      (c.body_text IS NOT NULL AND trim(c.body_text) != '')
+                      OR EXISTS(SELECT 1 FROM interaction_transcripts tr WHERE tr.interaction_id = c.id AND trim(tr.raw_text) != '')
+                    ),
+                    (
+                      EXISTS(SELECT 1 FROM interaction_participants ip WHERE ip.interaction_id = c.id)
+                      OR EXISTS(SELECT 1 FROM interaction_organizations io WHERE io.interaction_id = c.id)
+                    ),
+                    EXISTS(SELECT 1 FROM ai_notes an WHERE an.interaction_id = c.id OR (an.subject_type = 'interaction' AND an.subject_id = c.id)),
+                    EXISTS(SELECT 1 FROM extracted_facts ef WHERE ef.archived_at IS NULL AND ((ef.subject_type = 'interaction' AND ef.subject_id = c.id) OR (ef.source_record_type = 'interaction' AND ef.source_record_id = c.id))),
+                    (
+                      EXISTS(SELECT 1 FROM project_interactions pi WHERE pi.interaction_id = c.id)
+                      OR EXISTS(SELECT 1 FROM task_interactions ti WHERE ti.interaction_id = c.id)
+                      OR EXISTS(SELECT 1 FROM tasks t WHERE t.origin_interaction_id = c.id AND t.archived_at IS NULL)
+                    ),
+                    EXISTS(
+                      SELECT 1
+                      FROM evidence_refs er
+                      JOIN content_chunks cc ON cc.id = er.chunk_id
+                      WHERE er.subject_type IN ('task', 'memory')
+                        AND (
+                          (cc.record_type = 'interaction' AND cc.record_id = c.id)
+                          OR (
+                            cc.record_type = 'interaction_transcript'
+                            AND cc.record_id IN (SELECT id FROM interaction_transcripts WHERE interaction_id = c.id)
+                          )
+                        )
+                    ),
+                    EXISTS(SELECT 1 FROM taggings tg WHERE tg.record_type = 'interaction' AND tg.record_id = c.id),
+                    (
+                      EXISTS(SELECT 1 FROM content_chunks cc WHERE cc.record_type = 'interaction' AND cc.record_id = c.id)
+                      OR EXISTS(
+                        SELECT 1 FROM content_chunks cc
+                        WHERE cc.record_type = 'interaction_transcript'
+                          AND cc.record_id IN (SELECT id FROM interaction_transcripts WHERE interaction_id = c.id)
+                      )
+                    )
+             FROM candidates c"
+        }
+        "document" => {
+            "WITH candidates AS (
+               SELECT id, COALESCE(title, '(untitled)') AS title, body_text
+               FROM documents
+               WHERE archived_at IS NULL
+               ORDER BY updated_at DESC
+               LIMIT ?1
+             )
+             SELECT c.id,
+                    c.title,
+                    EXISTS(SELECT 1 FROM record_provenance rp WHERE rp.record_type = 'document' AND rp.record_id = c.id AND rp.provenance_kind = 'finalized'),
+                    EXISTS(SELECT 1 FROM external_identities ei WHERE ei.entity_type = 'document' AND ei.entity_id = c.id),
+                    (c.body_text IS NOT NULL AND trim(c.body_text) != ''),
+                    (
+                      EXISTS(SELECT 1 FROM document_people dp WHERE dp.document_id = c.id)
+                      OR EXISTS(SELECT 1 FROM document_organizations do WHERE do.document_id = c.id)
+                    ),
+                    EXISTS(SELECT 1 FROM ai_notes an WHERE an.document_id = c.id OR (an.subject_type = 'document' AND an.subject_id = c.id)),
+                    EXISTS(SELECT 1 FROM extracted_facts ef WHERE ef.archived_at IS NULL AND ((ef.subject_type = 'document' AND ef.subject_id = c.id) OR (ef.source_record_type = 'document' AND ef.source_record_id = c.id))),
+                    (
+                      EXISTS(SELECT 1 FROM project_documents pd WHERE pd.document_id = c.id)
+                      OR EXISTS(SELECT 1 FROM task_documents td WHERE td.document_id = c.id)
+                      OR EXISTS(SELECT 1 FROM tasks t WHERE t.origin_document_id = c.id AND t.archived_at IS NULL)
+                    ),
+                    EXISTS(
+                      SELECT 1
+                      FROM evidence_refs er
+                      JOIN content_chunks cc ON cc.id = er.chunk_id
+                      WHERE cc.record_type = 'document'
+                        AND cc.record_id = c.id
+                        AND er.subject_type IN ('task', 'memory')
+                    ),
+                    EXISTS(SELECT 1 FROM taggings tg WHERE tg.record_type = 'document' AND tg.record_id = c.id),
+                    EXISTS(SELECT 1 FROM content_chunks cc WHERE cc.record_type = 'document' AND cc.record_id = c.id)
+             FROM candidates c"
+        }
+        _ => return Ok(Vec::new()),
+    };
+
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(params![limit as i64], |row| {
+        Ok(AuditRecordChecks {
+            id: row.get(0)?,
+            title: row.get(1)?,
+            is_finalized: row.get(2)?,
+            has_external_identity: row.get(3)?,
+            has_raw_text: row.get(4)?,
+            has_entities: row.get(5)?,
+            has_ai_note: row.get(6)?,
+            has_extracted_fact: row.get(7)?,
+            has_project_or_task_link: row.get(8)?,
+            has_evidence_backed_task_or_memory: row.get(9)?,
+            has_tags: row.get(10)?,
+            has_chunks: row.get(11)?,
+        })
+    })?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(CliError::from)
+}
+
 pub fn import_audit(
     conn: &Connection,
     json_output: bool,
     args: ImportAuditArgs,
 ) -> Result<(), CliError> {
     let mut rows: Vec<Value> = Vec::new();
-    for (kind, table, title_col) in [
-        ("interaction", "interactions", "title"),
-        ("document", "documents", "title"),
-    ] {
-        let sql = format!(
-            "SELECT id, COALESCE({title_col}, '(untitled)') FROM {table}
-             WHERE archived_at IS NULL
-             ORDER BY updated_at DESC
-             LIMIT ?1"
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let candidates = stmt.query_map(params![args.limit as i64], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        for candidate in candidates {
-            let (id, title) = candidate?;
-            if is_finalized(conn, kind, &id)? {
+    for kind in ["interaction", "document"] {
+        for candidate in fetch_audit_checks_for_kind(conn, kind, args.limit)? {
+            if candidate.is_finalized {
                 continue;
             }
-            let missing = completion_missing(conn, kind, &id, CompletionPolicy::default())?;
+            let missing = candidate.missing_fields();
             if !missing.is_empty() {
                 rows.push(json!({
                     "kind": kind,
-                    "id": id,
-                    "title": title,
+                    "id": candidate.id,
+                    "title": candidate.title,
                     "missing": missing,
                 }));
             }
