@@ -6,24 +6,27 @@
 //! `chunk_embeddings` / `chunk_vectors` storage semantics, and `vec0` search
 //! stay in one place with zero Tauri coupling.
 
+mod backfill;
 mod cache;
 mod model;
 mod search;
+mod status;
 mod store;
 
+pub use backfill::{embed_pending_chunks, embed_pending_chunks_with_progress, EmbedRunSummary};
 pub use cache::{
     default_primary_cache_dir, effective_cache_dir, has_complete_model_cache, resolve_cache_dir,
     resolve_cache_dir_with_fallbacks, resolve_default_cache_dir,
 };
 pub use model::{LocalEmbedder, TextEmbedder};
 pub use search::{
-    semantic_search_chunks, semantic_search_chunks_with_threshold, SemanticChunkHit,
-    MAX_COSINE_DISTANCE, RRF_K,
+    cosine_distance_f32_le, semantic_search_chunks, semantic_search_chunks_with_threshold,
+    SemanticChunkHit, MAX_COSINE_DISTANCE, RRF_K,
 };
+pub use status::{embedding_status, ensure_chunk_hashes, has_embeddings, EmbeddingStatusSummary};
 pub use store::{
-    apply_chunks, clear_embeddings, delete_chunks, embed_pending_chunks,
-    embed_pending_chunks_with_progress, embedding_status, ensure_chunk_hashes, has_embeddings,
-    prune_orphans, vector_json, EmbedRunSummary, EmbeddedChunk, EmbeddingStatusSummary,
+    apply_chunks, clear_embeddings, delete_chunks, delete_record_embeddings, prune_orphans,
+    vector_json, EmbeddedChunk,
 };
 
 /// Identifier recorded per vector in `chunk_embeddings.model_id`; changing the
