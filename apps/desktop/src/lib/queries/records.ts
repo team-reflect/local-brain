@@ -224,7 +224,13 @@ export function useUpcomingEvents(
 ) {
   const queryOptions: ListUpcomingEventsOptions = { ...options, days }
   return useQuery({
-    queryKey: ['upcoming-events', days, options.limit ?? null, options.asOf ?? null],
+    queryKey: [
+      'upcoming-events',
+      days,
+      options.limit ?? null,
+      options.asOf ?? null,
+      options.includeEarlierToday ?? false,
+    ],
     queryFn: () => listUpcomingEvents(queryOptions),
   })
 }
