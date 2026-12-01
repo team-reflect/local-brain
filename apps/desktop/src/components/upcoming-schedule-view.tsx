@@ -1,15 +1,21 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import { AlertTriangle, Calendar, MapPin, Settings, Video } from 'lucide-react'
 import { sectionLabel } from '../lib/ui'
 import { cn } from '../lib/utils'
 import { QueryError } from './query-error'
-import type { EventDayGroup } from './upcoming-schedule-helpers'
+import { CurrentTimeIndicator } from './schedule-time-indicator'
+import {
+  findCurrentTimeIndicatorIndex,
+  getScheduleItemTemporalState,
+  type EventDayGroup,
+  type ScheduleTimedItem,
+} from './upcoming-schedule-helpers'
 
 export type ScheduleWindow = 7 | 14
 
 const INITIAL_VISIBLE_DAYS = 3
 
-export interface ScheduleRowItem {
+export interface ScheduleRowItem extends ScheduleTimedItem {
   key: string
   timeLabel: string
   title: string
@@ -88,6 +94,8 @@ export function ScheduleFrame({
 
 export function ScheduleListBody({
   days,
+  today,
+  nowMs,
   groups,
   isPending,
   isError,
@@ -95,6 +103,8 @@ export function ScheduleListBody({
   onRetry,
 }: {
   days: ScheduleWindow
+  today: string
+  nowMs: number
   groups: readonly EventDayGroup<ScheduleRowItem>[]
   isPending: boolean
   isError: boolean
@@ -130,95 +140,141 @@ export function ScheduleListBody({
   return (
     <>
       <div className="divide-y divide-border/70">
-        {visibleGroups.map((group) => (
-          <div key={group.dayKey} className="px-3.5 py-2.5">
-            <div className="mb-1.5 flex items-center gap-2 px-1">
-              <span className="lb-tabular font-mono text-[10.5px] font-semibold tracking-wider text-muted-foreground">
-                {group.headerLabel}
-              </span>
-              {group.dayBadge ? (
-                <span
-                  className={cn(
-                    'rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none',
-                    group.dayBadge === 'Today'
-                      ? 'bg-primary/12 text-primary'
-                      : 'bg-secondary text-muted-foreground',
-                  )}
-                >
-                  {group.dayBadge}
+        {visibleGroups.map((group) => {
+          const isTodayGroup = group.dayKey === today
+          const indicatorIndex = isTodayGroup
+            ? findCurrentTimeIndicatorIndex(group.events, nowMs)
+            : -1
+
+          return (
+            <div key={group.dayKey} className="px-3.5 py-2.5">
+              <div className="mb-1.5 flex items-center gap-2 px-1">
+                <span className="lb-tabular font-mono text-[10.5px] font-semibold tracking-wider text-muted-foreground">
+                  {group.headerLabel}
                 </span>
-              ) : null}
-            </div>
-            <ul className="flex flex-col gap-0.5">
-              {group.events.map((item) => (
-                <li key={item.key}>
-                  <button
-                    type="button"
-                    onClick={item.onSelect}
-                    className="group flex w-full cursor-default select-none items-start gap-3 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-secondary/60"
+                {group.dayBadge ? (
+                  <span
+                    className={cn(
+                      'rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none',
+                      group.dayBadge === 'Today'
+                        ? 'bg-primary/12 text-primary'
+                        : 'bg-secondary text-muted-foreground',
+                    )}
                   >
-                    <span className="lb-tabular w-[68px] shrink-0 pt-0.5 font-mono text-[11px] font-medium text-muted-foreground">
-                      {item.timeLabel}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {item.dotColor !== undefined ? (
+                    {group.dayBadge}
+                  </span>
+                ) : null}
+              </div>
+              <ul className="flex flex-col gap-0.5">
+                {group.events.map((item, index) => {
+                  const temporalState = isTodayGroup
+                    ? getScheduleItemTemporalState(item, nowMs)
+                    : 'upcoming'
+                  const isPast = temporalState === 'past'
+                  const isOngoing = temporalState === 'ongoing'
+
+                  return (
+                    <Fragment key={item.key}>
+                      {isTodayGroup && indicatorIndex === index ? (
+                        <CurrentTimeIndicator nowMs={nowMs} />
+                      ) : null}
+                      <li>
+                        <button
+                          type="button"
+                          onClick={item.onSelect}
+                          data-temporal-state={isTodayGroup ? temporalState : undefined}
+                          className={cn(
+                            'group flex w-full cursor-default select-none items-start gap-3 rounded-lg px-2 py-1.5 text-left transition-colors',
+                            isOngoing
+                              ? 'bg-primary/[0.06] hover:bg-primary/10'
+                              : 'hover:bg-secondary/60',
+                            isPast ? 'opacity-55 hover:opacity-90' : null,
+                          )}
+                        >
                           <span
-                            aria-hidden
-                            className="size-2 shrink-0 rounded-full bg-muted-foreground/50 ring-1 ring-black/10 dark:ring-white/15"
-                            style={item.dotColor ? { backgroundColor: item.dotColor } : undefined}
-                          />
-                        ) : null}
-                        <span className="truncate text-[13px] font-medium text-foreground">
-                          {item.title}
-                        </span>
-                        {item.hasVideo ? (
-                          <span
-                            title="Video meeting"
-                            aria-label="Video meeting"
-                            className="inline-flex shrink-0 items-center text-primary/80"
+                            className={cn(
+                              'lb-tabular w-[68px] shrink-0 pt-0.5 font-mono text-[11px] font-medium',
+                              isOngoing ? 'text-primary' : 'text-muted-foreground',
+                            )}
                           >
-                            <Video aria-hidden className="size-3" />
+                            {item.timeLabel}
                           </span>
-                        ) : null}
-                        {item.hasConflict ? (
-                          <span
-                            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-amber-700 dark:text-amber-300"
-                            title="Overlaps with another event on the same day"
-                          >
-                            <AlertTriangle aria-hidden className="size-2.5" />
-                            Conflict
-                          </span>
-                        ) : null}
-                      </div>
-                      {item.location || item.secondaryLabel ? (
-                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                          {item.location ? (
-                            <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                              <MapPin aria-hidden className="size-3 shrink-0 opacity-70" />
-                              <span className="truncate">{item.location}</span>
-                            </span>
-                          ) : null}
-                          {item.secondaryLabel ? (
-                            <span className="inline-flex shrink-0 items-center gap-1 truncate opacity-85">
-                              {item.secondaryDotClassName ? (
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {item.dotColor !== undefined ? (
                                 <span
                                   aria-hidden
-                                  className={cn('size-1.5 rounded-full', item.secondaryDotClassName)}
+                                  className="size-2 shrink-0 rounded-full bg-muted-foreground/50 ring-1 ring-black/10 dark:ring-white/15"
+                                  style={
+                                    item.dotColor ? { backgroundColor: item.dotColor } : undefined
+                                  }
                                 />
                               ) : null}
-                              <span className="truncate">{item.secondaryLabel}</span>
-                            </span>
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </div>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
+                              <span className="truncate text-[13px] font-medium text-foreground">
+                                {item.title}
+                              </span>
+                              {isOngoing ? (
+                                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/12 px-1.5 py-0.5 text-[10px] font-medium leading-none text-primary">
+                                  <span aria-hidden className="size-1.5 rounded-full bg-primary" />
+                                  Now
+                                </span>
+                              ) : null}
+                              {item.hasVideo ? (
+                                <span
+                                  title="Video meeting"
+                                  aria-label="Video meeting"
+                                  className="inline-flex shrink-0 items-center text-primary/80"
+                                >
+                                  <Video aria-hidden className="size-3" />
+                                </span>
+                              ) : null}
+                              {item.hasConflict ? (
+                                <span
+                                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-amber-700 dark:text-amber-300"
+                                  title="Overlaps with another event on the same day"
+                                >
+                                  <AlertTriangle aria-hidden className="size-2.5" />
+                                  Conflict
+                                </span>
+                              ) : null}
+                            </div>
+                            {item.location || item.secondaryLabel ? (
+                              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                                {item.location ? (
+                                  <span className="inline-flex min-w-0 items-center gap-1 truncate">
+                                    <MapPin aria-hidden className="size-3 shrink-0 opacity-70" />
+                                    <span className="truncate">{item.location}</span>
+                                  </span>
+                                ) : null}
+                                {item.secondaryLabel ? (
+                                  <span className="inline-flex shrink-0 items-center gap-1 truncate opacity-85">
+                                    {item.secondaryDotClassName ? (
+                                      <span
+                                        aria-hidden
+                                        className={cn(
+                                          'size-1.5 rounded-full',
+                                          item.secondaryDotClassName,
+                                        )}
+                                      />
+                                    ) : null}
+                                    <span className="truncate">{item.secondaryLabel}</span>
+                                  </span>
+                                ) : null}
+                              </div>
+                            ) : null}
+                          </div>
+                        </button>
+                      </li>
+                    </Fragment>
+                  )
+                })}
+                {isTodayGroup && indicatorIndex === group.events.length ? (
+                  <CurrentTimeIndicator nowMs={nowMs} />
+                ) : null}
+              </ul>
+            </div>
+          )
+        })}
       </div>
       {hiddenDayCount > 0 || showAllDays ? (
         <div className="border-t border-border/70 px-3.5 py-1.5">

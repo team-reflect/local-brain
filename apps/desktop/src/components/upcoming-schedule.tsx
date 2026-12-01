@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ExternalLink } from 'lucide-react'
 import {
@@ -23,13 +23,17 @@ import { useRouter } from '../routing/router'
 import { Button } from './button'
 import { useInspector } from './inspector-sheet'
 import { QueryError } from './query-error'
+import { useCurrentTimeMs } from './schedule-time-indicator'
 import {
   detectEventConflicts,
   detectLiveEventConflicts,
   formatEventTime,
   formatLiveEventTime,
+  getEventTimeRange,
+  getLiveEventTimeRange,
   groupLiveEventsByDay,
   groupUpcomingEventsByDay,
+  isAllDayEvent,
 } from './upcoming-schedule-helpers'
 import {
   ScheduleFrame,
@@ -41,6 +45,8 @@ import {
 export {
   detectEventConflicts,
   detectLiveEventConflicts,
+  findCurrentTimeIndicatorIndex,
+  getScheduleItemTemporalState,
   groupLiveEventsByDay,
   groupUpcomingEventsByDay,
 } from './upcoming-schedule-helpers'
@@ -56,6 +62,8 @@ function isAccessBlocked(status: CalendarAuthorizationStatus | undefined): boole
  */
 export function UpcomingSchedule(): ReactNode {
   const [days, setDays] = useState<ScheduleWindow>(7)
+  const nowMs = useCurrentTimeMs()
+  const today = localDateString(new Date(nowMs))
   const { navigate } = useRouter()
   const authQuery = useCalendarAuthorization()
   const settingsQuery = useCalendarSettings()
@@ -66,6 +74,8 @@ export function UpcomingSchedule(): ReactNode {
     return (
       <LegacyUpcomingSchedule
         days={days}
+        nowMs={nowMs}
+        today={today}
         onDaysChange={setDays}
         onOpenSettings={openCalendarSettings}
       />
@@ -126,6 +136,8 @@ export function UpcomingSchedule(): ReactNode {
   return (
     <LiveUpcomingSchedule
       days={days}
+      nowMs={nowMs}
+      today={today}
       onDaysChange={setDays}
       status={status ?? 'notDetermined'}
       enabled={settingsQuery.data?.enabled ?? false}
@@ -137,6 +149,8 @@ export function UpcomingSchedule(): ReactNode {
 
 function LiveUpcomingSchedule(props: {
   days: ScheduleWindow
+  nowMs: number
+  today: string
   onDaysChange: (days: ScheduleWindow) => void
   status: CalendarAuthorizationStatus
   enabled: boolean
@@ -147,7 +161,7 @@ function LiveUpcomingSchedule(props: {
   const { openInspector } = useInspector()
   const connectCalendar = useConnectCalendar()
   const openSystemSettings = useOpenCalendarSystemSettings()
-  const today = localDateString()
+  const { today, nowMs } = props
 
   const blocked = isAccessBlocked(props.status)
   const isConnected = props.status === 'fullAccess' && props.enabled
@@ -167,13 +181,19 @@ function LiveUpcomingSchedule(props: {
     return calendarsQuery.data ? defaultSelectedCalendarIds(calendarsQuery.data) : []
   }, [calendarsQuery.data, props.selectedCalendarIds])
 
-  const liveQuery = useLiveUpcomingEvents(
-    props.days,
-    effectiveCalendarIds,
+  const liveEnabled =
     isConnected &&
-      !(needsDefaultCalendars && calendarsQuery.isPending) &&
-      effectiveCalendarIds.length > 0,
-  )
+    !(needsDefaultCalendars && calendarsQuery.isPending) &&
+    effectiveCalendarIds.length > 0
+  const liveQuery = useLiveUpcomingEvents(props.days, effectiveCalendarIds, liveEnabled)
+  const { refetch: refetchLive } = liveQuery
+  const prevTodayRef = useRef(today)
+  useEffect(() => {
+    if (prevTodayRef.current !== today) {
+      prevTodayRef.current = today
+      if (liveEnabled) void refetchLive()
+    }
+  }, [liveEnabled, refetchLive, today])
 
   const events = useMemo(
     () => (isConnected && effectiveCalendarIds.length > 0 ? (liveQuery.data ?? []) : []),
@@ -184,18 +204,24 @@ function LiveUpcomingSchedule(props: {
     () =>
       groupLiveEventsByDay(events, today).map((group) => ({
         ...group,
-        events: group.events.map<ScheduleRowItem>((event) => ({
-          key: event.occurrenceKey,
-          timeLabel: formatLiveEventTime(event),
-          title: event.title,
-          hasConflict: conflicts.has(event.occurrenceKey),
-          dotColor: event.calendarColor,
-          location: event.displayLocation,
-          secondaryLabel: event.calendarTitle || null,
-          hasVideo: Boolean(event.meetingUrl),
-          onSelect: () =>
-            openInspector({ kind: 'calendar-event', id: event.occurrenceKey, event }),
-        })),
+        events: group.events.map<ScheduleRowItem>((event) => {
+          const range = getLiveEventTimeRange(event)
+          return {
+            key: event.occurrenceKey,
+            timeLabel: formatLiveEventTime(event),
+            title: event.title,
+            hasConflict: conflicts.has(event.occurrenceKey),
+            dotColor: event.calendarColor,
+            location: event.displayLocation,
+            secondaryLabel: event.calendarTitle || null,
+            hasVideo: Boolean(event.meetingUrl),
+            isAllDay: event.allDay,
+            startMs: range?.startMs ?? null,
+            endMs: range?.endMs ?? null,
+            onSelect: () =>
+              openInspector({ kind: 'calendar-event', id: event.occurrenceKey, event }),
+          }
+        }),
       })),
     [conflicts, events, openInspector, today],
   )
@@ -273,6 +299,8 @@ function LiveUpcomingSchedule(props: {
     body = (
       <ScheduleListBody
         days={props.days}
+        today={today}
+        nowMs={nowMs}
         groups={rowGroups}
         isPending={liveQuery.isPending}
         isError={liveQuery.isError && !liveQuery.data}
@@ -296,12 +324,23 @@ function LiveUpcomingSchedule(props: {
 
 function LegacyUpcomingSchedule(props: {
   days: ScheduleWindow
+  nowMs: number
+  today: string
   onDaysChange: (days: ScheduleWindow) => void
   onOpenSettings: () => void
 }): ReactNode {
   const { openInspector } = useInspector()
-  const query = useUpcomingEvents(props.days)
-  const today = localDateString()
+  const { today, nowMs } = props
+  const query = useUpcomingEvents(props.days, { includeEarlierToday: true })
+  const { refetch } = query
+  const prevTodayRef = useRef(today)
+  useEffect(() => {
+    if (prevTodayRef.current !== today) {
+      prevTodayRef.current = today
+      void refetch()
+    }
+  }, [refetch, today])
+
   const events = useMemo(() => query.data ?? [], [query.data])
   const conflicts = useMemo(() => detectEventConflicts(events), [events])
 
@@ -312,6 +351,7 @@ function LegacyUpcomingSchedule(props: {
         events: group.events.map<ScheduleRowItem>((event) => {
           const primaryProject = event.projects[0] ?? null
           const projectColor = primaryProject ? getProjectColor(primaryProject.name) : null
+          const range = getEventTimeRange(event)
           return {
             key: event.id,
             timeLabel: formatEventTime(event),
@@ -321,6 +361,9 @@ function LegacyUpcomingSchedule(props: {
             secondaryLabel: primaryProject?.name ?? null,
             secondaryDotClassName: projectColor?.dot ?? null,
             hasVideo: false,
+            isAllDay: isAllDayEvent(event),
+            startMs: range?.startMs ?? null,
+            endMs: range?.endMs ?? null,
             onSelect: () => openInspector({ kind: 'interaction', id: event.id }),
           }
         }),
@@ -337,6 +380,8 @@ function LegacyUpcomingSchedule(props: {
     >
       <ScheduleListBody
         days={props.days}
+        today={today}
+        nowMs={nowMs}
         groups={rowGroups}
         isPending={query.isPending}
         isError={query.isError && !query.data}

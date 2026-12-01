@@ -50,8 +50,12 @@ export const queryKeys = {
     options === undefined ? (['interactions'] as const) : (['interactions', options] as const),
   recentInteractions: (options: ListRecentInteractionsOptions) =>
     ['interactions', 'recent', options] as const,
-  upcomingEvents: (days: number, limit: number | null, asOf: string | null) =>
-    ['upcoming-events', days, limit, asOf] as const,
+  upcomingEvents: (
+    days: number,
+    limit: number | null,
+    asOf: string | null,
+    includeEarlierToday = false,
+  ) => ['upcoming-events', days, limit, asOf, includeEarlierToday] as const,
   interaction: (id: string) => ['interaction', id] as const,
   interactionParticipants: (id: string) => ['interaction', id, 'participants'] as const,
   interactionEventDetail: (id: string) => ['interaction', id, 'event-detail'] as const,
