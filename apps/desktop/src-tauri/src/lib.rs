@@ -27,7 +27,12 @@ pub fn run() {
     let db_state = if let Some(active_root) = brains.active_root_candidate() {
         match brains::open_root_for_brain(&brains, &active_root) {
             Ok((paths, conn)) => {
-                let _ = brains.register_active(&paths.root_path, None);
+                if let Err(err) = brains.register_active(&paths.root_path, None) {
+                    eprintln!(
+                        "Could not register active brain {} at startup: {err}",
+                        paths.root_path.display()
+                    );
+                }
                 db::DbState::new(conn, paths)
             }
             Err(err) => db::DbState::empty_with_startup_error(format!(

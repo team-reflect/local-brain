@@ -4,6 +4,10 @@ use serde::Serialize;
 /// serializes as `{ "kind": "...", "message": "..." }` with a camelCase `kind`
 /// discriminant, mirrored by the TypeScript `AppError` union in
 /// `@local-brain/core`. The frontend branches on `kind`, never on message text.
+///
+/// Variants such as `Traversal`, `Auth`, and `Network` are kept here even when
+/// not constructed by every native module so the Rust enum stays in exact
+/// parity with the TypeScript `AppErrorKind` contract.
 #[allow(dead_code)]
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -39,6 +43,11 @@ impl AppError {
     }
     pub fn not_found(message: impl Into<String>) -> Self {
         Self::NotFound {
+            message: message.into(),
+        }
+    }
+    pub fn traversal(message: impl Into<String>) -> Self {
+        Self::Traversal {
             message: message.into(),
         }
     }
@@ -104,6 +113,75 @@ impl From<rusqlite::Error> for AppError {
 
 impl From<brain_schema::SchemaError> for AppError {
     fn from(err: brain_schema::SchemaError) -> Self {
-        AppError::no_database(err.to_string())
+        match err {
+            brain_schema::SchemaError::Open(_) => AppError::no_database(err.to_string()),
+            brain_schema::SchemaError::Pragma(_)
+            | brain_schema::SchemaError::Migration(_)
+            | brain_schema::SchemaError::VecRegistration(_) => AppError::io(err.to_string()),
+        }
+    }
+}
+
+impl From<brain_embed::EmbedError> for AppError {
+    fn from(err: brain_embed::EmbedError) -> Self {
+        match err {
+            brain_embed::EmbedError::InvalidDimension { .. } => AppError::parse(err.to_string()),
+            brain_embed::EmbedError::Stale(message) => AppError::stale(message),
+            brain_embed::EmbedError::Sqlite(sql_err) => AppError::io(sql_err.to_string()),
+            brain_embed::EmbedError::Model(message) | brain_embed::EmbedError::Io(message) => {
+                AppError::io(message)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use brain_embed::EmbedError;
+    use brain_schema::SchemaError;
+
+    #[test]
+    fn schema_error_maps_open_to_no_database_and_runtime_errors_to_io() {
+        assert!(matches!(
+            AppError::from(SchemaError::Open("missing".into())),
+            AppError::NoDatabase { .. }
+        ));
+        assert!(matches!(
+            AppError::from(SchemaError::Pragma("busy".into())),
+            AppError::Io { .. }
+        ));
+        assert!(matches!(
+            AppError::from(SchemaError::Migration("failed".into())),
+            AppError::Io { .. }
+        ));
+        assert!(matches!(
+            AppError::from(SchemaError::VecRegistration("vec0".into())),
+            AppError::Io { .. }
+        ));
+    }
+
+    #[test]
+    fn embed_error_maps_to_expected_app_error_kinds() {
+        assert!(matches!(
+            AppError::from(EmbedError::InvalidDimension {
+                chunk_id: "c1".into(),
+                actual: 3,
+                expected: 384,
+            }),
+            AppError::Parse { .. }
+        ));
+        assert!(matches!(
+            AppError::from(EmbedError::Stale("changed".into())),
+            AppError::Stale { .. }
+        ));
+        assert!(matches!(
+            AppError::from(EmbedError::Model("onnx".into())),
+            AppError::Io { .. }
+        ));
+        assert!(matches!(
+            AppError::from(EmbedError::Io("cache".into())),
+            AppError::Io { .. }
+        ));
     }
 }

@@ -2810,12 +2810,11 @@ version = "0.1.21"
 dependencies = [
  "brain-embed",
  "brain-schema",
- "fastembed",
- "hf-hub",
+ "dirs",
  "rusqlite",
+ "security-framework",
  "serde",
  "serde_json",
- "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -2823,7 +2822,6 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-updater",
  "tempfile",
- "time",
 ]
 
 [[package]]
