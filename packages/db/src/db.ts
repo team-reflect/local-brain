@@ -14,8 +14,3 @@ export function createDb(runQuery: QueryRunner): Kysely<Database> {
     plugins: [new CamelCasePlugin()],
   })
 }
-
-/** Serialize a value for a JSON-valued SQLite column. */
-export function json<T>(value: T): string {
-  return JSON.stringify(value)
-}

@@ -1,4 +1,6 @@
+import { z } from 'zod'
 import type { ModelCompletion, ModelProvider, ModelRequest } from '../provider'
+import { postProviderJson } from './http'
 
 export interface GoogleOptions {
   apiKey: string
@@ -9,10 +11,33 @@ export interface GoogleOptions {
 
 const DEFAULT_BASE = 'https://generativelanguage.googleapis.com/v1beta/models'
 
-interface GoogleResponse {
-  candidates?: { content?: { parts?: { text?: string }[] } }[]
-  usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number }
-}
+const googleResponseSchema = z.object({
+  candidates: z
+    .array(
+      z.object({
+        content: z
+          .object({
+            parts: z
+              .array(
+                z.object({
+                  text: z.string().optional(),
+                }),
+              )
+              .optional(),
+          })
+          .optional(),
+      }),
+    )
+    .optional(),
+  usageMetadata: z
+    .object({
+      promptTokenCount: z.number().optional(),
+      candidatesTokenCount: z.number().optional(),
+    })
+    .optional(),
+})
+
+type GoogleResponse = z.infer<typeof googleResponseSchema>
 
 function googleRole(role: ModelRequest['messages'][number]['role']): 'user' | 'model' {
   return role === 'assistant' ? 'model' : 'user'
@@ -39,7 +64,6 @@ export function readGoogleText(body: GoogleResponse): string {
 }
 
 export function createGoogleProvider(options: GoogleOptions): ModelProvider {
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch
   const baseUrl = options.baseUrl ?? DEFAULT_BASE
 
   return {
@@ -48,20 +72,17 @@ export function createGoogleProvider(options: GoogleOptions): ModelProvider {
     model: options.model,
     isAvailable: () => options.apiKey.trim().length > 0,
     async generate(request: ModelRequest): Promise<ModelCompletion> {
-      if (!fetchImpl) throw new Error('no fetch implementation available')
-      const response = await fetchImpl(`${baseUrl}/${options.model}:generateContent`, {
-        method: 'POST',
+      const body = await postProviderJson({
+        providerLabel: 'google',
+        url: `${baseUrl}/${options.model}:generateContent`,
         headers: {
           'content-type': 'application/json',
           'x-goog-api-key': options.apiKey,
         },
-        body: JSON.stringify(buildGoogleBody(request)),
+        body: buildGoogleBody(request),
+        schema: googleResponseSchema,
+        ...(options.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
       })
-      if (!response.ok) {
-        const detail = await response.text().catch(() => '')
-        throw new Error(`google request failed (${response.status}): ${detail.slice(0, 200)}`)
-      }
-      const body = (await response.json()) as GoogleResponse
       const usage: ModelCompletion['usage'] = {}
       if (typeof body.usageMetadata?.promptTokenCount === 'number') {
         usage.inputTokens = body.usageMetadata.promptTokenCount

@@ -79,11 +79,17 @@ export function updateRecord<T extends RecordTable>(
 }
 
 /** Soft-delete: stamp `archived_at` (and `updated_at`) so links/history survive. */
-export function archiveRecord(table: RecordTable, id: string): Promise<number> {
+export function archiveRecord(
+  table: RecordTable,
+  id: string,
+  expectedIdentity?: DatabaseIdentity,
+): Promise<number> {
+  const now = nowIso()
   return execute(
     db
       .updateTable(table as AnyRecordTable)
-      .set({ archivedAt: nowIso(), updatedAt: nowIso() } as never)
+      .set({ archivedAt: now, updatedAt: now } as never)
       .where('id', '=', id),
+    expectedIdentity,
   )
 }

@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import { call } from './invoke'
+import { installStateSchema } from './schemas'
 
-const skillInstallStateSchema = z.enum(['unsupported', 'missing', 'current', 'stale', 'conflict'])
+const skillInstallStateSchema = installStateSchema
 
 const managedSkillStatusSchema = z.object({
   id: z.string(),

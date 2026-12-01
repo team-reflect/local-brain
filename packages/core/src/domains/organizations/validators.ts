@@ -1,6 +1,10 @@
+import type { Organizations } from '@local-brain/db'
+import type { NewRecord, RecordPatch } from '../../db/records'
 import { normalizeDomain, squish, trimToNull } from '../../text/normalize'
 import { requireText } from '../../validation'
-import type { NewOrganization, OrganizationPatch } from './setters'
+
+export type NewOrganization = NewRecord<Organizations>
+export type OrganizationPatch = RecordPatch<Organizations>
 
 /**
  * Normalize and validate an organization write. `name` is required (non-blank)

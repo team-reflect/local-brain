@@ -3,7 +3,6 @@ export {
   planDay,
   getWaitingItems,
   getChangesSince,
-  OPEN_TASK_STATUSES,
   type DailyBrief,
   type DailyBriefOptions,
   type BriefTask,
@@ -15,3 +14,11 @@ export {
   type PlanDayOptions,
   type ChangedRecord,
 } from './getters'
+export {
+  DAILY_BRIEF_NOTE_KIND,
+  DAILY_BRIEF_SUBJECT_TYPE,
+  latestDailyBriefNote,
+  saveDailyBriefNote,
+  type DailyBriefNote,
+  type SaveDailyBriefNoteInput,
+} from './daily-brief-note'

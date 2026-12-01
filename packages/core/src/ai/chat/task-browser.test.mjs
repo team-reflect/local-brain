@@ -51,4 +51,24 @@ describe('listChatTasks', () => {
       expect.objectContaining({ recordId: 'task-done', status: 'done' }),
     ])
   })
+
+  it('orders equal-due tasks by ascending priority (P1 before P4 before null)', async () => {
+    await db
+      .insertInto('tasks')
+      .values([
+        { id: 'task-none', title: 'No priority', status: 'open', dueAt: '2026-07-20', priority: null },
+        { id: 'task-p4', title: 'Low', status: 'open', dueAt: '2026-07-20', priority: 4 },
+        { id: 'task-p1', title: 'Urgent', status: 'open', dueAt: '2026-07-20', priority: 1 },
+        { id: 'task-p2', title: 'High', status: 'open', dueAt: '2026-07-20', priority: 2 },
+      ])
+      .execute()
+
+    const tasks = await listChatTasks({ limit: 20 })
+    expect(tasks.map((task) => task.recordId)).toEqual([
+      'task-p1',
+      'task-p2',
+      'task-p4',
+      'task-none',
+    ])
+  })
 })

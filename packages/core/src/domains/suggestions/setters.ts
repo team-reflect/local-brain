@@ -1,10 +1,14 @@
 import type { Compilable } from 'kysely'
-import { db } from '../../db/client'
+import { db, dbForDatabase } from '../../db/client'
 import { batch, execute } from '../../db/commands'
 import { newId } from '../../db/id'
+import { activeDatabaseIdentity, type DatabaseIdentity } from '../../db/identity'
+import { planOrganizationInsert } from '../../db/profile-records'
 import { nowIso } from '../../db/time'
+import { isAppError } from '../../errors'
 import { normalizeDomain, normalizeName } from '../../text/normalize'
-import type { SuggestionPayload } from './getters'
+import { validateNewProject } from '../projects/validators'
+import { parseSuggestionPayload } from './getters'
 
 /** The record an accepted suggestion resolved to. */
 export interface AcceptedSuggestion {
@@ -12,34 +16,32 @@ export interface AcceptedSuggestion {
   recordId: string
 }
 
-function parsePayload(raw: string | null): SuggestionPayload {
-  if (!raw) return {}
-  try {
-    return JSON.parse(raw) as SuggestionPayload
-  } catch {
-    return {}
-  }
-}
-
 /**
  * Dismiss an open suggestion. The `status = 'open'` guard makes this a no-op if a
  * concurrent accept/dismiss already resolved it (then we report it as such).
  */
-export async function dismissSuggestion(id: string): Promise<void> {
+export async function dismissSuggestion(
+  id: string,
+  expectedIdentity?: DatabaseIdentity,
+): Promise<void> {
   const affected = await execute(
     db
       .updateTable('suggestions')
       .set({ status: 'dismissed', resolvedAt: nowIso() })
       .where('id', '=', id)
       .where('status', '=', 'open'),
+    expectedIdentity,
   )
   if (affected === 0) throw new Error('This suggestion is no longer open.')
 }
 
 /** An active project whose case-folded name matches, mirroring CLI dedupe. */
-async function findProjectByName(name: string): Promise<string | null> {
+async function findProjectByName(
+  name: string,
+  identity: DatabaseIdentity,
+): Promise<string | null> {
   const key = normalizeName(name)
-  const rows = await db
+  const rows = await dbForDatabase(identity)
     .selectFrom('projects')
     .select(['id', 'name'])
     .where('archivedAt', 'is', null)
@@ -48,10 +50,14 @@ async function findProjectByName(name: string): Promise<string | null> {
 }
 
 /** An active org matching by case-folded name, then normalized domain (CLI parity). */
-async function findOrganization(name: string, domain: string | null): Promise<string | null> {
+async function findOrganization(
+  name: string,
+  domain: string | null,
+  identity: DatabaseIdentity,
+): Promise<string | null> {
   const key = normalizeName(name)
   const normDomain = normalizeDomain(domain)
-  const rows = await db
+  const rows = await dbForDatabase(identity)
     .selectFrom('organizations')
     .select(['id', 'name', 'domain'])
     .where('archivedAt', 'is', null)
@@ -70,34 +76,32 @@ async function resolveProject(
   name: string,
   summary: string | null,
   stmts: Compilable[],
+  identity: DatabaseIdentity,
 ): Promise<string> {
-  const existing = await findProjectByName(name)
+  const existing = await findProjectByName(name, identity)
   if (existing) return existing
+  const clean = validateNewProject({ name, status: 'active', summary })
   const id = newId()
   const now = nowIso()
   stmts.push(
-    db.insertInto('projects').values({ id, name, status: 'active', summary, createdAt: now, updatedAt: now }),
+    db.insertInto('projects').values({ ...clean, id, createdAt: now, updatedAt: now }),
   )
   return id
 }
 
-/** Resolve (or stage the creation of) the org an `create_organization` accept targets. */
+/** Resolve (or stage the creation of) the org a `create_organization` accept targets. */
 async function resolveOrganization(
   name: string,
   domain: string | null,
   kind: string | null,
   stmts: Compilable[],
+  identity: DatabaseIdentity,
 ): Promise<string> {
-  const existing = await findOrganization(name, domain)
+  const existing = await findOrganization(name, domain, identity)
   if (existing) return existing
-  const id = newId()
-  const now = nowIso()
-  stmts.push(
-    db
-      .insertInto('organizations')
-      .values({ id, name, domain: normalizeDomain(domain), kind, createdAt: now, updatedAt: now }),
-  )
-  return id
+  const planned = await planOrganizationInsert({ name, domain, kind }, identity)
+  stmts.push(...planned.statements)
+  return planned.id
 }
 
 /** A statement relinking a cited record to the accepted project (or null to skip). */
@@ -169,11 +173,16 @@ function organizationLinkStatement(
 /**
  * Accept a suggestion: find-or-create the proposed project/organization and relink
  * its cited records, then flip the suggestion to `accepted` — all in one Rust
- * transaction (`batch`). The `status = 'open'` guard on the final update is the
- * point of serialization against a concurrent resolve.
+ * transaction (`batch`) pinned to the captured brain. The `status = 'open'` guard
+ * on the final update is the point of serialization against a concurrent resolve.
  */
-export async function acceptSuggestion(id: string): Promise<AcceptedSuggestion> {
-  const suggestion = await db
+export async function acceptSuggestion(
+  id: string,
+  expectedIdentity?: DatabaseIdentity,
+): Promise<AcceptedSuggestion> {
+  const identity = expectedIdentity ?? (await activeDatabaseIdentity())
+  const readDb = dbForDatabase(identity)
+  const suggestion = await readDb
     .selectFrom('suggestions')
     .select(['kind', 'title', 'status', 'payloadJson'])
     .where('id', '=', id)
@@ -181,9 +190,9 @@ export async function acceptSuggestion(id: string): Promise<AcceptedSuggestion> 
   if (!suggestion) throw new Error('Suggestion not found.')
   if (suggestion.status !== 'open') throw new Error('This suggestion is no longer open.')
 
-  const payload = parsePayload(suggestion.payloadJson)
+  const payload = parseSuggestionPayload(suggestion.payloadJson) ?? {}
   const name = payload.name ?? suggestion.title
-  const links = await db
+  const links = await readDb
     .selectFrom('suggestionLinks')
     .select(['recordType', 'recordId'])
     .where('suggestionId', '=', id)
@@ -196,14 +205,20 @@ export async function acceptSuggestion(id: string): Promise<AcceptedSuggestion> 
 
   if (suggestion.kind === 'create_project') {
     recordType = 'project'
-    recordId = await resolveProject(name, payload.summary ?? null, stmts)
+    recordId = await resolveProject(name, payload.summary ?? null, stmts, identity)
     for (const link of links) {
       const stmt = projectLinkStatement(recordId, link.recordType, link.recordId)
       if (stmt) stmts.push(stmt)
     }
   } else if (suggestion.kind === 'create_organization') {
     recordType = 'organization'
-    recordId = await resolveOrganization(name, payload.domain ?? null, payload.kind ?? null, stmts)
+    recordId = await resolveOrganization(
+      name,
+      payload.domain ?? null,
+      payload.kind ?? null,
+      stmts,
+      identity,
+    )
     for (const link of links) {
       const stmt = organizationLinkStatement(recordId, link.recordType, link.recordId)
       if (stmt) stmts.push(stmt)
@@ -243,8 +258,14 @@ export async function acceptSuggestion(id: string): Promise<AcceptedSuggestion> 
   )
 
   try {
-    await batch(stmts)
+    await batch(stmts, identity)
   } catch (cause) {
+    if (isAppError(cause)) {
+      const isConstraintConflict =
+        (cause.kind === 'io' || cause.kind === 'unknown') &&
+        /UNIQUE constraint failed|PRIMARY KEY/i.test(cause.message)
+      if (!isConstraintConflict) throw cause
+    }
     throw new Error('This suggestion could not be accepted — it may have just been resolved.', {
       cause,
     })

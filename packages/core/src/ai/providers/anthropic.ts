@@ -1,4 +1,6 @@
+import { z } from 'zod'
 import type { ModelCompletion, ModelProvider, ModelRequest } from '../provider'
+import { postProviderJson } from './http'
 
 /**
  * A concrete BYOK {@link ModelProvider} for Anthropic's Messages API. It is
@@ -21,11 +23,25 @@ const DEFAULT_MODEL = 'claude-sonnet-4-6'
 const DEFAULT_BASE = 'https://api.anthropic.com/v1/messages'
 const DEFAULT_VERSION = '2023-06-01'
 
-interface AnthropicResponse {
-  content?: { type: string; text?: string }[]
-  model?: string
-  usage?: { input_tokens?: number; output_tokens?: number }
-}
+const anthropicResponseSchema = z.object({
+  content: z
+    .array(
+      z.object({
+        type: z.string(),
+        text: z.string().optional(),
+      }),
+    )
+    .optional(),
+  model: z.string().optional(),
+  usage: z
+    .object({
+      input_tokens: z.number().optional(),
+      output_tokens: z.number().optional(),
+    })
+    .optional(),
+})
+
+type AnthropicResponse = z.infer<typeof anthropicResponseSchema>
 
 /** Shape an Anthropic Messages request body from our provider-neutral request. */
 export function buildAnthropicBody(request: ModelRequest, model: string): Record<string, unknown> {
@@ -48,7 +64,6 @@ export function readAnthropicText(body: AnthropicResponse): string {
 
 export function createAnthropicProvider(options: AnthropicOptions): ModelProvider {
   const model = options.model ?? DEFAULT_MODEL
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch
   const baseUrl = options.baseUrl ?? DEFAULT_BASE
   const apiVersion = options.apiVersion ?? DEFAULT_VERSION
 
@@ -58,22 +73,19 @@ export function createAnthropicProvider(options: AnthropicOptions): ModelProvide
     model,
     isAvailable: () => options.apiKey.trim().length > 0,
     async generate(request: ModelRequest): Promise<ModelCompletion> {
-      if (!fetchImpl) throw new Error('no fetch implementation available')
-      const response = await fetchImpl(baseUrl, {
-        method: 'POST',
+      const body = await postProviderJson({
+        providerLabel: 'anthropic',
+        url: baseUrl,
         headers: {
           'content-type': 'application/json',
           'x-api-key': options.apiKey,
           'anthropic-version': apiVersion,
           'anthropic-dangerous-direct-browser-access': 'true',
         },
-        body: JSON.stringify(buildAnthropicBody(request, model)),
+        body: buildAnthropicBody(request, model),
+        schema: anthropicResponseSchema,
+        ...(options.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
       })
-      if (!response.ok) {
-        const detail = await response.text().catch(() => '')
-        throw new Error(`anthropic request failed (${response.status}): ${detail.slice(0, 200)}`)
-      }
-      const body = (await response.json()) as AnthropicResponse
       const usage: ModelCompletion['usage'] = {}
       if (typeof body.usage?.input_tokens === 'number') usage.inputTokens = body.usage.input_tokens
       if (typeof body.usage?.output_tokens === 'number') usage.outputTokens = body.usage.output_tokens

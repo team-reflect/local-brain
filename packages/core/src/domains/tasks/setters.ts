@@ -1,36 +1,41 @@
 import { sql } from 'kysely'
-import type { Tasks } from '@local-brain/db'
 import { db } from '../../db/client'
 import { execute } from '../../db/commands'
-import {
-  archiveRecord,
-  insertRecord,
-  updateRecord,
-  type NewRecord,
-  type RecordPatch,
-} from '../../db/records'
+import type { DatabaseIdentity } from '../../db/identity'
+import { archiveRecord, insertRecord, updateRecord } from '../../db/records'
 import { nowIso } from '../../db/time'
 import { trimToNull } from '../../text/normalize'
 import { ValidationError } from '../../validation'
 import { isTaskStatus, TASK_STATUSES, type TaskStatus } from './lifecycle'
-import { validateNewTask, validateTaskPatch } from './validators'
-import type { DatabaseIdentity } from '../../db/identity'
+import {
+  validateNewTask,
+  validateTaskPatch,
+  type NewTask,
+  type TaskPatch,
+} from './validators'
 
-export type NewTask = NewRecord<Tasks>
-export type TaskPatch = RecordPatch<Tasks>
+export type { NewTask, TaskPatch } from './validators'
 
 /** Create a task, optionally rejecting the write after a brain switch. */
 export function createTask(input: NewTask, expectedIdentity?: DatabaseIdentity): Promise<string> {
   return insertRecord('tasks', validateNewTask(input), expectedIdentity)
 }
 
-/** Update a task, optionally pinned to a captured brain identity. */
+/**
+ * Update a task, optionally pinned to a captured brain identity.
+ * Transitions to/from `done` stamp or clear `completedAt` unless the caller
+ * explicitly supplies `completedAt`.
+ */
 export function updateTask(
   id: string,
   patch: TaskPatch,
   expectedIdentity?: DatabaseIdentity,
 ): Promise<number> {
-  return updateRecord('tasks', id, validateTaskPatch(patch), expectedIdentity)
+  const clean = validateTaskPatch(patch)
+  if (clean.status !== undefined && clean.completedAt === undefined) {
+    clean.completedAt = clean.status === 'done' ? nowIso() : null
+  }
+  return updateRecord('tasks', id, clean, expectedIdentity)
 }
 
 /** Mark a task done, optionally pinned to a captured brain identity. */
@@ -133,15 +138,9 @@ export async function bulkArchiveStaleTasks(
   return execute(query, expectedIdentity)
 }
 
-/** Alias for {@link bulkArchiveStaleTasks} for callers thinking in cancellation terms. */
-export function cancelTasks(
-  taskIds: readonly string[],
-  reason?: string,
+export function archiveTask(
+  id: string,
   expectedIdentity?: DatabaseIdentity,
 ): Promise<number> {
-  return bulkArchiveStaleTasks(taskIds, reason, expectedIdentity)
-}
-
-export function archiveTask(id: string): Promise<number> {
-  return archiveRecord('tasks', id)
+  return archiveRecord('tasks', id, expectedIdentity)
 }

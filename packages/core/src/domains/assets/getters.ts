@@ -71,6 +71,14 @@ export async function listAssetLinkedRecords(assetId: string): Promise<LinkedRec
     LEFT JOIN interactions i
       ON al.record_type = 'interaction' AND i.id = al.record_id AND i.archived_at IS NULL
     WHERE al.asset_id = ${assetId}
+      AND (
+        p.id IS NOT NULL
+        OR o.id IS NOT NULL
+        OR pr.id IS NOT NULL
+        OR t.id IS NOT NULL
+        OR d.id IS NOT NULL
+        OR i.id IS NOT NULL
+      )
     ORDER BY al.created_at ASC, al.id ASC
   `.execute(db)
 

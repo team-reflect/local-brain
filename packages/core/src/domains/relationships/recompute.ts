@@ -1,8 +1,8 @@
 import { db, dbForDatabase } from '../../db/client'
-import { execute } from '../../db/commands'
-import type { DatabaseIdentity } from '../../db/identity'
+import { batch, execute } from '../../db/commands'
+import { activeDatabaseIdentity, type DatabaseIdentity } from '../../db/identity'
 import { nowIso } from '../../db/time'
-import type { PersonPatch } from '../people/setters'
+import type { PersonPatch } from '../people/validators'
 
 /**
  * Relationship-intelligence recompute (Plan 05 step 9). Derives a person's
@@ -66,20 +66,56 @@ export async function recomputeRelationshipIntelligence(
 }
 
 /**
- * Recompute every non-archived, non-self person. Returns the number recomputed.
- * Useful on first-run seeding and as a manual refresh; routine updates happen
- * incrementally when an interaction is created (see interactions/ingest).
+ * Recompute every non-archived, non-self person in one grouped read + one
+ * atomic batch transaction. Returns the number recomputed.
  */
 export async function recomputeAllRelationships(options: RecomputeOptions = {}): Promise<number> {
-  const readDb = options.databaseIdentity ? dbForDatabase(options.databaseIdentity) : db
-  const people = await readDb
-    .selectFrom('people')
-    .select('id')
-    .where('isSelf', '=', 0)
-    .where('archivedAt', 'is', null)
-    .execute()
-  for (const person of people) {
-    await recomputeRelationshipIntelligence(person.id, options)
+  const identity = options.databaseIdentity ?? (await activeDatabaseIdentity())
+  const asOf = options.asOf ?? nowIso()
+  const readDb = dbForDatabase(identity)
+
+  const [people, latestRows] = await Promise.all([
+    readDb
+      .selectFrom('people')
+      .select('id')
+      .where('isSelf', '=', 0)
+      .where('archivedAt', 'is', null)
+      .execute(),
+    readDb
+      .selectFrom('interactions')
+      .innerJoin('interactionParticipants', 'interactionParticipants.interactionId', 'interactions.id')
+      .where('interactionParticipants.personId', 'is not', null)
+      .where('interactions.archivedAt', 'is', null)
+      .where('interactions.occurredAt', 'is not', null)
+      .where('interactions.occurredAt', '<=', asOf)
+      .groupBy('interactionParticipants.personId')
+      .select((eb) => [
+        'interactionParticipants.personId as personId',
+        eb.fn.max('interactions.occurredAt').as('lastAt'),
+      ])
+      .execute(),
+  ])
+
+  if (people.length === 0) return 0
+
+  const lastByPerson = new Map<string, string | null>()
+  for (const row of latestRows) {
+    if (row.personId !== null) {
+      lastByPerson.set(row.personId, row.lastAt ?? null)
+    }
   }
+
+  await batch(
+    people.map((person) =>
+      db
+        .updateTable('people')
+        .set({
+          lastInteractionAt: lastByPerson.get(person.id) ?? null,
+          updatedAt: asOf,
+        })
+        .where('id', '=', person.id),
+    ),
+    identity,
+  )
   return people.length
 }

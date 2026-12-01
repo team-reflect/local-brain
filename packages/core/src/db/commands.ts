@@ -1,6 +1,6 @@
 import type { Compilable, CompiledQuery } from 'kysely'
-import { z } from 'zod'
 import { call } from '../ipc/invoke'
+import { affectedListSchema, affectedSchema } from '../ipc/schemas'
 import { expectedDatabaseArgs, type DatabaseIdentity } from './identity'
 
 /**
@@ -13,8 +13,6 @@ import { expectedDatabaseArgs, type DatabaseIdentity } from './identity'
  * several in a single Rust transaction that rolls back on any failure (use it
  * for multi-table writes).
  */
-const affectedSchema = z.number().int().nonnegative()
-const affectedListSchema = z.array(affectedSchema)
 
 /** A compiled write statement in transport form. */
 export interface DbStatement {
@@ -67,10 +65,12 @@ export function executeRaw(
  * optional identity also rejects the whole batch after an active-brain switch.
  */
 export function batch(
-  queries: readonly Compilable[],
+  queries: readonly (Compilable | DbStatement)[],
   identity?: DatabaseIdentity,
 ): Promise<number[]> {
-  const statements = queries.map((query) => toStatement(query.compile()))
+  const statements = queries.map((query) =>
+    'compile' in query ? toStatement(query.compile()) : query,
+  )
   return call(
     'db_batch',
     { statements, ...(identity ? expectedDatabaseArgs(identity) : {}) },

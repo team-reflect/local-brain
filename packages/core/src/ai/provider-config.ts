@@ -1,9 +1,19 @@
-import type { AiProviderConfig } from '../domains/settings/model'
+import { z } from 'zod'
+import { aiProviderIdSchema } from './provider-catalog'
 
 /**
- * Pure transforms over configured AI providers. The API keys are intentionally
- * absent: entries live in settings, secrets live in the OS keychain.
+ * Pure transforms and schema over configured AI providers. The API keys are
+ * intentionally absent: entries live in settings, secrets live in the OS keychain.
  */
+
+export const aiProviderConfigSchema = z.object({
+  id: z.string().min(1),
+  provider: aiProviderIdSchema,
+  model: z.string().min(1),
+  keyHint: z.string().catch(''),
+})
+
+export type AiProviderConfig = z.infer<typeof aiProviderConfigSchema>
 
 export interface AiProvidersState {
   providers: AiProviderConfig[]

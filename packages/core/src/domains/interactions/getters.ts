@@ -328,7 +328,7 @@ export async function getInteractionEventDetail(
   return eventDetail
 }
 
-/** The people linked to an interaction via `interaction_participants`. */
+/** The non-archived people linked to an interaction via `interaction_participants`. */
 export function listInteractionParticipants(
   interactionId: string,
 ): Promise<InteractionParticipant[]> {
@@ -336,6 +336,7 @@ export function listInteractionParticipants(
     .selectFrom('people')
     .innerJoin('interactionParticipants', 'interactionParticipants.personId', 'people.id')
     .where('interactionParticipants.interactionId', '=', interactionId)
+    .where('people.archivedAt', 'is', null)
     .selectAll('people')
     .execute()
 }

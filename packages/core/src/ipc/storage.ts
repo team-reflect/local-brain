@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { call } from './invoke'
+import { voidSchema } from './schemas'
 
 /**
  * Typed bindings for the Plan 08 native storage path + keychain primitives.
@@ -12,9 +13,6 @@ import { call } from './invoke'
 export function databasePath(): Promise<string> {
   return call('database_path', {}, z.string())
 }
-
-// Tauri commands that return `()` serialize as JSON `null`; accept and discard it.
-const voidSchema = z.unknown()
 
 /** Store (or replace) a provider key in the OS keychain. */
 export async function keychainSet(account: string, secret: string): Promise<void> {

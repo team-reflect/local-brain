@@ -2,6 +2,8 @@ import type { Compilable } from 'kysely'
 import { db } from '../../db/client'
 import { execute } from '../../db/commands'
 import { nowIso } from '../../db/time'
+import type { NavigableRecordType } from '../../retrieval/types'
+import { ValidationError } from '../../validation'
 
 /**
  * Correction setter for typed record links (Plan 05 step 8 — "unlink wrong
@@ -16,14 +18,7 @@ import { nowIso } from '../../db/time'
  */
 
 /** Record kinds that participate in the typed join tables. */
-export type LinkableKind =
-  | 'person'
-  | 'organization'
-  | 'project'
-  | 'task'
-  | 'document'
-  | 'interaction'
-  | 'asset'
+export type LinkableKind = NavigableRecordType
 
 export interface LinkRef {
   kind: LinkableKind
@@ -34,47 +29,11 @@ type IdFor = (kind: LinkableKind) => string
 type Unlinker = (id: IdFor) => Compilable
 
 /**
- * One unlinker per relation, keyed by the two kinds sorted alphabetically so
- * lookup is order-independent. Covers every relation surfaced on the detail
- * pages' linked-record sections.
+ * One unlinker per non-asset relation, keyed by the two kinds sorted alphabetically
+ * so lookup is order-independent. Asset links share one polymorphic table and are
+ * handled directly in {@link unlinkRecords}.
  */
 const UNLINKERS: Record<string, Unlinker> = {
-  'asset|person': (id) =>
-    db
-      .deleteFrom('assetLinks')
-      .where('assetId', '=', id('asset'))
-      .where('recordType', '=', 'person')
-      .where('recordId', '=', id('person')),
-  'asset|organization': (id) =>
-    db
-      .deleteFrom('assetLinks')
-      .where('assetId', '=', id('asset'))
-      .where('recordType', '=', 'organization')
-      .where('recordId', '=', id('organization')),
-  'asset|project': (id) =>
-    db
-      .deleteFrom('assetLinks')
-      .where('assetId', '=', id('asset'))
-      .where('recordType', '=', 'project')
-      .where('recordId', '=', id('project')),
-  'asset|task': (id) =>
-    db
-      .deleteFrom('assetLinks')
-      .where('assetId', '=', id('asset'))
-      .where('recordType', '=', 'task')
-      .where('recordId', '=', id('task')),
-  'asset|document': (id) =>
-    db
-      .deleteFrom('assetLinks')
-      .where('assetId', '=', id('asset'))
-      .where('recordType', '=', 'document')
-      .where('recordId', '=', id('document')),
-  'asset|interaction': (id) =>
-    db
-      .deleteFrom('assetLinks')
-      .where('assetId', '=', id('asset'))
-      .where('recordType', '=', 'interaction')
-      .where('recordId', '=', id('interaction')),
   'organization|person': (id) =>
     db
       .deleteFrom('affiliations')
@@ -86,7 +45,10 @@ const UNLINKERS: Record<string, Unlinker> = {
       .where('personId', '=', id('person'))
       .where('projectId', '=', id('project')),
   'person|task': (id) =>
-    db.deleteFrom('taskPeople').where('personId', '=', id('person')).where('taskId', '=', id('task')),
+    db
+      .deleteFrom('taskPeople')
+      .where('personId', '=', id('person'))
+      .where('taskId', '=', id('task')),
   'interaction|person': (id) =>
     db
       .deleteFrom('interactionParticipants')
@@ -161,15 +123,27 @@ function relationKey(a: LinkableKind, b: LinkableKind): string {
  * (0 if they were not actually linked).
  */
 export function unlinkRecords(a: LinkRef, b: LinkRef): Promise<number> {
+  if (a.kind !== b.kind && (a.kind === 'asset' || b.kind === 'asset')) {
+    const asset = a.kind === 'asset' ? a : b
+    const target = a.kind === 'asset' ? b : a
+    return execute(
+      db
+        .deleteFrom('assetLinks')
+        .where('assetId', '=', asset.id)
+        .where('recordType', '=', target.kind)
+        .where('recordId', '=', target.id),
+    )
+  }
+
   const unlinker = UNLINKERS[relationKey(a.kind, b.kind)]
   if (!unlinker) {
-    throw new Error(`no typed link between ${a.kind} and ${b.kind}`)
+    throw new ValidationError(`no typed link between ${a.kind} and ${b.kind}`)
   }
   const idByKind: Partial<Record<LinkableKind, string>> = { [a.kind]: a.id, [b.kind]: b.id }
   return execute(
     unlinker((kind) => {
       const id = idByKind[kind]
-      if (id === undefined) throw new Error(`missing ${kind} id for unlink`)
+      if (id === undefined) throw new ValidationError(`missing ${kind} id for unlink`)
       return id
     }),
   )

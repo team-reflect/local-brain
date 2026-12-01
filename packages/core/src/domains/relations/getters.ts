@@ -16,15 +16,6 @@ interface RawRow {
   subtitle: string | null
 }
 
-function asLinks(kind: RecordKind, rows: RawRow[]): LinkedRecord[] {
-  return rows.map((row) => ({
-    kind,
-    id: row.id,
-    title: row.title ?? '(untitled)',
-    subtitle: row.subtitle,
-  }))
-}
-
 interface RawTaskRow {
   id: string
   title: string
@@ -34,7 +25,16 @@ interface RawTaskRow {
   priority: number | null
 }
 
-function asTaskLinks(rows: RawTaskRow[]): LinkedTask[] {
+function asLinks(kind: RecordKind, rows: readonly RawRow[]): LinkedRecord[] {
+  return rows.map((row) => ({
+    kind,
+    id: row.id,
+    title: row.title ?? '(untitled)',
+    subtitle: row.subtitle,
+  }))
+}
+
+function asTaskLinks(rows: readonly RawTaskRow[]): LinkedTask[] {
   return rows.map((row) => ({
     kind: 'task',
     id: row.id,
@@ -47,14 +47,112 @@ function asTaskLinks(rows: RawTaskRow[]): LinkedTask[] {
   }))
 }
 
-interface RawAssetRow {
-  id: string
-  title: string | null
-  subtitle: string | null
+async function linkedPeople(
+  joinTable: string,
+  filterColumn: string,
+  subtitleExpr: string,
+  recordId: string,
+): Promise<LinkedRecord[]> {
+  const rows = await sql<RawRow>`
+    select "people"."id" as "id", "people"."full_name" as "title", ${sql.raw(subtitleExpr)} as "subtitle"
+    from "people"
+    inner join ${sql.id(joinTable)} on ${sql.id(joinTable, 'person_id')} = "people"."id"
+    where ${sql.id(joinTable, filterColumn)} = ${recordId}
+      and "people"."archived_at" is null
+    order by "people"."full_name" asc
+  `.execute(db)
+  return asLinks('person', rows.rows)
+}
+
+async function linkedOrganizations(
+  joinTable: string,
+  filterColumn: string,
+  subtitleExpr: string,
+  recordId: string,
+): Promise<LinkedRecord[]> {
+  const rows = await sql<RawRow>`
+    select "organizations"."id" as "id", "organizations"."name" as "title", ${sql.raw(subtitleExpr)} as "subtitle"
+    from "organizations"
+    inner join ${sql.id(joinTable)} on ${sql.id(joinTable, 'organization_id')} = "organizations"."id"
+    where ${sql.id(joinTable, filterColumn)} = ${recordId}
+      and "organizations"."archived_at" is null
+    order by "organizations"."name" asc
+  `.execute(db)
+  return asLinks('organization', rows.rows)
+}
+
+async function linkedProjects(
+  joinTable: string,
+  filterColumn: string,
+  recordId: string,
+): Promise<LinkedRecord[]> {
+  const rows = await sql<RawRow>`
+    select "projects"."id" as "id", "projects"."name" as "title", "projects"."status" as "subtitle"
+    from "projects"
+    inner join ${sql.id(joinTable)} on ${sql.id(joinTable, 'project_id')} = "projects"."id"
+    where ${sql.id(joinTable, filterColumn)} = ${recordId}
+      and "projects"."archived_at" is null
+    order by "projects"."name" asc
+  `.execute(db)
+  return asLinks('project', rows.rows)
+}
+
+async function linkedTasks(
+  joinTable: string,
+  filterColumn: string,
+  recordId: string,
+): Promise<LinkedTask[]> {
+  const rows = await sql<RawTaskRow>`
+    select
+      "tasks"."id" as "id",
+      "tasks"."title" as "title",
+      "tasks"."status" as "status",
+      "tasks"."due_at" as "dueAt",
+      "tasks"."scheduled_for" as "scheduledFor",
+      "tasks"."priority" as "priority"
+    from "tasks"
+    inner join ${sql.id(joinTable)} on ${sql.id(joinTable, 'task_id')} = "tasks"."id"
+    where ${sql.id(joinTable, filterColumn)} = ${recordId}
+      and "tasks"."archived_at" is null
+    order by "tasks"."title" asc
+  `.execute(db)
+  return asTaskLinks(rows.rows)
+}
+
+async function linkedDocuments(
+  joinTable: string,
+  filterColumn: string,
+  recordId: string,
+): Promise<LinkedRecord[]> {
+  const rows = await sql<RawRow>`
+    select "documents"."id" as "id", "documents"."title" as "title", "documents"."kind" as "subtitle"
+    from "documents"
+    inner join ${sql.id(joinTable)} on ${sql.id(joinTable, 'document_id')} = "documents"."id"
+    where ${sql.id(joinTable, filterColumn)} = ${recordId}
+      and "documents"."archived_at" is null
+    order by "documents"."title" asc
+  `.execute(db)
+  return asLinks('document', rows.rows)
+}
+
+async function linkedInteractions(
+  joinTable: string,
+  filterColumn: string,
+  recordId: string,
+): Promise<LinkedRecord[]> {
+  const rows = await sql<RawRow>`
+    select "interactions"."id" as "id", "interactions"."title" as "title", "interactions"."occurred_at" as "subtitle"
+    from "interactions"
+    inner join ${sql.id(joinTable)} on ${sql.id(joinTable, 'interaction_id')} = "interactions"."id"
+    where ${sql.id(joinTable, filterColumn)} = ${recordId}
+      and "interactions"."archived_at" is null
+    order by "interactions"."occurred_at" desc
+  `.execute(db)
+  return asLinks('interaction', rows.rows)
 }
 
 async function getAssetLinks(recordType: string, recordId: string): Promise<LinkedRecord[]> {
-  const rows = await sql<RawAssetRow>`
+  const rows = await sql<RawRow>`
     SELECT a.id AS "id",
            COALESCE(NULLIF(trim(a.original_filename), ''), a.storage_path) AS "title",
            COALESCE(NULLIF(trim(a.mime_type), ''), NULLIF(trim(a.kind), '')) AS "subtitle"
@@ -78,61 +176,13 @@ export interface PersonLinks {
 
 export async function getPersonLinks(personId: string): Promise<PersonLinks> {
   const [organizations, projects, tasks, interactions, documents] = await Promise.all([
-    db
-      .selectFrom('organizations')
-      .innerJoin('affiliations', 'affiliations.organizationId', 'organizations.id')
-      .where('affiliations.personId', '=', personId)
-      .where('organizations.archivedAt', 'is', null)
-      .orderBy('organizations.name', 'asc')
-      .select(['organizations.id as id', 'organizations.name as title', 'affiliations.title as subtitle'])
-      .execute(),
-    db
-      .selectFrom('projects')
-      .innerJoin('projectPeople', 'projectPeople.projectId', 'projects.id')
-      .where('projectPeople.personId', '=', personId)
-      .where('projects.archivedAt', 'is', null)
-      .orderBy('projects.name', 'asc')
-      .select(['projects.id as id', 'projects.name as title', 'projects.status as subtitle'])
-      .execute(),
-    db
-      .selectFrom('tasks')
-      .innerJoin('taskPeople', 'taskPeople.taskId', 'tasks.id')
-      .where('taskPeople.personId', '=', personId)
-      .where('tasks.archivedAt', 'is', null)
-      .orderBy('tasks.title', 'asc')
-      .select([
-        'tasks.id',
-        'tasks.title',
-        'tasks.status',
-        'tasks.dueAt',
-        'tasks.scheduledFor',
-        'tasks.priority',
-      ])
-      .execute(),
-    db
-      .selectFrom('interactions')
-      .innerJoin('interactionParticipants', 'interactionParticipants.interactionId', 'interactions.id')
-      .where('interactionParticipants.personId', '=', personId)
-      .where('interactions.archivedAt', 'is', null)
-      .orderBy('interactions.occurredAt', 'desc')
-      .select(['interactions.id as id', 'interactions.title as title', 'interactions.occurredAt as subtitle'])
-      .execute(),
-    db
-      .selectFrom('documents')
-      .innerJoin('documentPeople', 'documentPeople.documentId', 'documents.id')
-      .where('documentPeople.personId', '=', personId)
-      .where('documents.archivedAt', 'is', null)
-      .orderBy('documents.title', 'asc')
-      .select(['documents.id as id', 'documents.title as title', 'documents.kind as subtitle'])
-      .execute(),
+    linkedOrganizations('affiliations', 'person_id', '"affiliations"."title"', personId),
+    linkedProjects('project_people', 'person_id', personId),
+    linkedTasks('task_people', 'person_id', personId),
+    linkedInteractions('interaction_participants', 'person_id', personId),
+    linkedDocuments('document_people', 'person_id', personId),
   ])
-  return {
-    organizations: asLinks('organization', organizations),
-    projects: asLinks('project', projects),
-    tasks: asTaskLinks(tasks),
-    interactions: asLinks('interaction', interactions),
-    documents: asLinks('document', documents),
-  }
+  return { organizations, projects, tasks, interactions, documents }
 }
 
 export interface OrganizationLinks {
@@ -145,61 +195,13 @@ export interface OrganizationLinks {
 
 export async function getOrganizationLinks(organizationId: string): Promise<OrganizationLinks> {
   const [people, projects, documents, interactions, tasks] = await Promise.all([
-    db
-      .selectFrom('people')
-      .innerJoin('affiliations', 'affiliations.personId', 'people.id')
-      .where('affiliations.organizationId', '=', organizationId)
-      .where('people.archivedAt', 'is', null)
-      .orderBy('people.fullName', 'asc')
-      .select(['people.id as id', 'people.fullName as title', 'affiliations.title as subtitle'])
-      .execute(),
-    db
-      .selectFrom('projects')
-      .innerJoin('projectOrganizations', 'projectOrganizations.projectId', 'projects.id')
-      .where('projectOrganizations.organizationId', '=', organizationId)
-      .where('projects.archivedAt', 'is', null)
-      .orderBy('projects.name', 'asc')
-      .select(['projects.id as id', 'projects.name as title', 'projects.status as subtitle'])
-      .execute(),
-    db
-      .selectFrom('documents')
-      .innerJoin('documentOrganizations', 'documentOrganizations.documentId', 'documents.id')
-      .where('documentOrganizations.organizationId', '=', organizationId)
-      .where('documents.archivedAt', 'is', null)
-      .orderBy('documents.title', 'asc')
-      .select(['documents.id as id', 'documents.title as title', 'documents.kind as subtitle'])
-      .execute(),
-    db
-      .selectFrom('interactions')
-      .innerJoin('interactionOrganizations', 'interactionOrganizations.interactionId', 'interactions.id')
-      .where('interactionOrganizations.organizationId', '=', organizationId)
-      .where('interactions.archivedAt', 'is', null)
-      .orderBy('interactions.occurredAt', 'desc')
-      .select(['interactions.id as id', 'interactions.title as title', 'interactions.occurredAt as subtitle'])
-      .execute(),
-    db
-      .selectFrom('tasks')
-      .innerJoin('taskOrganizations', 'taskOrganizations.taskId', 'tasks.id')
-      .where('taskOrganizations.organizationId', '=', organizationId)
-      .where('tasks.archivedAt', 'is', null)
-      .orderBy('tasks.title', 'asc')
-      .select([
-        'tasks.id',
-        'tasks.title',
-        'tasks.status',
-        'tasks.dueAt',
-        'tasks.scheduledFor',
-        'tasks.priority',
-      ])
-      .execute(),
+    linkedPeople('affiliations', 'organization_id', '"affiliations"."title"', organizationId),
+    linkedProjects('project_organizations', 'organization_id', organizationId),
+    linkedDocuments('document_organizations', 'organization_id', organizationId),
+    linkedInteractions('interaction_organizations', 'organization_id', organizationId),
+    linkedTasks('task_organizations', 'organization_id', organizationId),
   ])
-  return {
-    people: asLinks('person', people),
-    projects: asLinks('project', projects),
-    documents: asLinks('document', documents),
-    interactions: asLinks('interaction', interactions),
-    tasks: asTaskLinks(tasks),
-  }
+  return { people, projects, documents, interactions, tasks }
 }
 
 export interface ProjectLinks {
@@ -212,14 +214,7 @@ export interface ProjectLinks {
 
 export async function getProjectLinks(projectId: string): Promise<ProjectLinks> {
   const [people, tasks, documents, interactions, organizations] = await Promise.all([
-    db
-      .selectFrom('people')
-      .innerJoin('projectPeople', 'projectPeople.personId', 'people.id')
-      .where('projectPeople.projectId', '=', projectId)
-      .where('people.archivedAt', 'is', null)
-      .orderBy('people.fullName', 'asc')
-      .select(['people.id as id', 'people.fullName as title', 'projectPeople.role as subtitle'])
-      .execute(),
+    linkedPeople('project_people', 'project_id', '"project_people"."role"', projectId),
     db
       .selectFrom('tasks')
       .where('tasks.projectId', '=', projectId)
@@ -234,39 +229,13 @@ export async function getProjectLinks(projectId: string): Promise<ProjectLinks> 
         'tasks.scheduledFor',
         'tasks.priority',
       ])
-      .execute(),
-    db
-      .selectFrom('documents')
-      .innerJoin('projectDocuments', 'projectDocuments.documentId', 'documents.id')
-      .where('projectDocuments.projectId', '=', projectId)
-      .where('documents.archivedAt', 'is', null)
-      .orderBy('documents.title', 'asc')
-      .select(['documents.id as id', 'documents.title as title', 'documents.kind as subtitle'])
-      .execute(),
-    db
-      .selectFrom('interactions')
-      .innerJoin('projectInteractions', 'projectInteractions.interactionId', 'interactions.id')
-      .where('projectInteractions.projectId', '=', projectId)
-      .where('interactions.archivedAt', 'is', null)
-      .orderBy('interactions.occurredAt', 'desc')
-      .select(['interactions.id as id', 'interactions.title as title', 'interactions.occurredAt as subtitle'])
-      .execute(),
-    db
-      .selectFrom('organizations')
-      .innerJoin('projectOrganizations', 'projectOrganizations.organizationId', 'organizations.id')
-      .where('projectOrganizations.projectId', '=', projectId)
-      .where('organizations.archivedAt', 'is', null)
-      .orderBy('organizations.name', 'asc')
-      .select(['organizations.id as id', 'organizations.name as title', 'organizations.kind as subtitle'])
-      .execute(),
+      .execute()
+      .then(asTaskLinks),
+    linkedDocuments('project_documents', 'project_id', projectId),
+    linkedInteractions('project_interactions', 'project_id', projectId),
+    linkedOrganizations('project_organizations', 'project_id', '"organizations"."kind"', projectId),
   ])
-  return {
-    people: asLinks('person', people),
-    tasks: asTaskLinks(tasks),
-    documents: asLinks('document', documents),
-    interactions: asLinks('interaction', interactions),
-    organizations: asLinks('organization', organizations),
-  }
+  return { people, tasks, documents, interactions, organizations }
 }
 
 export interface TaskLinks {
@@ -280,7 +249,7 @@ export interface TaskLinks {
 }
 
 export async function getTaskLinks(taskId: string): Promise<TaskLinks> {
-  const [projects, people, assignees, documents, interactions] = await Promise.all([
+  const [projects, people, documents, interactions] = await Promise.all([
     db
       .selectFrom('projects')
       .innerJoin('tasks', 'tasks.projectId', 'projects.id')
@@ -288,48 +257,14 @@ export async function getTaskLinks(taskId: string): Promise<TaskLinks> {
       .where('projects.archivedAt', 'is', null)
       .orderBy('projects.name', 'asc')
       .select(['projects.id as id', 'projects.name as title', 'projects.status as subtitle'])
-      .execute(),
-    db
-      .selectFrom('people')
-      .innerJoin('taskPeople', 'taskPeople.personId', 'people.id')
-      .where('taskPeople.taskId', '=', taskId)
-      .where('people.archivedAt', 'is', null)
-      .orderBy('people.fullName', 'asc')
-      .select(['people.id as id', 'people.fullName as title', 'taskPeople.role as subtitle'])
-      .execute(),
-    db
-      .selectFrom('people')
-      .innerJoin('taskPeople', 'taskPeople.personId', 'people.id')
-      .where('taskPeople.taskId', '=', taskId)
-      .where('taskPeople.role', '=', 'assignee')
-      .where('people.archivedAt', 'is', null)
-      .orderBy('people.fullName', 'asc')
-      .select(['people.id as id', 'people.fullName as title', 'taskPeople.role as subtitle'])
-      .execute(),
-    db
-      .selectFrom('documents')
-      .innerJoin('taskDocuments', 'taskDocuments.documentId', 'documents.id')
-      .where('taskDocuments.taskId', '=', taskId)
-      .where('documents.archivedAt', 'is', null)
-      .orderBy('documents.title', 'asc')
-      .select(['documents.id as id', 'documents.title as title', 'documents.kind as subtitle'])
-      .execute(),
-    db
-      .selectFrom('interactions')
-      .innerJoin('taskInteractions', 'taskInteractions.interactionId', 'interactions.id')
-      .where('taskInteractions.taskId', '=', taskId)
-      .where('interactions.archivedAt', 'is', null)
-      .orderBy('interactions.occurredAt', 'desc')
-      .select(['interactions.id as id', 'interactions.title as title', 'interactions.occurredAt as subtitle'])
-      .execute(),
+      .execute()
+      .then((rows) => asLinks('project', rows)),
+    linkedPeople('task_people', 'task_id', '"task_people"."role"', taskId),
+    linkedDocuments('task_documents', 'task_id', taskId),
+    linkedInteractions('task_interactions', 'task_id', taskId),
   ])
-  return {
-    projects: asLinks('project', projects),
-    people: asLinks('person', people),
-    assignees: asLinks('person', assignees),
-    documents: asLinks('document', documents),
-    interactions: asLinks('interaction', interactions),
-  }
+  const assignees = people.filter((person) => person.subtitle === 'assignee')
+  return { projects, people, assignees, documents, interactions }
 }
 
 export interface DocumentLinks {
@@ -342,54 +277,13 @@ export interface DocumentLinks {
 
 export async function getDocumentLinks(documentId: string): Promise<DocumentLinks> {
   const [people, projects, interactions, tasks, assets] = await Promise.all([
-    db
-      .selectFrom('people')
-      .innerJoin('documentPeople', 'documentPeople.personId', 'people.id')
-      .where('documentPeople.documentId', '=', documentId)
-      .where('people.archivedAt', 'is', null)
-      .orderBy('people.fullName', 'asc')
-      .select(['people.id as id', 'people.fullName as title', 'documentPeople.role as subtitle'])
-      .execute(),
-    db
-      .selectFrom('projects')
-      .innerJoin('projectDocuments', 'projectDocuments.projectId', 'projects.id')
-      .where('projectDocuments.documentId', '=', documentId)
-      .where('projects.archivedAt', 'is', null)
-      .orderBy('projects.name', 'asc')
-      .select(['projects.id as id', 'projects.name as title', 'projects.status as subtitle'])
-      .execute(),
-    db
-      .selectFrom('interactions')
-      .innerJoin('documentInteractions', 'documentInteractions.interactionId', 'interactions.id')
-      .where('documentInteractions.documentId', '=', documentId)
-      .where('interactions.archivedAt', 'is', null)
-      .orderBy('interactions.occurredAt', 'desc')
-      .select(['interactions.id as id', 'interactions.title as title', 'interactions.occurredAt as subtitle'])
-      .execute(),
-    db
-      .selectFrom('tasks')
-      .innerJoin('taskDocuments', 'taskDocuments.taskId', 'tasks.id')
-      .where('taskDocuments.documentId', '=', documentId)
-      .where('tasks.archivedAt', 'is', null)
-      .orderBy('tasks.title', 'asc')
-      .select([
-        'tasks.id',
-        'tasks.title',
-        'tasks.status',
-        'tasks.dueAt',
-        'tasks.scheduledFor',
-        'tasks.priority',
-      ])
-      .execute(),
+    linkedPeople('document_people', 'document_id', '"document_people"."role"', documentId),
+    linkedProjects('project_documents', 'document_id', documentId),
+    linkedInteractions('document_interactions', 'document_id', documentId),
+    linkedTasks('task_documents', 'document_id', documentId),
     getAssetLinks('document', documentId),
   ])
-  return {
-    people: asLinks('person', people),
-    projects: asLinks('project', projects),
-    interactions: asLinks('interaction', interactions),
-    tasks: asTaskLinks(tasks),
-    assets,
-  }
+  return { people, projects, interactions, tasks, assets }
 }
 
 export interface InteractionLinks {
@@ -402,52 +296,16 @@ export interface InteractionLinks {
 
 export async function getInteractionLinks(interactionId: string): Promise<InteractionLinks> {
   const [projects, organizations, documents, tasks, assets] = await Promise.all([
-    db
-      .selectFrom('projects')
-      .innerJoin('projectInteractions', 'projectInteractions.projectId', 'projects.id')
-      .where('projectInteractions.interactionId', '=', interactionId)
-      .where('projects.archivedAt', 'is', null)
-      .orderBy('projects.name', 'asc')
-      .select(['projects.id as id', 'projects.name as title', 'projects.status as subtitle'])
-      .execute(),
-    db
-      .selectFrom('organizations')
-      .innerJoin('interactionOrganizations', 'interactionOrganizations.organizationId', 'organizations.id')
-      .where('interactionOrganizations.interactionId', '=', interactionId)
-      .where('organizations.archivedAt', 'is', null)
-      .orderBy('organizations.name', 'asc')
-      .select(['organizations.id as id', 'organizations.name as title', 'organizations.kind as subtitle'])
-      .execute(),
-    db
-      .selectFrom('documents')
-      .innerJoin('documentInteractions', 'documentInteractions.documentId', 'documents.id')
-      .where('documentInteractions.interactionId', '=', interactionId)
-      .where('documents.archivedAt', 'is', null)
-      .orderBy('documents.title', 'asc')
-      .select(['documents.id as id', 'documents.title as title', 'documents.kind as subtitle'])
-      .execute(),
-    db
-      .selectFrom('tasks')
-      .innerJoin('taskInteractions', 'taskInteractions.taskId', 'tasks.id')
-      .where('taskInteractions.interactionId', '=', interactionId)
-      .where('tasks.archivedAt', 'is', null)
-      .orderBy('tasks.title', 'asc')
-      .select([
-        'tasks.id',
-        'tasks.title',
-        'tasks.status',
-        'tasks.dueAt',
-        'tasks.scheduledFor',
-        'tasks.priority',
-      ])
-      .execute(),
+    linkedProjects('project_interactions', 'interaction_id', interactionId),
+    linkedOrganizations(
+      'interaction_organizations',
+      'interaction_id',
+      '"organizations"."kind"',
+      interactionId,
+    ),
+    linkedDocuments('document_interactions', 'interaction_id', interactionId),
+    linkedTasks('task_interactions', 'interaction_id', interactionId),
     getAssetLinks('interaction', interactionId),
   ])
-  return {
-    projects: asLinks('project', projects),
-    organizations: asLinks('organization', organizations),
-    documents: asLinks('document', documents),
-    tasks: asTaskLinks(tasks),
-    assets,
-  }
+  return { projects, organizations, documents, tasks, assets }
 }

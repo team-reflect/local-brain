@@ -1,7 +1,8 @@
 import { sql } from 'kysely'
 import { db } from '../../db/client'
 import { listProjects, type Project } from '../../domains/projects/getters'
-import type { SourceRecordType } from '../../retrieval/retrieve'
+import { recordRefVisibleSql } from '../../retrieval/chunk-sources'
+import type { SourceRecordType } from '../../retrieval/types'
 
 const MAX_INTERACTION_KINDS = 12
 const MAX_TAGS = 20
@@ -99,11 +100,27 @@ async function recordCounts(): Promise<RecordCountRow[]> {
         JOIN interactions ON interactions.id = transcripts.interaction_id
         WHERE interactions.archived_at IS NULL
         UNION ALL
-        SELECT 'ai_note', id, COALESCE(generated_at, updated_at)
-        FROM ai_notes
+        SELECT 'ai_note', an.id, COALESCE(an.generated_at, an.updated_at)
+        FROM ai_notes an
+        WHERE (
+          (an.interaction_id IS NOT NULL AND an.document_id IS NULL
+            AND EXISTS (SELECT 1 FROM interactions r WHERE r.id = an.interaction_id AND r.archived_at IS NULL))
+          OR (an.document_id IS NOT NULL AND an.interaction_id IS NULL
+            AND EXISTS (SELECT 1 FROM documents r WHERE r.id = an.document_id AND r.archived_at IS NULL))
+          OR (an.interaction_id IS NULL AND an.document_id IS NULL
+            AND an.subject_type IS NOT NULL AND an.subject_id IS NOT NULL
+            AND ${recordRefVisibleSql(sql`an.subject_type`, sql`an.subject_id`)})
+        )
         UNION ALL
-        SELECT 'extracted_fact', id, COALESCE(observed_at, updated_at)
-        FROM extracted_facts WHERE archived_at IS NULL
+        SELECT 'extracted_fact', ef.id, COALESCE(ef.observed_at, ef.updated_at)
+        FROM extracted_facts ef
+        WHERE ef.archived_at IS NULL
+          AND ${recordRefVisibleSql(sql`ef.subject_type`, sql`ef.subject_id`)}
+          AND (
+            ef.source_record_type IS NULL
+            OR ef.source_record_id IS NULL
+            OR ${recordRefVisibleSql(sql`ef.source_record_type`, sql`ef.source_record_id`)}
+          )
         UNION ALL
         SELECT 'memory', id, COALESCE(valid_from, updated_at)
         FROM memories WHERE archived_at IS NULL
@@ -145,6 +162,7 @@ async function usedTags(): Promise<TagRow[]> {
         COUNT(DISTINCT taggings.record_type || ':' || taggings.record_id) AS "count"
       FROM tags
       JOIN taggings ON taggings.tag_id = tags.id
+      WHERE ${recordRefVisibleSql(sql`taggings.record_type`, sql`taggings.record_id`)}
       GROUP BY tags.id, tags.name, tags.slug
       ORDER BY COUNT(DISTINCT taggings.record_type || ':' || taggings.record_id) DESC,
                lower(tags.name) ASC

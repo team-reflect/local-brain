@@ -1,7 +1,11 @@
+import type { Interactions } from '@local-brain/db'
+import type { NewRecord, RecordPatch } from '../../db/records'
 import { normalizeText } from '../../ingest/chunk'
 import { squish, trimToNull } from '../../text/normalize'
 import { ValidationError } from '../../validation'
-import type { NewInteraction, InteractionPatch } from './setters'
+
+export type NewInteraction = NewRecord<Interactions>
+export type InteractionPatch = RecordPatch<Interactions>
 
 /**
  * Normalize and validate an interaction write. Like documents, both `title` and

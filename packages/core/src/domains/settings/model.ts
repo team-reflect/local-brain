@@ -1,11 +1,18 @@
-import { aiProviderIdSchema, type AiProviderId } from '../../ai/provider-catalog'
-import { defaultAiProvider, type AiProvidersState } from '../../ai/provider-config'
-import { db } from '../../db/client'
+import { z } from 'zod'
+import type { AiProviderId } from '../../ai/provider-catalog'
+import {
+  aiProviderConfigSchema,
+  defaultAiProvider,
+  type AiProviderConfig,
+  type AiProvidersState,
+} from '../../ai/provider-config'
 import { batch } from '../../db/commands'
+import { activeDatabaseIdentity, type DatabaseIdentity } from '../../db/identity'
 import { nowIso } from '../../db/time'
 import { getSetting } from './getters'
-import { setSetting } from './setters'
-import { z } from 'zod'
+import { setSettingQuery } from './setters'
+
+export { aiProviderConfigSchema, type AiProviderConfig } from '../../ai/provider-config'
 
 /**
  * Typed model-boundary configuration stored in the `settings` table. This is the
@@ -13,19 +20,8 @@ import { z } from 'zod'
  * the OS keychain (see `ipc/storage.ts`).
  */
 
-export const MODEL_PROVIDER_KEY = 'model.provider'
-export const MODEL_MODEL_KEY = 'model.model'
 export const MODEL_AI_PROVIDERS_KEY = 'model.aiProviders'
 export const MODEL_DEFAULT_AI_PROVIDER_KEY = 'model.defaultAiProviderId'
-
-export const aiProviderConfigSchema = z.object({
-  id: z.string().min(1),
-  provider: aiProviderIdSchema,
-  model: z.string().min(1),
-  keyHint: z.string().catch(''),
-})
-
-export type AiProviderConfig = z.infer<typeof aiProviderConfigSchema>
 
 export const aiProvidersSchema = z
   .array(z.unknown())
@@ -50,10 +46,10 @@ export interface ModelSettings {
   model: string | null
 }
 
-export async function getModelSettings(): Promise<ModelSettings> {
+async function readModelSettings(identity?: DatabaseIdentity): Promise<ModelSettings> {
   const [rawProviders, defaultProviderId] = await Promise.all([
-    getSetting<unknown[]>(MODEL_AI_PROVIDERS_KEY, []),
-    getSetting<string | null>(MODEL_DEFAULT_AI_PROVIDER_KEY, null),
+    getSetting<unknown[]>(MODEL_AI_PROVIDERS_KEY, [], identity),
+    getSetting<string | null>(MODEL_DEFAULT_AI_PROVIDER_KEY, null, identity),
   ])
   const providers = aiProvidersSchema.parse(rawProviders)
   const defaultId = defaultAiProviderIdSchema.parse(defaultProviderId)
@@ -66,12 +62,8 @@ export async function getModelSettings(): Promise<ModelSettings> {
   }
 }
 
-export function setModelProviderSetting(provider: string | null): Promise<void> {
-  return setSetting(MODEL_PROVIDER_KEY, provider)
-}
-
-export function setModelModelSetting(model: string | null): Promise<void> {
-  return setSetting(MODEL_MODEL_KEY, model)
+export function getModelSettings(): Promise<ModelSettings> {
+  return readModelSettings()
 }
 
 function normalizeAiProvidersState(state: AiProvidersState): AiProvidersState {
@@ -81,24 +73,20 @@ function normalizeAiProvidersState(state: AiProvidersState): AiProvidersState {
   }
 }
 
-function setSettingQuery(key: string, value: unknown, updatedAt: string) {
-  const valueJson = JSON.stringify(value ?? null)
-  return db
-    .insertInto('settings')
-    .values({ key, valueJson, updatedAt })
-    .onConflict((oc) => oc.column('key').doUpdateSet({ valueJson, updatedAt }))
-}
-
 export async function setAiProvidersState(
   providers: AiProviderConfig[],
   defaultProviderId: string | null,
+  expectedIdentity?: DatabaseIdentity,
 ): Promise<void> {
   const next = normalizeAiProvidersState({ providers, defaultProviderId })
   const updatedAt = nowIso()
-  await batch([
-    setSettingQuery(MODEL_AI_PROVIDERS_KEY, next.providers, updatedAt),
-    setSettingQuery(MODEL_DEFAULT_AI_PROVIDER_KEY, next.defaultProviderId, updatedAt),
-  ])
+  await batch(
+    [
+      setSettingQuery(MODEL_AI_PROVIDERS_KEY, next.providers, updatedAt),
+      setSettingQuery(MODEL_DEFAULT_AI_PROVIDER_KEY, next.defaultProviderId, updatedAt),
+    ],
+    expectedIdentity,
+  )
 }
 
 type AiProvidersUpdater = (
@@ -107,18 +95,22 @@ type AiProvidersUpdater = (
 
 let aiProvidersUpdateQueue: Promise<void> = Promise.resolve()
 
-export function updateAiProvidersState(updater: AiProvidersUpdater): Promise<AiProvidersState> {
+export function updateAiProvidersState(
+  updater: AiProvidersUpdater,
+  expectedIdentity?: DatabaseIdentity,
+): Promise<AiProvidersState> {
   const run = aiProvidersUpdateQueue
     .catch(() => undefined)
     .then(async () => {
-      const settings = await getModelSettings()
+      const identity = expectedIdentity ?? (await activeDatabaseIdentity())
+      const settings = await readModelSettings(identity)
       const next = normalizeAiProvidersState(
         await updater({
           providers: settings.providers,
           defaultProviderId: settings.defaultProviderId,
         }),
       )
-      await setAiProvidersState(next.providers, next.defaultProviderId)
+      await setAiProvidersState(next.providers, next.defaultProviderId, identity)
       return next
     })
   aiProvidersUpdateQueue = run.then(

@@ -1,4 +1,6 @@
+import { z } from 'zod'
 import type { ModelCompletion, ModelProvider, ModelRequest } from '../provider'
+import { postProviderJson } from './http'
 
 export interface OpenAiOptions {
   apiKey: string
@@ -9,11 +11,26 @@ export interface OpenAiOptions {
 
 const DEFAULT_BASE = 'https://api.openai.com/v1/chat/completions'
 
-interface OpenAiResponse {
-  choices?: { message?: { content?: string } }[]
-  model?: string
-  usage?: { prompt_tokens?: number; completion_tokens?: number }
-}
+const openAiResponseSchema = z.object({
+  choices: z
+    .array(
+      z.object({
+        message: z
+          .object({
+            content: z.string().nullable().optional(),
+          })
+          .optional(),
+      }),
+    )
+    .optional(),
+  model: z.string().optional(),
+  usage: z
+    .object({
+      prompt_tokens: z.number().optional(),
+      completion_tokens: z.number().optional(),
+    })
+    .optional(),
+})
 
 /** Build a Chat Completions request with model-compatible sampling and token limits. */
 export function buildOpenAiBody(request: ModelRequest, model: string): Record<string, unknown> {
@@ -34,7 +51,6 @@ export function buildOpenAiBody(request: ModelRequest, model: string): Record<st
 }
 
 export function createOpenAiProvider(options: OpenAiOptions): ModelProvider {
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch
   const baseUrl = options.baseUrl ?? DEFAULT_BASE
 
   return {
@@ -43,20 +59,17 @@ export function createOpenAiProvider(options: OpenAiOptions): ModelProvider {
     model: options.model,
     isAvailable: () => options.apiKey.trim().length > 0,
     async generate(request: ModelRequest): Promise<ModelCompletion> {
-      if (!fetchImpl) throw new Error('no fetch implementation available')
-      const response = await fetchImpl(baseUrl, {
-        method: 'POST',
+      const body = await postProviderJson({
+        providerLabel: 'openai',
+        url: baseUrl,
         headers: {
           authorization: `Bearer ${options.apiKey}`,
           'content-type': 'application/json',
         },
-        body: JSON.stringify(buildOpenAiBody(request, options.model)),
+        body: buildOpenAiBody(request, options.model),
+        schema: openAiResponseSchema,
+        ...(options.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
       })
-      if (!response.ok) {
-        const detail = await response.text().catch(() => '')
-        throw new Error(`openai request failed (${response.status}): ${detail.slice(0, 200)}`)
-      }
-      const body = (await response.json()) as OpenAiResponse
       const usage: ModelCompletion['usage'] = {}
       if (typeof body.usage?.prompt_tokens === 'number') usage.inputTokens = body.usage.prompt_tokens
       if (typeof body.usage?.completion_tokens === 'number') {

@@ -4,8 +4,8 @@ import type {
   RetrievalMode,
   SortMode,
   SourceRecordType,
-} from './retrieve'
-export type { NavigableRecordType } from './retrieve'
+} from './types'
+export type { NavigableRecordType } from './types'
 
 /** A compact, inspectable chunk pointer carried by a record candidate. */
 export interface RecordCandidateEvidence {

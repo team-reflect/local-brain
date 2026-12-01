@@ -1,4 +1,5 @@
-import { db } from '../db/client'
+import { db, dbForDatabase } from '../db/client'
+import type { DatabaseIdentity } from '../db/identity'
 import {
   loadOrganizationCandidates,
   loadPersonCandidates,
@@ -99,6 +100,8 @@ export function findEmails(text: string): string[] {
 export interface SelectChunksOptions {
   /** Maximum chunks to hand to the model (default: all). */
   limit?: number
+  /** Pin all context reads to one captured brain identity. */
+  databaseIdentity?: DatabaseIdentity
 }
 
 /**
@@ -120,14 +123,15 @@ export async function buildExtractionContext(
   recordId: string,
   options: SelectChunksOptions = {},
 ): Promise<ExtractionContext> {
+  const readDb = options.databaseIdentity ? dbForDatabase(options.databaseIdentity) : db
   const record =
     recordType === 'document'
-      ? await db
+      ? await readDb
           .selectFrom('documents')
           .select(['id', 'title', 'bodyText'])
           .where('id', '=', recordId)
           .executeTakeFirst()
-      : await db
+      : await readDb
           .selectFrom('interactions')
           .select(['id', 'title', 'bodyText'])
           .where('id', '=', recordId)
@@ -137,7 +141,7 @@ export async function buildExtractionContext(
     throw new Error(`cannot build extraction context: ${recordType} ${recordId} not found`)
   }
 
-  const chunkRows = await db
+  const chunkRows = await readDb
     .selectFrom('contentChunks')
     .select(['chunkIndex', 'text'])
     .where('recordType', '=', recordType)
@@ -153,7 +157,7 @@ export async function buildExtractionContext(
   const knownPersonIds =
     recordType === 'interaction'
       ? (
-          await db
+          await readDb
             .selectFrom('interactionParticipants')
             .select('personId')
             .where('interactionId', '=', recordId)
@@ -162,7 +166,7 @@ export async function buildExtractionContext(
           .map((row) => row.personId)
           .filter((personId): personId is string => personId !== null)
       : (
-          await db
+          await readDb
             .selectFrom('documentPeople')
             .select('personId')
             .where('documentId', '=', recordId)
@@ -171,9 +175,9 @@ export async function buildExtractionContext(
 
   const body = record.bodyText ?? ''
   const [people, organizations, projects] = await Promise.all([
-    loadPersonCandidates(),
-    loadOrganizationCandidates(),
-    loadProjectCandidates(),
+    loadPersonCandidates(options.databaseIdentity),
+    loadOrganizationCandidates(options.databaseIdentity),
+    loadProjectCandidates(options.databaseIdentity),
   ])
 
   return {

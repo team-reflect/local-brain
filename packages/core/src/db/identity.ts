@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { type AppError } from '../errors'
 import { call } from '../ipc/invoke'
 
-const databaseIdentitySchema = z.object({
+export const databaseIdentitySchema = z.object({
   databasePath: z.string().min(1),
   generation: z.number().int().nonnegative(),
 })

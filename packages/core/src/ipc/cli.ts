@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import { call } from './invoke'
+import { installStateSchema } from './schemas'
 
-const cliInstallStateSchema = z.enum(['unsupported', 'missing', 'current', 'stale', 'conflict'])
+const cliInstallStateSchema = installStateSchema
 
 const cliStatusSchema = z.object({
   supported: z.boolean(),

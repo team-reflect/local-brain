@@ -1,5 +1,12 @@
 import { z } from 'zod'
+import {
+  databaseIdentitiesEqual,
+  databaseIdentitySchema,
+  expectedDatabaseArgs,
+  type DatabaseIdentity,
+} from '../db/identity'
 import { call } from '../ipc/invoke'
+import { affectedSchema } from '../ipc/schemas'
 import { type EmbedStatus, embedStatusSchema } from './model'
 
 /**
@@ -21,14 +28,9 @@ export interface EmbeddedChunkInput {
 }
 
 const vectorsSchema = z.array(z.array(z.number()))
-const affectedSchema = z.number().int().nonnegative()
-const embeddingDatabaseIdentitySchema = z.object({
-  databasePath: z.string().min(1),
-  generation: z.number().int().nonnegative(),
-})
 
 /** Exact active connection an asynchronous embedding pass is bound to. */
-export type EmbeddingDatabaseIdentity = z.infer<typeof embeddingDatabaseIdentitySchema>
+export type EmbeddingDatabaseIdentity = DatabaseIdentity
 
 /** Current runtime status (carries live download progress). Poll this. */
 export function embedStatus(): Promise<EmbedStatus> {
@@ -36,24 +38,24 @@ export function embedStatus(): Promise<EmbedStatus> {
 }
 
 /** Capture the active database path + monotonic connection generation. */
-export function embedDatabaseIdentity(): Promise<EmbeddingDatabaseIdentity> {
-  return call('embed_database_identity', {}, embeddingDatabaseIdentitySchema)
+export function embedDatabaseIdentity(): Promise<DatabaseIdentity> {
+  return call('embed_database_identity', {}, databaseIdentitySchema)
 }
 
 /** Structural identity comparison, including the ABA-safe connection generation. */
 export function embeddingDatabaseIdentitiesEqual(
-  left: EmbeddingDatabaseIdentity,
-  right: EmbeddingDatabaseIdentity,
+  left: DatabaseIdentity,
+  right: DatabaseIdentity,
 ): boolean {
-  return left.databasePath === right.databasePath && left.generation === right.generation
+  return databaseIdentitiesEqual(left, right)
 }
 
 /** Whether the captured connection is still the active Local Brain database. */
 export async function isEmbeddingDatabaseIdentityCurrent(
-  expected: EmbeddingDatabaseIdentity,
+  expected: DatabaseIdentity,
 ): Promise<boolean> {
   try {
-    return embeddingDatabaseIdentitiesEqual(expected, await embedDatabaseIdentity())
+    return databaseIdentitiesEqual(expected, await embedDatabaseIdentity())
   } catch {
     return false
   }
@@ -71,32 +73,21 @@ export function embedTexts(texts: readonly string[]): Promise<number[][]> {
 
 /** Persist a batch of embedded chunks (upsert per chunk+model). */
 export function embedApply(
-  identity: EmbeddingDatabaseIdentity,
+  identity: DatabaseIdentity,
   chunks: readonly EmbeddedChunkInput[],
 ): Promise<number> {
-  return call('embed_apply', {
-    expectedDatabasePath: identity.databasePath,
-    expectedGeneration: identity.generation,
-    chunks,
-  }, affectedSchema)
+  return call('embed_apply', { ...expectedDatabaseArgs(identity), chunks }, affectedSchema)
 }
 
 /** Drop embeddings for content chunks that no longer exist (pruning). */
 export function embedDelete(
-  identity: EmbeddingDatabaseIdentity,
+  identity: DatabaseIdentity,
   chunkIds: readonly string[],
 ): Promise<number> {
-  return call('embed_delete', {
-    expectedDatabasePath: identity.databasePath,
-    expectedGeneration: identity.generation,
-    chunkIds,
-  }, affectedSchema)
+  return call('embed_delete', { ...expectedDatabaseArgs(identity), chunkIds }, affectedSchema)
 }
 
 /** Wipe the whole embedding projection (rebuild / model change). */
-export function embedClear(identity: EmbeddingDatabaseIdentity): Promise<number> {
-  return call('embed_clear', {
-    expectedDatabasePath: identity.databasePath,
-    expectedGeneration: identity.generation,
-  }, affectedSchema)
+export function embedClear(identity: DatabaseIdentity): Promise<number> {
+  return call('embed_clear', expectedDatabaseArgs(identity), affectedSchema)
 }

@@ -116,7 +116,7 @@ export async function ingestDocument(input: IngestDocumentInput): Promise<Ingest
     ...linkStatements('document', id, input.links),
   ]
   await batch(statements, identity)
-  markForExtraction('document', id)
+  markForExtraction('document', id, identity)
   return { id, isDuplicate: Boolean(dup), chunkCount: chunks.chunkCount }
 }
 
@@ -164,7 +164,7 @@ export async function ingestInteraction(input: IngestInteractionInput): Promise<
     ...linkStatements('interaction', id, input.links),
   ]
   await batch(statements, identity)
-  markForExtraction('interaction', id)
+  markForExtraction('interaction', id, identity)
   // A new interaction refreshes its participants' relationship hints (step 9).
   for (const personId of input.links?.people ?? []) {
     await recomputeRelationshipIntelligence(personId, { databaseIdentity: identity })

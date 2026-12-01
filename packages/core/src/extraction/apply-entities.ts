@@ -1,5 +1,9 @@
 import { db } from '../db/client'
 import { newId } from '../db/id'
+import type { DatabaseIdentity } from '../db/identity'
+import { planOrganizationInsert, planPersonInsert } from '../db/profile-records'
+import type { ApplyContext } from './apply-context'
+import { loadAffiliationPairs } from './apply-store'
 import type { ExtractionResult } from './contracts'
 import {
   matchOrganization,
@@ -8,19 +12,21 @@ import {
   type OrganizationCandidate,
   type PersonCandidate,
 } from './match'
-import { loadAffiliationPairs } from './apply-store'
-import type { ApplyContext } from './apply-context'
-import type { DatabaseIdentity } from '../db/identity'
 
 /**
  * Network-entity appliers for {@link applyExtraction}: people, organizations,
  * projects, and the person↔organization affiliations between them. People and
- * organizations resolve to an existing row or a new one. Projects are manual user
- * structure: extraction may link existing projects, but misses become suggestions
- * and are never written. Below-threshold entities also become suggestions.
+ * organizations resolve to an existing row or a validated new row with profile
+ * search chunks. Projects are manual user structure: extraction may link
+ * existing projects, but misses become suggestions and are never written.
+ * Below-threshold entities also become suggestions.
  */
 
-export function applyPeople(ctx: ApplyContext, people: ExtractionResult['people']): void {
+export async function applyPeople(
+  ctx: ApplyContext,
+  people: ExtractionResult['people'],
+  databaseIdentity: DatabaseIdentity,
+): Promise<void> {
   for (const person of people) {
     if (!ctx.accepts(person.confidence)) {
       ctx.suggest('person', person.ref, person.fullName, person.confidence)
@@ -32,34 +38,35 @@ export function applyPeople(ctx: ApplyContext, people: ExtractionResult['people'
       ctx.summary.people.matched++
       continue
     }
-    const id = newId()
-    ctx.inserts.people.push(
-      db.insertInto('people').values({
-        id,
+    const planned = await planPersonInsert(
+      {
         fullName: person.fullName,
         preferredName: person.preferredName ?? null,
         primaryEmail: person.primaryEmail ?? null,
         primaryPhone: person.primaryPhone ?? null,
         headline: person.headline ?? null,
         location: person.location ?? null,
-      }),
+      },
+      databaseIdentity,
     )
+    ctx.inserts.people.push(...planned.statements)
     // Make the new row matchable so two refs for the same person collapse.
     const candidate: PersonCandidate = {
-      id,
-      fullName: person.fullName,
-      primaryEmail: person.primaryEmail ?? null,
+      id: planned.id,
+      fullName: planned.clean.fullName,
+      primaryEmail: planned.clean.primaryEmail ?? null,
     }
     ctx.candidates.people.push(candidate)
-    ctx.resolve(person.ref, 'person', id)
+    ctx.resolve(person.ref, 'person', planned.id)
     ctx.summary.people.created++
   }
 }
 
-export function applyOrganizations(
+export async function applyOrganizations(
   ctx: ApplyContext,
   organizations: ExtractionResult['organizations'],
-): void {
+  databaseIdentity: DatabaseIdentity,
+): Promise<void> {
   for (const organization of organizations) {
     if (!ctx.accepts(organization.confidence)) {
       ctx.suggest('organization', organization.ref, organization.name, organization.confidence)
@@ -71,23 +78,23 @@ export function applyOrganizations(
       ctx.summary.organizations.matched++
       continue
     }
-    const id = newId()
-    ctx.inserts.organizations.push(
-      db.insertInto('organizations').values({
-        id,
+    const planned = await planOrganizationInsert(
+      {
         name: organization.name,
         kind: organization.kind ?? null,
         domain: organization.domain ?? null,
         location: organization.location ?? null,
-      }),
+      },
+      databaseIdentity,
     )
+    ctx.inserts.organizations.push(...planned.statements)
     const candidate: OrganizationCandidate = {
-      id,
-      name: organization.name,
-      domain: organization.domain ?? null,
+      id: planned.id,
+      name: planned.clean.name,
+      domain: planned.clean.domain ?? null,
     }
     ctx.candidates.organizations.push(candidate)
-    ctx.resolve(organization.ref, 'organization', id)
+    ctx.resolve(organization.ref, 'organization', planned.id)
     ctx.summary.organizations.created++
   }
 }

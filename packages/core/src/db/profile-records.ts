@@ -1,0 +1,191 @@
+import type { Compilable } from 'kysely'
+import {
+  validateNewOrganization,
+  validateOrganizationPatch,
+  type NewOrganization,
+  type OrganizationPatch,
+} from '../domains/organizations/validators'
+import {
+  validateNewPerson,
+  validatePersonPatch,
+  type NewPerson,
+  type PersonPatch,
+} from '../domains/people/validators'
+import { contentChunkProjection } from '../ingest/content-projection'
+import {
+  ORGANIZATION_PROFILE_COLUMNS,
+  PERSON_PROFILE_COLUMNS,
+  organizationProfileText,
+  personProfileText,
+} from '../ingest/entity-profile'
+import { db, dbForDatabase } from './client'
+import { batch } from './commands'
+import { newId } from './id'
+import { activeDatabaseIdentity, type DatabaseIdentity } from './identity'
+import { updateRecord } from './records'
+import { nowIso } from './time'
+
+export interface PlannedProfileInsert<T> {
+  id: string
+  clean: T
+  statements: Compilable[]
+}
+
+/**
+ * Validate a new person and compile the insert + profile `content_chunks`
+ * statements for inclusion in an atomic `batch(...)`.
+ */
+export async function planPersonInsert(
+  input: NewPerson,
+  identity: DatabaseIdentity,
+  id = newId(),
+): Promise<PlannedProfileInsert<NewPerson>> {
+  const clean = validateNewPerson(input)
+  const projection = await contentChunkProjection('person', id, personProfileText(clean), {
+    databaseIdentity: identity,
+    readExisting: false,
+  })
+  return {
+    id,
+    clean,
+    statements: [
+      db.insertInto('people').values({ ...clean, id }),
+      ...projection.statements,
+    ],
+  }
+}
+
+/**
+ * Validate a new organization and compile the insert + profile `content_chunks`
+ * statements for inclusion in an atomic `batch(...)`.
+ */
+export async function planOrganizationInsert(
+  input: NewOrganization,
+  identity: DatabaseIdentity,
+  id = newId(),
+): Promise<PlannedProfileInsert<NewOrganization>> {
+  const clean = validateNewOrganization(input)
+  const projection = await contentChunkProjection(
+    'organization',
+    id,
+    organizationProfileText(clean),
+    {
+      databaseIdentity: identity,
+      readExisting: false,
+    },
+  )
+  return {
+    id,
+    clean,
+    statements: [
+      db.insertInto('organizations').values({ ...clean, id }),
+      ...projection.statements,
+    ],
+  }
+}
+
+/** Create a person and its profile chunks atomically in one captured brain. */
+export async function createPersonProfileRecord(
+  input: NewPerson,
+  expectedIdentity?: DatabaseIdentity,
+): Promise<string> {
+  const clean = validateNewPerson(input)
+  const identity = expectedIdentity ?? (await activeDatabaseIdentity())
+  const planned = await planPersonInsert(clean, identity)
+  await batch(planned.statements, identity)
+  return planned.id
+}
+
+/** Create an organization and its profile chunks atomically in one captured brain. */
+export async function createOrganizationProfileRecord(
+  input: NewOrganization,
+  expectedIdentity?: DatabaseIdentity,
+): Promise<string> {
+  const clean = validateNewOrganization(input)
+  const identity = expectedIdentity ?? (await activeDatabaseIdentity())
+  const planned = await planOrganizationInsert(clean, identity)
+  await batch(planned.statements, identity)
+  return planned.id
+}
+
+/**
+ * Update a person; profile-field patches refresh search chunks atomically in
+ * the captured brain. Non-profile edits skip the chunk projection.
+ */
+export async function updatePersonProfileRecord(
+  id: string,
+  patch: PersonPatch,
+  expectedIdentity?: DatabaseIdentity,
+): Promise<number> {
+  const clean = validatePersonPatch(patch)
+  const changesProfile = PERSON_PROFILE_COLUMNS.some((column) => clean[column] !== undefined)
+  if (!changesProfile) return updateRecord('people', id, clean, expectedIdentity)
+
+  const identity = expectedIdentity ?? (await activeDatabaseIdentity())
+  const existing = await dbForDatabase(identity)
+    .selectFrom('people')
+    .select(PERSON_PROFILE_COLUMNS)
+    .where('id', '=', id)
+    .executeTakeFirst()
+  if (!existing) return 0
+
+  const projection = await contentChunkProjection(
+    'person',
+    id,
+    personProfileText(existing, clean),
+    { databaseIdentity: identity },
+  )
+  const [affected] = await batch(
+    [
+      db
+        .updateTable('people')
+        .set({ ...clean, updatedAt: nowIso() })
+        .where('id', '=', id),
+      ...projection.statements,
+    ],
+    identity,
+  )
+  return affected ?? 0
+}
+
+/**
+ * Update an organization; profile-field patches refresh search chunks atomically
+ * in the captured brain. Non-profile edits skip the chunk projection.
+ */
+export async function updateOrganizationProfileRecord(
+  id: string,
+  patch: OrganizationPatch,
+  expectedIdentity?: DatabaseIdentity,
+): Promise<number> {
+  const clean = validateOrganizationPatch(patch)
+  const changesProfile = ORGANIZATION_PROFILE_COLUMNS.some(
+    (column) => clean[column] !== undefined,
+  )
+  if (!changesProfile) return updateRecord('organizations', id, clean, expectedIdentity)
+
+  const identity = expectedIdentity ?? (await activeDatabaseIdentity())
+  const existing = await dbForDatabase(identity)
+    .selectFrom('organizations')
+    .select(ORGANIZATION_PROFILE_COLUMNS)
+    .where('id', '=', id)
+    .executeTakeFirst()
+  if (!existing) return 0
+
+  const projection = await contentChunkProjection(
+    'organization',
+    id,
+    organizationProfileText(existing, clean),
+    { databaseIdentity: identity },
+  )
+  const [affected] = await batch(
+    [
+      db
+        .updateTable('organizations')
+        .set({ ...clean, updatedAt: nowIso() })
+        .where('id', '=', id),
+      ...projection.statements,
+    ],
+    identity,
+  )
+  return affected ?? 0
+}
