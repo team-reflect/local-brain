@@ -24,7 +24,7 @@ export function RouteContent({ route }: { route: Route }): ReactNode {
     case 'projects':
       return <ProjectsSurface />
     case 'chat':
-      return <ChatSurface conversationId={route.conversationId} />
+      return <ChatSurface conversationId={route.conversationId} initialQuery={route.initialQuery} />
     case 'person':
       return <NetworkSurface tab="people" detail={{ kind: 'person', id: route.id }} />
     case 'organization':

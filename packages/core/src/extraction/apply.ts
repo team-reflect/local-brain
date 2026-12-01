@@ -1,5 +1,9 @@
 import { batch } from '../db/commands'
-import { activeDatabaseIdentity, assertActiveDatabaseIdentity } from '../db/identity'
+import {
+  activeDatabaseIdentity,
+  assertActiveDatabaseIdentity,
+  type DatabaseIdentity,
+} from '../db/identity'
 import { recomputeRelationshipIntelligence } from '../domains/relationships/recompute'
 import { type ExtractionResult, validateExtraction } from './contracts'
 import {
@@ -44,6 +48,8 @@ export interface ApplyOptions {
    * no confidence are always written. Default: 0 (write everything).
    */
   minConfidence?: number
+  /** Pin all reads and writes to a brain identity captured before model work. */
+  databaseIdentity?: DatabaseIdentity
 }
 
 export async function applyExtraction(
@@ -51,7 +57,7 @@ export async function applyExtraction(
   result: ExtractionResult,
   options: ApplyOptions = {},
 ): Promise<ApplySummary> {
-  const databaseIdentity = await activeDatabaseIdentity()
+  const databaseIdentity = options.databaseIdentity ?? (await activeDatabaseIdentity())
   const problems = validateExtraction(result)
   if (problems.length > 0) {
     throw new Error(`invalid extraction result: ${problems.join('; ')}`)
@@ -74,8 +80,8 @@ export async function applyExtraction(
   )
 
   // Resolve the network entities (refs → rows) before anything depends on them.
-  applyPeople(ctx, result.people)
-  applyOrganizations(ctx, result.organizations)
+  await applyPeople(ctx, result.people, databaseIdentity)
+  await applyOrganizations(ctx, result.organizations, databaseIdentity)
   applyProjects(ctx, result.projects)
   await applyAffiliations(ctx, result.affiliations, databaseIdentity)
   await applyTasks(ctx, result.tasks, databaseIdentity)

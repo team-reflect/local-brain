@@ -1,41 +1,36 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
-import { archiveConversation, listConversations, listMessages } from '@local-brain/core'
-import { PALETTE_SEARCH_QUERY_KEY } from './search'
-import { EMBEDDINGS_STATUS_KEY } from './embeddings'
+import {
+  archiveConversation,
+  listConversations,
+  listMessages,
+  updateConversationTitle,
+} from '@local-brain/core'
+import { invalidateBrainRecordQueries, queryKeys } from './keys'
 
 export function invalidateChatTurnQueries(queryClient: QueryClient, chatId: string): void {
-  for (const queryKey of [
-    ['chat-conversations'],
-    ['chat-messages', chatId],
-    ['self'],
-    ['people'],
-    ['person'],
-    ['organizations'],
-    ['organization'],
-    ['projects'],
-    ['project-summaries'],
-    ['project'],
-    ['tasks'],
-    ['task'],
-    ['task-assignees'],
-    ['interactions'],
-    ['interaction'],
-    ['upcoming-events'],
-    ['record-preview'],
-    ['memories'],
-    ['quick-search'],
-    PALETTE_SEARCH_QUERY_KEY,
-    ['graph'],
-    ['daily-brief-note'],
-    EMBEDDINGS_STATUS_KEY,
-  ]) {
-    void queryClient.invalidateQueries({ queryKey })
-  }
+  void queryClient.invalidateQueries({ queryKey: queryKeys.chatConversations() })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.chatMessages(chatId) })
+  void invalidateBrainRecordQueries(queryClient)
 }
 
 export function useConversations() {
-  return useQuery({ queryKey: ['chat-conversations'], queryFn: () => listConversations() })
+  return useQuery({
+    queryKey: queryKeys.chatConversations(),
+    queryFn: () => listConversations(),
+  })
+}
+
+export function useRenameConversation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, title }: { id: string; title: string }) =>
+      updateConversationTitle(id, title),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.chatConversations() })
+    },
+    meta: { affectsChunks: false },
+  })
 }
 
 export function useDeleteConversation() {
@@ -43,15 +38,16 @@ export function useDeleteConversation() {
   return useMutation({
     mutationFn: (id: string) => archiveConversation(id),
     onSuccess: (_count, id) => {
-      void queryClient.invalidateQueries({ queryKey: ['chat-conversations'] })
-      void queryClient.invalidateQueries({ queryKey: ['chat-messages', id] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.chatConversations() })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.chatMessages(id) })
     },
+    meta: { affectsChunks: false },
   })
 }
 
 export function useMessages(conversationId: string | undefined) {
   return useQuery({
-    queryKey: ['chat-messages', conversationId ?? null],
+    queryKey: queryKeys.chatMessages(conversationId ?? null),
     queryFn: () => (conversationId ? listMessages(conversationId) : Promise.resolve([])),
     enabled: conversationId !== undefined,
   })

@@ -1,5 +1,6 @@
-import type { ComponentProps, ReactNode } from 'react'
+import { useState, type ComponentProps, type ReactNode } from 'react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
+import { useBlockingModal } from '../../lib/commands/use-blocking-modal'
 import { cn } from '../../lib/utils'
 
 /**
@@ -9,12 +10,38 @@ import { cn } from '../../lib/utils'
  * unlike the previous copies — gets focus trap, focus restore on close, scroll
  * lock, Escape, and outside-click dismissal for free from Radix.
  *
+ * Automatically suppresses global app shortcuts via {@link useBlockingModal}
+ * while open (pass `blocking={false}` to opt out).
+ *
  * The card is top-aligned by default (`pt-[12vh]`, the app's historical
  * placement); pass `placement="center"` for vertically centred surfaces such as
  * the blocking first-run gate. Width is left to each consumer's `className`.
  */
-function Dialog(props: ComponentProps<typeof DialogPrimitive.Root>): ReactNode {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />
+function Dialog({
+  blocking = true,
+  open,
+  defaultOpen,
+  onOpenChange,
+  ...props
+}: ComponentProps<typeof DialogPrimitive.Root> & {
+  /** Whether opening this dialog suppresses global keyboard shortcuts. Defaults to `true`. */
+  blocking?: boolean
+}): ReactNode {
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(Boolean(defaultOpen))
+  const isOpen = open ?? uncontrolledOpen
+  useBlockingModal(blocking && isOpen)
+  return (
+    <DialogPrimitive.Root
+      data-slot="dialog"
+      {...(open === undefined ? {} : { open })}
+      {...(defaultOpen === undefined ? {} : { defaultOpen })}
+      onOpenChange={(nextOpen) => {
+        if (open === undefined) setUncontrolledOpen(nextOpen)
+        onOpenChange?.(nextOpen)
+      }}
+      {...props}
+    />
+  )
 }
 
 function DialogTrigger(props: ComponentProps<typeof DialogPrimitive.Trigger>): ReactNode {

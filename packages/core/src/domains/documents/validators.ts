@@ -1,7 +1,11 @@
+import type { Documents } from '@local-brain/db'
+import type { NewRecord, RecordPatch } from '../../db/records'
 import { normalizeText } from '../../ingest/chunk'
 import { squish, trimToNull } from '../../text/normalize'
 import { ValidationError } from '../../validation'
-import type { NewDocument, DocumentPatch } from './setters'
+
+export type NewDocument = NewRecord<Documents>
+export type DocumentPatch = RecordPatch<Documents>
 
 /**
  * Normalize and validate a document write. The SQLite schema makes both `title`

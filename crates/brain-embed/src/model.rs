@@ -24,6 +24,22 @@ pub trait TextEmbedder {
     }
 }
 
+fn validate_output_vector(label: &str, vector: &[f32]) -> Result<(), EmbedError> {
+    if vector.len() != VECTOR_DIM {
+        return Err(EmbedError::InvalidDimension {
+            chunk_id: label.to_string(),
+            actual: vector.len(),
+            expected: VECTOR_DIM,
+        });
+    }
+    if vector.iter().any(|value| !value.is_finite()) {
+        return Err(EmbedError::Model(format!(
+            "embedding model returned non-finite float for {label}"
+        )));
+    }
+    Ok(())
+}
+
 /// Local in-process EmbeddingGemma 300M Q8_0 embedder backed by `llama-cpp-2`.
 pub struct LocalEmbedder {
     model: Model,
@@ -117,13 +133,7 @@ impl LocalEmbedder {
     /// unit vector using the document prompt.
     pub fn embed_document(&mut self, text: &str) -> Result<Vec<f32>, EmbedError> {
         let vector = self.model.embed_document(text)?;
-        if vector.len() != VECTOR_DIM {
-            return Err(EmbedError::InvalidDimension {
-                chunk_id: "document".to_string(),
-                actual: vector.len(),
-                expected: VECTOR_DIM,
-            });
-        }
+        validate_output_vector("document", &vector)?;
         Ok(vector)
     }
 
@@ -131,13 +141,7 @@ impl LocalEmbedder {
     /// vector using the query prompt.
     pub fn embed_query(&mut self, query: &str) -> Result<Vec<f32>, EmbedError> {
         let vector = self.model.embed_query(query)?;
-        if vector.len() != VECTOR_DIM {
-            return Err(EmbedError::InvalidDimension {
-                chunk_id: "query".to_string(),
-                actual: vector.len(),
-                expected: VECTOR_DIM,
-            });
-        }
+        validate_output_vector("query", &vector)?;
         Ok(vector)
     }
 }
@@ -149,5 +153,57 @@ impl TextEmbedder for LocalEmbedder {
 
     fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, EmbedError> {
         LocalEmbedder::embed_query(self, text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct StubEmbedder;
+
+    impl TextEmbedder for StubEmbedder {
+        fn embed_document(&mut self, text: &str) -> Result<Vec<f32>, EmbedError> {
+            let mut vec = vec![0.0f32; VECTOR_DIM];
+            vec[0] = text.len() as f32;
+            Ok(vec)
+        }
+
+        fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, EmbedError> {
+            let mut vec = vec![0.0f32; VECTOR_DIM];
+            vec[1] = text.len() as f32;
+            Ok(vec)
+        }
+    }
+
+    #[test]
+    fn default_embed_documents_maps_in_order() {
+        let mut embedder = StubEmbedder;
+        let vectors = embedder
+            .embed_documents(&["a".to_string(), "bcd".to_string()])
+            .unwrap();
+        assert_eq!(vectors.len(), 2);
+        assert_eq!(vectors[0][0], 1.0);
+        assert_eq!(vectors[1][0], 3.0);
+    }
+
+    #[test]
+    fn validate_output_vector_rejects_wrong_dim_and_non_finite_values() {
+        assert!(validate_output_vector("document", &vec![0.5f32; VECTOR_DIM]).is_ok());
+
+        let bad_dim = validate_output_vector("query", &[1.0, 2.0]);
+        assert!(matches!(
+            bad_dim,
+            Err(EmbedError::InvalidDimension { actual: 2, .. })
+        ));
+
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut vec = vec![0.0f32; VECTOR_DIM];
+            vec[0] = bad;
+            assert!(matches!(
+                validate_output_vector("document", &vec),
+                Err(EmbedError::Model(_))
+            ));
+        }
     }
 }

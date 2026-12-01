@@ -1,12 +1,11 @@
-// Real-SQLite coverage for UI/Chat corrections to CLI-enriched entity chunks.
+// Real-SQLite coverage for person/organization profile chunk creation and
+// in-place chunk refreshes after corrections.
 
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   createOrganization,
   createPerson,
   db,
-  execute,
-  newId,
   searchRecordCandidates,
   updateOrganization,
   updatePerson,
@@ -18,7 +17,7 @@ describe('entity content projection (real SQLite)', () => {
     installSqliteBridge(freshDatabase())
   })
 
-  it('refreshes canonical person and organization chunks after corrections', async () => {
+  it('creates canonical person and organization chunks immediately and refreshes them on update', async () => {
     const personId = await createPerson({
       fullName: 'Mutable Person',
       summary: 'The obsolete labradorite specialty is wrong.',
@@ -27,28 +26,27 @@ describe('entity content projection (real SQLite)', () => {
       name: 'Mutable Organization',
       summary: 'The obsolete moonstone market is wrong.',
     })
-    const personChunkId = newId()
-    const organizationChunkId = newId()
-    await execute(
-      db.insertInto('contentChunks').values({
-        id: personChunkId,
-        recordType: 'person',
-        recordId: personId,
-        chunkIndex: 0,
-        text: 'Mutable Person The obsolete labradorite specialty is wrong.',
-        contentHash: 'old-person-hash',
-      }),
-    )
-    await execute(
-      db.insertInto('contentChunks').values({
-        id: organizationChunkId,
-        recordType: 'organization',
-        recordId: organizationId,
-        chunkIndex: 0,
-        text: 'Mutable Organization The obsolete moonstone market is wrong.',
-        contentHash: 'old-organization-hash',
-      }),
-    )
+
+    const initialChunks = await db
+      .selectFrom('contentChunks')
+      .select(['id', 'recordType', 'recordId', 'text', 'contentHash'])
+      .where('recordType', 'in', ['person', 'organization'])
+      .orderBy('recordType')
+      .execute()
+    expect(initialChunks).toHaveLength(2)
+
+    const initialPersonChunk = initialChunks.find((chunk) => chunk.recordType === 'person')
+    const initialOrgChunk = initialChunks.find((chunk) => chunk.recordType === 'organization')
+    expect(initialPersonChunk).toMatchObject({
+      recordId: personId,
+      text: expect.stringContaining('labradorite'),
+    })
+    expect(initialOrgChunk).toMatchObject({
+      recordId: organizationId,
+      text: expect.stringContaining('moonstone'),
+    })
+    await expectRef('labradorite', `person:${personId}`)
+    await expectRef('moonstone', `organization:${organizationId}`)
 
     await updatePerson(personId, { summary: 'The current aventurine specialty is correct.' })
     await updateOrganization(organizationId, {
@@ -58,21 +56,25 @@ describe('entity content projection (real SQLite)', () => {
     const chunks = await db
       .selectFrom('contentChunks')
       .select(['id', 'recordType', 'text', 'contentHash'])
-      .where('id', 'in', [personChunkId, organizationChunkId])
+      .where('id', 'in', [initialPersonChunk.id, initialOrgChunk.id])
       .orderBy('recordType')
       .execute()
     expect(chunks).toHaveLength(2)
     expect(chunks.find((chunk) => chunk.recordType === 'person')).toMatchObject({
-      id: personChunkId,
+      id: initialPersonChunk.id,
       text: expect.stringContaining('aventurine'),
     })
     expect(chunks.find((chunk) => chunk.recordType === 'organization')).toMatchObject({
-      id: organizationChunkId,
+      id: initialOrgChunk.id,
       text: expect.stringContaining('sunstone'),
     })
     expect(chunks.map((chunk) => chunk.text).join(' ')).not.toMatch(/labradorite|moonstone/)
-    expect(chunks.map((chunk) => chunk.contentHash)).not.toContain('old-person-hash')
-    expect(chunks.map((chunk) => chunk.contentHash)).not.toContain('old-organization-hash')
+    expect(chunks.find((chunk) => chunk.recordType === 'person')?.contentHash).not.toBe(
+      initialPersonChunk.contentHash,
+    )
+    expect(chunks.find((chunk) => chunk.recordType === 'organization')?.contentHash).not.toBe(
+      initialOrgChunk.contentHash,
+    )
 
     await expectRefAbsent('labradorite', `person:${personId}`)
     await expectRefAbsent('moonstone', `organization:${organizationId}`)

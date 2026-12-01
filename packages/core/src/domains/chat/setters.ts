@@ -197,11 +197,16 @@ export async function replaceChatAssistantMessage(
   return affected ?? 0
 }
 
-export function archiveConversation(id: string, archivedAt = nowIso()): Promise<number> {
+export function archiveConversation(
+  id: string,
+  archivedAt = nowIso(),
+  expectedIdentity?: DatabaseIdentity,
+): Promise<number> {
   return execute(
     db
       .updateTable('chatConversations')
       .set({ archivedAt, updatedAt: archivedAt })
       .where('id', '=', id),
+    expectedIdentity,
   )
 }

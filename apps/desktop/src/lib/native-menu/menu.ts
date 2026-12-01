@@ -1,4 +1,3 @@
-import { isTauri } from '@tauri-apps/api/core'
 import {
   Menu,
   Submenu,
@@ -6,6 +5,7 @@ import {
   type PredefinedMenuItemOptions,
 } from '@tauri-apps/api/menu'
 import { APP_COMMANDS } from '../commands/app-commands'
+import { isMacosDesktop } from '../window-chrome'
 import { bindingToAccelerator } from './accelerator'
 import { dispatchMenuCommand } from './dispatch'
 
@@ -54,7 +54,7 @@ export function appMenuLayout(): AppSubmenuLayout[] {
     },
     {
       text: 'File',
-      entries: [predefined('CloseWindow')],
+      entries: [command('task.create'), separator(), predefined('CloseWindow')],
     },
     {
       text: 'Edit',
@@ -78,7 +78,9 @@ export function appMenuLayout(): AppSubmenuLayout[] {
         command('go.tasks'),
         command('go.network'),
         command('go.projects'),
+        command('go.graph'),
         command('go.chat'),
+        command('go.brain'),
         separator(),
         command('history.back'),
         command('history.forward'),
@@ -124,15 +126,6 @@ function entryOptions(entry: AppMenuEntry): MenuItemOptions | PredefinedMenuItem
   return entry.kind === 'command'
     ? menuItemOptions(entry.commandId, entry.text)
     : { item: entry.item, ...(entry.text === undefined ? {} : { text: entry.text }) }
-}
-
-function isMacosDesktop(): boolean {
-  return (
-    isTauri() &&
-    typeof navigator !== 'undefined' &&
-    navigator.userAgent.includes('Macintosh') &&
-    navigator.maxTouchPoints === 0
-  )
 }
 
 /** Install the native macOS application menu, replacing Tauri's default menu. */

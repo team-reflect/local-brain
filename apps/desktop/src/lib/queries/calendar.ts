@@ -18,6 +18,8 @@ import {
   type LiveCalendarEvent,
 } from '@local-brain/core'
 
+import { queryKeys } from './keys'
+
 async function isSameActiveBrain(expected: DatabaseIdentity): Promise<boolean> {
   try {
     const current = await activeDatabaseIdentity()
@@ -34,11 +36,11 @@ async function isSameActiveBrain(expected: DatabaseIdentity): Promise<boolean> {
  * calendar selection settings, and live `calendar:changed` invalidation.
  */
 
-export const CALENDAR_QUERY_PREFIX = ['calendar'] as const
-export const CALENDAR_AUTH_KEY = ['calendar', 'authorization'] as const
-export const CALENDAR_SETTINGS_KEY = ['calendar', 'settings'] as const
-export const CALENDARS_KEY = ['calendar', 'calendars'] as const
-export const CALENDAR_LIVE_EVENTS_PREFIX = ['calendar', 'live-events'] as const
+export const CALENDAR_QUERY_PREFIX = queryKeys.calendar()
+export const CALENDAR_AUTH_KEY = queryKeys.calendarAuthorization()
+export const CALENDAR_SETTINGS_KEY = queryKeys.calendarSettings()
+export const CALENDARS_KEY = queryKeys.calendars()
+export const CALENDAR_LIVE_EVENTS_PREFIX = queryKeys.calendarLiveEvents()
 
 /** Query the current macOS EventKit calendar authorization status. */
 export function useCalendarAuthorization() {
@@ -116,6 +118,7 @@ export function useSetCalendarSettings() {
       void queryClient.invalidateQueries({ queryKey: CALENDAR_SETTINGS_KEY })
       void queryClient.invalidateQueries({ queryKey: CALENDAR_LIVE_EVENTS_PREFIX })
     },
+    meta: { affectsChunks: false },
   })
 }
 
@@ -172,6 +175,7 @@ export function useConnectCalendar() {
         void queryClient.invalidateQueries({ queryKey: CALENDAR_AUTH_KEY })
       }
     },
+    meta: { affectsChunks: false },
   })
 }
 
@@ -179,6 +183,7 @@ export function useConnectCalendar() {
 export function useOpenCalendarSystemSettings() {
   return useMutation({
     mutationFn: openCalendarSystemSettings,
+    meta: { affectsChunks: false },
   })
 }
 

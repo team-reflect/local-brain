@@ -1,5 +1,25 @@
-export { getSetting, getSettingRaw, listSettings, type SettingEntry } from './getters'
+export {
+  getSetting,
+  getSettingRaw,
+  getValidatedSetting,
+  listSettings,
+  type SettingEntry,
+} from './getters'
 export { setSetting, deleteSetting } from './setters'
+export {
+  MODEL_PREFERRED_CLI_KEY,
+  MODEL_CLI_MODELS_KEY,
+  MODEL_CLI_BINARY_PATHS_KEY,
+  DEFAULT_MODEL_SETTINGS,
+  cliProviderStringMapSchema,
+  preferredCliProviderSchema,
+  getModelSettings,
+  setModelSettings,
+  updateModelSettings,
+  type CliProviderStringMap,
+  type ModelSettings,
+  type ModelSettingsPatch,
+} from './model'
 export {
   CALENDAR_SETTINGS_KEY,
   DEFAULT_CALENDAR_SETTINGS,

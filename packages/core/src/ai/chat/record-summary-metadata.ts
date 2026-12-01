@@ -61,10 +61,13 @@ function boundedMetadataValue(
   if (typeof value === 'object') {
     const bounded: Record<string, unknown> = {}
     for (const [key, item] of Object.entries(value).slice(0, METADATA_OBJECT_KEY_LIMIT)) {
-      if (budget.remaining <= 0) break
-      budget.remaining -= Math.min(key.length, budget.remaining)
-      const next = boundedMetadataValue(item, budget, depth + 1)
-      if (next !== undefined) bounded[key] = next
+      if (budget.remaining <= key.length) continue
+      const childBudget: MetadataBudget = { remaining: budget.remaining - key.length }
+      const next = boundedMetadataValue(item, childBudget, depth + 1)
+      if (next !== undefined) {
+        bounded[key] = next
+        budget.remaining = childBudget.remaining
+      }
     }
     return Object.keys(bounded).length > 0 ? bounded : undefined
   }
@@ -76,10 +79,13 @@ export function cleanMetadata(values: Record<string, unknown>): Record<string, u
   const metadata: Record<string, unknown> = {}
   const budget: MetadataBudget = { remaining: METADATA_TOTAL_TEXT_LIMIT }
   for (const [key, value] of Object.entries(values)) {
-    if (budget.remaining <= 0) break
-    budget.remaining -= Math.min(key.length, budget.remaining)
-    const bounded = boundedMetadataValue(value, budget)
-    if (bounded !== undefined) metadata[key] = bounded
+    if (budget.remaining <= key.length) continue
+    const childBudget: MetadataBudget = { remaining: budget.remaining - key.length }
+    const bounded = boundedMetadataValue(value, childBudget)
+    if (bounded !== undefined) {
+      metadata[key] = bounded
+      budget.remaining = childBudget.remaining
+    }
   }
   return metadata
 }

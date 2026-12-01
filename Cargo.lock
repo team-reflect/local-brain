@@ -425,6 +425,9 @@ dependencies = [
  "dirs",
  "rusqlite",
  "rusqlite_migration",
+ "serde",
+ "serde_json",
+ "sha2",
  "sqlite-vec",
  "tempfile",
 ]
@@ -2354,10 +2357,10 @@ dependencies = [
  "brain-calendar",
  "brain-embed",
  "brain-schema",
+ "dirs",
  "rusqlite",
  "serde",
  "serde_json",
- "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -2365,7 +2368,6 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-updater",
  "tempfile",
- "time",
  "window-vibrancy",
 ]
 

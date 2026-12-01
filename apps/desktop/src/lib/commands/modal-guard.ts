@@ -21,3 +21,8 @@ export function pushBlockingModal(): () => void {
 export function blockingModalOpen(): boolean {
   return openCount > 0
 }
+
+/** @internal Reset open blocking modal count between test runs. */
+export function resetBlockingModalsState(): void {
+  openCount = 0
+}

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 import type { UIMessage } from 'ai'
-import { z } from 'zod'
 import type {
   ChatConversation,
   ChatMessage,
@@ -19,6 +18,7 @@ import type { ToolApprovalResponse } from '../components/chat/chat-tool-chip'
 import { handleChatToolApprovalResponse } from '../lib/ai/chat-approval'
 import type { ChatAttachment } from '../lib/ai/chat-attachments'
 import type { LanguageModelSelection } from '../lib/ai/provider'
+import { parsePersistedUiMessage, streamingMessageHasContent } from '../lib/ai/ui-message-utils'
 import {
   useChatSettings,
   useCliAiDetection,
@@ -26,6 +26,8 @@ import {
   useSetChatModelSelection,
 } from '../lib/queries/settings'
 import type { Route } from '../routing/route'
+
+export { streamingMessageHasContent }
 
 /** Resume the latest conversation when idle for at most 6 hours; otherwise start fresh. */
 export const CHAT_IDLE_CUTOFF_MS = 6 * 60 * 60 * 1000
@@ -87,7 +89,7 @@ export interface ChatSurfaceRouterBridge {
 export interface ChatSurfaceSyncActions {
   updateRouterBridge: (bridge: ChatSurfaceRouterBridge) => void
   registerSurfaceMount: () => () => void
-  syncRouteConversation: (conversationId: string | undefined) => void
+  syncRouteConversation: (conversationId: string | undefined, initialQuery?: string | undefined) => void
 }
 
 export interface PendingAskState {
@@ -95,34 +97,15 @@ export interface PendingAskState {
   freshThreadReady: boolean
 }
 
-const uiMessageSchema = z
-  .object({
-    id: z.string(),
-    role: z.enum(['system', 'user', 'assistant']),
-    parts: z.array(z.record(z.string(), z.unknown())),
-  })
-  .passthrough()
-
 /** Convert a persisted SQLite chat message row into an AI SDK UIMessage. */
 export function toUiMessage(message: ChatMessage): UIMessage {
-  const parsed = uiMessageSchema.safeParse(message.uiMessageJson)
-  if (parsed.success) return parsed.data as unknown as UIMessage
-  return {
-    id: message.id,
-    role: message.role,
-    parts: [{ type: 'text', text: message.contentText, state: 'done' }],
-  }
-}
-
-/** Return true once the streaming assistant message contains visible text, reasoning, or tools. */
-export function streamingMessageHasContent(message: UIMessage | undefined): boolean {
-  if (!message || message.role !== 'assistant') return false
-  return message.parts.some((p) => {
-    const part = p as Record<string, unknown>
-    const type = String(part['type'] ?? '')
-    const text = String(part['text'] ?? '')
-    return ((type === 'text' || type === 'reasoning') && text.length > 0) || type.startsWith('tool-')
-  })
+  return (
+    parsePersistedUiMessage(message.uiMessageJson) ?? {
+      id: message.id,
+      role: message.role,
+      parts: [{ type: 'text', text: message.contentText, state: 'done' }],
+    }
+  )
 }
 
 /** Read a pending Ask handoff query from `?q=` or sessionStorage. */

@@ -1,6 +1,8 @@
 import { sql } from 'kysely'
 import { db } from '../db/client'
-import type { SourceRecordType } from './retrieve'
+import { RETRIEVABLE_SOURCE_KINDS, type SourceRecordType } from './types'
+
+const RETRIEVABLE_SOURCE_KINDS_SQL = sql.join(RETRIEVABLE_SOURCE_KINDS.map((kind) => sql`${kind}`))
 
 /** Stable typed relation filter accepted by record-level retrieval. */
 export interface RelatedRecordRef {
@@ -160,18 +162,12 @@ async function anchoredRelatedRows(ref: RelatedRecordRef): Promise<RelatedRow[]>
       JOIN content_chunks cc ON cc.id = er.chunk_id
       WHERE er.subject_type = ${recordType}
         AND er.subject_id = ${recordId}
-        AND cc.record_type IN (
-          'person', 'organization', 'organization_profile', 'project', 'task', 'document',
-          'interaction', 'interaction_transcript', 'ai_note', 'extracted_fact', 'memory', 'asset'
-        )
+        AND cc.record_type IN (${RETRIEVABLE_SOURCE_KINDS_SQL})
 
       UNION SELECT er.subject_type, er.subject_id
       FROM evidence_refs er
       JOIN content_chunks cc ON cc.id = er.chunk_id
-      WHERE er.subject_type IN (
-          'person', 'organization', 'organization_profile', 'project', 'task', 'document',
-          'interaction', 'interaction_transcript', 'ai_note', 'extracted_fact', 'memory', 'asset'
-        )
+      WHERE er.subject_type IN (${RETRIEVABLE_SOURCE_KINDS_SQL})
         AND (
           (cc.record_type = ${recordType} AND cc.record_id = ${recordId})
           OR (
@@ -198,10 +194,7 @@ async function anchoredRelatedRows(ref: RelatedRecordRef): Promise<RelatedRow[]>
       WHERE ${recordType} = 'task'
         AND id = ${recordId}
         AND source_record_id IS NOT NULL
-        AND source_record_type IN (
-          'person', 'organization', 'organization_profile', 'project', 'task', 'document',
-          'interaction', 'interaction_transcript', 'ai_note', 'extracted_fact', 'memory', 'asset'
-        )
+        AND source_record_type IN (${RETRIEVABLE_SOURCE_KINDS_SQL})
 
       UNION SELECT 'interaction_transcript', tr.id
       FROM tasks t

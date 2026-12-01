@@ -22,11 +22,13 @@ export function DetailPage<T>({
   query,
   notFoundTitle,
   errorTitle = 'Could not load this record',
+  className = 'mx-auto flex max-w-2xl flex-col gap-5',
   children,
 }: {
   query: DetailQuery<T>
   notFoundTitle: string
   errorTitle?: string
+  className?: string
   children: (data: T) => ReactNode
 }): ReactNode {
   if (query.isLoading && query.data == null) return <Loading />
@@ -41,7 +43,7 @@ export function DetailPage<T>({
   }
   if (query.data == null) return <EmptyState title={notFoundTitle} />
   return (
-    <div className="mx-auto flex max-w-2xl flex-col gap-5">
+    <div className={className}>
       {query.isError ? (
         <QueryError
           title={errorTitle}

@@ -3,10 +3,10 @@ import { db, dbForDatabase } from '../../db/client'
 import { batch, execute } from '../../db/commands'
 import { activeDatabaseIdentity, type DatabaseIdentity } from '../../db/identity'
 import { newId } from '../../db/id'
-import type { NewRecord, RecordPatch } from '../../db/records'
+import { archiveRecord, type NewRecord, type RecordPatch } from '../../db/records'
 import { nowIso } from '../../db/time'
 import { contentChunkProjection } from '../../ingest/content-projection'
-import { requireText } from '../../validation'
+import { requireText, ValidationError } from '../../validation'
 import { squish, trimToNull } from '../../text/normalize'
 
 /**
@@ -183,7 +183,7 @@ export function updateMemory(
       values.claim = normalizeClaim(patch.claim)
       const duplicateId = await findActiveMemoryByClaim(values.claim, identity)
       if (duplicateId && duplicateId !== id) {
-        throw new Error('An active memory with this claim already exists.')
+        throw new ValidationError('An active memory with this claim already exists.')
       }
     }
     if (values.claim === undefined) {
@@ -225,13 +225,11 @@ export function updateMemory(
 }
 
 /** Soft-delete a memory; its links and evidence stay for the record. */
-export function archiveMemory(id: string): Promise<number> {
-  return execute(
-    db
-      .updateTable('memories')
-      .set({ archivedAt: nowIso(), updatedAt: nowIso() })
-      .where('id', '=', id),
-  )
+export function archiveMemory(
+  id: string,
+  expectedIdentity?: DatabaseIdentity,
+): Promise<number> {
+  return archiveRecord('memories', id, expectedIdentity)
 }
 
 /**

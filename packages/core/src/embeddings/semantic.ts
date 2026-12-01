@@ -11,10 +11,16 @@ import {
   type ChunkFilters,
 } from '../retrieval/chunk-sources'
 import { normalizedEvidenceText } from '../retrieval/record-candidate-evidence'
-import type { NavigableRecordType } from '../retrieval/record-candidate-types'
-import type { RetrievedChunk, SourceRecordType } from '../retrieval/retrieve'
+import {
+  RRF_K,
+  type NavigableRecordType,
+  type RetrievedChunk,
+  type SourceRecordType,
+} from '../retrieval/types'
 import { sanitizeSnippet } from '../text/sanitize-snippet'
 import { EMBEDDING_MODEL_ID } from './model'
+
+export { RRF_K } from '../retrieval/types'
 
 /**
  * Semantic retrieval over the `chunk_vectors` (sqlite-vec) projection, plus the
@@ -44,9 +50,6 @@ const DEFAULT_RECORD_CHUNK_CAP = 2
  */
 export const MAX_COSINE_DISTANCE = 0.6
 
-/** Standard RRF damping constant. Larger = flatter contribution per rank. */
-export const RRF_K = 60
-
 interface SemanticHitRow {
   chunkId: string
   text: string
@@ -59,6 +62,8 @@ interface SemanticHitRow {
   navigationRecordId: string | null
   chunkIndex: number
   distance: number
+  knnCount?: number
+  knnMaxDistance?: number
 }
 
 interface SemanticChunk extends RetrievedChunk {
@@ -101,6 +106,10 @@ async function semanticRows(
       SELECT rowid, distance
       FROM chunk_vectors
       WHERE embedding MATCH ${vectorJson} AND k = ${k}
+    ),
+    knn_stats AS (
+      SELECT COUNT(*) AS knn_count, MAX(distance) AS knn_max_distance
+      FROM knn
     )
     SELECT
       cc.id           AS "chunkId",
@@ -113,8 +122,11 @@ async function semanticRows(
       ${chunkRecordDate}  AS "recordDate",
       ${chunkNavigationRecordType} AS "navigationRecordType",
       ${chunkNavigationRecordId} AS "navigationRecordId",
-      knn.distance               AS "distance"
+      knn.distance               AS "distance",
+      knn_stats.knn_count        AS "knnCount",
+      knn_stats.knn_max_distance AS "knnMaxDistance"
     FROM knn
+    CROSS JOIN knn_stats
     JOIN chunk_embeddings ce ON ce.id = knn.rowid AND ce.model_id = ${EMBEDDING_MODEL_ID}
     JOIN content_chunks cc   ON cc.id = ce.chunk_id AND cc.content_hash = ce.content_hash
     ${chunkRecordJoins}
@@ -123,6 +135,17 @@ async function semanticRows(
     ORDER BY knn.distance
   `.execute(db)
   return result.rows
+}
+
+function hasActiveChunkFilters(filters: ChunkFilters | undefined): boolean {
+  if (!filters) return false
+  return Boolean(
+    filters.recordTypes?.length ||
+      filters.kinds?.length ||
+      filters.after ||
+      filters.before ||
+      filters.recordKeys !== undefined,
+  )
 }
 
 function mapSemanticRows(rows: readonly SemanticHitRow[]): SemanticChunk[] {
@@ -210,11 +233,19 @@ export async function semanticHits(
   let k = initialK
 
   while (true) {
-    const hits = mapSemanticRows(await semanticRows(vectorJson, k, options.filters))
+    const rawRows = await semanticRows(vectorJson, k, options.filters)
+    const hits = mapSemanticRows(rawRows)
     if (!options.minUniqueRecords) return stripContentHash(hits.slice(0, options.limit))
 
     const uniqueRecords = new Set(hits.map((hit) => `${hit.recordType}:${hit.recordId}`)).size
-    if (uniqueRecords >= options.minUniqueRecords || k >= maxK) {
+    const lastRow = rawRows.at(-1)
+    const exhaustedPool =
+      (lastRow?.knnCount !== undefined && Number(lastRow.knnCount) < k) ||
+      (lastRow?.knnMaxDistance !== undefined &&
+        Number(lastRow.knnMaxDistance) > MAX_COSINE_DISTANCE) ||
+      (lastRow !== undefined && Number(lastRow.distance) > MAX_COSINE_DISTANCE) ||
+      (rawRows.length === 0 && !hasActiveChunkFilters(options.filters))
+    if (uniqueRecords >= options.minUniqueRecords || k >= maxK || exhaustedPool) {
       return stripContentHash(
         roundRobinUniqueChunks(
           hits,

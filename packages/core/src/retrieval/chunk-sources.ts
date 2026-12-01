@@ -1,4 +1,40 @@
 import { sql, type RawBuilder } from 'kysely'
+import { inclusiveUpperBound } from './types'
+
+/**
+ * SQL predicate checking whether a polymorphic `(record_type, record_id)`
+ * reference points to a live (non-archived) record. Unknown subject namespaces
+ * (for example `daily_brief`) have no archive lifecycle and remain visible.
+ */
+export function recordRefVisibleSql(
+  typeExpr: RawBuilder<unknown>,
+  idExpr: RawBuilder<unknown>,
+): RawBuilder<unknown> {
+  return sql`(
+    (${typeExpr} = 'person' AND EXISTS (SELECT 1 FROM people r WHERE r.id = ${idExpr} AND r.archived_at IS NULL))
+    OR (${typeExpr} = 'organization' AND EXISTS (SELECT 1 FROM organizations r WHERE r.id = ${idExpr} AND r.archived_at IS NULL))
+    OR (${typeExpr} = 'organization_profile' AND EXISTS (
+      SELECT 1 FROM organization_profiles op2
+      JOIN organizations o2 ON o2.id = op2.organization_id
+      WHERE op2.id = ${idExpr} AND o2.archived_at IS NULL
+    ))
+    OR (${typeExpr} = 'project' AND EXISTS (SELECT 1 FROM projects r WHERE r.id = ${idExpr} AND r.archived_at IS NULL))
+    OR (${typeExpr} = 'task' AND EXISTS (SELECT 1 FROM tasks r WHERE r.id = ${idExpr} AND r.archived_at IS NULL))
+    OR (${typeExpr} = 'document' AND EXISTS (SELECT 1 FROM documents r WHERE r.id = ${idExpr} AND r.archived_at IS NULL))
+    OR (${typeExpr} = 'interaction' AND EXISTS (SELECT 1 FROM interactions r WHERE r.id = ${idExpr} AND r.archived_at IS NULL))
+    OR (${typeExpr} = 'interaction_transcript' AND EXISTS (
+      SELECT 1 FROM interaction_transcripts tr2
+      JOIN interactions i2 ON i2.id = tr2.interaction_id
+      WHERE tr2.id = ${idExpr} AND i2.archived_at IS NULL
+    ))
+    OR (${typeExpr} = 'asset' AND EXISTS (SELECT 1 FROM assets r WHERE r.id = ${idExpr} AND r.archived_at IS NULL))
+    OR (${typeExpr} = 'memory' AND EXISTS (SELECT 1 FROM memories r WHERE r.id = ${idExpr} AND r.archived_at IS NULL))
+    OR (${typeExpr} NOT IN (
+      'person', 'organization', 'organization_profile', 'project', 'task',
+      'document', 'interaction', 'interaction_transcript', 'asset', 'memory'
+    ))
+  )`
+}
 
 /**
  * Shared SQL fragments for joining `content_chunks` back to their owning typed
@@ -81,7 +117,13 @@ export const chunkVisibilityFilter = sql`(
           AND ai_note_asset.id IS NOT NULL AND ai_note_asset.archived_at IS NULL)
         OR (an.subject_type NOT IN ('person', 'organization', 'project', 'task', 'document', 'interaction', 'asset'))
       ))
-    OR (cc.record_type = 'extracted_fact' AND ef.id IS NOT NULL AND ef.archived_at IS NULL)
+    OR (cc.record_type = 'extracted_fact' AND ef.id IS NOT NULL AND ef.archived_at IS NULL
+        AND ${recordRefVisibleSql(sql`ef.subject_type`, sql`ef.subject_id`)}
+        AND (
+          ef.source_record_type IS NULL
+          OR ef.source_record_id IS NULL
+          OR ${recordRefVisibleSql(sql`ef.source_record_type`, sql`ef.source_record_id`)}
+        ))
     OR (cc.record_type = 'memory' AND m.id IS NOT NULL AND m.archived_at IS NULL)
     OR (cc.record_type = 'asset' AND a.id IS NOT NULL AND a.archived_at IS NULL)
   )`
@@ -210,19 +252,6 @@ export interface ChunkFilters {
    * relationship filters into this list before any candidate LIMIT is applied.
    */
   recordKeys?: readonly string[]
-}
-
-const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
-
-/**
- * Expand a date-only upper bound to the end of that day so a `<=` string
- * comparison still includes records timestamped later on the same day. Without
- * this, `before: '2026-06-18'` would drop a record at `2026-06-18T09:00:00Z`
- * because `'2026-06-18T09:00:00Z' <= '2026-06-18'` is false. Full timestamps
- * pass through untouched.
- */
-function inclusiveUpperBound(before: string): string {
-  return DATE_ONLY.test(before) ? `${before}T23:59:59.999Z` : before
 }
 
 /**

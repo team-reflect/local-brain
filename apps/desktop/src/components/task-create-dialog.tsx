@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { AlertCircle } from 'lucide-react'
 import { OPEN_TASK_STATUSES } from '@local-brain/core'
-import { useBlockingModal } from '../lib/commands/use-blocking-modal'
 import { useCreateTask, useProjects } from '../lib/queries'
 import { sectionLabel } from '../lib/ui'
 import { errorMessage } from '../lib/utils'
@@ -42,8 +41,6 @@ export function TaskCreateDialog({
     projectId !== '' && projects.data?.some((project) => project.id === projectId)
       ? projectId
       : ''
-
-  useBlockingModal(open)
 
   useEffect(() => {
     if (!open) return

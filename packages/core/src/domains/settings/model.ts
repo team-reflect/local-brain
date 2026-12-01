@@ -1,9 +1,10 @@
 import { z } from 'zod'
 import { cliAiPreferenceSchema, type CliAiPreference } from '../../ai/provider-catalog'
-import { db } from '../../db/client'
 import { batch } from '../../db/commands'
+import { activeDatabaseIdentity, type DatabaseIdentity } from '../../db/identity'
 import { nowIso } from '../../db/time'
 import { getSetting } from './getters'
+import { setSettingQuery } from './setters'
 
 /**
  * Typed CLI-AI configuration stored in the `settings` table.
@@ -77,11 +78,11 @@ function normalizeModelSettings(input: ModelSettings): ModelSettings {
   }
 }
 
-export async function getModelSettings(): Promise<ModelSettings> {
+export async function getModelSettings(identity?: DatabaseIdentity): Promise<ModelSettings> {
   const [rawPreferred, rawModels, rawBinaryPaths] = await Promise.all([
-    getSetting<unknown>(MODEL_PREFERRED_CLI_KEY, DEFAULT_MODEL_SETTINGS.preferredProvider),
-    getSetting<unknown>(MODEL_CLI_MODELS_KEY, DEFAULT_MODEL_SETTINGS.models),
-    getSetting<unknown>(MODEL_CLI_BINARY_PATHS_KEY, DEFAULT_MODEL_SETTINGS.binaryPaths),
+    getSetting<unknown>(MODEL_PREFERRED_CLI_KEY, DEFAULT_MODEL_SETTINGS.preferredProvider, identity),
+    getSetting<unknown>(MODEL_CLI_MODELS_KEY, DEFAULT_MODEL_SETTINGS.models, identity),
+    getSetting<unknown>(MODEL_CLI_BINARY_PATHS_KEY, DEFAULT_MODEL_SETTINGS.binaryPaths, identity),
   ])
   return {
     preferredProvider: preferredCliProviderSchema.parse(rawPreferred),
@@ -90,31 +91,33 @@ export async function getModelSettings(): Promise<ModelSettings> {
   }
 }
 
-function setSettingQuery(key: string, value: unknown, updatedAt: string) {
-  const valueJson = JSON.stringify(value ?? null)
-  return db
-    .insertInto('settings')
-    .values({ key, valueJson, updatedAt })
-    .onConflict((oc) => oc.column('key').doUpdateSet({ valueJson, updatedAt }))
-}
-
-export async function setModelSettings(next: ModelSettings): Promise<void> {
+export async function setModelSettings(
+  next: ModelSettings,
+  expectedIdentity?: DatabaseIdentity,
+): Promise<void> {
   const normalized = normalizeModelSettings(next)
   const updatedAt = nowIso()
-  await batch([
-    setSettingQuery(MODEL_PREFERRED_CLI_KEY, normalized.preferredProvider, updatedAt),
-    setSettingQuery(MODEL_CLI_MODELS_KEY, normalized.models, updatedAt),
-    setSettingQuery(MODEL_CLI_BINARY_PATHS_KEY, normalized.binaryPaths, updatedAt),
-  ])
+  await batch(
+    [
+      setSettingQuery(MODEL_PREFERRED_CLI_KEY, normalized.preferredProvider, updatedAt),
+      setSettingQuery(MODEL_CLI_MODELS_KEY, normalized.models, updatedAt),
+      setSettingQuery(MODEL_CLI_BINARY_PATHS_KEY, normalized.binaryPaths, updatedAt),
+    ],
+    expectedIdentity,
+  )
 }
 
 let modelSettingsUpdateQueue: Promise<void> = Promise.resolve()
 
-export function updateModelSettings(patch: ModelSettingsPatch): Promise<ModelSettings> {
+export function updateModelSettings(
+  patch: ModelSettingsPatch,
+  expectedIdentity?: DatabaseIdentity,
+): Promise<ModelSettings> {
   const run = modelSettingsUpdateQueue
     .catch(() => undefined)
     .then(async () => {
-      const current = await getModelSettings()
+      const identity = expectedIdentity ?? (await activeDatabaseIdentity())
+      const current = await getModelSettings(identity)
       const next = normalizeModelSettings({
         preferredProvider: patch.preferredProvider ?? current.preferredProvider,
         models: {
@@ -133,7 +136,7 @@ export function updateModelSettings(patch: ModelSettingsPatch): Promise<ModelSet
               : current.binaryPaths.codex,
         },
       })
-      await setModelSettings(next)
+      await setModelSettings(next, identity)
       return next
     })
   modelSettingsUpdateQueue = run.then(

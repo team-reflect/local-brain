@@ -1,4 +1,6 @@
-import { db } from '../../db/client'
+import type { ZodType } from 'zod'
+import { db, dbForDatabase } from '../../db/client'
+import type { DatabaseIdentity } from '../../db/identity'
 
 /**
  * The `settings` table is a typed key/value store: `value_json` holds a JSON
@@ -7,8 +9,12 @@ import { db } from '../../db/client'
  * Secrets never belong in the `settings` table.
  */
 
-export async function getSettingRaw(key: string): Promise<unknown> {
-  const row = await db
+export async function getSettingRaw(
+  key: string,
+  identity?: DatabaseIdentity,
+): Promise<unknown> {
+  const readDb = identity ? dbForDatabase(identity) : db
+  const row = await readDb
     .selectFrom('settings')
     .select('valueJson')
     .where('key', '=', key)
@@ -21,9 +27,26 @@ export async function getSettingRaw(key: string): Promise<unknown> {
   }
 }
 
-export async function getSetting<T>(key: string, fallback: T): Promise<T> {
-  const value = await getSettingRaw(key)
+export async function getSetting<T>(
+  key: string,
+  fallback: T,
+  identity?: DatabaseIdentity,
+): Promise<T> {
+  const value = await getSettingRaw(key, identity)
   return value === undefined ? fallback : (value as T)
+}
+
+/** Read a settings key and validate its JSON value with Zod, falling back on missing/invalid data. */
+export async function getValidatedSetting<T>(
+  key: string,
+  schema: ZodType<T, unknown>,
+  fallback: T,
+  identity?: DatabaseIdentity,
+): Promise<T> {
+  const raw = await getSettingRaw(key, identity)
+  if (raw === undefined) return fallback
+  const parsed = schema.safeParse(raw)
+  return parsed.success ? parsed.data : fallback
 }
 
 export interface SettingEntry {
@@ -32,7 +55,11 @@ export interface SettingEntry {
 }
 
 export async function listSettings(): Promise<SettingEntry[]> {
-  const rows = await db.selectFrom('settings').select(['key', 'valueJson']).orderBy('key', 'asc').execute()
+  const rows = await db
+    .selectFrom('settings')
+    .select(['key', 'valueJson'])
+    .orderBy('key', 'asc')
+    .execute()
   return rows.map((row) => {
     let value: unknown
     try {

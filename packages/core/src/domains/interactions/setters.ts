@@ -1,20 +1,20 @@
-import type { Interactions } from '@local-brain/db'
 import { db } from '../../db/client'
 import { updateContentRecord } from '../../db/content-records'
 import { batch } from '../../db/commands'
 import { activeDatabaseIdentity, type DatabaseIdentity } from '../../db/identity'
 import { newId } from '../../db/id'
-import {
-  archiveRecord,
-  type NewRecord,
-  type RecordPatch,
-} from '../../db/records'
+import { archiveRecord } from '../../db/records'
 import { contentChunkProjection } from '../../ingest/content-projection'
+import { trimToNull } from '../../text/normalize'
 import { recomputeRelationshipIntelligence } from '../relationships/recompute'
-import { validateNewInteraction, validateInteractionPatch } from './validators'
+import {
+  validateInteractionPatch,
+  validateNewInteraction,
+  type InteractionPatch,
+  type NewInteraction,
+} from './validators'
 
-export type NewInteraction = NewRecord<Interactions>
-export type InteractionPatch = RecordPatch<Interactions>
+export type { InteractionPatch, NewInteraction } from './validators'
 
 export interface InteractionParticipantInput {
   personId?: string
@@ -24,13 +24,8 @@ export interface InteractionParticipantInput {
   sourceId?: string
 }
 
-function normalizeText(value: string | undefined): string | undefined {
-  const trimmed = value?.trim()
-  return trimmed ? trimmed : undefined
-}
-
 function normalizeHandle(handle: string | undefined): string | undefined {
-  const trimmed = handle?.trim()
+  const trimmed = trimToNull(handle)
   if (!trimmed) return undefined
   return trimmed.includes('@') ? trimmed.toLowerCase() : trimmed
 }
@@ -56,11 +51,11 @@ function buildParticipantRow(
   interactionId: string,
   participant: InteractionParticipantInput,
 ): ParticipantRow | undefined {
-  const personId = normalizeText(participant.personId)
-  const role = normalizeText(participant.role)
-  const handle = normalizeText(participant.handle)
+  const personId = trimToNull(participant.personId) ?? undefined
+  const role = trimToNull(participant.role) ?? undefined
+  const handle = trimToNull(participant.handle) ?? undefined
   const normalizedHandle = normalizeHandle(participant.handle)
-  const displayName = normalizeText(participant.displayName)
+  const displayName = trimToNull(participant.displayName) ?? undefined
   if (personId === undefined && normalizedHandle === undefined && displayName === undefined) {
     return undefined
   }

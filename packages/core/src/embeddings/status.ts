@@ -1,10 +1,14 @@
+import { z } from 'zod'
 import { db } from '../db/client'
 import type { DatabaseIdentity } from '../db/identity'
-import { getSetting } from '../domains/settings/getters'
+import { getValidatedSetting } from '../domains/settings/getters'
 import { setSetting } from '../domains/settings/setters'
 import { embedStatus } from './commands'
 import { type EmbedStatus, EMBEDDING_MODEL_ID } from './model'
 import { countOrphanEmbeddings, countPending } from './pipeline'
+
+const booleanSettingSchema = z.boolean()
+const nullableStringSettingSchema = z.string().nullable()
 
 /**
  * The user-facing semantic-search status (Reflect-embeddings port, Local
@@ -52,7 +56,7 @@ export interface EmbeddingsStatus {
 }
 
 export async function isEmbeddingsEnabled(): Promise<boolean> {
-  return getSetting<boolean>(EMBEDDINGS_ENABLED_KEY, false)
+  return getValidatedSetting(EMBEDDINGS_ENABLED_KEY, booleanSettingSchema, false)
 }
 
 export async function setEmbeddingsEnabled(
@@ -64,7 +68,7 @@ export async function setEmbeddingsEnabled(
 
 /** The last persisted incremental-backfill failure, or null when healthy. */
 export async function getBackfillError(): Promise<string | null> {
-  return getSetting<string | null>(EMBEDDINGS_BACKFILL_ERROR_KEY, null)
+  return getValidatedSetting(EMBEDDINGS_BACKFILL_ERROR_KEY, nullableStringSettingSchema, null)
 }
 
 /** Record the last backfill failure, optionally pinned to one open brain. */
@@ -77,7 +81,11 @@ export async function setBackfillError(
 
 /** Last local calendar day on which a backfill was attempted. */
 export async function getLastBackfillAttemptDay(): Promise<string | null> {
-  return getSetting<string | null>(EMBEDDINGS_LAST_BACKFILL_ATTEMPT_DAY_KEY, null)
+  return getValidatedSetting(
+    EMBEDDINGS_LAST_BACKFILL_ATTEMPT_DAY_KEY,
+    nullableStringSettingSchema,
+    null,
+  )
 }
 
 /** Record the last backfill day, optionally pinned to one open brain. */

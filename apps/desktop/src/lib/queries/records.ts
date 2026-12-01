@@ -3,7 +3,6 @@ import {
   activeDatabaseIdentity,
   archiveTask,
   assertActiveDatabaseIdentity,
-  completeTask,
   createProject,
   createTask,
   getAssetDetail,
@@ -24,7 +23,6 @@ import {
   getTask,
   getTaskLinks,
   listExternalIdentitySummariesForRecord,
-  listAllTaskAssignees,
   listInteractionParticipants,
   listInteractions,
   listOrganizationProfiles,
@@ -34,9 +32,9 @@ import {
   listPersonEmails,
   listPersonPhones,
   listProjectSummaries,
+  listProjects,
   listRecentInteractions,
   listRecordProvenanceForRecord,
-  listProjects,
   listTasks,
   listUpcomingEvents,
   setTaskCompleted,
@@ -54,6 +52,7 @@ import {
   type Task,
   type TaskPatch,
 } from '@local-brain/core'
+import { queryKeys } from './keys'
 import {
   applyOptimisticCompletion,
   cancelTaskViews,
@@ -66,8 +65,7 @@ export { invalidateTaskViews, type SetTaskCompletedInput } from './optimistic-ta
 
 /**
  * Read hooks for the typed records and their linked-record neighborhoods, plus
- * the two task mutations. Components read data through these, never the bridge or
- * SQL directly.
+ * record mutations. Components read data through these, never the bridge or SQL directly.
  */
 
 interface SetTaskCompletedCallbacks {
@@ -75,39 +73,58 @@ interface SetTaskCompletedCallbacks {
 }
 
 export function useSelf() {
-  return useQuery({ queryKey: ['self'], queryFn: () => getSelf().then((p) => p ?? null) })
+  return useQuery({
+    queryKey: queryKeys.self(),
+    queryFn: () => getSelf().then((p) => p ?? null),
+  })
 }
 
-export function usePeople(options: ListPeopleOptions = {}) {
-  return useQuery({ queryKey: ['people', options], queryFn: () => listPeople(options) })
+export function usePeople(options: ListPeopleOptions = {}, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.people(options),
+    queryFn: () => listPeople(options),
+    enabled,
+  })
 }
 
 export function usePerson(id: string) {
-  return useQuery({ queryKey: ['person', id], queryFn: () => getPerson(id).then((p) => p ?? null) })
+  return useQuery({
+    queryKey: queryKeys.person(id),
+    queryFn: () => getPerson(id).then((p) => p ?? null),
+  })
 }
 
 export function usePersonEmails(id: string) {
-  return useQuery({ queryKey: ['person', id, 'emails'], queryFn: () => listPersonEmails(id) })
+  return useQuery({
+    queryKey: queryKeys.personEmails(id),
+    queryFn: () => listPersonEmails(id),
+  })
 }
 
 export function usePersonPhones(id: string) {
-  return useQuery({ queryKey: ['person', id, 'phones'], queryFn: () => listPersonPhones(id) })
+  return useQuery({
+    queryKey: queryKeys.personPhones(id),
+    queryFn: () => listPersonPhones(id),
+  })
 }
 
 export function usePersonAffiliations(id: string) {
   return useQuery({
-    queryKey: ['person', id, 'affiliations'],
+    queryKey: queryKeys.personAffiliations(id),
     queryFn: () => listPersonAffiliations(id),
   })
 }
 
 export function useProjects() {
-  return useQuery({ queryKey: ['projects'], queryFn: () => listProjects() })
+  return useQuery({
+    queryKey: queryKeys.projects(),
+    queryFn: () => listProjects(),
+  })
 }
 
 export function useProjectSummaries(options: ListProjectSummariesOptions = {}) {
   return useQuery({
-    queryKey: ['project-summaries', options],
+    queryKey: queryKeys.projectSummaries(options),
     queryFn: () => listProjectSummaries(options),
   })
 }
@@ -118,9 +135,9 @@ export function useCreateProject() {
     mutationFn: (input: NewProject) => createProject(input),
     onSuccess: async () => {
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['projects'] }),
-        queryClient.invalidateQueries({ queryKey: ['project-summaries'] }),
-        queryClient.invalidateQueries({ queryKey: ['graph'] }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.projects() }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.projectSummaries() }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.graph() }),
       ])
     },
   })
@@ -135,7 +152,7 @@ export function useCreateTask() {
       await Promise.all([
         invalidateTaskViews(queryClient),
         ...(input.projectId
-          ? [queryClient.invalidateQueries({ queryKey: ['project', input.projectId, 'links'] })]
+          ? [queryClient.invalidateQueries({ queryKey: queryKeys.projectLinks(input.projectId) })]
           : []),
       ])
     },
@@ -143,11 +160,17 @@ export function useCreateTask() {
 }
 
 export function useProject(id: string) {
-  return useQuery({ queryKey: ['project', id], queryFn: () => getProject(id).then((p) => p ?? null) })
+  return useQuery({
+    queryKey: queryKeys.project(id),
+    queryFn: () => getProject(id).then((p) => p ?? null),
+  })
 }
 
 export function useTasks(options: ListTasksOptions = {}) {
-  return useQuery({ queryKey: ['tasks', options], queryFn: () => listTasks(options) })
+  return useQuery({
+    queryKey: queryKeys.tasks(options),
+    queryFn: () => listTasks(options),
+  })
 }
 
 /** A task and the exact database connection that supplied its editable fields. */
@@ -157,7 +180,7 @@ export interface TaskWithIdentity extends Task {
 
 export function useTask(id: string) {
   return useQuery({
-    queryKey: ['task', id],
+    queryKey: queryKeys.task(id),
     queryFn: async (): Promise<TaskWithIdentity | null> => {
       const databaseIdentity = await activeDatabaseIdentity()
       const task = await getTask(id)
@@ -174,15 +197,8 @@ export function useUpdateTask(id: string, databaseIdentity: DatabaseIdentity) {
     mutationFn: (patch: TaskPatch) => updateTask(id, patch, databaseIdentity),
     onSuccess: async () => {
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['tasks'] }),
-        queryClient.invalidateQueries({ queryKey: ['task', id] }),
-        queryClient.invalidateQueries({ queryKey: ['task', id, 'links'] }),
-        queryClient.invalidateQueries({ queryKey: ['task-assignees'] }),
-        queryClient.invalidateQueries({ queryKey: ['projects'] }),
-        queryClient.invalidateQueries({ queryKey: ['project-summaries'] }),
-        queryClient.invalidateQueries({ queryKey: ['project'] }),
-        queryClient.invalidateQueries({ queryKey: ['record-preview'] }),
-        queryClient.invalidateQueries({ queryKey: ['graph'] }),
+        invalidateTaskViews(queryClient, id),
+        queryClient.invalidateQueries({ queryKey: queryKeys.taskLinks(id) }),
       ])
     },
   })
@@ -199,7 +215,7 @@ export function useInteractions(limitOrOptions?: number | ListInteractionsOption
       ? { limit: limitOrOptions, timeframe: 'past' }
       : { timeframe: 'past', ...limitOrOptions }
   return useQuery({
-    queryKey: ['interactions', options],
+    queryKey: queryKeys.interactions(options),
     queryFn: () => listInteractions(options),
   })
 }
@@ -212,7 +228,7 @@ export function useRecentInteractions(
   const queryOptions: ListRecentInteractionsOptions =
     limit !== undefined ? { ...options, limit } : { ...options }
   return useQuery({
-    queryKey: ['interactions', 'recent', queryOptions],
+    queryKey: queryKeys.recentInteractions(queryOptions),
     queryFn: () => listRecentInteractions(queryOptions),
   })
 }
@@ -224,13 +240,12 @@ export function useUpcomingEvents(
 ) {
   const queryOptions: ListUpcomingEventsOptions = { ...options, days }
   return useQuery({
-    queryKey: [
-      'upcoming-events',
+    queryKey: queryKeys.upcomingEvents(
       days,
       options.limit ?? null,
       options.asOf ?? null,
       options.includeEarlierToday ?? false,
-    ],
+    ),
     queryFn: () => listUpcomingEvents(queryOptions),
   })
 }
@@ -244,7 +259,7 @@ export function useRecordPreview(
   id: string | null | undefined,
 ) {
   return useQuery({
-    queryKey: ['record-preview', kind ?? null, id ?? null],
+    queryKey: queryKeys.recordPreview(kind ?? null, id ?? null),
     queryFn: () => (kind && id ? getRecordPreview(kind, id) : Promise.resolve(null)),
     enabled: Boolean(kind && id),
   })
@@ -252,44 +267,37 @@ export function useRecordPreview(
 
 export function useInteraction(id: string) {
   return useQuery({
-    queryKey: ['interaction', id],
+    queryKey: queryKeys.interaction(id),
     queryFn: () => getInteraction(id).then((i) => i ?? null),
   })
 }
 
 export function useInteractionParticipants(id: string) {
   return useQuery({
-    queryKey: ['interaction', id, 'participants'],
+    queryKey: queryKeys.interactionParticipants(id),
     queryFn: () => listInteractionParticipants(id),
   })
 }
 
-export function useInteractionEventDetail(id: string) {
+export function useInteractionEventDetail(id: string, enabled = true) {
   return useQuery({
-    queryKey: ['interaction', id, 'event-detail'],
+    queryKey: queryKeys.interactionEventDetail(id),
     queryFn: () => getInteractionEventDetail(id).then((eventDetail) => eventDetail ?? null),
+    enabled,
   })
 }
 
 export function useDocument(id: string) {
   return useQuery({
-    queryKey: ['document', id],
+    queryKey: queryKeys.document(id),
     queryFn: () => getDocument(id).then((d) => d ?? null),
   })
 }
 
 export function useAssetDetail(id: string) {
   return useQuery({
-    queryKey: ['asset', id],
+    queryKey: queryKeys.asset(id),
     queryFn: () => getAssetDetail(id).then((asset) => asset ?? null),
-  })
-}
-
-export function useCompleteTask() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: (id: string) => completeTask(id),
-    onSuccess: (_count, id) => invalidateTaskViews(queryClient, id),
   })
 }
 
@@ -327,81 +335,86 @@ export function useArchiveTask() {
   })
 }
 
-/** All task assignees across all tasks. Returns a Map<taskId, {id, name}[]> when loaded. */
-export function useAllTaskAssignees() {
+export function useOrganizations(enabled = true) {
   return useQuery({
-    queryKey: ['task-assignees'],
-    queryFn: () => listAllTaskAssignees(),
-    select: (rows) => {
-      const map = new Map<string, { taskId: string; personId: string; personName: string }[]>()
-      for (const row of rows) {
-        const list = map.get(row.taskId) ?? []
-        list.push(row)
-        map.set(row.taskId, list)
-      }
-      return map
-    },
+    queryKey: queryKeys.organizations(),
+    queryFn: () => listOrganizations(),
+    enabled,
   })
-}
-
-export function useOrganizations() {
-  return useQuery({ queryKey: ['organizations'], queryFn: () => listOrganizations() })
 }
 
 export function useOrganization(id: string) {
   return useQuery({
-    queryKey: ['organization', id],
+    queryKey: queryKeys.organization(id),
     queryFn: () => getOrganization(id).then((o) => o ?? null),
   })
 }
 
 export function useOrganizationProfiles(id: string) {
   return useQuery({
-    queryKey: ['organization', id, 'profiles'],
+    queryKey: queryKeys.organizationProfiles(id),
     queryFn: () => listOrganizationProfiles(id),
   })
 }
 
 export function useExternalIdentities(recordType: string, recordId: string) {
   return useQuery({
-    queryKey: [recordType, recordId, 'external-identities'],
+    queryKey: queryKeys.externalIdentities(recordType, recordId),
     queryFn: () => listExternalIdentitySummariesForRecord(recordType, recordId),
   })
 }
 
 export function useRecordProvenance(recordType: string, recordId: string) {
   return useQuery({
-    queryKey: [recordType, recordId, 'provenance'],
+    queryKey: queryKeys.recordProvenance(recordType, recordId),
     queryFn: () => listRecordProvenanceForRecord(recordType, recordId),
   })
 }
 
 // Linked-record neighborhoods
 export function usePersonLinks(id: string) {
-  return useQuery({ queryKey: ['person', id, 'links'], queryFn: () => getPersonLinks(id) })
+  return useQuery({
+    queryKey: queryKeys.personLinks(id),
+    queryFn: () => getPersonLinks(id),
+  })
 }
 
 export function useOrganizationLinks(id: string) {
-  return useQuery({ queryKey: ['organization', id, 'links'], queryFn: () => getOrganizationLinks(id) })
+  return useQuery({
+    queryKey: queryKeys.organizationLinks(id),
+    queryFn: () => getOrganizationLinks(id),
+  })
 }
 
 export function useProjectLinks(id: string) {
-  return useQuery({ queryKey: ['project', id, 'links'], queryFn: () => getProjectLinks(id) })
+  return useQuery({
+    queryKey: queryKeys.projectLinks(id),
+    queryFn: () => getProjectLinks(id),
+  })
 }
 
 export function useTaskLinks(id: string) {
-  return useQuery({ queryKey: ['task', id, 'links'], queryFn: () => getTaskLinks(id) })
+  return useQuery({
+    queryKey: queryKeys.taskLinks(id),
+    queryFn: () => getTaskLinks(id),
+  })
 }
 
 export function useDocumentLinks(id: string) {
-  return useQuery({ queryKey: ['document', id, 'links'], queryFn: () => getDocumentLinks(id) })
+  return useQuery({
+    queryKey: queryKeys.documentLinks(id),
+    queryFn: () => getDocumentLinks(id),
+  })
 }
 
 export function useInteractionLinks(id: string) {
-  return useQuery({ queryKey: ['interaction', id, 'links'], queryFn: () => getInteractionLinks(id) })
+  return useQuery({
+    queryKey: queryKeys.interactionLinks(id),
+    queryFn: () => getInteractionLinks(id),
+  })
 }
 
 // Graph
 export function useGraph() {
-  return useQuery({ queryKey: ['graph'], queryFn: getGraph })
+  return useQuery({ queryKey: queryKeys.graph(), queryFn: getGraph })
 }

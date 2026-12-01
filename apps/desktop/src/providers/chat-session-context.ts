@@ -53,6 +53,7 @@ export function useChatActions(): ChatSessionActions {
 export function useSyncChatSurface(
   conversationId: string | undefined,
   routerBridge: ChatSurfaceRouterBridge,
+  initialQuery?: string | undefined,
 ): void {
   const { updateRouterBridge, registerSurfaceMount, syncRouteConversation } = useRequiredContext(
     ChatSurfaceSyncContext,
@@ -61,6 +62,6 @@ export function useSyncChatSurface(
   updateRouterBridge(routerBridge)
   useEffect(() => registerSurfaceMount(), [registerSurfaceMount])
   useEffect(() => {
-    syncRouteConversation(conversationId)
-  }, [conversationId, syncRouteConversation])
+    syncRouteConversation(conversationId, initialQuery)
+  }, [conversationId, initialQuery, syncRouteConversation])
 }

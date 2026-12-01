@@ -1,6 +1,7 @@
 import { sql, type RawBuilder } from 'kysely'
 import { db } from '../../db/client'
-import { OPEN_TASK_STATUSES } from '../../reports/getters'
+import { OPEN_TASK_STATUSES } from '../../domains/tasks/lifecycle'
+import { inclusiveUpperBound } from '../../retrieval/types'
 
 /** Structured task filters and ordering used by Chat's task-list tool. */
 export interface ChatTaskBrowseOptions {
@@ -41,12 +42,6 @@ interface TaskRow {
   updatedAt: string
 }
 
-const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
-
-function inclusiveBefore(value: string): string {
-  return DATE_ONLY.test(value) ? `${value}T23:59:59.999Z` : value
-}
-
 /** Browse typed task fields without relying on chunk or embedding freshness. */
 export async function listChatTasks(options: ChatTaskBrowseOptions): Promise<ChatTaskCandidate[]> {
   const dueDate = sql`COALESCE(tasks.due_at, tasks.scheduled_for)`
@@ -65,12 +60,12 @@ export async function listChatTasks(options: ChatTaskBrowseOptions): Promise<Cha
     )`)
   }
   if (options.dueAfter) clauses.push(sql`${dueDate} >= ${options.dueAfter}`)
-  if (options.dueBefore) clauses.push(sql`${dueDate} <= ${inclusiveBefore(options.dueBefore)}`)
+  if (options.dueBefore) clauses.push(sql`${dueDate} <= ${inclusiveUpperBound(options.dueBefore)}`)
 
   const order =
     options.sort === 'recently_updated'
       ? sql`tasks.updated_at DESC, tasks.id ASC`
-      : sql`${dueDate} IS NULL ASC, ${dueDate} ASC, tasks.priority DESC, tasks.id ASC`
+      : sql`${dueDate} IS NULL ASC, ${dueDate} ASC, tasks.priority IS NULL ASC, tasks.priority ASC, tasks.id ASC`
   const rows = (
     await sql<TaskRow>`
       SELECT

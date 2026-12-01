@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  appVersion,
   cliAiDetect,
   cliInstall,
   cliStatus,
@@ -7,9 +8,7 @@ import {
   databasePath,
   getChatSettings,
   getModelSettings,
-  hardDeleteRecord,
   normalizeChatSystemPrompt,
-  rebuildSearchIndexes,
   setChatModelSelection,
   setChatSystemPrompt,
   skillInstall,
@@ -18,29 +17,34 @@ import {
   updateModelSettings,
   type ChatModelSelection,
   type ChatSettings,
-  type DeletableKind,
   type ModelSettingsPatch,
 } from '@local-brain/core'
+import { queryKeys } from './keys'
 
 /**
- * Settings surface hooks (Plan 08/09): storage path, local CLI AI detection and
- * preferences, the `brain` CLI/skill installers, first-run onboarding, and
- * hard-delete.
+ * Settings surface hooks (Plan 08/09): app version, storage path, local CLI AI
+ * detection and preferences, chat settings, the `brain` CLI/skill installers,
+ * and first-run onboarding.
  */
 
+export function useAppVersion() {
+  return useQuery({ queryKey: queryKeys.appVersion(), queryFn: appVersion })
+}
+
 export function useDatabasePath() {
-  return useQuery({ queryKey: ['database-path'], queryFn: databasePath })
+  return useQuery({ queryKey: queryKeys.databasePath(), queryFn: databasePath })
 }
 
 export function useCliStatus() {
-  return useQuery({ queryKey: ['cli-status'], queryFn: cliStatus })
+  return useQuery({ queryKey: queryKeys.cliStatus(), queryFn: cliStatus })
 }
 
 export function useInstallCli() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: cliInstall,
-    onSuccess: (status) => queryClient.setQueryData(['cli-status'], status),
+    onSuccess: (status) => queryClient.setQueryData(queryKeys.cliStatus(), status),
+    meta: { affectsChunks: false },
   })
 }
 
@@ -48,19 +52,21 @@ export function useUninstallCli() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: cliUninstall,
-    onSuccess: (status) => queryClient.setQueryData(['cli-status'], status),
+    onSuccess: (status) => queryClient.setQueryData(queryKeys.cliStatus(), status),
+    meta: { affectsChunks: false },
   })
 }
 
 export function useSkillStatus() {
-  return useQuery({ queryKey: ['skill-status'], queryFn: skillStatus })
+  return useQuery({ queryKey: queryKeys.skillStatus(), queryFn: skillStatus })
 }
 
 export function useInstallSkill() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: skillInstall,
-    onSuccess: (status) => queryClient.setQueryData(['skill-status'], status),
+    onSuccess: (status) => queryClient.setQueryData(queryKeys.skillStatus(), status),
+    meta: { affectsChunks: false },
   })
 }
 
@@ -68,26 +74,28 @@ export function useUninstallSkill() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: skillUninstall,
-    onSuccess: (status) => queryClient.setQueryData(['skill-status'], status),
+    onSuccess: (status) => queryClient.setQueryData(queryKeys.skillStatus(), status),
+    meta: { affectsChunks: false },
   })
 }
 
 export function useModelSettings() {
-  return useQuery({ queryKey: ['model-settings'], queryFn: getModelSettings })
+  return useQuery({ queryKey: queryKeys.modelSettings(), queryFn: () => getModelSettings() })
 }
 
 export function useChatSettings() {
-  return useQuery({ queryKey: ['chat-settings'], queryFn: getChatSettings })
+  return useQuery({ queryKey: queryKeys.chatSettings(), queryFn: () => getChatSettings() })
 }
 
 export function useSetChatModelSelection() {
   const queryClient = useQueryClient()
+  const chatSettingsKey = queryKeys.chatSettings()
   return useMutation({
     mutationFn: (selection: ChatModelSelection | null) => setChatModelSelection(selection),
     onMutate: async (selection) => {
-      await queryClient.cancelQueries({ queryKey: ['chat-settings'] })
-      const previous = queryClient.getQueryData<ChatSettings>(['chat-settings'])
-      queryClient.setQueryData<ChatSettings>(['chat-settings'], (current) => ({
+      await queryClient.cancelQueries({ queryKey: chatSettingsKey })
+      const previous = queryClient.getQueryData<ChatSettings>(chatSettingsKey)
+      queryClient.setQueryData<ChatSettings>(chatSettingsKey, (current) => ({
         modelSelection: selection,
         systemPrompt: current?.systemPrompt ?? '',
       }))
@@ -95,33 +103,36 @@ export function useSetChatModelSelection() {
     },
     onError: (_error, _selection, context) => {
       if (context?.previous !== undefined) {
-        queryClient.setQueryData(['chat-settings'], context.previous)
+        queryClient.setQueryData(chatSettingsKey, context.previous)
       }
     },
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: ['chat-settings'] })
+      void queryClient.invalidateQueries({ queryKey: chatSettingsKey })
     },
+    meta: { affectsChunks: false },
   })
 }
 
 export function useSetChatSystemPrompt() {
   const queryClient = useQueryClient()
+  const chatSettingsKey = queryKeys.chatSettings()
   return useMutation({
     mutationFn: (systemPrompt: string) => setChatSystemPrompt(systemPrompt),
     onSuccess: (_data, systemPrompt) => {
       const normalized = normalizeChatSystemPrompt(systemPrompt)
-      queryClient.setQueryData<ChatSettings>(['chat-settings'], (current) => ({
+      queryClient.setQueryData<ChatSettings>(chatSettingsKey, (current) => ({
         modelSelection: current?.modelSelection ?? null,
         systemPrompt: normalized,
       }))
-      void queryClient.invalidateQueries({ queryKey: ['chat-settings'] })
+      void queryClient.invalidateQueries({ queryKey: chatSettingsKey })
     },
+    meta: { affectsChunks: false },
   })
 }
 
 export function useCliAiDetection() {
   return useQuery({
-    queryKey: ['cli-ai-detection'],
+    queryKey: queryKeys.cliAiDetection(),
     queryFn: async () => {
       const settings = await getModelSettings()
       return cliAiDetect({
@@ -135,9 +146,9 @@ export function useCliAiDetection() {
 async function refreshModelQueries(queryClient: ReturnType<typeof useQueryClient>): Promise<void> {
   const { refreshModelProvider } = await import('../ai/install-model')
   await refreshModelProvider()
-  void queryClient.invalidateQueries({ queryKey: ['model-status'] })
-  void queryClient.invalidateQueries({ queryKey: ['model-settings'] })
-  void queryClient.invalidateQueries({ queryKey: ['cli-ai-detection'] })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.modelStatus() })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.modelSettings() })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.cliAiDetection() })
 }
 
 export function useUpdateModelSettings() {
@@ -147,6 +158,7 @@ export function useUpdateModelSettings() {
     onSuccess: async () => {
       await refreshModelQueries(queryClient)
     },
+    meta: { affectsChunks: false },
   })
 }
 
@@ -172,13 +184,14 @@ export function useRecheckCliAi() {
     },
     onSuccess: ({ detection, stale }) => {
       if (!stale) {
-        queryClient.setQueryData(['cli-ai-detection'], detection)
+        queryClient.setQueryData(queryKeys.cliAiDetection(), detection)
       } else {
-        void queryClient.invalidateQueries({ queryKey: ['cli-ai-detection'] })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.cliAiDetection() })
       }
-      void queryClient.invalidateQueries({ queryKey: ['model-status'] })
-      void queryClient.invalidateQueries({ queryKey: ['model-settings'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.modelStatus() })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.modelSettings() })
     },
+    meta: { affectsChunks: false },
   })
 }
 
@@ -208,7 +221,7 @@ function writeFirstRunCompleted(): void {
 
 export function useFirstRun() {
   return useQuery({
-    queryKey: ['first-run'],
+    queryKey: queryKeys.firstRun(),
     queryFn: () => readFirstRunCompleted(),
   })
 }
@@ -220,18 +233,7 @@ export function useCompleteFirstRun() {
       writeFirstRunCompleted()
       return Promise.resolve(true)
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['first-run'] }),
-  })
-}
-
-/** Hard-delete a record (with cascade) and rebuild derived indexes. */
-export function useHardDelete() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async (vars: { kind: DeletableKind; id: string }) => {
-      await hardDeleteRecord(vars.kind, vars.id)
-      await rebuildSearchIndexes()
-    },
-    onSuccess: () => queryClient.invalidateQueries(),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.firstRun() }),
+    meta: { affectsChunks: false },
   })
 }

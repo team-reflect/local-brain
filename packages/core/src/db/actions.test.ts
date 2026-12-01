@@ -23,14 +23,16 @@ describe('domain actions', () => {
     calls = captureDbBridge()
   })
 
-  it('createPerson inserts into people with a generated 26-char id', async () => {
+  it('createPerson inserts into people and projects profile chunks in one batch', async () => {
     const id = await createPerson({ fullName: 'Ada Lovelace' })
     expect(id).toHaveLength(26)
-    expect(calls).toHaveLength(1)
-    expect(calls[0]?.command).toBe('db_execute')
-    expect(String(calls[0]?.args['sql'])).toContain('insert into "people"')
-    expect(calls[0]?.args['params']).toContain(id)
-    expect(calls[0]?.args['params']).toContain('Ada Lovelace')
+    expect(calls[0]?.command).toBe('active_database_identity')
+    const batchCall = calls.find((call) => call.command === 'db_batch')
+    const statements = batchCall?.args['statements'] as Array<{ sql: string; params: unknown[] }>
+    const personInsert = statements.find((statement) => statement.sql.includes('insert into "people"'))
+    expect(personInsert?.params).toContain(id)
+    expect(personInsert?.params).toContain('Ada Lovelace')
+    expect(statements.some((statement) => statement.sql.includes('insert into "content_chunks"'))).toBe(true)
   })
 
   it('listPeople hides archived rows and maps snake_case columns to camelCase', async () => {

@@ -12,8 +12,9 @@ import {
   type ReactNode,
 } from 'react'
 import { ArrowUpRight, X } from 'lucide-react'
-import type { LiveCalendarEvent } from '@local-brain/core'
-import type { Route } from '../routing/route'
+import type { LinkedRecord, LiveCalendarEvent, RecordKind } from '@local-brain/core'
+import { useBlockingModal } from '../lib/commands/use-blocking-modal'
+import { routeForRecord, type Route } from '../routing/route'
 import { useRouter } from '../routing/router'
 import { Loading } from './loading'
 import { Drawer, DrawerContent, DrawerTitle } from './ui/drawer'
@@ -110,6 +111,37 @@ const NOOP_CONTEXT: InspectorContextValue = {
 
 const InspectorContext = createContext<InspectorContextValue>(NOOP_CONTEXT)
 
+const INSPECTABLE_KINDS = new Set<InspectorTargetKind>([
+  'task',
+  'person',
+  'organization',
+  'document',
+  'interaction',
+  'project',
+])
+
+/** Narrow a {@link RecordKind} to an {@link InspectorTargetKind}, or `null` if not inspectable. */
+export function toInspectorKind(kind: RecordKind): InspectorTargetKind | null {
+  return INSPECTABLE_KINDS.has(kind as InspectorTargetKind)
+    ? (kind as InspectorTargetKind)
+    : null
+}
+
+/** Open a linked record in the slide-over inspector when supported, falling back to routing. */
+export function openLinkedRecord(
+  record: LinkedRecord,
+  openInspector: (target: InspectorTarget) => void,
+  navigate: (route: Route) => void,
+): void {
+  const kind = toInspectorKind(record.kind)
+  if (kind) {
+    openInspector({ kind, id: record.id })
+    return
+  }
+  const route = routeForRecord(record.kind, record.id)
+  if (route) navigate(route)
+}
+
 /** Convert an {@link InspectorTarget} to its full-page {@link Route}, or `null` for ephemeral live items. */
 export function routeForInspectorTarget(target: InspectorTarget): Route | null {
   switch (target.kind) {
@@ -146,6 +178,8 @@ export function InspectorSheetProvider({
   const { navigate, entryKey } = useRouter()
   const [target, setTarget] = useState<InspectorTarget | null>(null)
   const previousEntryKeyRef = useRef(entryKey)
+
+  useBlockingModal(target !== null)
 
   const openInspector = useCallback((next: InspectorTarget) => {
     setTarget(next)

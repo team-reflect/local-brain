@@ -1,18 +1,8 @@
-import type { Selectable } from 'kysely'
-import type {
-  AiNotes,
-  ExtractedFacts,
-  InteractionTranscripts,
-  OrganizationProfiles,
-} from '@local-brain/db'
 import { db } from '../../db/client'
-import { getAssetDetail } from '../../domains/assets/getters'
 import { getDocument } from '../../domains/documents/getters'
 import {
   getInteraction,
   getInteractionEventDetail,
-  listInteractionParticipantRows,
-  listInteractionParticipants,
 } from '../../domains/interactions/getters'
 import { getMemory } from '../../domains/memories/getters'
 import { getOrganization } from '../../domains/organizations/getters'
@@ -24,36 +14,19 @@ import {
 } from '../../domains/people/getters'
 import { getProject } from '../../domains/projects/getters'
 import { getTask, listTaskAssignees } from '../../domains/tasks/getters'
-import type { SourceRecordType } from '../../retrieval/retrieve'
+import type { SourceRecordType } from '../../retrieval/types'
+import {
+  aiNoteSummary,
+  assetSummary,
+  extractedFactSummary,
+  interactionTranscriptSummary,
+  organizationProfileSummary,
+  type RecordSummary,
+} from './record-summary-derived'
 import { cleanMetadata, parseJsonField } from './record-summary-metadata'
-import { isAiNoteAnchorVisible, isVisibleArchived } from './record-visibility'
+import { isVisibleArchived } from './record-visibility'
 
-export interface RecordSummary {
-  title: string | null
-  date: string | null
-  metadata: Record<string, unknown>
-}
-
-type AiNote = Selectable<AiNotes>
-type ExtractedFact = Selectable<ExtractedFacts>
-type InteractionTranscript = Selectable<InteractionTranscripts>
-type OrganizationProfile = Selectable<OrganizationProfiles>
-
-async function getAiNote(id: string): Promise<AiNote | undefined> {
-  return db.selectFrom('aiNotes').selectAll().where('id', '=', id).executeTakeFirst()
-}
-
-async function getExtractedFact(id: string): Promise<ExtractedFact | undefined> {
-  return db.selectFrom('extractedFacts').selectAll().where('id', '=', id).executeTakeFirst()
-}
-
-async function getInteractionTranscript(id: string): Promise<InteractionTranscript | undefined> {
-  return db.selectFrom('interactionTranscripts').selectAll().where('id', '=', id).executeTakeFirst()
-}
-
-async function getOrganizationProfile(id: string): Promise<OrganizationProfile | undefined> {
-  return db.selectFrom('organizationProfiles').selectAll().where('id', '=', id).executeTakeFirst()
-}
+export type { RecordSummary } from './record-summary-derived'
 
 async function personSummary(id: string): Promise<RecordSummary | undefined> {
   const [person, emails, phones, affiliations] = await Promise.all([
@@ -140,35 +113,6 @@ async function organizationSummary(id: string): Promise<RecordSummary | undefine
   }
 }
 
-async function organizationProfileSummary(id: string): Promise<RecordSummary | undefined> {
-  const profile = await getOrganizationProfile(id)
-  if (!profile) return undefined
-  const organization = await getOrganization(profile.organizationId)
-  if (!organization || !isVisibleArchived(organization)) return undefined
-  return {
-    title: profile.oneLineDescription ?? profile.canonicalName ?? organization.name,
-    date: profile.researchedAt ?? profile.updatedAt,
-    metadata: cleanMetadata({
-      organizationId: profile.organizationId,
-      organizationName: organization.name,
-      canonicalName: profile.canonicalName,
-      website: profile.website,
-      category: profile.category,
-      whyItMatters: profile.whyItMatters,
-      offerings: parseJsonField(profile.offeringsJson),
-      notablePeople: parseJsonField(profile.notablePeopleJson),
-      suggestedTags: parseJsonField(profile.suggestedTagsJson),
-      reviewFlags: parseJsonField(profile.reviewFlagsJson),
-      sourceUrls: parseJsonField(profile.sourceUrlsJson),
-      model: profile.model,
-      promptFingerprint: profile.promptFingerprint,
-      researchedAt: profile.researchedAt,
-      createdAt: profile.createdAt,
-      updatedAt: profile.updatedAt,
-    }),
-  }
-}
-
 async function projectSummary(id: string): Promise<RecordSummary | undefined> {
   const project = await getProject(id)
   if (!project || !isVisibleArchived(project)) return undefined
@@ -235,15 +179,33 @@ async function documentSummary(id: string): Promise<RecordSummary | undefined> {
   }
 }
 
+async function listResolvedInteractionParticipants(interactionId: string) {
+  return db
+    .selectFrom('interactionParticipants')
+    .leftJoin('people', (join) =>
+      join
+        .onRef('people.id', '=', 'interactionParticipants.personId')
+        .on('people.archivedAt', 'is', null),
+    )
+    .select([
+      'interactionParticipants.personId',
+      'interactionParticipants.role',
+      'interactionParticipants.handle',
+      'interactionParticipants.displayName',
+      'people.fullName as personName',
+    ])
+    .where('interactionParticipants.interactionId', '=', interactionId)
+    .orderBy('interactionParticipants.createdAt', 'asc')
+    .execute()
+}
+
 async function interactionSummary(id: string): Promise<RecordSummary | undefined> {
-  const [interaction, participants, participantRows, eventDetail] = await Promise.all([
+  const [interaction, participants, eventDetail] = await Promise.all([
     getInteraction(id),
-    listInteractionParticipants(id),
-    listInteractionParticipantRows(id),
+    listResolvedInteractionParticipants(id),
     getInteractionEventDetail(id),
   ])
   if (!interaction || !isVisibleArchived(interaction)) return undefined
-  const participantById = new Map(participants.map((person) => [person.id, person]))
 
   return {
     title: interaction.title,
@@ -260,99 +222,16 @@ async function interactionSummary(id: string): Promise<RecordSummary | undefined
       originalUrl: interaction.originalUrl,
       contentHash: interaction.contentHash,
       metadata: parseJsonField(interaction.metadataJson),
-      participants: participantRows.map((row) => {
-        const person = row.personId ? participantById.get(row.personId) : undefined
-        return {
-          personId: row.personId,
-          name: person?.fullName ?? row.displayName ?? row.handle,
-          role: row.role,
-          handle: row.handle,
-          displayName: row.displayName,
-        }
-      }),
+      participants: participants.map((row) => ({
+        personId: row.personId,
+        name: row.personName ?? row.displayName ?? row.handle,
+        role: row.role,
+        handle: row.handle,
+        displayName: row.displayName,
+      })),
       event: eventDetail,
       createdAt: interaction.createdAt,
       updatedAt: interaction.updatedAt,
-    }),
-  }
-}
-
-async function interactionTranscriptSummary(id: string): Promise<RecordSummary | undefined> {
-  const transcript = await getInteractionTranscript(id)
-  if (!transcript) return undefined
-  const interaction = await getInteraction(transcript.interactionId)
-  if (!interaction || !isVisibleArchived(interaction)) return undefined
-
-  return {
-    title: interaction.title,
-    date: interaction.occurredAt ?? transcript.transcribedAt ?? transcript.updatedAt,
-    metadata: cleanMetadata({
-      interactionId: transcript.interactionId,
-      interactionKind: interaction.kind,
-      interactionTitle: interaction.title,
-      interactionOccurredAt: interaction.occurredAt,
-      format: transcript.format,
-      language: transcript.language,
-      recordingUrl: transcript.recordingUrl,
-      storagePath: transcript.storagePath,
-      sourceId: transcript.sourceId,
-      sourceExternalId: transcript.sourceExternalId,
-      transcribedBy: transcript.transcribedBy,
-      transcribedAt: transcript.transcribedAt,
-      contentHash: transcript.contentHash,
-      metadata: parseJsonField(transcript.metadataJson),
-      createdAt: transcript.createdAt,
-      updatedAt: transcript.updatedAt,
-    }),
-  }
-}
-
-async function aiNoteSummary(id: string): Promise<RecordSummary | undefined> {
-  const note = await getAiNote(id)
-  if (!note || !(await isAiNoteAnchorVisible(note))) return undefined
-  return {
-    title: note.title,
-    date: note.generatedAt ?? note.updatedAt,
-    metadata: cleanMetadata({
-      kind: note.kind,
-      interactionId: note.interactionId,
-      documentId: note.documentId,
-      subjectType: note.subjectType,
-      subjectId: note.subjectId,
-      contentFormat: note.contentFormat,
-      model: note.model,
-      promptFingerprint: note.promptFingerprint,
-      sourceId: note.sourceId,
-      metadata: parseJsonField(note.metadataJson),
-      generatedAt: note.generatedAt,
-      createdAt: note.createdAt,
-      updatedAt: note.updatedAt,
-    }),
-  }
-}
-
-async function extractedFactSummary(id: string): Promise<RecordSummary | undefined> {
-  const fact = await getExtractedFact(id)
-  if (!fact || !isVisibleArchived(fact)) return undefined
-  return {
-    title: fact.key,
-    date: fact.observedAt ?? fact.updatedAt,
-    metadata: cleanMetadata({
-      subjectType: fact.subjectType,
-      subjectId: fact.subjectId,
-      key: fact.key,
-      valueText: fact.valueText,
-      valueJson: parseJsonField(fact.valueJson),
-      confidence: fact.confidence,
-      sourceRecordType: fact.sourceRecordType,
-      sourceRecordId: fact.sourceRecordId,
-      sourceExcerpt: fact.sourceExcerpt,
-      observedAt: fact.observedAt,
-      model: fact.model,
-      promptFingerprint: fact.promptFingerprint,
-      metadata: parseJsonField(fact.metadataJson),
-      createdAt: fact.createdAt,
-      updatedAt: fact.updatedAt,
     }),
   }
 }
@@ -372,31 +251,6 @@ async function memorySummary(id: string): Promise<RecordSummary | undefined> {
       promotedFromFactId: memory.promotedFromFactId,
       createdAt: memory.createdAt,
       updatedAt: memory.updatedAt,
-    }),
-  }
-}
-
-async function assetSummary(id: string): Promise<RecordSummary | undefined> {
-  const detail = await getAssetDetail(id)
-  if (!detail) return undefined
-  return {
-    title: detail.asset.originalFilename ?? detail.asset.storagePath,
-    date: detail.asset.updatedAt,
-    metadata: cleanMetadata({
-      kind: detail.asset.kind,
-      mimeType: detail.asset.mimeType,
-      byteSize: detail.asset.byteSize,
-      contentHash: detail.asset.contentHash,
-      storagePath: detail.asset.storagePath,
-      originalFilename: detail.asset.originalFilename,
-      originalPath: detail.asset.originalPath,
-      originalUrl: detail.asset.originalUrl,
-      width: detail.asset.width,
-      height: detail.asset.height,
-      text: detail.text,
-      linkedRecords: detail.linkedRecords,
-      createdAt: detail.asset.createdAt,
-      updatedAt: detail.asset.updatedAt,
     }),
   }
 }

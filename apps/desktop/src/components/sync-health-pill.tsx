@@ -1,15 +1,20 @@
 import { useState, type ReactNode } from 'react'
 import { ArrowUpRight, ChevronUp } from 'lucide-react'
-import { STALE_SOURCE_DAYS, type BrainHealth, type BrainHealthSource } from '@local-brain/core'
+import type { BrainHealth, BrainHealthSource } from '@local-brain/core'
+import {
+  clampPct,
+  classifyHealthAttention,
+  classifySourceStatus,
+  formatIndexCoverage,
+  formatSyncFreshness,
+  sortSourcesForDisplay,
+  type SourceStatus,
+} from '../lib/brain-health'
 import { useBrainHealth } from '../lib/queries'
 import { cn } from '../lib/utils'
 import { useRouter } from '../routing/router'
-import {
-  classifyHealthAttention,
-  formatIndexCoverage,
-  formatSyncFreshness,
-} from './brain-health-strip'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
+import { Progress } from './ui/progress'
 
 /** Props for {@link SyncHealthPill}. */
 export interface SyncHealthPillProps {
@@ -158,18 +163,12 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
               </span>
             </div>
             {health.embeddings.totalChunks > 0 ? (
-              <div
-                aria-hidden
-                className="h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.08]"
-              >
-                <div
-                  className={cn(
-                    'h-full rounded-full transition-all',
-                    attention.embeddingsLow ? 'bg-amber-500' : 'bg-primary',
-                  )}
-                  style={{ width: `${coveragePct}%` }}
-                />
-              </div>
+              <Progress
+                value={coveragePct}
+                aria-label="Embedding coverage"
+                className="h-1.5 bg-foreground/[0.08]"
+                indicatorClassName={attention.embeddingsLow ? 'bg-amber-500' : undefined}
+              />
             ) : null}
             <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
               <span className="font-mono tabular-nums">
@@ -203,28 +202,10 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
   )
 }
 
-type SourceStatus = 'fresh' | 'stale' | 'muted'
-
 const SOURCE_DOT_CLASS: Record<SourceStatus, string> = {
   fresh: 'bg-emerald-500 dark:bg-emerald-400',
   stale: 'bg-amber-500 dark:bg-amber-400',
   muted: 'bg-muted-foreground/45',
-}
-
-function classifySourceStatus(source: BrainHealthSource): SourceStatus {
-  if (source.supersededBy || source.isRecurring === false || source.daysStale === null) {
-    return 'muted'
-  }
-  return source.daysStale > STALE_SOURCE_DAYS ? 'stale' : 'fresh'
-}
-
-function sortSourcesForDisplay(sources: readonly BrainHealthSource[]): BrainHealthSource[] {
-  const rank: Record<SourceStatus, number> = { stale: 0, fresh: 1, muted: 2 }
-  return [...sources].sort((a, b) => {
-    const statusDiff = rank[classifySourceStatus(a)] - rank[classifySourceStatus(b)]
-    if (statusDiff !== 0) return statusDiff
-    return a.name.localeCompare(b.name)
-  })
 }
 
 function formatPillLabel(
@@ -243,9 +224,4 @@ function formatPillLabel(
 function formatSourceDate(source: BrainHealthSource): string {
   if (!source.latestAt) return 'Never'
   return source.latestAt.slice(0, 10)
-}
-
-function clampPct(value: number): number {
-  if (!Number.isFinite(value)) return 0
-  return Math.max(0, Math.min(100, value))
 }

@@ -5,6 +5,7 @@ edition = "2021"
 description = "Shared local llama.cpp embeddings, sqlite-vec storage, and semantic KNN search for Local Brain"
 
 [dependencies]
+brain-schema = { workspace = true }
 dirs = { workspace = true }
 reqwest = { workspace = true }
 rusqlite = { workspace = true }
@@ -21,6 +22,5 @@ llama-cpp-2 = { workspace = true }
 llama-cpp-sys-2 = { workspace = true }
 
 [dev-dependencies]
-brain-schema = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt"] }

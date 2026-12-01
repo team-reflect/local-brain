@@ -1,3 +1,4 @@
+import type { NavigableRecordType } from '../../retrieval/types'
 import { sanitizeSnippet } from '../../text/sanitize-snippet'
 import { getAssetDetail, type AssetDetail } from '../assets/getters'
 import { getDocument, type Document } from '../documents/getters'
@@ -27,14 +28,7 @@ import {
 } from './getters'
 
 /** Navigable record kinds supported by Spotlight previews and Inspector sheets. */
-export type RecordPreviewKind =
-  | 'person'
-  | 'organization'
-  | 'project'
-  | 'task'
-  | 'document'
-  | 'interaction'
-  | 'asset'
+export type RecordPreviewKind = NavigableRecordType
 
 export interface RecordPreviewMeta {
   label: string

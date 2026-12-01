@@ -1,3 +1,4 @@
+import type { DatabaseIdentity } from '../db/identity'
 import type { RecordKind } from '../domains/relations/types'
 
 /**
@@ -10,7 +11,11 @@ import type { RecordKind } from '../domains/relations/types'
  * the time this runs, and a failing/absent handler must never surface as an
  * ingestion error.
  */
-export type ExtractionHandler = (recordType: RecordKind, recordId: string) => void
+export type ExtractionHandler = (
+  recordType: RecordKind,
+  recordId: string,
+  databaseIdentity?: DatabaseIdentity,
+) => void
 
 let handler: ExtractionHandler | null = null
 
@@ -18,10 +23,14 @@ export function setExtractionHandler(next: ExtractionHandler | null): void {
   handler = next
 }
 
-export function markForExtraction(recordType: RecordKind, recordId: string): void {
+export function markForExtraction(
+  recordType: RecordKind,
+  recordId: string,
+  databaseIdentity?: DatabaseIdentity,
+): void {
   if (!handler) return
   try {
-    handler(recordType, recordId)
+    handler(recordType, recordId, databaseIdentity)
   } catch {
     /* extraction is best-effort and must not fail the ingest that triggered it */
   }

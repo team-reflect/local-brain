@@ -19,6 +19,7 @@ use crate::commands::add::get_daily_brief_value;
 use crate::commands::maintenance::health_summary_for_today;
 use crate::commands::{now_iso, today};
 use crate::error::CliError;
+use crate::text::truncate_to_char_boundary;
 
 const RECENT_CHANGE_DAYS: i64 = 2;
 
@@ -93,7 +94,7 @@ fn fetch_task_assignees(conn: &Connection) -> Result<HashMap<String, Vec<Value>>
 /// `scheduled` (ranked with `soon`), not generic `open`.
 fn bucket_for(task: &TaskRow, today: &str, soon_cutoff: &str) -> &'static str {
     if let Some(due) = &task.due_at {
-        let due = &due[..due.len().min(10)];
+        let due = truncate_to_char_boundary(due, 10);
         if due < today {
             return "overdue";
         }
@@ -105,7 +106,7 @@ fn bucket_for(task: &TaskRow, today: &str, soon_cutoff: &str) -> &'static str {
         }
     }
     if let Some(sched) = &task.scheduled_for {
-        let sched = &sched[..sched.len().min(10)];
+        let sched = truncate_to_char_boundary(sched, 10);
         if sched <= today {
             return "today";
         }
@@ -677,4 +678,23 @@ pub fn import_context(conn: &Connection, json: bool, limit: usize) -> Result<(),
             "counts": counts,
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bucket_for_handles_multibyte_utf8_date_fields_without_panicking() {
+        let row = TaskRow {
+            id: "t1".into(),
+            title: "Task".into(),
+            status: "open".into(),
+            due_at: Some("日本語テスト日付文字列".into()),
+            scheduled_for: Some("🎉😀🚀📅🗓️✨".into()),
+            priority: None,
+            project_id: None,
+        };
+        let _ = bucket_for(&row, "2026-06-19", "2026-06-26");
+    }
 }

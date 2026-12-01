@@ -8,9 +8,9 @@ import {
   type ReactNode,
 } from 'react'
 import { useChat } from '@ai-sdk/react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { lastAssistantMessageIsCompleteWithApprovalResponses, type UIMessage } from 'ai'
-import { createChatId, updateConversationTitle, type BrainInfo } from '@local-brain/core'
+import { createChatId, type BrainInfo } from '@local-brain/core'
 import { messageHasAwaitingToolApproval } from '../components/chat/chat-tool-chip'
 import {
   attachmentsToFileParts,
@@ -24,7 +24,9 @@ import {
   useConversations,
   useDeleteConversation,
   useMessages,
+  useRenameConversation,
 } from '../lib/queries/chat'
+import { queryKeys } from '../lib/queries/keys'
 import {
   ChatActionsContext,
   ChatAttachmentsContext,
@@ -97,12 +99,7 @@ export function ChatSessionProvider({ children }: { children: ReactNode }): Reac
   const conversations = useConversations()
   const queryClient = useQueryClient()
   const deleteConversationMutation = useDeleteConversation()
-  const renameConversationMutation = useMutation({
-    mutationFn: ({ id, title }: { id: string; title: string }) => updateConversationTitle(id, title),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['chat-conversations'] })
-    },
-  })
+  const renameConversationMutation = useRenameConversation()
 
   const setActiveConversationId = useCallback((next: string | undefined): void => {
     activeConversationIdRef.current = next
@@ -130,7 +127,7 @@ export function ChatSessionProvider({ children }: { children: ReactNode }): Reac
         getModelSelection: () => modelSelectionRef.current,
         getExpectedDatabasePath: () => expectedDatabasePathRef.current,
         onConversationTitleUpdated: () => {
-          void queryClient.invalidateQueries({ queryKey: ['chat-conversations'] })
+          void queryClient.invalidateQueries({ queryKey: queryKeys.chatConversations() })
         },
         onTurnFinished: (finishedChatId) => {
           invalidateChatTurnQueries(queryClient, finishedChatId)
@@ -325,8 +322,8 @@ export function ChatSessionProvider({ children }: { children: ReactNode }): Reac
           routerBridgeRef.current?.navigate({ kind: 'chat', conversationId: targetChatId })
         }
         await sendMessageRef.current({ id: createChatId(), role: 'user', parts })
-        void queryClient.invalidateQueries({ queryKey: ['chat-conversations'] })
-        void queryClient.invalidateQueries({ queryKey: ['chat-messages', targetChatId] })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.chatConversations() })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.chatMessages(targetChatId) })
       } catch {
         if (fromComposer) {
           setDraft(previousDraft)
@@ -393,7 +390,17 @@ export function ChatSessionProvider({ children }: { children: ReactNode }): Reac
   }, [])
 
   const syncRouteConversation = useCallback(
-    (conversationId: string | undefined): void => {
+    (conversationId: string | undefined, initialQuery?: string | undefined): void => {
+      const cleanedQuery = initialQuery?.trim() ?? ''
+      if (cleanedQuery) {
+        autoResumeHandledRef.current = true
+        setPendingAsk((current) =>
+          current?.query === cleanedQuery
+            ? current
+            : { query: cleanedQuery, freshThreadReady: false },
+        )
+        return
+      }
       if (conversationId !== undefined) {
         autoResumeHandledRef.current = true
         if (activeConversationIdRef.current !== conversationId) switchToConversation(conversationId)

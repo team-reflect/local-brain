@@ -6,13 +6,22 @@ use rusqlite::{params, Connection};
 use crate::error::CliError;
 
 /// Durable table and archive behavior shared by references and import identity.
-pub(super) struct RecordTable {
+pub(crate) struct RecordTable {
     pub table: &'static str,
     pub has_archived_at: bool,
 }
 
+/// Normalize short CLI record-kind aliases (`org` -> `organization`, `doc` -> `document`).
+pub(crate) fn normalize_record_kind(kind: &str) -> &str {
+    match kind {
+        "org" => "organization",
+        "doc" => "document",
+        other => other,
+    }
+}
+
 /// Resolve a canonical record type; CLI aliases are normalized by the parser.
-pub(super) fn record_table(kind: &str) -> Option<RecordTable> {
+pub(crate) fn record_table(kind: &str) -> Option<RecordTable> {
     let (table, has_archived_at) = match kind {
         "person" => ("people", true),
         "organization" => ("organizations", true),
@@ -35,19 +44,16 @@ pub(super) fn record_table(kind: &str) -> Option<RecordTable> {
 }
 
 /// Parse a typed reference and normalize the short `org` and `doc` aliases.
-pub(super) fn parse_record_ref(raw: &str, label: &str) -> Result<(String, String), CliError> {
+pub(crate) fn parse_record_ref(raw: &str, label: &str) -> Result<(String, String), CliError> {
     let (kind, id) = raw
         .split_once(':')
         .ok_or_else(|| CliError::Runtime(format!("invalid {label} '{raw}' (expected kind:id)")))?;
-    let kind = match kind {
-        "org" => "organization",
-        "doc" => "document",
-        other => other,
-    };
+    let kind = normalize_record_kind(kind.trim());
+    let id = id.trim();
     if record_table(kind).is_none() {
         return Err(CliError::Runtime(format!("unknown {label} kind '{kind}'")));
     }
-    if id.trim().is_empty() {
+    if id.is_empty() {
         return Err(CliError::Runtime(format!(
             "invalid {label} '{raw}' (empty id)"
         )));
@@ -56,7 +62,7 @@ pub(super) fn parse_record_ref(raw: &str, label: &str) -> Result<(String, String
 }
 
 /// Check for a live record, excluding archived rows where the table supports them.
-pub(super) fn record_exists(conn: &Connection, kind: &str, id: &str) -> Result<bool, CliError> {
+pub(crate) fn record_exists(conn: &Connection, kind: &str, id: &str) -> Result<bool, CliError> {
     let Some(record) = record_table(kind) else {
         return Ok(false);
     };
@@ -71,7 +77,7 @@ pub(super) fn record_exists(conn: &Connection, kind: &str, id: &str) -> Result<b
 }
 
 /// Reject references to unknown types, missing records, or archived records.
-pub(super) fn require_record(conn: &Connection, kind: &str, id: &str) -> Result<(), CliError> {
+pub(crate) fn require_record(conn: &Connection, kind: &str, id: &str) -> Result<(), CliError> {
     if record_exists(conn, kind, id)? {
         Ok(())
     } else {

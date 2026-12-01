@@ -1,6 +1,15 @@
 import { createDb } from '@local-brain/db'
+import { toAppError } from '../errors'
 import { getBridge } from '../ipc/bridge'
 import { expectedDatabaseArgs, type DatabaseIdentity } from './identity'
+
+async function invokeDbQuery(args: Record<string, unknown>): Promise<unknown> {
+  try {
+    return await getBridge().invoke('db_query', args)
+  } catch (error) {
+    throw toAppError(error)
+  }
+}
 
 /**
  * The app-wide Kysely instance. Reads compile to `{ sql, params }` in TypeScript
@@ -11,11 +20,11 @@ import { expectedDatabaseArgs, type DatabaseIdentity } from './identity'
  * docs/plans/02). The CamelCasePlugin maps camelCase identifiers to the
  * snake_case schema and back on result rows.
  */
-export const db = createDb((sql, params) => getBridge().invoke('db_query', { sql, params }))
+export const db = createDb((sql, params) => invokeDbQuery({ sql, params }))
 
 /** A read-only Kysely client whose every query is rejected after a brain switch. */
 export function dbForDatabase(identity: DatabaseIdentity): ReturnType<typeof createDb> {
   return createDb((sql, params) =>
-    getBridge().invoke('db_query', { sql, params, ...expectedDatabaseArgs(identity) }),
+    invokeDbQuery({ sql, params, ...expectedDatabaseArgs(identity) }),
   )
 }

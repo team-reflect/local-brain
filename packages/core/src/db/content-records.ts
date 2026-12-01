@@ -33,7 +33,7 @@ export async function updateContentRecord(
     .select(['title', 'bodyText'])
     .where('id', '=', id)
     .executeTakeFirst()
-  if (!existing) return updateRecord(table, id, patch, identity)
+  if (!existing) return 0
 
   const title = patch.title === undefined ? existing.title : patch.title
   const body = changesBody ? patch.bodyText : existing.bodyText

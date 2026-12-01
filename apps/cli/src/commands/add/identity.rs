@@ -23,7 +23,8 @@ pub(super) fn source_id(conn: &Connection, slug: Option<&str>) -> Result<Option<
             params![slug],
             |row| row.get::<_, String>(0),
         )
-        .map_err(|_| {
+        .optional()?
+        .ok_or_else(|| {
             CliError::Runtime(format!(
                 "unknown source '{slug}' (run `brain source ensure ...`)"
             ))

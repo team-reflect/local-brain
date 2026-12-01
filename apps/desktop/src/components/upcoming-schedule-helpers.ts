@@ -1,5 +1,5 @@
 import { localDateString, type LiveCalendarEvent, type UpcomingEvent } from '@local-brain/core'
-import { addDaysToIsoDate } from '../surfaces/today-task-groups'
+import { addDaysToIsoDate } from '../lib/date-format'
 
 const DEFAULT_EVENT_DURATION_MS = 30 * 60 * 1000
 

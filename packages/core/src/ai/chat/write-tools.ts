@@ -1,45 +1,26 @@
+import { tool } from 'ai'
 import { z } from 'zod'
-import { TASK_STATUSES } from '../../domains/tasks/lifecycle'
-import {
-  createPerson,
-  updatePerson,
-  type NewPerson,
-  type PersonPatch,
-} from '../../domains/people/setters'
-import {
-  createOrganization,
-  updateOrganization,
-  type NewOrganization,
-  type OrganizationPatch,
-} from '../../domains/organizations/setters'
-import {
-  createProject,
-  updateProject,
-  type NewProject,
-  type ProjectPatch,
-} from '../../domains/projects/setters'
-import {
-  completeTask,
-  createTask,
-  updateTask,
-  type NewTask,
-  type TaskPatch,
-} from '../../domains/tasks/setters'
+import type { DatabaseIdentity } from '../../db/identity'
 import {
   createInteraction,
   type InteractionParticipantInput,
-  type NewInteraction,
 } from '../../domains/interactions/setters'
 import {
   createMemory,
   updateMemory,
   type MemoryLinkInput,
-  type MemoryPatch,
-  type NewMemory,
 } from '../../domains/memories/setters'
-import type { DatabaseIdentity } from '../../db/identity'
-
-const MEMORY_KINDS = ['fact', 'preference', 'decision', 'commitment', 'instruction', 'risk', 'idea'] as const
+import {
+  createOrganization,
+  updateOrganization,
+} from '../../domains/organizations/setters'
+import { createPerson, updatePerson } from '../../domains/people/setters'
+import { createProject, updateProject } from '../../domains/projects/setters'
+import { TASK_STATUSES } from '../../domains/tasks/lifecycle'
+import { completeTask, createTask, updateTask } from '../../domains/tasks/setters'
+import { MEMORY_KINDS } from '../../extraction/contracts'
+import { trimToNull } from '../../text/normalize'
+import { ValidationError } from '../../validation'
 
 const optionalString = z.string().optional()
 const nullableString = z.string().nullable().optional()
@@ -47,18 +28,18 @@ const optionalNumber = z.number().nullable().optional()
 const idField = z.string().min(1).describe('Existing Local Brain record id')
 const memoryKind = z.enum(MEMORY_KINDS)
 
-function compactObject<T extends object>(input: T): Partial<T> {
-  const output: Partial<T> = {}
-  for (const key of Object.keys(input) as Array<keyof T>) {
-    const value = input[key]
-    if (value !== undefined) output[key] = value
-  }
-  return output
+type DefinedProperties<T extends object> = {
+  [K in keyof T as undefined extends T[K] ? never : K]: T[K]
+} & {
+  [K in keyof T as undefined extends T[K] ? K : never]?: Exclude<T[K], undefined>
 }
 
-function optionalNonBlank(value: string | undefined): string | undefined {
-  const trimmed = value?.trim()
-  return trimmed ? trimmed : undefined
+function stripUndefined<T extends object>(input: T): DefinedProperties<T> {
+  const output: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(input)) {
+    if (value !== undefined) output[key] = value
+  }
+  return output as DefinedProperties<T>
 }
 
 function identityArgs(identity: DatabaseIdentity | undefined): [] | [DatabaseIdentity] {
@@ -67,12 +48,14 @@ function identityArgs(identity: DatabaseIdentity | undefined): [] | [DatabaseIde
 
 function requireAffected(kind: string, action: string, id: string, affected: number): number {
   if (affected === 0) {
-    throw new Error(`No ${kind} was ${action}; check that "${id}" is still the correct id.`)
+    throw new ValidationError(
+      `No ${kind} was ${action}; check that "${id}" is still the correct id.`,
+    )
   }
   return affected
 }
 
-const taskFields = {
+export const createTaskSchema = z.object({
   title: z.string().min(1),
   description: nullableString,
   status: z.enum(TASK_STATUSES).optional(),
@@ -80,26 +63,14 @@ const taskFields = {
   projectId: nullableString.describe('Existing project id, or null to clear'),
   dueAt: nullableString.describe('Due date/time string stored as-is, usually ISO 8601'),
   scheduledFor: nullableString.describe('Scheduled date/time string stored as-is, usually ISO 8601'),
-}
-
-const taskPatchFields = {
-  title: optionalString,
-  description: nullableString,
-  status: z.enum(TASK_STATUSES).optional(),
-  priority: optionalNumber,
-  projectId: nullableString.describe('Existing project id, or null to clear'),
-  dueAt: nullableString.describe('Due date/time string stored as-is, usually ISO 8601'),
-  scheduledFor: nullableString.describe('Scheduled date/time string stored as-is, usually ISO 8601'),
-}
-
-export const createTaskSchema = z.object(taskFields)
-export const updateTaskSchema = z.object({ id: idField, ...taskPatchFields })
+})
+export const updateTaskSchema = createTaskSchema.partial().extend({ id: idField })
 export const completeTaskSchema = z.object({
   id: idField,
   completedAt: optionalString.describe('Completion timestamp; omit to use the current time'),
 })
 
-const personFields = {
+export const createPersonSchema = z.object({
   fullName: z.string().min(1),
   preferredName: nullableString,
   headline: nullableString,
@@ -108,23 +79,10 @@ const personFields = {
   primaryPhone: nullableString,
   location: nullableString,
   notes: nullableString,
-}
+})
+export const updatePersonSchema = createPersonSchema.partial().extend({ id: idField })
 
-const personPatchFields = {
-  fullName: optionalString,
-  preferredName: nullableString,
-  headline: nullableString,
-  summary: nullableString,
-  primaryEmail: nullableString,
-  primaryPhone: nullableString,
-  location: nullableString,
-  notes: nullableString,
-}
-
-export const createPersonSchema = z.object(personFields)
-export const updatePersonSchema = z.object({ id: idField, ...personPatchFields })
-
-const organizationFields = {
+export const createOrganizationSchema = z.object({
   name: z.string().min(1),
   kind: nullableString,
   domain: nullableString,
@@ -134,24 +92,10 @@ const organizationFields = {
   industry: nullableString,
   location: nullableString,
   notes: nullableString,
-}
+})
+export const updateOrganizationSchema = createOrganizationSchema.partial().extend({ id: idField })
 
-const organizationPatchFields = {
-  name: optionalString,
-  kind: nullableString,
-  domain: nullableString,
-  headline: nullableString,
-  summary: nullableString,
-  website: nullableString,
-  industry: nullableString,
-  location: nullableString,
-  notes: nullableString,
-}
-
-export const createOrganizationSchema = z.object(organizationFields)
-export const updateOrganizationSchema = z.object({ id: idField, ...organizationPatchFields })
-
-const projectFields = {
+export const createProjectSchema = z.object({
   name: z.string().min(1),
   status: optionalString,
   kind: nullableString,
@@ -160,21 +104,8 @@ const projectFields = {
   startedOn: nullableString,
   targetDate: nullableString,
   completedOn: nullableString,
-}
-
-const projectPatchFields = {
-  name: optionalString,
-  status: optionalString,
-  kind: nullableString,
-  summary: nullableString,
-  notes: nullableString,
-  startedOn: nullableString,
-  targetDate: nullableString,
-  completedOn: nullableString,
-}
-
-export const createProjectSchema = z.object(projectFields)
-export const updateProjectSchema = z.object({ id: idField, ...projectPatchFields })
+})
+export const updateProjectSchema = createProjectSchema.partial().extend({ id: idField })
 
 const interactionParticipantSchema = z.object({
   personId: optionalString.describe('Existing person id when known'),
@@ -185,7 +116,7 @@ const interactionParticipantSchema = z.object({
 })
 
 const memorySubjectSchema = z.object({
-  recordType: z.enum(['person', 'organization', 'project', 'task', 'interaction']),
+  recordType: z.enum(['person', 'organization', 'project', 'task', 'document', 'interaction']),
   recordId: idField,
   role: nullableString,
 })
@@ -210,14 +141,10 @@ export const rememberFactSchema = z.object({
   subjects: z.array(memorySubjectSchema).optional(),
 })
 
-export const updateMemorySchema = z.object({
-  id: idField,
-  claim: optionalString,
-  kind: memoryKind.optional(),
-  confidence: z.number().min(0).max(1).nullable().optional(),
-  validFrom: nullableString,
-  validTo: nullableString,
-})
+export const updateMemorySchema = rememberFactSchema
+  .omit({ subjects: true })
+  .partial()
+  .extend({ id: idField })
 
 export const CHAT_WRITE_TOOL_NAMES = [
   'create_task',
@@ -247,6 +174,18 @@ export function isChatWriteToolName(name: string): name is ChatWriteToolName {
   return CHAT_WRITE_TOOL_NAMES.includes(name as ChatWriteToolName)
 }
 
+function toParticipantInput(
+  participant: z.infer<typeof interactionParticipantSchema>,
+): InteractionParticipantInput {
+  return {
+    ...(participant.personId !== undefined ? { personId: participant.personId } : {}),
+    ...(participant.role ? { role: participant.role } : {}),
+    ...(participant.handle ? { handle: participant.handle } : {}),
+    ...(participant.displayName ? { displayName: participant.displayName } : {}),
+    ...(participant.sourceId ? { sourceId: participant.sourceId } : {}),
+  }
+}
+
 export async function executeChatWriteTool(
   toolName: ChatWriteToolName,
   input: Record<string, unknown>,
@@ -255,57 +194,43 @@ export async function executeChatWriteTool(
   switch (toolName) {
     case 'create_task': {
       const parsed = createTaskSchema.parse(input)
-      const id = await createTask(compactObject(parsed) as NewTask, ...identityArgs(expectedIdentity))
+      const id = await createTask(stripUndefined(parsed), ...identityArgs(expectedIdentity))
       return { kind: 'task', action: 'created', id }
     }
     case 'update_task': {
       const { id, ...patch } = updateTaskSchema.parse(input)
-      const affected = await updateTask(
-        id,
-        compactObject(patch) as TaskPatch,
-        ...identityArgs(expectedIdentity),
-      )
+      const affected = await updateTask(id, stripUndefined(patch), ...identityArgs(expectedIdentity))
       return { kind: 'task', action: 'updated', id, affected: requireAffected('task', 'updated', id, affected) }
     }
     case 'complete_task': {
       const { id, completedAt } = completeTaskSchema.parse(input)
       const affected = await completeTask(
         id,
-        optionalNonBlank(completedAt),
+        trimToNull(completedAt) ?? undefined,
         ...identityArgs(expectedIdentity),
       )
       return { kind: 'task', action: 'completed', id, affected: requireAffected('task', 'completed', id, affected) }
     }
     case 'create_person': {
       const parsed = createPersonSchema.parse(input)
-      const id = await createPerson(
-        compactObject(parsed) as NewPerson,
-        ...identityArgs(expectedIdentity),
-      )
+      const id = await createPerson(stripUndefined(parsed), ...identityArgs(expectedIdentity))
       return { kind: 'person', action: 'created', id }
     }
     case 'update_person': {
       const { id, ...patch } = updatePersonSchema.parse(input)
-      const affected = await updatePerson(
-        id,
-        compactObject(patch) as PersonPatch,
-        ...identityArgs(expectedIdentity),
-      )
+      const affected = await updatePerson(id, stripUndefined(patch), ...identityArgs(expectedIdentity))
       return { kind: 'person', action: 'updated', id, affected: requireAffected('person', 'updated', id, affected) }
     }
     case 'create_organization': {
       const parsed = createOrganizationSchema.parse(input)
-      const id = await createOrganization(
-        compactObject(parsed) as NewOrganization,
-        ...identityArgs(expectedIdentity),
-      )
+      const id = await createOrganization(stripUndefined(parsed), ...identityArgs(expectedIdentity))
       return { kind: 'organization', action: 'created', id }
     }
     case 'update_organization': {
       const { id, ...patch } = updateOrganizationSchema.parse(input)
       const affected = await updateOrganization(
         id,
-        compactObject(patch) as OrganizationPatch,
+        stripUndefined(patch),
         ...identityArgs(expectedIdentity),
       )
       return {
@@ -317,26 +242,19 @@ export async function executeChatWriteTool(
     }
     case 'create_project': {
       const parsed = createProjectSchema.parse(input)
-      const id = await createProject(
-        compactObject(parsed) as NewProject,
-        ...identityArgs(expectedIdentity),
-      )
+      const id = await createProject(stripUndefined(parsed), ...identityArgs(expectedIdentity))
       return { kind: 'project', action: 'created', id }
     }
     case 'update_project': {
       const { id, ...patch } = updateProjectSchema.parse(input)
-      const affected = await updateProject(
-        id,
-        compactObject(patch) as ProjectPatch,
-        ...identityArgs(expectedIdentity),
-      )
+      const affected = await updateProject(id, stripUndefined(patch), ...identityArgs(expectedIdentity))
       return { kind: 'project', action: 'updated', id, affected: requireAffected('project', 'updated', id, affected) }
     }
     case 'log_interaction': {
       const { participants, ...parsed } = logInteractionSchema.parse(input)
       const id = await createInteraction(
-        compactObject(parsed) as NewInteraction,
-        (participants ?? []) as InteractionParticipantInput[],
+        stripUndefined(parsed),
+        (participants ?? []).map(toParticipantInput),
         ...identityArgs(expectedIdentity),
       )
       return { kind: 'interaction', action: 'created', id }
@@ -344,7 +262,7 @@ export async function executeChatWriteTool(
     case 'remember_fact': {
       const { subjects, ...parsed } = rememberFactSchema.parse(input)
       const result = await createMemory(
-        compactObject(parsed) as NewMemory,
+        stripUndefined(parsed),
         (subjects ?? []).map<MemoryLinkInput>((subject) => ({
           recordType: subject.recordType,
           recordId: subject.recordId,
@@ -356,12 +274,105 @@ export async function executeChatWriteTool(
     }
     case 'update_memory': {
       const { id, ...patch } = updateMemorySchema.parse(input)
-      const affected = await updateMemory(
-        id,
-        compactObject(patch) as MemoryPatch,
-        ...identityArgs(expectedIdentity),
-      )
+      const affected = await updateMemory(id, stripUndefined(patch), ...identityArgs(expectedIdentity))
       return { kind: 'memory', action: 'updated', id, affected: requireAffected('memory', 'updated', id, affected) }
     }
   }
+}
+
+function makeWriteTool<TSchema extends z.ZodObject<z.ZodRawShape>>(
+  name: ChatWriteToolName,
+  action: string,
+  inputSchema: TSchema,
+  identity: DatabaseIdentity | undefined,
+) {
+  return tool({
+    description: `${action} Requires explicit user approval before it changes Local Brain.`,
+    inputSchema,
+    needsApproval: true,
+    execute: (input: z.infer<TSchema>) => executeChatWriteTool(name, input, identity),
+  })
+}
+
+function createChatWriteTools(identity: DatabaseIdentity | undefined) {
+  return {
+    create_task: makeWriteTool(
+      'create_task',
+      'Create a task after the user asks to track a concrete follow-up or action item.',
+      createTaskSchema,
+      identity,
+    ),
+    update_task: makeWriteTool(
+      'update_task',
+      'Update an existing task by id. Only call this after resolving the task id; ask the user if the target is ambiguous.',
+      updateTaskSchema,
+      identity,
+    ),
+    complete_task: makeWriteTool(
+      'complete_task',
+      'Mark an existing task done by id.',
+      completeTaskSchema,
+      identity,
+    ),
+    create_person: makeWriteTool(
+      'create_person',
+      'Create a person record for a real person the user wants in the brain.',
+      createPersonSchema,
+      identity,
+    ),
+    update_person: makeWriteTool(
+      'update_person',
+      'Update an existing person by id. Only call this after resolving the person id; ask when ambiguous.',
+      updatePersonSchema,
+      identity,
+    ),
+    create_organization: makeWriteTool(
+      'create_organization',
+      'Create an organization record for a real company, group, or institution.',
+      createOrganizationSchema,
+      identity,
+    ),
+    update_organization: makeWriteTool(
+      'update_organization',
+      'Update an existing organization by id. Only call this after resolving the organization id; ask when ambiguous.',
+      updateOrganizationSchema,
+      identity,
+    ),
+    create_project: makeWriteTool(
+      'create_project',
+      'Create a project only when the user explicitly agrees to that project boundary.',
+      createProjectSchema,
+      identity,
+    ),
+    update_project: makeWriteTool(
+      'update_project',
+      'Update an existing project by id. Prefer list_projects to resolve project ids first.',
+      updateProjectSchema,
+      identity,
+    ),
+    log_interaction: makeWriteTool(
+      'log_interaction',
+      'Create an interaction note for a meeting, call, email, message, or other user-confirmed contact event.',
+      logInteractionSchema,
+      identity,
+    ),
+    remember_fact: makeWriteTool(
+      'remember_fact',
+      'Store a concise durable memory, optionally linked to existing people, organizations, projects, tasks, documents, or interactions.',
+      rememberFactSchema,
+      identity,
+    ),
+    update_memory: makeWriteTool(
+      'update_memory',
+      'Update an existing memory by id. Use this for correcting the claim, kind, confidence, or validity dates.',
+      updateMemorySchema,
+      identity,
+    ),
+  }
+}
+
+export type ChatWriteTools = ReturnType<typeof createChatWriteTools>
+
+export function buildChatWriteTools(identity?: DatabaseIdentity): ChatWriteTools {
+  return createChatWriteTools(identity)
 }

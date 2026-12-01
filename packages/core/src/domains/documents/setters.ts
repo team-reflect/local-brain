@@ -1,19 +1,18 @@
-import type { Documents } from '@local-brain/db'
 import { db } from '../../db/client'
 import { updateContentRecord } from '../../db/content-records'
 import { batch } from '../../db/commands'
 import { activeDatabaseIdentity, type DatabaseIdentity } from '../../db/identity'
 import { newId } from '../../db/id'
-import {
-  archiveRecord,
-  type NewRecord,
-  type RecordPatch,
-} from '../../db/records'
+import { archiveRecord } from '../../db/records'
 import { contentChunkProjection } from '../../ingest/content-projection'
-import { validateNewDocument, validateDocumentPatch } from './validators'
+import {
+  validateDocumentPatch,
+  validateNewDocument,
+  type DocumentPatch,
+  type NewDocument,
+} from './validators'
 
-export type NewDocument = NewRecord<Documents>
-export type DocumentPatch = RecordPatch<Documents>
+export type { DocumentPatch, NewDocument } from './validators'
 
 /** Create a document and its body chunks atomically in the captured brain. */
 export async function createDocument(

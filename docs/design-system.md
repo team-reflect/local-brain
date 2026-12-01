@@ -280,7 +280,7 @@ Compact `rounded-full` tinted glass pill with matching hairline borders and
 `select-none`. Tones `neutral | accent | success | warning | danger`.
 `StatusBadge` maps a status string to a tone once.
 
-### Overlays (Spotlight `⌘K`, Dialogs, Popovers, Menus, Inspector)
+### Overlays (Spotlight `⌘K` in `components/command-palette/`, Dialogs, Popovers, Menus, Inspector)
 
 Floating surfaces use `lb-glass-popover` with crisp specular inner rings, soft
 frosted backdrop scrims, and native macOS menu row hover/focus washes. Preserve

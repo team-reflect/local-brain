@@ -24,6 +24,7 @@ const ROUTES: Route[] = [
   { kind: 'asset', id: 'a-1' },
   { kind: 'chat' },
   { kind: 'chat', conversationId: 'chat-1' },
+  { kind: 'chat', initialQuery: 'what is due this week?' },
   { kind: 'settings' },
   { kind: 'settings', section: 'keys' },
 ]

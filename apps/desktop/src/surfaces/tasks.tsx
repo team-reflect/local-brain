@@ -1,10 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import {
   isTaskStale,
   localDateString,
-  updateTask,
   type Project,
   type Task,
   type TaskStatus,
@@ -21,7 +19,7 @@ import {
   TaskCompletionFeedbackProvider,
 } from '../components/task-completion-feedback'
 import { TaskCreateDialog } from '../components/task-create-dialog'
-import { TaskBucketSection, TaskRowsTable } from '../components/task-list'
+import { TaskBucketSection, TaskRowsTable } from '../components/tasks'
 import {
   PROJECT_FILTER_ALL,
   PROJECT_FILTER_NONE,
@@ -31,11 +29,11 @@ import {
   type TaskView,
 } from '../components/tasks-triage-bar'
 import {
-  invalidateTaskViews,
   useArchiveTask,
   useBulkArchiveStaleTasks,
   useProjects,
   useSetTaskStatus,
+  useSnoozeTask,
   useTasks,
 } from '../lib/queries'
 import { errorMessage } from '../lib/utils'
@@ -44,18 +42,10 @@ import {
   computeSnoozeDate,
   groupActiveTasks,
   isTerminalTaskStatus,
-} from './today-task-groups'
+} from '../lib/task-utils'
 
 const STALE_CANCEL_REASON = 'Cleared stale backlog (>30d)'
 const SNOOZE_DAYS = 7
-
-function useSnoozeTask() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: ({ id, dueAt }: { id: string; dueAt: string }) => updateTask(id, { dueAt }),
-    onSuccess: (_count, input) => invalidateTaskViews(queryClient, input.id),
-  })
-}
 
 /** The Tasks surface: high-signal triage, smart active bucketing, and slide-over inspection. */
 export function TasksSurface({ initialView }: { initialView?: TaskRouteView | undefined }): ReactNode {
@@ -204,7 +194,7 @@ export function TasksSurface({ initialView }: { initialView?: TaskRouteView | un
             }
           />
         ) : view === 'active' && activeBuckets ? (
-          <div className="scrollbar-thin flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pb-4">
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pb-4">
             {tasks.isError ? (
               <QueryError title="Could not refresh tasks" error={tasks.error} onRetry={() => void tasks.refetch()} />
             ) : null}
@@ -245,7 +235,7 @@ export function TasksSurface({ initialView }: { initialView?: TaskRouteView | un
             {tasks.isError ? (
               <QueryError title="Could not refresh tasks" error={tasks.error} onRetry={() => void tasks.refetch()} className="m-2 shrink-0" />
             ) : null}
-            <div className="scrollbar-thin min-h-0 flex-1 overflow-auto overscroll-contain">
+            <div className="min-h-0 flex-1 overflow-auto overscroll-contain">
               <TaskRowsTable
                 tasks={visibleTasks}
                 showStatusColumn={view === 'all'}

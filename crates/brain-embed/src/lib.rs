@@ -6,6 +6,7 @@
 //! `chunk_embeddings` / `chunk_vectors` storage semantics, and `vec0` search
 //! stay in one place with zero Tauri coupling.
 
+mod backfill;
 mod cache;
 mod download;
 #[cfg(not(any(
@@ -15,6 +16,7 @@ mod download;
 mod llama;
 mod model;
 mod search;
+mod status;
 mod store;
 #[cfg(any(
     target_os = "android",
@@ -22,6 +24,7 @@ mod store;
 ))]
 mod unsupported;
 
+pub use backfill::{embed_pending_chunks, embed_pending_chunks_with_progress, EmbedRunSummary};
 pub use cache::{
     default_primary_cache_dir, effective_cache_dir, has_complete_model_cache, model_downloaded,
     model_filename, model_path, remove_other_models, resolve_cache_dir,
@@ -35,13 +38,13 @@ pub use download::{download_model, download_model_blocking, model_url};
 pub use llama::Model;
 pub use model::{LocalEmbedder, TextEmbedder};
 pub use search::{
-    semantic_search_chunks, semantic_search_chunks_with_threshold, SemanticChunkHit,
-    MAX_COSINE_DISTANCE, RRF_K,
+    cosine_distance_f32_le, semantic_search_chunks, semantic_search_chunks_with_threshold,
+    SemanticChunkHit, MAX_COSINE_DISTANCE, RRF_K,
 };
+pub use status::{embedding_status, ensure_chunk_hashes, has_embeddings, EmbeddingStatusSummary};
 pub use store::{
-    apply_chunks, clear_embeddings, delete_chunks, embed_pending_chunks,
-    embed_pending_chunks_with_progress, embedding_status, ensure_chunk_hashes, has_embeddings,
-    prune_orphans, vector_json, EmbedRunSummary, EmbeddedChunk, EmbeddingStatusSummary,
+    apply_chunks, clear_embeddings, delete_chunks, delete_record_embeddings, prune_orphans,
+    vector_json, EmbeddedChunk,
 };
 #[cfg(any(
     target_os = "android",
@@ -127,9 +130,20 @@ pub(crate) fn truncate_and_normalize(full: &[f32], dims: usize) -> Result<Vec<f3
             ))
         })?
         .to_vec();
-    let norm = vector.iter().map(|value| value * value).sum::<f32>().sqrt();
+    if vector.iter().any(|value| !value.is_finite()) {
+        return Err(EmbedError::Model(
+            "the model returned a non-finite float value".to_string(),
+        ));
+    }
+    let norm = vector
+        .iter()
+        .map(|&value| f64::from(value) * f64::from(value))
+        .sum::<f64>()
+        .sqrt();
     if norm > 0.0 {
-        vector.iter_mut().for_each(|value| *value /= norm);
+        vector
+            .iter_mut()
+            .for_each(|value| *value = (f64::from(*value) / norm) as f32);
     }
     Ok(vector)
 }
@@ -215,5 +229,8 @@ mod tests {
             [0.6, 0.8]
         );
         assert!(truncate_and_normalize(&[1.0], 2).is_err());
+        assert!(truncate_and_normalize(&[f32::NAN, 1.0], 2).is_err());
+        assert!(truncate_and_normalize(&[f32::INFINITY, 1.0], 2).is_err());
+        assert!(truncate_and_normalize(&[f32::NEG_INFINITY, 1.0], 2).is_err());
     }
 }

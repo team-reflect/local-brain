@@ -4,6 +4,7 @@
  * hook so call sites are unaffected by the file split. Mutations invalidate the
  * affected lists so the UI stays consistent.
  */
+export * from './keys'
 export * from './brains'
 export * from './calendar'
 export * from './records'

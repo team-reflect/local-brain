@@ -21,7 +21,7 @@ pub fn run_query(
 ) -> AppResult<Vec<Map<String, JsonValue>>> {
     let mut stmt = conn.prepare(sql)?;
     if !stmt.readonly() {
-        return Err(AppError::io("db_query only runs read-only statements"));
+        return Err(AppError::parse("db_query only runs read-only statements"));
     }
 
     let columns: Vec<String> = stmt

@@ -1,57 +1,49 @@
 import {
   convertToModelMessages,
-  createUIMessageStream,
   stepCountIs,
   streamText,
   type ChatTransport,
   type UIMessage,
 } from 'ai'
 import {
+  DEFAULT_CONTEXT_WINDOW,
   activeDatabaseIdentity,
+  aiProviderIdSchema,
   assertActiveDatabaseIdentity,
+  buildChatSystemPrompt,
   buildChatTools,
   createChatId,
   fitChatMessagesToContextWindow,
+  getChatSettings,
   isAppError,
-  type DatabaseIdentity,
+  loadChatBrainOverview,
+  localDateString,
+  modelContextWindow,
 } from '@local-brain/core'
-import { generateAndPersistConversationTitle } from './conversation-title'
-import {
-  rememberChatApprovalDatabaseIdentity,
-  revokeChatApprovalDatabaseIdentities,
-  type ChatApprovalLease,
-} from './chat-approval'
+import { errorMessage } from '../utils'
 import {
   beginAssistantPersistenceTurn,
-  finishAssistantPersistenceTurn,
   persistAssistantForTurn,
   prepareRegenerationTurn,
-  rollbackRegeneratedAssistantForTurn,
-  type AssistantPersistenceTurn,
 } from './chat-persistence'
 import {
   abortedEmptyStream,
-  assistantMessage,
-  contextWindowForModel,
-  isAbortFailure,
-  loadChatContext,
-  messageHasPendingApproval,
-  questionForTurn,
-  responseMessageIdForTurn,
+  createResponseUIStream,
   staticAssistantStream,
-  uiMessageText,
-  watchPendingApprovalPersistence,
-} from './chat-transport-helpers'
-import { resolveLanguageModel, type LanguageModelSelection } from './provider'
+} from './chat-stream-adapter'
+import {
+  buildAssistantTextMessage,
+  createChatTurnLifecycle,
+  isAbortFailure,
+  resolveTurnQuestion,
+} from './chat-turn-lifecycle'
 import { chatTurnPolicy } from './chat-turn-policy'
-import { errorMessage } from '../utils'
+import { resolveLanguageModel, type LanguageModelSelection } from './provider'
 
-export { uiMessageText } from './chat-transport-helpers'
+export { CHAT_NO_REPLY_FALLBACK } from './chat-stream-adapter'
+export { uiMessageText } from './ui-message-utils'
 
 const MAX_OUTPUT_TOKENS = 8192
-/** Backstop for an empty/tool-only provider completion. */
-export const CHAT_NO_REPLY_FALLBACK =
-  'I couldn’t finish answering from the records I gathered. Try narrowing the question or asking again.'
 
 export interface ChatTransportOptions {
   modelSelection?: LanguageModelSelection | null
@@ -66,76 +58,53 @@ export interface ChatTransportOptions {
   getExpectedDatabasePath?: () => string | undefined
 }
 
+function responseMessageIdForTurn(messages: readonly UIMessage[]): string {
+  const latest = messages[messages.length - 1]
+  return latest?.role === 'assistant' ? latest.id : createChatId()
+}
+
+async function loadChatContext(): Promise<{ system: string }> {
+  const today = localDateString()
+  const [overview, chatSettings] = await Promise.all([
+    loadChatBrainOverview().catch(() => null),
+    getChatSettings().catch(() => null),
+  ])
+  const customSystemPrompt = chatSettings?.systemPrompt ?? ''
+  return {
+    system: buildChatSystemPrompt({ today, overview, customSystemPrompt }),
+  }
+}
+
+function contextWindowForModel(label: string): number {
+  const separator = label.indexOf('/')
+  if (separator <= 0 || separator === label.length - 1) return DEFAULT_CONTEXT_WINDOW
+  const provider = aiProviderIdSchema.safeParse(label.slice(0, separator))
+  if (!provider.success) return DEFAULT_CONTEXT_WINDOW
+  const modelId = label.slice(separator + 1)
+  return modelContextWindow(provider.data, modelId === 'default' ? null : modelId)
+}
+
 export function createChatTransport(options: ChatTransportOptions = {}): ChatTransport<UIMessage> {
   return {
     async sendMessages({ trigger, chatId, messageId, messages, abortSignal }) {
-      let responseFailed = abortSignal?.aborted ?? false
-      let rollbackDisabled = false
-      let identity: DatabaseIdentity | null = null
-      let assistantTurn: AssistantPersistenceTurn | null = null
-      let rollbackPromise: Promise<void> | null = null
-      let persistenceOwnershipFinished = false
-      const finishPersistenceOwnership = (turn: AssistantPersistenceTurn): void => {
-        if (persistenceOwnershipFinished) return
-        persistenceOwnershipFinished = true
-        finishAssistantPersistenceTurn(turn)
-      }
-      const startRegenerationRollback = (): Promise<void> | null => {
-        if (trigger !== 'regenerate-message' || rollbackDisabled || !identity || !assistantTurn) {
-          return null
-        }
-        if (!rollbackPromise) {
-          const rollbackIdentity = identity
-          const rollbackTurn = assistantTurn
-          rollbackPromise = rollbackRegeneratedAssistantForTurn(
-            chatId,
-            rollbackIdentity,
-            rollbackTurn,
-          ).finally(() => finishPersistenceOwnership(rollbackTurn))
-          void rollbackPromise.catch(() => undefined)
-        }
-        return rollbackPromise
-      }
-      const responseApprovalLeases = new Map<string, ChatApprovalLease>()
-      const revokeResponseApprovals = (): void => {
-        if (trigger !== 'regenerate-message' || rollbackDisabled) return
-        if (!revokeChatApprovalDatabaseIdentities([...responseApprovalLeases.values()])) {
-          rollbackDisabled = true
-        }
-      }
-      const handleAbort = (): void => {
-        responseFailed = true
-        revokeResponseApprovals()
-        startRegenerationRollback()
-      }
-      let abortListenerAttached = false
-      if (abortSignal && !abortSignal.aborted) {
-        abortSignal.addEventListener('abort', handleAbort, { once: true })
-        abortListenerAttached = true
-        if (abortSignal.aborted) handleAbort()
-      }
-      const removeAbortListener = (): void => {
-        if (!abortSignal || !abortListenerAttached) return
-        abortSignal.removeEventListener('abort', handleAbort)
-        abortListenerAttached = false
-      }
-      const finishEarlyAbort = async (): Promise<ReturnType<typeof abortedEmptyStream>> => {
-        removeAbortListener()
-        revokeResponseApprovals()
-        if (trigger === 'regenerate-message') {
-          await startRegenerationRollback()?.catch(() => undefined)
-        }
-        if (assistantTurn) finishPersistenceOwnership(assistantTurn)
+      const lifecycle = createChatTurnLifecycle({
+        trigger,
+        chatId,
+        ...(abortSignal ? { abortSignal } : {}),
+      })
+      const abortEarly = async (): Promise<ReturnType<typeof abortedEmptyStream>> => {
+        await lifecycle.finishEarlyAbort()
         return abortedEmptyStream()
       }
 
       let responseId = trigger === 'regenerate-message' ? null : responseMessageIdForTurn(messages)
       let responseModel: string | null = null
+
       try {
-        if (abortSignal?.aborted) return await finishEarlyAbort()
+        if (abortSignal?.aborted) return await abortEarly()
 
         const turnIdentity = await activeDatabaseIdentity()
-        identity = turnIdentity
+        lifecycle.setIdentity(turnIdentity)
         const expectedDatabasePath = options.getExpectedDatabasePath
           ? options.getExpectedDatabasePath()
           : options.expectedDatabasePath
@@ -145,9 +114,9 @@ export function createChatTransport(options: ChatTransportOptions = {}): ChatTra
             message: 'The active brain changed before this Chat turn could start.',
           }
         }
-        if (abortSignal?.aborted) return await finishEarlyAbort()
+        if (abortSignal?.aborted) return await abortEarly()
 
-        const { shouldGenerateTitle, titleUserText } = await questionForTurn(
+        const { shouldGenerateTitle, titleUserText } = await resolveTurnQuestion(
           trigger,
           chatId,
           messages,
@@ -158,13 +127,14 @@ export function createChatTransport(options: ChatTransportOptions = {}): ChatTra
           const regeneration = await prepareRegenerationTurn(chatId, messageId, turnIdentity)
           responseId = regeneration.target.id
           responseModel = regeneration.target.model
-          assistantTurn = regeneration.turn
-          if (responseFailed) startRegenerationRollback()
+          lifecycle.setAssistantTurn(regeneration.turn)
         } else {
           if (!responseId) throw new Error('Chat could not create an assistant response id.')
-          assistantTurn = await beginAssistantPersistenceTurn(chatId, responseId, turnIdentity, null)
+          lifecycle.setAssistantTurn(
+            await beginAssistantPersistenceTurn(chatId, responseId, turnIdentity, null),
+          )
         }
-        if (abortSignal?.aborted) return await finishEarlyAbort()
+        if (abortSignal?.aborted) return await abortEarly()
 
         const modelSelection = options.getModelSelection
           ? options.getModelSelection()
@@ -174,7 +144,7 @@ export function createChatTransport(options: ChatTransportOptions = {}): ChatTra
           loadChatContext(),
         ])
         responseModel = label
-        if (abortSignal?.aborted) return await finishEarlyAbort()
+        if (abortSignal?.aborted) return await abortEarly()
 
         await assertActiveDatabaseIdentity(turnIdentity)
         const contextWindow = contextWindowForModel(label)
@@ -182,14 +152,15 @@ export function createChatTransport(options: ChatTransportOptions = {}): ChatTra
           await convertToModelMessages(messages),
           { contextWindow, systemPrompt: system },
         )
-        if (abortSignal?.aborted) return await finishEarlyAbort()
+        if (abortSignal?.aborted) return await abortEarly()
 
         await assertActiveDatabaseIdentity(turnIdentity)
-        if (!responseId || !assistantTurn) {
+        const responseTurn = lifecycle.getAssistantTurn()
+        if (!responseId || !responseTurn) {
           throw new Error('The assistant message to regenerate is no longer available.')
         }
+
         const turnResponseId = responseId
-        const responseTurn = assistantTurn
         const turnPolicy = chatTurnPolicy(messages)
         const toolStepLimit = turnPolicy.toolStepLimit
         const result = streamText({
@@ -214,133 +185,48 @@ export function createChatTransport(options: ChatTransportOptions = {}): ChatTra
           temperature: 0,
           ...(abortSignal ? { abortSignal } : {}),
         })
+
         const rawStream = result.toUIMessageStream<UIMessage>({
           originalMessages: messages,
           generateMessageId: () => turnResponseId,
         })
-        const latest = messages[messages.length - 1]
-        const stream = createUIMessageStream<UIMessage>({
-          originalMessages: messages,
-          generateId: () => turnResponseId,
-          execute: async ({ writer }) => {
-            let hasReplyText =
-              trigger !== 'regenerate-message' &&
-              latest?.role === 'assistant' &&
-              uiMessageText(latest).trim().length > 0
-            let awaitingApproval = false
-            const reader = rawStream.getReader()
-            try {
-              while (true) {
-                const { done, value } = await reader.read()
-                if (done) break
-                if (value.type === 'text-delta' && value.delta.trim()) hasReplyText = true
-                if (value.type === 'tool-approval-request') {
-                  awaitingApproval = true
-                  let lease = responseApprovalLeases.get(value.approvalId)
-                  if (!lease) {
-                    lease = rememberChatApprovalDatabaseIdentity(value.approvalId, turnIdentity)
-                    responseApprovalLeases.set(value.approvalId, lease)
-                  }
-                  if (responseFailed) {
-                    revokeResponseApprovals()
-                    startRegenerationRollback()
-                  }
-                }
-                if (value.type === 'error' || value.type === 'abort') {
-                  responseFailed = true
-                  revokeResponseApprovals()
-                  startRegenerationRollback()
-                }
-                if (value.type === 'finish' && !hasReplyText && !awaitingApproval && !responseFailed) {
-                  const textId = `${turnResponseId}-fallback`
-                  writer.write({ type: 'text-start', id: textId })
-                  writer.write({ type: 'text-delta', id: textId, delta: CHAT_NO_REPLY_FALLBACK })
-                  writer.write({ type: 'text-end', id: textId })
-                  hasReplyText = true
-                }
-                writer.write(value)
-              }
-            } catch (error) {
-              responseFailed = true
-              revokeResponseApprovals()
-              startRegenerationRollback()
-              throw error
-            }
-          },
-          onFinish: async ({ responseMessage, finishReason, isAborted }) => {
-            const aborted = isAborted || Boolean(abortSignal?.aborted)
-            const status =
-              finishReason === 'error'
-                ? 'error'
-                : messageHasPendingApproval(responseMessage)
-                  ? 'streaming'
-                  : 'done'
-            const failedResponse = aborted || responseFailed || finishReason === 'error'
-            try {
-              if (failedResponse) revokeResponseApprovals()
-              if (trigger === 'regenerate-message' && failedResponse) {
-                await startRegenerationRollback()
-                return
-              }
-              await persistAssistantForTurn(
-                chatId,
-                responseMessage,
-                label,
-                status,
-                finishReason === 'error' ? 'The model response ended with an error.' : null,
-                turnIdentity,
-                responseTurn,
-              )
-            } finally {
-              removeAbortListener()
-              finishPersistenceOwnership(responseTurn)
-              options.onTurnFinished?.(chatId)
-            }
-            const assistantText = uiMessageText(responseMessage)
-            if (
-              shouldGenerateTitle &&
-              finishReason !== 'error' &&
-              (!aborted || assistantText.trim().length > 0)
-            ) {
-              generateAndPersistConversationTitle({
-                assistantText,
-                conversationId: chatId,
-                model,
-                onUpdated: options.onConversationTitleUpdated,
-                userText: titleUserText,
-                databaseIdentity: turnIdentity,
-              })
-            }
-          },
+
+        return createResponseUIStream({
+          rawStream,
+          messages,
+          trigger,
+          chatId,
+          turnResponseId,
+          model,
+          label,
+          turnIdentity,
+          responseTurn,
+          lifecycle,
+          shouldGenerateTitle,
+          titleUserText,
+          ...(abortSignal ? { abortSignal } : {}),
+          onConversationTitleUpdated: options.onConversationTitleUpdated,
+          onTurnFinished: options.onTurnFinished,
         })
-        const [uiStream, persistenceStream] = stream.tee()
-        watchPendingApprovalPersistence({
-          conversationId: chatId,
-          latestAssistant: latest?.role === 'assistant' ? latest : undefined,
-          model: label,
-          stream: persistenceStream,
-          identity: turnIdentity,
-          turn: responseTurn,
-        })
-        return uiStream
       } catch (error) {
         if (isAbortFailure(error, abortSignal)) {
-          return await finishEarlyAbort()
+          return await abortEarly()
         }
-        removeAbortListener()
+        lifecycle.removeAbortListener()
         const messageText = errorMessage(error)
-        const errorTurn = assistantTurn
-        const message = assistantMessage(
+        const errorTurn = lifecycle.getAssistantTurn()
+        const errorIdentity = lifecycle.getIdentity()
+        const message = buildAssistantTextMessage(
           responseId ?? createChatId(),
           `I couldn't answer that yet: ${messageText}`,
         )
-        if (
-          identity &&
+        if (trigger === 'regenerate-message') {
+          await lifecycle.startRegenerationRollback()
+        } else if (
+          errorIdentity &&
           errorTurn &&
-          trigger !== 'regenerate-message' &&
           (!isAppError(error) || error.kind !== 'stale')
         ) {
-          const errorIdentity = identity
           await assertActiveDatabaseIdentity(errorIdentity)
             .then(() =>
               persistAssistantForTurn(
@@ -355,7 +241,7 @@ export function createChatTransport(options: ChatTransportOptions = {}): ChatTra
             )
             .catch(() => undefined)
         }
-        if (errorTurn) finishPersistenceOwnership(errorTurn)
+        if (errorTurn) lifecycle.finishPersistenceOwnership(errorTurn)
         return staticAssistantStream(message, 'error')
       }
     },

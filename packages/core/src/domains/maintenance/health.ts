@@ -28,7 +28,11 @@ export const NON_RECURRING_SOURCE_SLUGS: ReadonlySet<string> = new Set([
   'google_drive',
 ])
 
-/** Legacy source slugs mapped to the active replacement lane that supersedes them. */
+/**
+ * Legacy source slugs mapped to the active replacement lane that supersedes them.
+ * Retained for backwards compatibility with pre-migration local brains whose
+ * historical `sources` rows still carry legacy slugs.
+ */
 export const SUPERSEDED_SOURCE_SLUGS: Readonly<Record<string, string>> = {
   gmail: 'gmail_gws',
   gmail_plugin: 'gmail_picardo',

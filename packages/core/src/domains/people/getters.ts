@@ -72,12 +72,42 @@ function cutoffSql(asOf?: string): RawBuilder<string> {
     : sql.raw<string>("strftime('%Y-%m-%dT%H:%M:%fZ', 'now')")
 }
 
-function buildPersonQuery(asOf?: string) {
-  const cutoff = cutoffSql(asOf)
-  const pastInteractions = db
+function effectiveLastInteractionSql(cutoff: RawBuilder<string>): RawBuilder<string | null> {
+  return sql<string | null>`CASE
+    WHEN "past_interactions"."person_id" IS NOT NULL THEN "past_interactions"."last_past_at"
+    WHEN "people"."last_interaction_at" IS NOT NULL AND "people"."last_interaction_at" <= ${cutoff} THEN "people"."last_interaction_at"
+    ELSE NULL
+  END`
+}
+
+interface BuildPersonQueryOptions {
+  asOf?: string | undefined
+  personId?: string
+  selfOnly?: boolean
+}
+
+function buildPersonQuery(options: BuildPersonQueryOptions = {}) {
+  const cutoff = cutoffSql(options.asOf)
+  let pastInteractionsBase = db
     .selectFrom('interactionParticipants')
     .innerJoin('interactions', 'interactions.id', 'interactionParticipants.interactionId')
     .where('interactionParticipants.personId', 'is not', null)
+
+  if (options.personId !== undefined) {
+    pastInteractionsBase = pastInteractionsBase.where(
+      'interactionParticipants.personId',
+      '=',
+      options.personId,
+    )
+  } else if (options.selfOnly) {
+    pastInteractionsBase = pastInteractionsBase.where(
+      'interactionParticipants.personId',
+      'in',
+      db.selectFrom('people').select('id').where('isSelf', '=', 1),
+    )
+  }
+
+  const pastInteractions = pastInteractionsBase
     .groupBy('interactionParticipants.personId')
     .select((eb) => [
       'interactionParticipants.personId as personId',
@@ -92,13 +122,7 @@ function buildPersonQuery(asOf?: string) {
     .leftJoin('relationshipStrengths', 'relationshipStrengths.personId', 'people.id')
     .leftJoin(pastInteractions, 'pastInteractions.personId', 'people.id')
     .select(PERSON_BASE_SELECT)
-    .select((eb) =>
-      sql<string | null>`CASE
-        WHEN ${eb.ref('pastInteractions.personId')} IS NOT NULL THEN ${eb.ref('pastInteractions.lastPastAt')}
-        WHEN ${eb.ref('people.lastInteractionAt')} IS NOT NULL AND ${eb.ref('people.lastInteractionAt')} <= ${cutoff} THEN ${eb.ref('people.lastInteractionAt')}
-        ELSE NULL
-      END`.as('lastInteractionAt'),
-    )
+    .select(effectiveLastInteractionSql(cutoff).as('lastInteractionAt'))
 }
 
 function withSafeLastSeen<
@@ -117,7 +141,8 @@ function withSafeLastSeen<
 export async function listPeople(options: ListPeopleOptions = {}): Promise<Person[]> {
   const cutoffIso = options.asOf ?? nowIso()
   const cutoff = cutoffSql(options.asOf)
-  let query = buildPersonQuery(options.asOf)
+  const lastSeenExpr = effectiveLastInteractionSql(cutoff)
+  let query = buildPersonQuery({ asOf: options.asOf })
   if (!options.includeArchived) {
     query = query.where('people.archivedAt', 'is', null)
   }
@@ -127,45 +152,13 @@ export async function listPeople(options: ListPeopleOptions = {}): Promise<Perso
     query = query
       .orderBy(sql<number>`"relationship_strengths"."relationship_strength" IS NULL`, 'asc')
       .orderBy('relationshipStrengths.relationshipStrength', 'desc')
-      .orderBy(
-        (eb) =>
-          sql<number>`(CASE
-            WHEN ${eb.ref('pastInteractions.personId')} IS NOT NULL THEN ${eb.ref('pastInteractions.lastPastAt')}
-            WHEN ${eb.ref('people.lastInteractionAt')} IS NOT NULL AND ${eb.ref('people.lastInteractionAt')} <= ${cutoff} THEN ${eb.ref('people.lastInteractionAt')}
-            ELSE NULL
-          END) IS NULL`,
-        'asc',
-      )
-      .orderBy(
-        (eb) =>
-          sql<string | null>`CASE
-            WHEN ${eb.ref('pastInteractions.personId')} IS NOT NULL THEN ${eb.ref('pastInteractions.lastPastAt')}
-            WHEN ${eb.ref('people.lastInteractionAt')} IS NOT NULL AND ${eb.ref('people.lastInteractionAt')} <= ${cutoff} THEN ${eb.ref('people.lastInteractionAt')}
-            ELSE NULL
-          END`,
-        'desc',
-      )
+      .orderBy(sql<number>`(${lastSeenExpr}) IS NULL`, 'asc')
+      .orderBy(lastSeenExpr, 'desc')
       .orderBy('people.fullName', 'asc')
   } else if (sort === 'recent') {
     query = query
-      .orderBy(
-        (eb) =>
-          sql<number>`(CASE
-            WHEN ${eb.ref('pastInteractions.personId')} IS NOT NULL THEN ${eb.ref('pastInteractions.lastPastAt')}
-            WHEN ${eb.ref('people.lastInteractionAt')} IS NOT NULL AND ${eb.ref('people.lastInteractionAt')} <= ${cutoff} THEN ${eb.ref('people.lastInteractionAt')}
-            ELSE NULL
-          END) IS NULL`,
-        'asc',
-      )
-      .orderBy(
-        (eb) =>
-          sql<string | null>`CASE
-            WHEN ${eb.ref('pastInteractions.personId')} IS NOT NULL THEN ${eb.ref('pastInteractions.lastPastAt')}
-            WHEN ${eb.ref('people.lastInteractionAt')} IS NOT NULL AND ${eb.ref('people.lastInteractionAt')} <= ${cutoff} THEN ${eb.ref('people.lastInteractionAt')}
-            ELSE NULL
-          END`,
-        'desc',
-      )
+      .orderBy(sql<number>`(${lastSeenExpr}) IS NULL`, 'asc')
+      .orderBy(lastSeenExpr, 'desc')
       .orderBy(sql<number>`"relationship_strengths"."relationship_strength" IS NULL`, 'asc')
       .orderBy('relationshipStrengths.relationshipStrength', 'desc')
       .orderBy('people.fullName', 'asc')
@@ -186,14 +179,18 @@ export async function getPerson(
   options: GetPersonOptions = {},
 ): Promise<Person | undefined> {
   const cutoffIso = options.asOf ?? nowIso()
-  const row = await buildPersonQuery(options.asOf).where('people.id', '=', id).executeTakeFirst()
+  const row = await buildPersonQuery({ asOf: options.asOf, personId: id })
+    .where('people.id', '=', id)
+    .executeTakeFirst()
   return row ? withSafeLastSeen(row, cutoffIso) : undefined
 }
 
 /** The user's own profile (the `is_self = 1` row), if one exists. */
 export async function getSelf(options: GetPersonOptions = {}): Promise<Person | undefined> {
   const cutoffIso = options.asOf ?? nowIso()
-  const row = await buildPersonQuery(options.asOf).where('people.isSelf', '=', 1).executeTakeFirst()
+  const row = await buildPersonQuery({ asOf: options.asOf, selfOnly: true })
+    .where('people.isSelf', '=', 1)
+    .executeTakeFirst()
   return row ? withSafeLastSeen(row, cutoffIso) : undefined
 }
 

@@ -14,7 +14,7 @@ pub(super) fn normalize_optional(raw: Option<&str>) -> Option<String> {
 /// Collapse internal whitespace runs to single spaces and trim, preserving case.
 /// The Rust twin of core `squish` (`packages/core/src/text/normalize.ts`), used
 /// for short display labels like titles so the CLI and app store them identically.
-pub(super) fn squish(raw: &str) -> String {
+pub(crate) fn squish(raw: &str) -> String {
     raw.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

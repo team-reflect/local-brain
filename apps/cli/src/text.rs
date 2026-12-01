@@ -6,9 +6,18 @@
 
 use std::collections::HashSet;
 
-use sha2::{Digest, Sha256};
+pub use brain_schema::sha256_hex;
 
 const DEFAULT_MAX_CHARS: usize = 1000;
+
+/// Truncate a string slice at a UTF-8 character boundary after at most `max_chars`
+/// Unicode scalar values.
+pub fn truncate_to_char_boundary(value: &str, max_chars: usize) -> &str {
+    value
+        .char_indices()
+        .nth(max_chars)
+        .map_or(value, |(index, _)| &value[..index])
+}
 
 /// Normalize newlines to `\n`, strip trailing line whitespace, collapse 3+ blank
 /// lines to one, and trim. Mirrors `normalizeText`.
@@ -49,11 +58,17 @@ fn looks_like_date_or_attribution(line: &str) -> bool {
     line.contains(',') || line.chars().any(|ch| ch.is_ascii_digit())
 }
 
+fn starts_with_ascii_ci(s: &str, prefix: &str) -> bool {
+    s.as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+}
+
 /// Detect a single-line or 2-line wrapped `On <date>, <sender> wrote:` header.
 /// Returns the number of lines consumed (`1` or `2`).
 fn match_on_wrote_header(lines: &[&str], idx: usize) -> Option<usize> {
     let line = lines[idx].trim();
-    if line.starts_with('>') || line.len() < 7 || !line[..3].eq_ignore_ascii_case("on ") {
+    if line.starts_with('>') || line.len() < 7 || !starts_with_ascii_ci(line, "on ") {
         return None;
     }
     if !looks_like_date_or_attribution(line) {
@@ -90,8 +105,7 @@ fn is_horizontal_divider(line: &str) -> bool {
 }
 
 fn starts_with_header(line: &str, prefix: &str) -> bool {
-    let trimmed = line.trim_start();
-    trimmed.len() >= prefix.len() && trimmed[..prefix.len()].eq_ignore_ascii_case(prefix)
+    starts_with_ascii_ci(line.trim_start(), prefix)
 }
 
 /// Detect an Outlook-style quoted reply header block: `From:` followed within a
@@ -116,6 +130,15 @@ fn is_outlook_reply_block(lines: &[&str], idx: usize) -> bool {
         }
     }
     has_sent_or_date && has_to_or_subject
+}
+
+/// Return true if `lines[idx]` starts an email reply/forward quote boundary
+/// (`--- Original Message ---`, `On ... wrote:`, or a `From:/Sent:/To:` block).
+pub fn is_quote_boundary(lines: &[&str], idx: usize) -> bool {
+    let trimmed = lines[idx].trim();
+    is_original_message_separator(trimmed)
+        || match_on_wrote_header(lines, idx).is_some()
+        || is_outlook_reply_block(lines, idx)
 }
 
 /// Strip quoted email reply chains (`On <date>, <sender> wrote:`,
@@ -210,20 +233,6 @@ pub fn strip_quoted_replies(text: &str) -> String {
         return normalized;
     }
     stripped
-}
-
-/// Lowercase SHA-256 hex of arbitrary bytes. The one hashing primitive for the
-/// CLI: text dedupe ([`content_hash`]) and binary asset dedupe both hash through
-/// here so the digest format can never diverge between them.
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let digest = Sha256::digest(bytes);
-    let mut hex = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        hex.push(HEX[(byte >> 4) as usize] as char);
-        hex.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    hex
 }
 
 /// SHA-256 hex of the UTF-8 bytes (already-normalized text). Mirrors `contentHash`.
@@ -476,5 +485,38 @@ I'll draft them Monday afternoon.";
 
         let prose = "On the whiteboard she wrote:\nShip before Friday.";
         assert_eq!(strip_quoted_replies(prose), normalize_text(prose));
+    }
+
+    #[test]
+    fn strip_quoted_replies_handles_multibyte_utf8_at_header_offsets() {
+        // Multi-byte UTF-8 characters (em-dash, CJK, emoji, accented) whose byte
+        // offsets at 3, 5, 8 land mid-codepoint must never panic.
+        let samples = [
+            "—こんにちは世界\n日本語のテキスト",
+            "🎉🎉🎉 Celebration note\nÉclair café résumé",
+            "Österreichische Post, 2026\nFrühstück",
+            "From: Alice\n—Sent line with em-dash\n🎉To line with emoji",
+        ];
+        for sample in samples {
+            let out = strip_quoted_replies(sample);
+            assert!(!out.is_empty());
+            let lines: Vec<&str> = sample.lines().collect();
+            for i in 0..lines.len() {
+                let _ = is_quote_boundary(&lines, i);
+            }
+        }
+    }
+
+    #[test]
+    fn truncate_to_char_boundary_is_safe_on_multibyte_utf8() {
+        assert_eq!(
+            truncate_to_char_boundary("2026-06-19T12:00:00Z", 10),
+            "2026-06-19"
+        );
+        assert_eq!(
+            truncate_to_char_boundary("日本語テスト文字列です", 4),
+            "日本語テ"
+        );
+        assert_eq!(truncate_to_char_boundary("🎉😀🚀", 2), "🎉😀");
     }
 }

@@ -155,6 +155,41 @@ describe('retrieve modes', () => {
     expect(result.chunks.map((chunk) => chunk.chunkId)).toEqual(['requested-limit'])
   })
 
+  it('hybrid mode runs only one lexical FTS query when embeddings are disabled or uninitialized', async () => {
+    for (const config of [
+      { enabled: false, status: 'ready' as const },
+      { enabled: true, status: 'uninitialized' as const },
+    ]) {
+      let ftsQueryCount = 0
+      setBridge({
+        invoke: (command, args) => {
+          if (command === 'embed_status') {
+            return Promise.resolve(
+              config.status === 'ready'
+                ? { status: 'ready', model: EMBEDDING_MODEL_ID }
+                : { status: 'uninitialized' },
+            )
+          }
+          if (command === 'db_query') {
+            const query = String((args as { sql: string }).sql)
+            if (query.includes('settings')) {
+              return Promise.resolve([{ valueJson: JSON.stringify(config.enabled) }])
+            }
+            if (query.includes('content_chunks_fts')) {
+              ftsQueryCount += 1
+              return Promise.resolve([lexicalRow('l1', -4)])
+            }
+          }
+          return Promise.resolve(null)
+        },
+      })
+
+      const result = await retrieve('quarterly planning', { mode: 'hybrid', limit: 5 })
+      expect(result.semanticAvailable).toBe(false)
+      expect(ftsQueryCount).toBe(1)
+    }
+  })
+
   it('hybrid degrades to lexical when the runtime errors', async () => {
     installBridge({ status: 'throw' })
     const result = await retrieve('quarterly planning', { mode: 'hybrid' })

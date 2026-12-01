@@ -1,3 +1,4 @@
+import { activeDatabaseIdentity } from '../db/identity'
 import type { RecordKind } from '../domains/relations/types'
 import { setExtractionHandler } from '../ingest/extraction-queue'
 import { applyExtraction, type ApplyOptions, type ApplySummary } from './apply'
@@ -51,10 +52,11 @@ export async function runExtraction(
   const active = extractor
   if (!active || !isSourceRecordType(recordType)) return null
 
-  const context = await buildExtractionContext(recordType, recordId)
+  const databaseIdentity = options.databaseIdentity ?? (await activeDatabaseIdentity())
+  const context = await buildExtractionContext(recordType, recordId, { databaseIdentity })
   const raw = await active(context)
   const result = parseExtractionResult(raw)
-  return applyExtraction({ recordType, recordId }, result, options)
+  return applyExtraction({ recordType, recordId }, result, { ...options, databaseIdentity })
 }
 
 /**
@@ -72,8 +74,9 @@ export function installExtractionPipeline(
     setExtractionHandler(null)
     return
   }
-  setExtractionHandler((recordType, recordId) => {
-    void runExtraction(recordType, recordId, options).catch(() => {
+  setExtractionHandler((recordType, recordId, databaseIdentity) => {
+    const runOptions = databaseIdentity ? { ...options, databaseIdentity } : options
+    void runExtraction(recordType, recordId, runOptions).catch(() => {
       /* extraction is best-effort; a model/apply failure must not surface to capture */
     })
   })

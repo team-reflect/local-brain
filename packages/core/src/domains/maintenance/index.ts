@@ -1,5 +1,6 @@
 import { db, dbForDatabase } from '../../db/client'
-import { batch, executeRaw } from '../../db/commands'
+import { batch } from '../../db/commands'
+import { activeDatabaseIdentity, type DatabaseIdentity } from '../../db/identity'
 import { embedDatabaseIdentity, embedDelete } from '../../embeddings/commands'
 
 /**
@@ -293,16 +294,26 @@ export {
 
 /**
  * Rebuild the FTS5 indexes from the durable content (documents, interactions,
- * content_chunks, assets, asset links, and asset_texts). Safe to run any time;
- * derived indexes are disposable.
+ * content_chunks, assets, asset links, and asset_texts) in a single atomic
+ * transaction pinned to one brain identity. Safe to run any time; derived
+ * indexes are disposable.
  */
-export async function rebuildSearchIndexes(): Promise<void> {
-  await executeRaw("INSERT INTO documents_fts(documents_fts) VALUES('rebuild')")
-  await executeRaw("INSERT INTO interactions_fts(interactions_fts) VALUES('rebuild')")
-  await executeRaw("INSERT INTO content_chunks_fts(content_chunks_fts) VALUES('rebuild')")
-  await executeRaw('DELETE FROM asset_search')
-  await executeRaw(
-    'INSERT INTO asset_search (asset_id, title, subtitle, metadata_text, link_text, body_text, updated_at) SELECT asset_id, title, subtitle, metadata_text, link_text, body_text, updated_at FROM asset_search_source',
+export async function rebuildSearchIndexes(
+  expectedIdentity?: DatabaseIdentity,
+): Promise<void> {
+  const identity = expectedIdentity ?? (await activeDatabaseIdentity())
+  await batch(
+    [
+      { sql: "INSERT INTO documents_fts(documents_fts) VALUES('rebuild')", params: [] },
+      { sql: "INSERT INTO interactions_fts(interactions_fts) VALUES('rebuild')", params: [] },
+      { sql: "INSERT INTO content_chunks_fts(content_chunks_fts) VALUES('rebuild')", params: [] },
+      { sql: 'DELETE FROM asset_search', params: [] },
+      {
+        sql: 'INSERT INTO asset_search (asset_id, title, subtitle, metadata_text, link_text, body_text, updated_at) SELECT asset_id, title, subtitle, metadata_text, link_text, body_text, updated_at FROM asset_search_source',
+        params: [],
+      },
+      { sql: "INSERT INTO assets_fts(assets_fts) VALUES('rebuild')", params: [] },
+    ],
+    identity,
   )
-  await executeRaw("INSERT INTO assets_fts(assets_fts) VALUES('rebuild')")
 }

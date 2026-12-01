@@ -5,10 +5,10 @@ use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection, O
 use serde_json::{json, Value};
 
 use super::query::{
-    parse_record_ref, record_ref, truncate_to_boundary, CHUNK_RECORD_DATE, CHUNK_RECORD_JOINS,
-    CHUNK_RECORD_TITLE, CHUNK_VISIBILITY_FILTER, DEFAULT_RECORD_DETAIL_CHARS,
-    MAX_RECORD_DETAIL_CHARS,
+    record_ref, truncate_to_boundary, CHUNK_RECORD_DATE, CHUNK_RECORD_JOINS, CHUNK_RECORD_TITLE,
+    CHUNK_VISIBILITY_FILTER, DEFAULT_RECORD_DETAIL_CHARS, MAX_RECORD_DETAIL_CHARS,
 };
+use crate::commands::record_ref::parse_record_ref;
 use crate::error::CliError;
 use crate::output::print_json;
 
@@ -35,11 +35,11 @@ pub fn get_records_value(conn: &Connection, args: GetRecordsArgs<'_>) -> Result<
     let max_chars = raw_max.clamp(1, MAX_RECORD_DETAIL_CHARS);
     let mut records = Vec::with_capacity(args.records.len());
     for raw in args.records {
-        let (record_type, record_id) = parse_record_ref(raw)?;
+        let (record_type, record_id) = parse_record_ref(raw, "record ref")?;
         records.push(record_context(
             conn,
-            record_type,
-            record_id,
+            &record_type,
+            &record_id,
             &args.chunk_ids,
             max_chars,
         )?);

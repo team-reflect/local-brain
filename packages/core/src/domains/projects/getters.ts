@@ -29,7 +29,7 @@ export interface ProjectSummaryPerson {
 export interface ProjectSummary extends Project {
   /** Count of non-archived tasks with `status IN ('open', 'in_progress')`. */
   openTaskCount: number
-  /** Count of non-archived tasks with `status = 'waiting'`. */
+  /** Count of non-archived tasks with `status IN ('waiting', 'blocked')`. */
   waitingTaskCount: number
   /** Count of non-archived tasks with `status = 'done'`. */
   doneTaskCount: number
@@ -220,7 +220,7 @@ export async function listProjectSummaries(
     for (const task of projectTasks) {
       if (task.status === 'open' || task.status === 'in_progress') {
         openTaskCount += 1
-      } else if (task.status === 'waiting') {
+      } else if (task.status === 'waiting' || task.status === 'blocked') {
         waitingTaskCount += 1
       } else if (task.status === 'done') {
         doneTaskCount += 1

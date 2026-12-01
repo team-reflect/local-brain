@@ -49,7 +49,7 @@ function profileText(values: readonly (string | null | undefined)[]): string {
 
 /** Canonical person chunk text, kept byte-for-byte aligned with the CLI enrichment projection. */
 export function personProfileText(
-  person: PersonProfile,
+  person: PersonProfilePatch,
   patch: PersonProfilePatch = {},
 ): string {
   return profileText(
@@ -61,7 +61,7 @@ export function personProfileText(
 
 /** Canonical organization chunk text, aligned with the CLI enrichment projection. */
 export function organizationProfileText(
-  organization: OrganizationProfile,
+  organization: OrganizationProfilePatch,
   patch: OrganizationProfilePatch = {},
 ): string {
   return profileText(

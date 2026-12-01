@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { Check, PencilLine, X } from 'lucide-react'
+import { isChatWriteToolName } from '@local-brain/core'
 import { useTask } from '../../lib/queries'
 import { cn } from '../../lib/utils'
 import { Button } from '../button'
@@ -408,7 +409,7 @@ function TaskWriteToolChip({
 
 /** True when a tool name has a write-approval renderer. */
 export function isWriteToolName(toolName: string): boolean {
-  return Object.hasOwn(WRITE_TOOL_LABEL, toolName)
+  return isChatWriteToolName(toolName) || Object.hasOwn(WRITE_TOOL_LABEL, toolName)
 }
 
 function shouldResolveTaskContext(part: ToolPart): boolean {

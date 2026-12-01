@@ -120,6 +120,12 @@ describe('suggestions curation queue', () => {
     ).toBe(1)
     // Cited people are evidence, not auto-affiliated.
     expect(database.prepare('SELECT COUNT(*) AS n FROM affiliations').get().n).toBe(0)
+    // Newly created organization immediately gets profile search chunks.
+    const chunks = database
+      .prepare("SELECT text FROM content_chunks WHERE record_type = 'organization' AND record_id = ?")
+      .all(result.recordId)
+    expect(chunks.length).toBeGreaterThan(0)
+    expect(chunks[0].text).toContain('Rhino Africa')
   })
 
   it('dismiss flips status, and a resolved suggestion cannot be re-accepted (no partial write)', async () => {

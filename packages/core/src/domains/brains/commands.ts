@@ -1,5 +1,5 @@
-import { z } from 'zod'
 import { call } from '../../ipc/invoke'
+import { voidSchema } from '../../ipc/schemas'
 import {
   type BrainColor,
   type BrainInfo,
@@ -13,8 +13,6 @@ import {
  * (a dedicated `registry.sqlite` database) and the connection swap; these
  * wrappers validate every response so the UI never touches the bridge directly.
  */
-
-const voidSchema = z.unknown()
 
 /** Every known brain, newest-opened first. */
 export function listBrains(): Promise<BrainInfo[]> {

@@ -1,11 +1,11 @@
 import { sql } from 'kysely'
 import { db, dbForDatabase } from '../db/client'
 import { batch } from '../db/commands'
+import type { DatabaseIdentity } from '../db/identity'
 import { isAppError } from '../errors'
 import { contentHash } from '../ingest/hash'
 import {
   type ChunkToEmbed,
-  type EmbeddingDatabaseIdentity,
   embedChunks,
   embedClear,
   embedDatabaseIdentity,
@@ -60,7 +60,7 @@ export interface BackfillOptions {
   /** Abort cooperatively between batches (e.g. semantic search was disabled). */
   isStale?: () => boolean
   /** Bind a larger clear + backfill operation to one captured connection. */
-  databaseIdentity?: EmbeddingDatabaseIdentity
+  databaseIdentity?: DatabaseIdentity
   /**
    * Rest between batches for the elapsed embed time (capped at 5s) so
    * background indexing leaves headroom for interactive queries and UI work.
@@ -85,15 +85,12 @@ interface PendingChunk {
   contentHash: string
 }
 
-/**
- * The pending predicate, expressed in SQL so both the count (status path) and the
- * backfill share it. A chunk is "pending" when, for the current model, no
- * `chunk_embeddings` row exists whose stored `content_hash` matches the chunk's
- * own `content_hash` (`content_chunks.content_hash`, written at ingest). The
- * left join is keyed on `model_id`, so a model change leaves every chunk
- * unmatched and re-embeds the corpus; the null-safe `IS NOT` also flags chunks
- * whose text (hence hash) changed, and chunks with no stored hash yet.
- */
+class StaleBackfillAbort extends Error {
+  constructor() {
+    super('embedding backfill aborted because the brain became stale')
+  }
+}
+
 function pendingQuery(modelId: string, database: typeof db = db) {
   return database
     .selectFrom('contentChunks as cc')
@@ -105,13 +102,7 @@ function pendingQuery(modelId: string, database: typeof db = db) {
     )
 }
 
-/**
- * Backfill `content_chunks.content_hash` for chunks written before it was
- * populated (older rows, or the seed). One-time per legacy chunk: once stored,
- * the status count and the pending query compare hashes in SQL with no JS
- * hashing, keeping polling cheap on large libraries.
- */
-async function ensureChunkHashes(identity: EmbeddingDatabaseIdentity): Promise<void> {
+async function ensureChunkHashes(identity: DatabaseIdentity): Promise<void> {
   const database = dbForDatabase(identity)
   const rows = await database
     .selectFrom('contentChunks')
@@ -132,15 +123,9 @@ async function ensureChunkHashes(identity: EmbeddingDatabaseIdentity): Promise<v
   await batch(updates, identity)
 }
 
-/**
- * Content chunks lacking a current-model vector, with the stored text hash to
- * embed against. `ensureChunkHashes` runs first, so `content_hash` is populated
- * and no chunk is re-hashed here (the fallback only guards a chunk slipping in
- * between that backfill and this read).
- */
 async function pendingChunks(
   modelId: string,
-  identity: EmbeddingDatabaseIdentity,
+  identity: DatabaseIdentity,
 ): Promise<PendingChunk[]> {
   const rows = await pendingQuery(modelId, dbForDatabase(identity))
     .select(['cc.id as chunkId', 'cc.text as text', 'cc.contentHash as storedHash'])
@@ -182,7 +167,7 @@ export async function countOrphanEmbeddings(): Promise<number> {
  * rows for ids that no longer exist. Returns the number of orphaned ids removed.
  */
 export async function pruneOrphanEmbeddings(
-  expectedIdentity?: EmbeddingDatabaseIdentity,
+  expectedIdentity?: DatabaseIdentity,
 ): Promise<number> {
   const identity = expectedIdentity ?? (await embedDatabaseIdentity())
   const orphans = await dbForDatabase(identity)
@@ -200,7 +185,16 @@ export async function pruneOrphanEmbeddings(
 }
 
 function isStaleEmbeddingError(error: unknown): boolean {
-  return isAppError(error) && error.kind === 'stale'
+  return error instanceof StaleBackfillAbort || (isAppError(error) && error.kind === 'stale')
+}
+
+async function assertBackfillCurrent(
+  identity: DatabaseIdentity,
+  isStale?: () => boolean,
+): Promise<void> {
+  if (isStale?.() || !(await isEmbeddingDatabaseIdentityCurrent(identity))) {
+    throw new StaleBackfillAbort()
+  }
 }
 
 /**
@@ -216,104 +210,57 @@ export async function backfillEmbeddings(options: BackfillOptions = {}): Promise
     )
   }
   const identity = options.databaseIdentity ?? (await embedDatabaseIdentity())
-  if (
-    options.isStale?.() ||
-    !(await isEmbeddingDatabaseIdentityCurrent(identity))
-  ) {
-    return { status: 'aborted', embedded: 0, pruned: 0 }
-  }
-  try {
-    await ensureChunkHashes(identity)
-  } catch (error) {
-    if (isStaleEmbeddingError(error)) return { status: 'aborted', embedded: 0, pruned: 0 }
-    throw error
-  }
-  if (
-    options.isStale?.() ||
-    !(await isEmbeddingDatabaseIdentityCurrent(identity))
-  ) {
-    return { status: 'aborted', embedded: 0, pruned: 0 }
-  }
-  let pruned: number
-  try {
-    pruned = await pruneOrphanEmbeddings(identity)
-  } catch (error) {
-    if (isStaleEmbeddingError(error)) return { status: 'aborted', embedded: 0, pruned: 0 }
-    throw error
-  }
-  if (!(await isEmbeddingDatabaseIdentityCurrent(identity))) {
-    return { status: 'aborted', embedded: 0, pruned }
-  }
-
-  let pending: PendingChunk[]
-  try {
-    pending = await pendingChunks(modelId, identity)
-  } catch (error) {
-    if (isStaleEmbeddingError(error)) return { status: 'aborted', embedded: 0, pruned }
-    throw error
-  }
-  if (!(await isEmbeddingDatabaseIdentityCurrent(identity))) {
-    return { status: 'aborted', embedded: 0, pruned }
-  }
-  const total = pending.length
+  let pruned = 0
   let done = 0
-  options.onProgress?.({ done, total })
-  const sleep = options.sleep ?? defaultSleep
-  const now = options.now ?? defaultNow
 
-  for (let i = 0; i < pending.length; i += EMBED_BATCH) {
-    if (
-      options.isStale?.() ||
-      !(await isEmbeddingDatabaseIdentityCurrent(identity))
-    ) {
-      return { status: 'aborted', embedded: done, pruned }
-    }
+  try {
+    await assertBackfillCurrent(identity, options.isStale)
+    await ensureChunkHashes(identity)
+    await assertBackfillCurrent(identity, options.isStale)
+    pruned = await pruneOrphanEmbeddings(identity)
+    await assertBackfillCurrent(identity)
+    const pending = await pendingChunks(modelId, identity)
+    await assertBackfillCurrent(identity)
 
-    const batch = pending.slice(i, i + EMBED_BATCH)
-    const payload: ChunkToEmbed[] = batch.map((chunk) => ({
-      chunkId: chunk.chunkId,
-      contentHash: chunk.contentHash,
-      text: chunk.text,
-    }))
-    const started = now()
-    let embeddedCount: number
-    try {
-      embeddedCount = await embedChunks(identity, payload)
-    } catch (error) {
-      // A concurrent source edit (hash mismatch/missing chunk) and a brain switch
-      // are normal stale-work outcomes. The next status pass will pick up the
-      // current chunks; neither should become a sticky indexing failure.
-      if (isStaleEmbeddingError(error)) return { status: 'aborted', embedded: done, pruned }
-      throw error
-    }
-    const elapsed = Math.floor(now() - started)
-    done += batch.length
+    const total = pending.length
     options.onProgress?.({ done, total })
+    const sleep = options.sleep ?? defaultSleep
+    const now = options.now ?? defaultNow
 
-    // Re-check staleness immediately after native model + write work so a
-    // disable/unmount/brain-switch exits without sleeping or starting another batch.
-    if (
-      options.isStale?.() ||
-      !(await isEmbeddingDatabaseIdentityCurrent(identity))
-    ) {
-      return { status: 'aborted', embedded: done, pruned }
-    }
+    for (let i = 0; i < pending.length; i += EMBED_BATCH) {
+      await assertBackfillCurrent(identity, options.isStale)
+      const chunkBatch = pending.slice(i, i + EMBED_BATCH)
+      const payload: ChunkToEmbed[] = chunkBatch.map((chunk) => ({
+        chunkId: chunk.chunkId,
+        contentHash: chunk.contentHash,
+        text: chunk.text,
+      }))
+      const started = now()
+      const embeddedCount = await embedChunks(identity, payload)
+      const elapsed = Math.floor(now() - started)
+      done += chunkBatch.length
+      options.onProgress?.({ done, total })
 
-    if (options.pace && embeddedCount > 0 && elapsed > 0) {
-      await sleep(Math.min(elapsed, MAX_PACE_SLEEP_MS))
-      if (
-        options.isStale?.() ||
-        !(await isEmbeddingDatabaseIdentityCurrent(identity))
-      ) {
-        return { status: 'aborted', embedded: done, pruned }
+      // Re-check staleness immediately after native model + write work so a
+      // disable/unmount/brain-switch exits without sleeping or starting another batch.
+      await assertBackfillCurrent(identity, options.isStale)
+
+      if (options.pace && embeddedCount > 0 && elapsed > 0) {
+        await sleep(Math.min(elapsed, MAX_PACE_SLEEP_MS))
+        await assertBackfillCurrent(identity, options.isStale)
       }
     }
+    return { status: 'completed', embedded: done, pruned }
+  } catch (error) {
+    // A concurrent source edit (hash mismatch/missing chunk) and a brain switch
+    // are normal stale-work outcomes. The next status pass will pick up the
+    // current chunks; neither should become a sticky indexing failure.
+    if (isStaleEmbeddingError(error)) return { status: 'aborted', embedded: done, pruned }
+    throw error
   }
-
-  return { status: 'completed', embedded: done, pruned }
 }
 
 /** Wipe the embedding projection (rebuild / model change). */
-export async function clearEmbeddings(identity?: EmbeddingDatabaseIdentity): Promise<number> {
+export async function clearEmbeddings(identity?: DatabaseIdentity): Promise<number> {
   return embedClear(identity ?? (await embedDatabaseIdentity()))
 }

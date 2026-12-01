@@ -186,7 +186,7 @@ export function TasksTriageBar({
       {view === 'stale' && visibleCount > 0 ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] px-3.5 py-2.5 text-xs backdrop-blur-sm">
           <span className="text-muted-foreground">
-            <span className="lb-tabular font-mono font-medium text-foreground">{visibleCount}</span>{' '}
+            <span className="tabular-nums font-mono font-medium text-foreground">{visibleCount}</span>{' '}
             stale undated {taskNoun} with no updates in over 30 days.
           </span>
           <Button

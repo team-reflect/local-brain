@@ -4,19 +4,21 @@
 //! timestamps) live here.
 
 pub mod add;
+pub mod contract;
 pub mod embed;
 pub mod graph;
 pub mod maintenance;
 pub mod mcp;
 pub mod read;
-mod record_ref;
+pub(crate) mod record_ref;
 pub mod report;
 pub mod source;
+pub mod status;
 
 use std::io::Read;
 use std::path::Path;
 
-use rusqlite::Connection;
+use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::error::CliError;
 
@@ -92,15 +94,9 @@ pub fn parse_link(raw: &str) -> Result<LinkRef, CliError> {
     let (kind, id) = raw
         .split_once(':')
         .ok_or_else(|| CliError::Runtime(format!("invalid --link '{raw}' (expected kind:id)")))?;
-    let kind = match kind {
-        "person" => LinkKind::Person,
-        "organization" | "org" => LinkKind::Organization,
-        "project" => LinkKind::Project,
-        "task" => LinkKind::Task,
-        "document" | "doc" => LinkKind::Document,
-        "interaction" => LinkKind::Interaction,
-        other => return Err(CliError::Runtime(format!("unknown link kind '{other}'"))),
-    };
+    let canonical = record_ref::normalize_record_kind(kind);
+    let kind = LinkKind::from_record_type(canonical)
+        .ok_or_else(|| CliError::Runtime(format!("unknown link kind '{kind}'")))?;
     if id.is_empty() {
         return Err(CliError::Runtime(format!(
             "invalid --link '{raw}' (empty id)"
@@ -166,11 +162,7 @@ fn parse_evidence_record(record: &str, raw: &str) -> Result<(String, String), Cl
     })?;
     let kind = kind.trim();
     let id = id.trim();
-    let record_type = match kind {
-        "org" => "organization",
-        "doc" => "document",
-        other => other,
-    };
+    let record_type = record_ref::normalize_record_kind(kind);
     if record_ref::record_table(record_type).is_none() {
         return Err(CliError::Runtime(format!(
             "invalid --evidence '{raw}' (unknown evidence record type '{kind}')"
@@ -213,20 +205,69 @@ pub fn resolve_text(text: Option<&str>, text_file: Option<&Path>) -> Result<Stri
     }
 }
 
+/// Resolve optional text/payload from an inline flag or file flag (`-` for stdin).
+/// At most one source may be provided.
+pub fn resolve_optional_payload(
+    inline: Option<&str>,
+    file: Option<&Path>,
+    inline_flag: &str,
+    file_flag: &str,
+) -> Result<Option<String>, CliError> {
+    match (inline, file) {
+        (Some(value), None) => Ok(Some(value.to_string())),
+        (None, Some(path)) => resolve_text(None, Some(path)).map(Some),
+        (Some(_), Some(_)) => Err(CliError::Runtime(format!(
+            "provide only one of {inline_flag} / {file_flag}"
+        ))),
+        (None, None) => Ok(None),
+    }
+}
+
 /// Resolve optional body text for commands that can be represented by typed
 /// fields alone. At most one source may be provided.
 pub fn resolve_optional_text(
     text: Option<&str>,
     text_file: Option<&Path>,
 ) -> Result<Option<String>, CliError> {
-    match (text, text_file) {
-        (Some(t), None) => Ok(Some(t.to_string())),
-        (None, Some(path)) => resolve_text(None, Some(path)).map(Some),
-        (Some(_), Some(_)) => Err(CliError::Runtime(
-            "provide only one of --text / --text-file".into(),
-        )),
-        (None, None) => Ok(None),
+    resolve_optional_payload(text, text_file, "--text", "--text-file")
+}
+
+/// Expand a `YYYY-MM-DD` date upper bound to an inclusive end-of-day UTC
+/// timestamp (`YYYY-MM-DDT23:59:59.999Z`); pass full timestamps through.
+pub(crate) fn inclusive_upper_bound(value: &str) -> String {
+    if value.len() == 10
+        && value.as_bytes().get(4) == Some(&b'-')
+        && value.as_bytes().get(7) == Some(&b'-')
+    {
+        format!("{value}T23:59:59.999Z")
+    } else {
+        value.to_string()
     }
+}
+
+/// Compute a person's most recent non-archived past interaction timestamp
+/// (`julianday <= julianday('now')`), using Julian-day ordering so mixed
+/// timezone offsets sort chronologically and future calendar events never
+/// pollute `people.last_interaction_at`.
+pub(crate) fn compute_last_interaction_at(
+    conn: &Connection,
+    person_id: &str,
+) -> Result<Option<String>, CliError> {
+    conn.query_row(
+        "SELECT COALESCE(i.occurred_at, i.created_at)
+         FROM interaction_participants ip
+         JOIN interactions i ON i.id = ip.interaction_id
+         WHERE ip.person_id = ?1
+           AND i.archived_at IS NULL
+           AND COALESCE(i.occurred_at, i.created_at) IS NOT NULL
+           AND julianday(COALESCE(i.occurred_at, i.created_at)) <= julianday('now')
+         ORDER BY julianday(COALESCE(i.occurred_at, i.created_at)) DESC, i.id DESC
+         LIMIT 1",
+        params![person_id],
+        |row| row.get::<_, String>(0),
+    )
+    .optional()
+    .map_err(CliError::from)
 }
 
 /// Current timestamp as the app's ISO-8601 millisecond format, from SQLite so it
@@ -274,20 +315,24 @@ pub fn to_match_query(raw: &str, or: bool) -> Option<String> {
     Some(terms.join(if or { " OR " } else { " " }))
 }
 
+/// Escape LIKE wildcards (`\`, `%`, `_`) so `needle` matches literally when
+/// paired with `ESCAPE '\'`.
+pub(crate) fn escape_like_chars(needle: &str) -> String {
+    let mut out = String::with_capacity(needle.len());
+    for ch in needle.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
 /// Wrap `needle` in a `%…%` `LIKE` pattern, escaping the LIKE wildcards (`\`,
 /// `%`, `_`) so they match literally (paired with an `ESCAPE '\'` clause) instead
 /// of acting as wildcards. The shared core of the public pattern builders.
 fn like_escaped(needle: &str) -> String {
-    let mut pattern = String::with_capacity(needle.len() + 2);
-    pattern.push('%');
-    for ch in needle.chars() {
-        if matches!(ch, '\\' | '%' | '_') {
-            pattern.push('\\');
-        }
-        pattern.push(ch);
-    }
-    pattern.push('%');
-    pattern
+    format!("%{}%", escape_like_chars(needle))
 }
 
 /// Build a `%term%` `LIKE` pattern from arbitrary text — the Rust twin of core's

@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { db } from '../../db/client'
 
 /** A record cited as evidence for a suggestion, resolved to a display title. */
@@ -7,13 +8,15 @@ export interface SuggestionLink {
   title: string
 }
 
+export const suggestionPayloadSchema = z.object({
+  name: z.string().nullable().optional(),
+  summary: z.string().nullable().optional(),
+  domain: z.string().nullable().optional(),
+  kind: z.string().nullable().optional(),
+})
+
 /** The proposed-entity fields persisted in `suggestions.payload_json`. */
-export interface SuggestionPayload {
-  name?: string | null
-  summary?: string | null
-  domain?: string | null
-  kind?: string | null
-}
+export type SuggestionPayload = z.infer<typeof suggestionPayloadSchema>
 
 /** An open curation proposal (a project/organization the importer didn't create).
  * Named `CurationSuggestion` to avoid colliding with the extraction pipeline's
@@ -30,10 +33,12 @@ export interface CurationSuggestion {
   createdAt: string
 }
 
-function parsePayload(raw: string | null): SuggestionPayload | null {
+/** Parse and validate `suggestions.payload_json` with Zod; returns null when missing or invalid. */
+export function parseSuggestionPayload(raw: string | null): SuggestionPayload | null {
   if (!raw) return null
   try {
-    return JSON.parse(raw) as SuggestionPayload
+    const parsed = suggestionPayloadSchema.safeParse(JSON.parse(raw) as unknown)
+    return parsed.success ? parsed.data : null
   } catch {
     return null
   }
@@ -129,7 +134,7 @@ export async function listOpenSuggestions(): Promise<CurationSuggestion[]> {
         title: row.title,
         rationale: row.rationale,
         status: row.status,
-        payload: parsePayload(row.payloadJson),
+        payload: parseSuggestionPayload(row.payloadJson),
         links,
         createdAt: row.createdAt,
       }

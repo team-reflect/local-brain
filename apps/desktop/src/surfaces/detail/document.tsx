@@ -1,19 +1,14 @@
 import type { ReactNode } from 'react'
 import { sanitizeSnippet, type Citation } from '@local-brain/core'
 import { CitationList } from '../../components/citation-list'
+import { DetailLink, DossierTasksSection } from '../../components/detail'
 import { CopyChip, DetailFields } from '../../components/detail-fields'
 import { DetailPage } from '../../components/detail-page'
-import { useInspector } from '../../components/inspector-sheet'
+import { openLinkedRecord, useInspector } from '../../components/inspector-sheet'
 import { LinkedRecords } from '../../components/linked-records'
 import { PageHead } from '../../components/page-head'
-import {
-  DetailLink,
-  DossierTasksSection,
-  filterPastLinkedInteractions,
-  formatBodyProse,
-  openLinkedRecord,
-} from '../../components/record-detail-sections'
 import { Section } from '../../components/section'
+import { filterPastLinkedInteractions, formatBodyProse } from '../../lib/record-format'
 import {
   useDocument,
   useDocumentLinks,
@@ -66,7 +61,7 @@ export function DocumentDetail({ id }: { id: string }): ReactNode {
                 {
                   label: 'Authored',
                   value: d.authoredAt ? (
-                    <span className="lb-tabular font-mono text-xs">
+                    <span className="tabular-nums font-mono text-xs">
                       {d.authoredAt.slice(0, 10)}
                     </span>
                   ) : null,

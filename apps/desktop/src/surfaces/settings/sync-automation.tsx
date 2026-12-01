@@ -1,73 +1,24 @@
 import type { ReactNode } from 'react'
 import { AlertTriangle, CheckCircle2, Cpu, Database, RefreshCw, Terminal } from 'lucide-react'
-import { STALE_SOURCE_DAYS, type BrainHealthSource } from '@local-brain/core'
+import type { BrainHealthSource } from '@local-brain/core'
 import { Badge, type BadgeTone } from '../../components/badge'
-import {
-  EMBEDDING_COVERAGE_ATTENTION_THRESHOLD,
-  formatIndexCoverage,
-  formatSyncFreshness,
-} from '../../components/brain-health-strip'
 import { QueryError } from '../../components/query-error'
 import { SettingsSection } from '../../components/settings/section'
 import { Progress } from '../../components/ui/progress'
+import {
+  clampPct,
+  classifySourceLane,
+  EMBEDDING_COVERAGE_ATTENTION_THRESHOLD,
+  formatIndexCoverage,
+  formatSyncFreshness,
+  sortSourcesForDisplay,
+  type SourceLaneState,
+} from '../../lib/brain-health'
+import { formatRelativeTimestamp } from '../../lib/date-format'
 import { useBrainHealth, useCliStatus, useSkillStatus } from '../../lib/queries'
 import { cn } from '../../lib/utils'
 
-type LaneState = 'fresh' | 'stale' | 'superseded' | 'idle'
-
-const MONTH_NAMES = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-] as const
-
-function classifySourceLane(source: BrainHealthSource): LaneState {
-  if (source.supersededBy) return 'superseded'
-  if (source.isRecurring === false || source.daysStale === null) return 'idle'
-  return source.daysStale > STALE_SOURCE_DAYS ? 'stale' : 'fresh'
-}
-
-function sortSourceLanes(sources: readonly BrainHealthSource[]): BrainHealthSource[] {
-  const rank: Record<LaneState, number> = { stale: 0, fresh: 1, idle: 2, superseded: 3 }
-  return [...sources].sort((a, b) => {
-    const stateDiff = rank[classifySourceLane(a)] - rank[classifySourceLane(b)]
-    if (stateDiff !== 0) return stateDiff
-    return a.name.localeCompare(b.name)
-  })
-}
-
-function formatLastSync(iso: string | null, now = new Date()): string {
-  if (!iso) return 'Never'
-  const ts = Date.parse(iso)
-  if (Number.isNaN(ts)) return iso.slice(0, 10)
-  const diffMs = now.getTime() - ts
-  if (diffMs < 0) return iso.slice(0, 10)
-  const minutes = Math.floor(diffMs / 60_000)
-  if (minutes < 1) return 'Just now'
-  if (minutes < 60) return `${minutes}m ago`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
-  const days = Math.floor(hours / 24)
-  if (days < 7) return `${days}d ago`
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso)
-  if (!match) return iso.slice(0, 10)
-  const month = MONTH_NAMES[Number(match[2]) - 1]
-  const day = Number(match[3])
-  const year = Number(match[1])
-  if (!month) return iso.slice(0, 10)
-  return year === now.getFullYear() ? `${month} ${day}` : `${month} ${day}, ${year}`
-}
-
-function sourceStatusBadge(state: LaneState): { label: string; tone: BadgeTone } {
+function sourceStatusBadge(state: SourceLaneState): { label: string; tone: BadgeTone } {
   switch (state) {
     case 'fresh':
       return { label: 'Fresh', tone: 'success' }
@@ -80,7 +31,7 @@ function sourceStatusBadge(state: LaneState): { label: string; tone: BadgeTone }
   }
 }
 
-function sourceDetailLine(source: BrainHealthSource, state: LaneState): string {
+function sourceDetailLine(source: BrainHealthSource, state: SourceLaneState): string {
   const itemText = `${source.count.toLocaleString()} ${source.count === 1 ? 'item' : 'items'}`
   if (state === 'superseded' && source.supersededBy) {
     return `${itemText} · Replaced by ${source.supersededBy}`
@@ -129,13 +80,13 @@ export function SyncAutomationSettings(): ReactNode {
     skillStatus.data?.skills.filter((skill) => skill.installState === 'current').length ?? 0
   const totalSkillsCount = skillStatus.data?.skills.length ?? 0
 
-  const coveragePct = health ? Math.max(0, Math.min(100, health.embeddings.coveragePct)) : 0
+  const coveragePct = health ? clampPct(health.embeddings.coveragePct) : 0
   const embeddingsLow =
     health !== undefined &&
     health.embeddings.totalChunks > 0 &&
     coveragePct < EMBEDDING_COVERAGE_ATTENTION_THRESHOLD
 
-  const sortedSources = health ? sortSourceLanes(health.sources) : []
+  const sortedSources = health ? sortSourcesForDisplay(health.sources) : []
 
   return (
     <SettingsSection id="sync">
@@ -180,7 +131,7 @@ export function SyncAutomationSettings(): ReactNode {
                 {mcpReady ? 'Ready' : 'Requires CLI'}
               </Badge>
             </div>
-            <p className="mt-1.5 truncate font-mono text-[11px] lb-tabular text-muted-foreground">
+            <p className="mt-1.5 truncate font-mono text-[11px] tabular-nums text-muted-foreground">
               {totalSkillsCount > 0
                 ? `${installedSkillsCount}/${totalSkillsCount} agent skills installed`
                 : 'Checking agent skills…'}
@@ -201,7 +152,7 @@ export function SyncAutomationSettings(): ReactNode {
             </div>
             {health ? (
               <div className="mt-1.5 flex flex-col gap-1.5">
-                <p className="font-mono text-[11px] lb-tabular text-muted-foreground">
+                <p className="font-mono text-[11px] tabular-nums text-muted-foreground">
                   {health.embeddings.embeddedChunks.toLocaleString()} /{' '}
                   {health.embeddings.totalChunks.toLocaleString()} chunks
                 </p>
@@ -222,13 +173,13 @@ export function SyncAutomationSettings(): ReactNode {
         {health && (health.latestBriefAt || health.staleOpenTasks > 0) ? (
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
             {health.latestBriefAt ? (
-              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] lb-tabular">
+              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums">
                 <CheckCircle2 aria-hidden className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-                Daily brief: {formatLastSync(health.latestBriefAt)}
+                Daily brief: {formatRelativeTimestamp(health.latestBriefAt, Date.now(), 'Never')}
               </span>
             ) : null}
             {health.staleOpenTasks > 0 ? (
-              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] lb-tabular text-amber-700 dark:text-amber-400">
+              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums text-amber-700 dark:text-amber-400">
                 <AlertTriangle aria-hidden className="size-3.5" />
                 {health.staleOpenTasks} stale open{' '}
                 {health.staleOpenTasks === 1 ? 'task' : 'tasks'} (&gt;30d)
@@ -245,7 +196,7 @@ export function SyncAutomationSettings(): ReactNode {
             <span className="text-sm font-medium text-foreground">Synced source lanes</span>
           </div>
           {health ? (
-            <span className="font-mono text-[11px] lb-tabular text-muted-foreground">
+            <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
               {sortedSources.length} {sortedSources.length === 1 ? 'source' : 'sources'}
             </span>
           ) : null}
@@ -312,9 +263,9 @@ export function SyncAutomationSettings(): ReactNode {
                   <div className="shrink-0 text-right">
                     <span
                       title={source.latestAt ?? 'Never synced'}
-                      className="font-mono text-[11px] lb-tabular text-muted-foreground"
+                      className="font-mono text-[11px] tabular-nums text-muted-foreground"
                     >
-                      {formatLastSync(source.latestAt)}
+                      {formatRelativeTimestamp(source.latestAt, Date.now(), 'Never')}
                     </span>
                   </div>
                 </li>

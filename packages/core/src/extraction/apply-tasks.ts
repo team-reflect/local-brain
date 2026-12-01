@@ -85,19 +85,23 @@ export async function applyTasks(
         ctx.summary.links.created++
       }
     }
-    // Generic person links (role=null); skip those already inserted as assignee.
+    // Generic person links (role=null); skip those already inserted as assignee or earlier personRef.
+    const linkedPersonIds = new Set(assigneePersonIds)
     for (const personRef of task.personRefs) {
       const person = ctx.resolved.get(personRef)
-      if (person?.type === 'person' && !assigneePersonIds.has(person.id)) {
+      if (person?.type === 'person' && !linkedPersonIds.has(person.id)) {
+        linkedPersonIds.add(person.id)
         ctx.inserts.links.push(
           db.insertInto('taskPeople').values({ id: newId(), taskId: id, personId: person.id }),
         )
         ctx.summary.links.created++
       }
     }
+    const linkedOrganizationIds = new Set<string>()
     for (const organizationRef of task.organizationRefs) {
       const organization = ctx.resolved.get(organizationRef)
-      if (organization?.type === 'organization') {
+      if (organization?.type === 'organization' && !linkedOrganizationIds.has(organization.id)) {
+        linkedOrganizationIds.add(organization.id)
         ctx.inserts.links.push(
           db
             .insertInto('taskOrganizations')

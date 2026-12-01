@@ -1,7 +1,11 @@
+import type { Tasks } from '@local-brain/db'
+import type { NewRecord, RecordPatch } from '../../db/records'
 import { squish, trimToNull } from '../../text/normalize'
 import { requireText, ValidationError } from '../../validation'
 import { isTaskStatus, TASK_STATUSES, type TaskStatus } from './lifecycle'
-import type { NewTask, TaskPatch } from './setters'
+
+export type NewTask = NewRecord<Tasks>
+export type TaskPatch = RecordPatch<Tasks>
 
 function validateStatus(value: string): TaskStatus {
   const status = value.trim().toLowerCase()
@@ -11,19 +15,20 @@ function validateStatus(value: string): TaskStatus {
   return status
 }
 
-/** Normalize and validate a task write: `title` is required (non-blank). */
-export function validateNewTask(input: NewTask): NewTask {
-  const out: NewTask = { ...input }
-  out.title = squish(requireText('title', input.title))
+function normalizeTaskFields<T extends NewTask | TaskPatch>(input: T): T {
+  const out = { ...input }
+  if (input.title !== undefined) out.title = squish(requireText('title', input.title))
   if (input.description !== undefined) out.description = trimToNull(input.description)
   if (input.status !== undefined) out.status = validateStatus(input.status)
   return out
 }
 
+/** Normalize and validate a task write: `title` is required (non-blank). */
+export function validateNewTask(input: NewTask): NewTask {
+  const clean = normalizeTaskFields(input)
+  return { ...clean, title: requireText('title', clean.title) }
+}
+
 export function validateTaskPatch(patch: TaskPatch): TaskPatch {
-  const out: TaskPatch = { ...patch }
-  if (patch.title !== undefined) out.title = squish(requireText('title', patch.title))
-  if (patch.description !== undefined) out.description = trimToNull(patch.description)
-  if (patch.status !== undefined) out.status = validateStatus(patch.status)
-  return out
+  return normalizeTaskFields(patch)
 }

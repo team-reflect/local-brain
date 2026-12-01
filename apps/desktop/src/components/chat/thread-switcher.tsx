@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import {
   Check,
   ChevronDown,
@@ -10,35 +10,28 @@ import {
   Trash2,
 } from 'lucide-react'
 import type { ChatConversation } from '@local-brain/core'
-import { cn, errorMessage } from '../../lib/utils'
-import { Alert } from '../alert'
+import { formatLastSeen } from '../../lib/date-format'
+import { cn } from '../../lib/utils'
 import { Button } from '../button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from '../ui/dialog'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu'
+import { Input } from '../ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
+import { ThreadDeleteDialog } from './thread-delete-dialog'
+import { ThreadRenameDialog } from './thread-rename-dialog'
 
 function formatThreadDate(iso: string): string {
   const parsed = new Date(iso)
   if (Number.isNaN(parsed.getTime())) return ''
-  const now = new Date()
-  const diffMs = now.getTime() - parsed.getTime()
-  const diffDays = Math.floor(diffMs / 86_400_000)
+  const diffDays = Math.floor((Date.now() - parsed.getTime()) / 86_400_000)
   if (diffDays <= 0) {
     return parsed.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
   }
-  if (diffDays === 1) return 'Yesterday'
-  if (diffDays < 7) return `${diffDays}d ago`
-  return parsed.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  return formatLastSeen(iso) ?? ''
 }
 
 /**
@@ -67,10 +60,7 @@ export function ThreadSwitcher({
   const [popoverOpen, setPopoverOpen] = useState(false)
   const [filter, setFilter] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<ChatConversation | null>(null)
-  const [deleteError, setDeleteError] = useState<string | null>(null)
   const [renameTarget, setRenameTarget] = useState<ChatConversation | null>(null)
-  const [renameValue, setRenameValue] = useState('')
-  const [renameError, setRenameError] = useState<string | null>(null)
 
   const activeConversation = useMemo(
     () => conversations.find((item) => item.id === activeId) ?? null,
@@ -84,34 +74,6 @@ export function ThreadSwitcher({
       (item.title ?? 'Untitled').toLowerCase().includes(needle),
     )
   }, [conversations, filter])
-
-  async function confirmDelete(): Promise<void> {
-    if (!deleteTarget) return
-    setDeleteError(null)
-    try {
-      await onDelete(deleteTarget.id)
-      setDeleteTarget(null)
-    } catch (error) {
-      setDeleteError(errorMessage(error))
-    }
-  }
-
-  async function confirmRename(event: FormEvent): Promise<void> {
-    event.preventDefault()
-    if (!renameTarget || !onRename) return
-    const trimmed = renameValue.trim()
-    if (!trimmed) {
-      setRenameError('Title cannot be empty.')
-      return
-    }
-    setRenameError(null)
-    try {
-      await onRename(renameTarget.id, trimmed)
-      setRenameTarget(null)
-    } catch (error) {
-      setRenameError(errorMessage(error))
-    }
-  }
 
   function handleSelectConversation(id: string): void {
     setPopoverOpen(false)
@@ -137,37 +99,38 @@ export function ThreadSwitcher({
             }}
           >
             <PopoverTrigger asChild>
-              <button
-                type="button"
+              <Button
+                variant="outline"
+                size="sm"
                 aria-label="Threads"
-                className="inline-flex h-8 max-w-[260px] items-center gap-1.5 rounded-lg border border-border/80 bg-card px-2.5 text-xs font-medium text-foreground shadow-2xs transition-colors hover:bg-secondary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:max-w-[360px]"
+                className="h-8 max-w-[260px] rounded-lg border-border/80 px-2.5 text-xs shadow-2xs sm:max-w-[360px]"
               >
                 <MessageSquare aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
                 <span className="truncate">{triggerTitle ?? 'Threads'}</span>
                 {conversations.length > 0 && !triggerTitle ? (
-                  <span className="lb-tabular rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
+                  <span className="tabular-nums rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
                     {conversations.length}
                   </span>
                 ) : null}
                 <ChevronDown aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-              </button>
+              </Button>
             </PopoverTrigger>
             <PopoverContent align="start" className="w-80 gap-0 overflow-hidden p-0">
-              <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+              <div className="flex items-center gap-2 border-b border-border px-3 py-1.5">
                 <Search aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                <input
+                <Input
                   type="text"
                   value={filter}
                   onChange={(event) => setFilter(event.target.value)}
                   placeholder="Search threads…"
                   aria-label="Search threads"
-                  className="w-full min-w-0 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
+                  className="h-7 border-0 bg-transparent px-0 text-xs shadow-none focus-visible:ring-0"
                 />
               </div>
 
               <nav
                 aria-label="Recent threads"
-                className="scrollbar-thin flex max-h-72 flex-col gap-0.5 overflow-y-auto p-1.5"
+                className="flex max-h-72 flex-col gap-0.5 overflow-y-auto p-1.5"
               >
                 {filteredConversations.length === 0 ? (
                   <p className="px-2.5 py-6 text-center text-xs text-muted-foreground">
@@ -200,7 +163,7 @@ export function ThreadSwitcher({
                             {title}
                           </span>
                           {updated ? (
-                            <span className="lb-tabular shrink-0 font-mono text-[10px] text-muted-foreground">
+                            <span className="tabular-nums shrink-0 font-mono text-[10px] text-muted-foreground">
                               {updated}
                             </span>
                           ) : null}
@@ -225,8 +188,6 @@ export function ThreadSwitcher({
                                 disabled={renaming}
                                 className="whitespace-nowrap"
                                 onSelect={() => {
-                                  setRenameError(null)
-                                  setRenameValue(conversation.title ?? '')
                                   setRenameTarget(conversation)
                                   setPopoverOpen(false)
                                 }}
@@ -240,7 +201,6 @@ export function ThreadSwitcher({
                               disabled={deleting}
                               className="whitespace-nowrap"
                               onSelect={() => {
-                                setDeleteError(null)
                                 setDeleteTarget(conversation)
                                 setPopoverOpen(false)
                               }}
@@ -259,95 +219,32 @@ export function ThreadSwitcher({
           </Popover>
         </div>
 
-        <button
-          type="button"
+        <Button
+          variant="outline"
+          size="sm"
           onClick={handleNew}
           aria-label="New chat"
           title="New thread"
-          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border/80 bg-card px-2.5 text-xs font-medium text-foreground shadow-2xs transition-colors hover:bg-secondary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="h-8 shrink-0 rounded-lg border-border/80 px-2.5 text-xs shadow-2xs"
         >
           <Plus aria-hidden className="size-3.5 text-muted-foreground" />
           <span>New</span>
-        </button>
+        </Button>
       </div>
 
-      {/* Rename Thread Dialog */}
-      <Dialog
-        open={renameTarget !== null}
-        onOpenChange={(open) => {
-          if (renaming) return
-          if (!open) setRenameTarget(null)
-        }}
-      >
-        <DialogContent className="w-[26rem]" aria-label="Rename thread">
-          <DialogTitle className="border-b border-border px-4 py-2.5">Rename thread</DialogTitle>
-          <form onSubmit={(event) => void confirmRename(event)}>
-            <div className="flex flex-col gap-3 px-4 py-3">
-              {renameError ? <Alert variant="error">{renameError}</Alert> : null}
-              <DialogDescription>Give this thread a concise name.</DialogDescription>
-              <input
-                type="text"
-                // eslint-disable-next-line jsx-a11y/no-autofocus
-                autoFocus
-                value={renameValue}
-                onChange={(event) => setRenameValue(event.target.value)}
-                aria-label="Thread title"
-                placeholder="Thread title…"
-                className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-sm text-foreground outline-none focus:border-ring focus:ring-2 focus:ring-ring/25"
-              />
-            </div>
-            <div className="flex items-center justify-end gap-2 border-t border-border px-4 py-2.5">
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => setRenameTarget(null)}
-                disabled={renaming}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" variant="primary" disabled={renaming || !renameValue.trim()}>
-                Save
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <ThreadRenameDialog
+        target={renameTarget}
+        renaming={renaming}
+        onClose={() => setRenameTarget(null)}
+        {...(onRename ? { onRename } : {})}
+      />
 
-      {/* Delete Conversation Confirmation Dialog */}
-      <Dialog
-        open={deleteTarget !== null}
-        onOpenChange={(open) => {
-          if (deleting) return
-          if (!open) setDeleteTarget(null)
-        }}
-      >
-        <DialogContent className="w-[26rem]" aria-label="Delete conversation">
-          <DialogTitle className="border-b border-border px-4 py-2.5">
-            Delete conversation?
-          </DialogTitle>
-          <div className="flex flex-col gap-3 px-4 py-3">
-            {deleteError ? <Alert variant="error">{deleteError}</Alert> : null}
-            <DialogDescription>
-              This removes the conversation from your chat history.
-            </DialogDescription>
-            <p className="truncate rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-card-foreground">
-              {deleteTarget?.title ?? 'Untitled'}
-            </p>
-          </div>
-          <div className="flex items-center justify-end gap-2 border-t border-border px-4 py-2.5">
-            <Button variant="ghost" onClick={() => setDeleteTarget(null)} disabled={deleting}>
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              disabled={deleting}
-              onClick={() => void confirmDelete()}
-            >
-              Delete
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <ThreadDeleteDialog
+        target={deleteTarget}
+        deleting={deleting}
+        onClose={() => setDeleteTarget(null)}
+        onDelete={onDelete}
+      />
     </>
   )
 }

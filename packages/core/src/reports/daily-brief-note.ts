@@ -1,8 +1,9 @@
 import type { Selectable } from 'kysely'
 import type { AiNotes } from '@local-brain/db'
-import { db } from '../db/client'
+import { db, dbForDatabase } from '../db/client'
 import { batch } from '../db/commands'
 import { newId } from '../db/id'
+import { activeDatabaseIdentity, type DatabaseIdentity } from '../db/identity'
 import { nowIso } from '../db/time'
 import { chunkText, normalizeText } from '../ingest/chunk'
 import { contentHash } from '../ingest/hash'
@@ -43,12 +44,16 @@ export function latestDailyBriefNote(date: string): Promise<DailyBriefNote | und
 }
 
 /** Persist a generated Today brief as an AI note and index chunks for retrieval/search. */
-export async function saveDailyBriefNote(input: SaveDailyBriefNoteInput): Promise<string> {
+export async function saveDailyBriefNote(
+  input: SaveDailyBriefNoteInput,
+  expectedIdentity?: DatabaseIdentity,
+): Promise<string> {
+  const identity = expectedIdentity ?? (await activeDatabaseIdentity())
   const id = newId()
   const generatedAt = input.generatedAt ?? nowIso()
   const content = normalizeText(input.content)
   const metadataJson = input.metadata ? JSON.stringify(input.metadata) : null
-  const previous = await db
+  const previous = await dbForDatabase(identity)
     .selectFrom('aiNotes')
     .select('id')
     .where('kind', '=', DAILY_BRIEF_NOTE_KIND)
@@ -63,36 +68,39 @@ export async function saveDailyBriefNote(input: SaveDailyBriefNoteInput): Promis
     })),
   )
 
-  await batch([
-    ...previous.map((note) =>
-      db.deleteFrom('contentChunks').where('recordType', '=', 'ai_note').where('recordId', '=', note.id),
-    ),
-    ...previous.map((note) => db.deleteFrom('aiNotes').where('id', '=', note.id)),
-    db.insertInto('aiNotes').values({
-      id,
-      kind: DAILY_BRIEF_NOTE_KIND,
-      subjectType: DAILY_BRIEF_SUBJECT_TYPE,
-      subjectId: input.date,
-      title: input.title ?? `Daily brief - ${input.date}`,
-      content,
-      contentFormat: 'markdown',
-      model: input.model,
-      promptFingerprint: input.promptFingerprint ?? null,
-      metadataJson,
-      generatedAt,
-    }),
-    ...chunks.map((chunk) =>
-      db.insertInto('contentChunks').values({
-        id: chunk.id,
-        recordType: 'ai_note',
-        recordId: id,
-        chunkIndex: chunk.index,
-        text: chunk.text,
-        contentHash: chunk.hash,
-        citationLabel: `Daily brief ${input.date}`,
+  await batch(
+    [
+      ...previous.map((note) =>
+        db.deleteFrom('contentChunks').where('recordType', '=', 'ai_note').where('recordId', '=', note.id),
+      ),
+      ...previous.map((note) => db.deleteFrom('aiNotes').where('id', '=', note.id)),
+      db.insertInto('aiNotes').values({
+        id,
+        kind: DAILY_BRIEF_NOTE_KIND,
+        subjectType: DAILY_BRIEF_SUBJECT_TYPE,
+        subjectId: input.date,
+        title: input.title ?? `Daily brief - ${input.date}`,
+        content,
+        contentFormat: 'markdown',
+        model: input.model,
+        promptFingerprint: input.promptFingerprint ?? null,
+        metadataJson,
+        generatedAt,
       }),
-    ),
-  ])
+      ...chunks.map((chunk) =>
+        db.insertInto('contentChunks').values({
+          id: chunk.id,
+          recordType: 'ai_note',
+          recordId: id,
+          chunkIndex: chunk.index,
+          text: chunk.text,
+          contentHash: chunk.hash,
+          citationLabel: `Daily brief ${input.date}`,
+        }),
+      ),
+    ],
+    identity,
+  )
 
   return id
 }

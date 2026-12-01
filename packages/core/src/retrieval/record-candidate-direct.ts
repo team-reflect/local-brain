@@ -7,7 +7,7 @@ import {
   type InternalCandidate,
   type RecordCandidateSearchOptions,
 } from './record-candidate-types'
-import type { SourceRecordType } from './retrieve'
+import { inclusiveUpperBound, type SourceRecordType } from './types'
 
 interface DirectRow {
   recordId: string
@@ -104,7 +104,6 @@ const DIRECT_SOURCES: readonly DirectSource[] = [
   },
 ]
 
-const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
 function fold(value: string | null | undefined): string {
   return (value ?? '').trim().replace(/\s+/g, ' ').toLocaleLowerCase()
 }
@@ -191,8 +190,7 @@ async function directSourceHits(
   }
   if (options.after) conditions.push(sql`${date} >= ${options.after}`)
   if (options.before) {
-    const before = DATE_ONLY.test(options.before) ? `${options.before}T23:59:59.999Z` : options.before
-    conditions.push(sql`${date} <= ${before}`)
+    conditions.push(sql`${date} <= ${inclusiveUpperBound(options.before)}`)
   }
   if (options.kinds?.length && source.recordType === 'interaction') {
     conditions.push(sql`${kind} IN (${sql.join(options.kinds.map((value) => sql`${value}`))})`)
@@ -265,6 +263,11 @@ async function directSourceHits(
   )
 }
 
+function compareRecency(a: InternalCandidate, b: InternalCandidate): number {
+  return candidateRecordTime(b.date) - candidateRecordTime(a.date)
+    || compareDirect(a, b)
+}
+
 function compareDirect(a: InternalCandidate, b: InternalCandidate): number {
   return Number(b.exactTitle) - Number(a.exactTitle)
     || b.termMatches - a.termMatches
@@ -284,5 +287,6 @@ export async function searchDirectRecordCandidates(
       directSourceHits(source, query, options, allowed, limit),
     ),
   )
-  return lists.flat().sort(compareDirect).slice(0, limit)
+  const comparator = options.sort === 'recency' ? compareRecency : compareDirect
+  return lists.flat().sort(comparator).slice(0, limit)
 }

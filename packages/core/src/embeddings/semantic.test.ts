@@ -256,4 +256,70 @@ describe('semanticHits', () => {
       [...hits].map((item) => item.score).sort((left, right) => right - left),
     )
   })
+
+  it('stops KNN expansion early when the vector table is exhausted (knnCount < k) or past cutoff', async () => {
+    const requestedExhausted: number[] = []
+    setBridge({
+      invoke: (command, args) => {
+        if (command !== 'db_query') return Promise.reject(new Error(`unexpected ${command}`))
+        const params = (args as { params: unknown[] }).params
+        const k = params.find((value): value is number => typeof value === 'number') ?? 0
+        requestedExhausted.push(k)
+        return Promise.resolve([
+          {
+            chunkId: 'only-chunk',
+            text: 'only text',
+            recordType: 'document',
+            recordId: 'r-only',
+            chunkIndex: 0,
+            recordTitle: 'Only',
+            recordDate: null,
+            distance: 0.2,
+            knnCount: 5,
+            knnMaxDistance: 0.4,
+          },
+        ])
+      },
+    })
+
+    const exhaustedHits = await semanticHits([0.1, 0.2], { limit: 10, minUniqueRecords: 5 })
+    expect(requestedExhausted).toEqual([40])
+    expect(exhaustedHits).toHaveLength(1)
+
+    const requestedPastCutoff: number[] = []
+    setBridge({
+      invoke: (command, args) => {
+        if (command !== 'db_query') return Promise.reject(new Error(`unexpected ${command}`))
+        const params = (args as { params: unknown[] }).params
+        const k = params.find((value): value is number => typeof value === 'number') ?? 0
+        requestedPastCutoff.push(k)
+        return Promise.resolve([
+          {
+            chunkId: 'near-chunk',
+            text: 'near text',
+            recordType: 'document',
+            recordId: 'r-near',
+            chunkIndex: 0,
+            recordTitle: 'Near',
+            recordDate: null,
+            distance: 0.2,
+          },
+          {
+            chunkId: 'far-chunk',
+            text: 'far text',
+            recordType: 'document',
+            recordId: 'r-far',
+            chunkIndex: 0,
+            recordTitle: 'Far',
+            recordDate: null,
+            distance: MAX_COSINE_DISTANCE + 0.1,
+          },
+        ])
+      },
+    })
+
+    const cutoffHits = await semanticHits([0.1, 0.2], { limit: 10, minUniqueRecords: 5 })
+    expect(requestedPastCutoff).toEqual([40])
+    expect(cutoffHits.map((item) => item.chunkId)).toEqual(['near-chunk'])
+  })
 })

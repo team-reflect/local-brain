@@ -309,7 +309,7 @@ export function AppShell(): ReactNode {
             ref={mainRef}
             tabIndex={-1}
             aria-label={`${activeSection} workspace`}
-            className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-7 py-6 focus:outline-none"
+            className="min-h-0 flex-1 overflow-y-auto px-7 py-6 focus:outline-none"
           >
             <RouteContent route={route} />
           </main>
