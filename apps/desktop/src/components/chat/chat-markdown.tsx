@@ -1,5 +1,14 @@
-import { useMemo, type ComponentPropsWithoutRef, type ReactNode } from 'react'
-import ReactMarkdown from 'react-markdown'
+import {
+  memo,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+} from 'react'
+import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { cn } from '../../lib/utils'
 import {
@@ -9,9 +18,10 @@ import {
   routeForChatSource,
   type ChatSource,
 } from './chat-sources'
+import { splitMarkdownBlocks } from './markdown-blocks'
 
 /** Tailwind-styled component overrides for react-markdown — no raw HTML. */
-const components = {
+const baseComponents: Components = {
   h1: ({ children }: ComponentPropsWithoutRef<'h1'>) => (
     <h1 className="mt-4 mb-1 text-sm font-semibold leading-5 text-balance">{children}</h1>
   ),
@@ -58,54 +68,149 @@ const components = {
     <em className="italic">{children}</em>
   ),
   hr: () => <hr className="my-2 border-border" />,
+  table: ({ children }: ComponentPropsWithoutRef<'table'>) => (
+    <div className="my-2 overflow-x-auto">
+      <table className="w-full border-collapse text-left text-xs">{children}</table>
+    </div>
+  ),
+  thead: ({ children }: ComponentPropsWithoutRef<'thead'>) => (
+    <thead className="border-b border-border text-muted-foreground">{children}</thead>
+  ),
+  th: ({ children }: ComponentPropsWithoutRef<'th'>) => (
+    <th className="px-2 py-1.5 font-medium">{children}</th>
+  ),
+  td: ({ children }: ComponentPropsWithoutRef<'td'>) => (
+    <td className="border-b border-border/50 px-2 py-1.5 align-top">{children}</td>
+  ),
 }
 
 interface ChatMarkdownProps {
   text: string
   className?: string
+  isStreaming?: boolean
   sources?: ReadonlyMap<string, ChatSource>
   onOpenSource?: (source: ChatSource) => void
 }
 
-const EMPTY_SOURCES = new Map<string, ChatSource>()
+const EMPTY_SOURCES: ReadonlyMap<string, ChatSource> = new Map<string, ChatSource>()
 const REMARK_PLUGINS = [remarkGfm]
 
+function areStringSetsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a === b) return true
+  if (a.size !== b.size) return false
+  for (const item of a) {
+    if (!b.has(item)) return false
+  }
+  return true
+}
+
+function areChatSourcesEqual(
+  a: ReadonlyMap<string, ChatSource>,
+  b: ReadonlyMap<string, ChatSource>,
+): boolean {
+  if (a === b) return true
+  if (a.size !== b.size) return false
+  for (const [key, left] of a) {
+    const right = b.get(key)
+    if (!right) return false
+    if (
+      left.recordType !== right.recordType ||
+      left.recordId !== right.recordId ||
+      left.recordRef !== right.recordRef ||
+      left.title !== right.title ||
+      left.date !== right.date ||
+      left.available !== right.available ||
+      left.navigationRecordType !== right.navigationRecordType ||
+      left.navigationRecordId !== right.navigationRecordId ||
+      !areStringSetsEqual(left.chunkIds, right.chunkIds)
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+function useStableSources(
+  sources: ReadonlyMap<string, ChatSource>,
+): ReadonlyMap<string, ChatSource> {
+  const [stableSources, setStableSources] = useState(sources)
+  if (!areChatSourcesEqual(stableSources, sources)) {
+    setStableSources(sources)
+    return sources
+  }
+  return stableSources
+}
+
+interface MarkdownBlockProps {
+  block: string
+  sources: ReadonlyMap<string, ChatSource>
+  components: Components
+}
+
+const MarkdownBlock = memo(function MarkdownBlock({
+  block,
+  sources,
+  components,
+}: MarkdownBlockProps): ReactNode {
+  const citationMarkdown = useMemo(
+    () => prepareChatCitationMarkdown(block, sources),
+    [block, sources],
+  )
+  return (
+    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
+      {citationMarkdown}
+    </ReactMarkdown>
+  )
+})
+
 /**
- * Safe markdown renderer for settled assistant messages. Uses react-markdown
- * with remark-gfm; raw HTML is never enabled so inline `<script>` and other
- * unsafe content is always escaped.
+ * Safe markdown renderer for both streaming and settled assistant messages.
+ * Uses `useDeferredValue` plus top-level block memoization so fast streaming
+ * deltas drop intermediate frames and settled preceding blocks do not re-parse.
+ * Raw HTML is never enabled so inline `<script>` and other unsafe content is
+ * always escaped.
  */
 export function ChatMarkdown({
   text,
   className,
+  isStreaming = false,
   sources = EMPTY_SOURCES,
   onOpenSource,
 }: ChatMarkdownProps): ReactNode {
-  const citationMarkdown = useMemo(
-    () => prepareChatCitationMarkdown(text, sources),
-    [sources, text],
-  )
-  const markdownComponents = useMemo(
+  const deferredText = useDeferredValue(text)
+  const stableSources = useStableSources(sources)
+  const hasOnOpenSource = Boolean(onOpenSource)
+
+  // Read the click handler through a ref so changing callback identity never
+  // invalidates `markdownComponents` or settled `MarkdownBlock` instances.
+  const onOpenSourceRef = useRef(onOpenSource)
+  useEffect(() => {
+    onOpenSourceRef.current = onOpenSource
+  }, [onOpenSource])
+
+  const blocks = useMemo(() => splitMarkdownBlocks(deferredText), [deferredText])
+
+  const markdownComponents = useMemo<Components>(
     () => ({
-      ...components,
+      ...baseComponents,
       a: ({ children, href }: ComponentPropsWithoutRef<'a'>) => {
         if (isChatCitationHref(href)) {
-          const source = chatSourceForCitationHref(href, sources)
+          const source = chatSourceForCitationHref(href, stableSources)
           if (!source) return <span className="text-muted-foreground">{children}</span>
           const route = routeForChatSource(source)
-          return route && onOpenSource ? (
+          return route && hasOnOpenSource ? (
             <button
               type="button"
               title={source.recordRef}
-              className="mx-0.5 inline-flex items-center rounded-full border border-border/80 bg-secondary/70 px-2 py-0.5 align-baseline text-[11px] font-medium leading-4 text-foreground transition-colors hover:border-primary/40 hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              onClick={() => onOpenSource(source)}
+              className="mx-0.5 inline-flex select-none items-center rounded-full border border-border/80 bg-secondary/70 px-2 py-0.5 align-baseline text-[11px] font-medium leading-4 text-foreground transition-colors hover:border-primary/40 hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() => onOpenSourceRef.current?.(source)}
             >
               {children}
             </button>
           ) : (
             <span
               title={source.recordRef}
-              className="mx-0.5 inline-flex items-center rounded-full border border-border/60 bg-secondary/40 px-2 py-0.5 align-baseline text-[11px] font-medium leading-4 text-muted-foreground"
+              className="mx-0.5 inline-flex select-none items-center rounded-full border border-border/60 bg-secondary/40 px-2 py-0.5 align-baseline text-[11px] font-medium leading-4 text-muted-foreground"
             >
               {children}
             </span>
@@ -124,14 +229,25 @@ export function ChatMarkdown({
         )
       },
     }),
-    [onOpenSource, sources],
+    [hasOnOpenSource, stableSources],
   )
 
   return (
-    <div className={cn('min-w-0 text-sm leading-6 text-foreground [overflow-wrap:anywhere]', className)}>
-      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={markdownComponents}>
-        {citationMarkdown}
-      </ReactMarkdown>
+    <div
+      data-streaming={isStreaming ? 'true' : undefined}
+      className={cn(
+        'min-w-0 select-text text-sm leading-6 text-foreground [overflow-wrap:anywhere]',
+        className,
+      )}
+    >
+      {blocks.map((block, index) => (
+        <MarkdownBlock
+          key={index}
+          block={block}
+          sources={stableSources}
+          components={markdownComponents}
+        />
+      ))}
     </div>
   )
 }

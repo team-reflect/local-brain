@@ -18,7 +18,8 @@ Reference repo:
 - Directory-first workspace selection and recents.
 - Sidecar CLI pattern.
 - BYOK model/provider setup.
-- Local embeddings direction where practical.
+- Local embeddings via `llama-cpp-2` + EmbeddingGemma 300M `Q8_0` (256-dim) and
+  `sqlite-vec` (see [TDR 0001](decisions/0001-llama-cpp-embeddings.md)).
 - Practical workspace tooling and command discipline.
 
 ## What To Change

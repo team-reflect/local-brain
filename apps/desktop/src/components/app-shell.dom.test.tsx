@@ -2,6 +2,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, type RenderResult } from '@testing-library/react'
 import type { BrainHealth, Task } from '@local-brain/core'
+import { registerAppCommands } from '../lib/commands/app-commands'
+import { resetCommands } from '../lib/commands/registry'
 import { UpdateProvider } from '../providers/update-provider'
 import type { Route } from '../routing/route'
 import { AppShell } from './app-shell'
@@ -176,6 +178,8 @@ vi.mock('./route-content', () => ({
 
 afterEach(() => {
   cleanup()
+  resetCommands()
+  localStorage.clear()
   vi.clearAllMocks()
   routerMocks.route = { kind: 'today' }
   routerMocks.entryKey = 'entry-1'
@@ -246,7 +250,11 @@ describe('AppShell', () => {
 
     const sidebar = screen.getByRole('complementary')
     const healthButton = screen.getByRole('button', { name: /Sync health: Synced today/ })
+    const brainSwitcher = screen.getByTestId('brain-switcher')
     expect(healthButton.closest('aside')).toBe(sidebar)
+    expect(sidebar.className).toContain('pt-4')
+    expect(sidebar.className).not.toContain('py-4')
+    expect(brainSwitcher.parentElement?.className).toContain('py-2')
     expect(screen.getByTestId('route-content').getAttribute('data-inspector-ready')).toBe('true')
   })
 
@@ -304,5 +312,61 @@ describe('AppShell', () => {
     expect(projects.querySelector('svg')?.classList.contains('lucide-folder-closed')).toBe(true)
     expect(screen.queryByRole('button', { name: /House/ })).toBeNull()
     expect(screen.getByRole('button', { name: 'Create project' })).toBeDefined()
+  })
+
+  it('collapses and expands the sidebar via the toolbar button and persists to localStorage', () => {
+    renderShell()
+
+    expect(screen.getByRole('complementary')).toBeDefined()
+    const hideButton = screen.getByRole('button', { name: 'Hide sidebar' })
+    expect(hideButton.getAttribute('aria-expanded')).toBe('true')
+    expect(hideButton.getAttribute('title')).toBe('Toggle sidebar (⌘\\)')
+
+    fireEvent.click(hideButton)
+
+    expect(screen.queryByRole('complementary')).toBeNull()
+    expect(localStorage.getItem('layout.sidebarCollapsed')).toBe('true')
+    const showButton = screen.getByRole('button', { name: 'Show sidebar' })
+    expect(showButton.getAttribute('aria-expanded')).toBe('false')
+
+    fireEvent.click(showButton)
+
+    expect(screen.getByRole('complementary')).toBeDefined()
+    expect(localStorage.getItem('layout.sidebarCollapsed')).toBe('false')
+    expect(screen.getByRole('button', { name: 'Hide sidebar' })).toBeDefined()
+  })
+
+  it('preserves Projects collapse state when hiding and showing the sidebar', () => {
+    renderShell()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse projects' }))
+    expect(screen.queryByRole('button', { name: /House/ })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hide sidebar' }))
+    expect(screen.queryByRole('complementary')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show sidebar' }))
+    expect(screen.getByRole('button', { name: 'Expand projects' }).getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('button', { name: /House/ })).toBeNull()
+  })
+
+  it('toggles the sidebar with the ⌘\\ keyboard shortcut and restores persisted state', () => {
+    registerAppCommands()
+    renderShell()
+
+    expect(screen.getByRole('complementary')).toBeDefined()
+    fireEvent.keyDown(window, { key: '\\', metaKey: true })
+
+    expect(screen.queryByRole('complementary')).toBeNull()
+    expect(localStorage.getItem('layout.sidebarCollapsed')).toBe('true')
+
+    cleanup()
+    renderShell()
+    expect(screen.queryByRole('complementary')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Show sidebar' })).toBeDefined()
+
+    fireEvent.keyDown(window, { key: '\\', metaKey: true })
+    expect(screen.getByRole('complementary')).toBeDefined()
+    expect(localStorage.getItem('layout.sidebarCollapsed')).toBe('false')
   })
 })

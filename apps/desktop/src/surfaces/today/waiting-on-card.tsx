@@ -1,10 +1,9 @@
 import type { ReactNode } from 'react'
 import { ArrowRight, Clock } from 'lucide-react'
 import type { Task } from '@local-brain/core'
-import { getProjectColor } from '../../lib/project-colors'
+import { ProjectDotSlot } from '../../components/tasks'
 import { formatRelativeDueDate, formatRelativeTimestamp } from '../../lib/task-utils'
 import { sectionLabel } from '../../lib/ui'
-import { cn } from '../../lib/utils'
 import { DueDatePill } from './due-date-pill'
 
 export interface WaitingOnCardProps {
@@ -22,6 +21,10 @@ function resolveProjectName(task: Task, projectNames: ReadonlyMap<string, string
 
 /** Waiting/blocked tasks card on the Today right-hand action rail. */
 export function WaitingOnCard(props: WaitingOnCardProps): ReactNode {
+  const hasAnyProject = props.tasks.some(
+    (task) => resolveProjectName(task, props.projectNames) !== null,
+  )
+
   return (
     <section
       aria-label="Waiting on"
@@ -32,7 +35,7 @@ export function WaitingOnCard(props: WaitingOnCardProps): ReactNode {
           <Clock aria-hidden className="size-3.5 text-amber-600 dark:text-amber-400" />
           <h2 className={sectionLabel}>Waiting on</h2>
           {props.totalCount > 0 ? (
-            <span className="tabular-nums rounded-full bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] leading-none text-amber-700 dark:text-amber-300">
+            <span className="lb-tabular select-none rounded-full border border-amber-500/30 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] leading-none text-amber-700 dark:border-amber-400/25 dark:text-amber-300">
               {props.totalCount}
             </span>
           ) : null}
@@ -40,7 +43,7 @@ export function WaitingOnCard(props: WaitingOnCardProps): ReactNode {
         <button
           type="button"
           onClick={props.onViewAll}
-          className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+          className="inline-flex cursor-default select-none items-center gap-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
         >
           <span>View all</span>
           <ArrowRight aria-hidden className="size-3" />
@@ -53,24 +56,17 @@ export function WaitingOnCard(props: WaitingOnCardProps): ReactNode {
         <ul className="flex flex-col gap-0.5">
           {props.tasks.map((task) => {
             const projectName = resolveProjectName(task, props.projectNames)
-            const projectColor = projectName ? getProjectColor(projectName) : null
             const due = formatRelativeDueDate(task.dueAt, props.today)
             return (
               <li key={task.id}>
                 <button
                   type="button"
                   onClick={() => props.onOpenTask(task.id)}
-                  className="flex w-full items-center justify-between gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-secondary/60"
+                  className="flex w-full cursor-default select-none items-center justify-between gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-foreground/[0.045]"
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <Clock aria-hidden className="size-3 shrink-0 text-muted-foreground/80" />
-                    {projectColor && projectName ? (
-                      <span
-                        aria-hidden
-                        title={projectName}
-                        className={cn('size-1.5 shrink-0 rounded-full', projectColor.dot)}
-                      />
-                    ) : null}
+                    <ProjectDotSlot projectName={projectName} reserveSlot={hasAnyProject} />
                     <span className="truncate text-[13px] text-foreground">{task.title}</span>
                   </span>
                   {due ? (

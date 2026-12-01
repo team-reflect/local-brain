@@ -1,214 +1,221 @@
-import { generateText, Output, streamText, tool } from 'ai'
-import { describe, expect, it, vi, type Mock } from 'vitest'
-import { z } from 'zod'
-import { fitChatMessagesToContextWindow, type AiProviderConfig } from '@local-brain/core'
-import { languageModelFor } from './provider'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  getModelProvider,
+  setModelProvider,
+  type CliAiDetection,
+  type CliAiEvent,
+  type CliAiStartRequest,
+  type ModelSettings,
+} from '@local-brain/core'
+import { installModel, refreshModelProvider } from './install-model'
+import { resolveLanguageModel } from './provider'
 
-const astra: AiProviderConfig = {
-  id: 'openai-test',
-  provider: 'openai',
-  model: 'gpt-6-astra',
-  keyHint: 'test',
+const coreMocks = vi.hoisted(() => ({
+  getModelSettings: vi.fn<() => Promise<ModelSettings>>(),
+  cliAiDetect: vi.fn<
+    (options?: { claudePath?: string | null; codexPath?: string | null }) => Promise<CliAiDetection>
+  >(),
+  cliAiStart: vi.fn<(request: CliAiStartRequest) => Promise<void>>(),
+  cliAiCancel: vi.fn<(runId: string) => Promise<void>>(),
+  onCliAiEvent: vi.fn<(runId: string, handler: (event: CliAiEvent) => void) => Promise<() => void>>(),
+  installExtractionPipeline: vi.fn(),
+}))
+
+vi.mock('@local-brain/core', async (importActual) => {
+  const actual = await importActual<typeof import('@local-brain/core')>()
+  return {
+    ...actual,
+    getModelSettings: coreMocks.getModelSettings,
+    cliAiDetect: coreMocks.cliAiDetect,
+    cliAiStart: coreMocks.cliAiStart,
+    cliAiCancel: coreMocks.cliAiCancel,
+    onCliAiEvent: coreMocks.onCliAiEvent,
+    installExtractionPipeline: coreMocks.installExtractionPipeline,
+  }
+})
+
+const readyDetection: CliAiDetection = {
+  claude: {
+    id: 'claude',
+    installed: true,
+    authenticated: true,
+    available: true,
+    binaryPath: '/opt/homebrew/bin/claude',
+    version: '1.0.0',
+    authSummary: 'Claude Max',
+    detail: null,
+  },
+  codex: {
+    id: 'codex',
+    installed: true,
+    authenticated: true,
+    available: true,
+    binaryPath: '/opt/homebrew/bin/codex',
+    version: '0.20.0',
+    authSummary: 'Logged in using ChatGPT',
+    detail: null,
+  },
 }
 
-function textResponse(text: string, model = astra.model): Response {
-  return Response.json({
-    id: 'resp_test',
-    created_at: 0,
-    model,
-    status: 'completed',
-    output: [{
-      type: 'message',
-      role: 'assistant',
-      id: 'msg_test',
-      status: 'completed',
-      content: [{ type: 'output_text', text, annotations: [] }],
-    }],
-    usage: { input_tokens: 20, output_tokens: 30 },
+const defaultSettings: ModelSettings = {
+  preferredProvider: 'auto',
+  models: { claude: null, codex: null },
+  binaryPaths: { claude: null, codex: null },
+}
+
+describe('resolveLanguageModel', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    coreMocks.getModelSettings.mockResolvedValue(defaultSettings)
+    coreMocks.cliAiDetect.mockResolvedValue(readyDetection)
   })
-}
 
-function responsesRequest(fetchImpl: Mock<typeof fetch>): unknown {
-  expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
-    'https://api.openai.com/v1/responses',
-    expect.objectContaining({ method: 'POST' }),
-  )
-  return JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))
-}
+  it('resolves the active auto-detected CLI with its default model', async () => {
+    const { model, label } = await resolveLanguageModel()
 
-describe('languageModelFor', () => {
-  it('generates structured Astra titles with reasoning-compatible settings', async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(textResponse('{"title":"Project plans"}'))
-    const result = await generateText({
-      model: languageModelFor(astra, 'sk-test', fetchImpl),
-      system: 'Write a short title.',
-      prompt: 'A synthetic conversation about project plans.',
-      output: Output.object({ schema: z.object({ title: z.string() }) }),
-      maxOutputTokens: 64,
-      temperature: 0,
-      topP: 0.9,
-      providerOptions: { openai: { store: false, reasoningEffort: 'low', forceReasoning: false } },
-      maxRetries: 0,
+    expect(label).toBe('claude/default')
+    expect(model).toMatchObject({
+      specificationVersion: 'v3',
+      provider: 'claude',
+      modelId: 'default',
+    })
+    expect(coreMocks.cliAiDetect).toHaveBeenCalledWith({
+      claudePath: null,
+      codexPath: null,
+    })
+  })
+
+  it('passes custom binary paths from settings to cliAiDetect and honors preferredProvider', async () => {
+    coreMocks.getModelSettings.mockResolvedValue({
+      preferredProvider: 'codex',
+      models: { claude: 'sonnet', codex: 'gpt-5.4' },
+      binaryPaths: { claude: '/custom/claude', codex: '/custom/codex' },
     })
 
-    expect(result.output).toEqual({ title: 'Project plans' })
-    const body = responsesRequest(fetchImpl)
-    expect(body).toMatchObject({
-      model: 'gpt-6-astra',
-      max_output_tokens: 25_000,
-      input: expect.arrayContaining([{ role: 'developer', content: 'Write a short title.' }]),
-      text: { format: { type: 'json_schema', schema: { required: ['title'] } } },
-      store: false,
-      reasoning: { effort: 'low' },
+    const { model, label } = await resolveLanguageModel()
+
+    expect(coreMocks.cliAiDetect).toHaveBeenCalledWith({
+      claudePath: '/custom/claude',
+      codexPath: '/custom/codex',
     })
-    expect(body).not.toHaveProperty('temperature')
-    expect(body).not.toHaveProperty('top_p')
+    expect(label).toBe('codex/gpt-5.4')
+    expect(model).toMatchObject({
+      specificationVersion: 'v3',
+      provider: 'codex',
+      modelId: 'gpt-5.4',
+    })
   })
 
-  it.each([[950, 25_000], [32_000, 32_000]])(
-    'reserves reasoning tokens without reducing larger Astra budgets (%i)',
-    async (maxOutputTokens, expected) => {
-      const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(textResponse('A synthetic daily brief.'))
-      const result = await generateText({
-        model: languageModelFor(astra, 'sk-test', fetchImpl),
-        prompt: 'Write a daily brief.',
-        maxOutputTokens,
-        temperature: 0.2,
-        maxRetries: 0,
+  it('honors an explicit per-chat selection with model override or explicit null default', async () => {
+    coreMocks.getModelSettings.mockResolvedValue({
+      preferredProvider: 'claude',
+      models: { claude: 'opus', codex: 'gpt-5.4' },
+      binaryPaths: { claude: null, codex: null },
+    })
+
+    const overridden = await resolveLanguageModel({ provider: 'codex', model: 'gpt-5.4-mini' })
+    expect(overridden.label).toBe('codex/gpt-5.4-mini')
+    expect(overridden.model).toMatchObject({ provider: 'codex', modelId: 'gpt-5.4-mini' })
+
+    const explicitDefault = await resolveLanguageModel({ provider: 'codex', model: null })
+    expect(explicitDefault.label).toBe('codex/default')
+    expect(explicitDefault.model).toMatchObject({ provider: 'codex', modelId: 'default' })
+  })
+
+  it('throws the actionable reason when no signed-in CLI is available', async () => {
+    coreMocks.cliAiDetect.mockResolvedValue({
+      claude: {
+        id: 'claude',
+        installed: true,
+        authenticated: false,
+        available: false,
+        binaryPath: '/opt/homebrew/bin/claude',
+        version: '1.0.0',
+        authSummary: null,
+        detail: 'Not signed in. Run `claude auth login` in your terminal.',
+      },
+      codex: {
+        id: 'codex',
+        installed: false,
+        authenticated: false,
+        available: false,
+        binaryPath: null,
+        version: null,
+        authSummary: null,
+        detail: 'Install Codex CLI and run `codex login`.',
+      },
+    })
+
+    await expect(resolveLanguageModel()).rejects.toThrow('claude auth login')
+  })
+})
+
+describe('installModel & refreshModelProvider', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    setModelProvider(null)
+    coreMocks.getModelSettings.mockResolvedValue(defaultSettings)
+    coreMocks.cliAiDetect.mockResolvedValue(readyDetection)
+    coreMocks.cliAiCancel.mockResolvedValue(undefined)
+  })
+
+  it('registers the CLI-backed extraction provider and generates completions over IPC', async () => {
+    const handlers = new Map<string, (event: CliAiEvent) => void>()
+    coreMocks.onCliAiEvent.mockImplementation(async (runId, handler) => {
+      handlers.set(runId, handler)
+      return () => handlers.delete(runId)
+    })
+    coreMocks.cliAiStart.mockImplementation(async (request) => {
+      queueMicrotask(() => {
+        handlers.get(request.runId)?.({
+          type: 'done',
+          text: '{"people":[]}',
+          model: 'claude-sonnet',
+          inputTokens: 50,
+          outputTokens: 12,
+        })
       })
-
-      expect(result.text).toBe('A synthetic daily brief.')
-      const body = responsesRequest(fetchImpl)
-      expect(body).toMatchObject({ model: 'gpt-6-astra', max_output_tokens: expected })
-      expect(body).not.toHaveProperty('temperature')
-    },
-  )
-
-  it('streams Astra tool calls through Responses without executing the tool', async () => {
-    const functionCall = {
-      type: 'function_call',
-      id: 'fc_test',
-      call_id: 'call_test',
-      name: 'findRecords',
-      arguments: '{"query":"project plans"}',
-    }
-    const events = [
-      { type: 'response.created', response: { id: 'resp_test', created_at: 0, model: astra.model } },
-      {
-        type: 'response.output_item.added',
-        output_index: 0,
-        item: { ...functionCall, arguments: '', status: 'in_progress' },
-      },
-      {
-        type: 'response.function_call_arguments.delta',
-        item_id: 'fc_test',
-        output_index: 0,
-        delta: functionCall.arguments,
-      },
-      {
-        type: 'response.output_item.done',
-        output_index: 0,
-        item: { ...functionCall, status: 'completed' },
-      },
-      {
-        type: 'response.completed',
-        response: { status: 'completed', usage: { input_tokens: 20, output_tokens: 30 } },
-      },
-    ]
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(
-      events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''),
-      { headers: { 'content-type': 'text/event-stream' } },
-    ))
-    const result = streamText({
-      model: languageModelFor(astra, 'sk-test', fetchImpl),
-      system: 'Find records.',
-      prompt: 'Find project plans.',
-      tools: { findRecords: tool({ inputSchema: z.object({ query: z.string() }) }) },
-      maxOutputTokens: 4096,
-      temperature: 0,
-      maxRetries: 0,
     })
 
-    expect(await result.toolCalls).toEqual([expect.objectContaining({
-      toolCallId: 'call_test',
-      toolName: 'findRecords',
-      input: { query: 'project plans' },
-    })])
-    expect(await result.toolResults).toEqual([])
-    const body = responsesRequest(fetchImpl)
-    expect(body).toMatchObject({
-      model: 'gpt-6-astra',
-      stream: true,
-      max_output_tokens: 25_000,
-      input: expect.arrayContaining([{ role: 'developer', content: 'Find records.' }]),
-      tools: [expect.objectContaining({ type: 'function', name: 'findRecords' })],
-    })
-    expect(body).not.toHaveProperty('temperature')
-  })
+    await installModel()
 
-  it('preserves the requested budget and sampling for other OpenAI models', async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(textResponse('A title.', 'gpt-4.1'))
-    await generateText({
-      model: languageModelFor({ ...astra, model: 'gpt-4.1' }, 'sk-test', fetchImpl),
-      prompt: 'Write a title.',
-      maxOutputTokens: 64,
-      temperature: 0.2,
-      maxRetries: 0,
-    })
+    expect(coreMocks.installExtractionPipeline).toHaveBeenCalledTimes(1)
+    const provider = getModelProvider()
+    expect(provider).not.toBeNull()
+    expect(provider?.id).toBe('claude')
+    expect(provider?.label).toBe('Claude CLI')
+    expect(provider?.isAvailable()).toBe(true)
 
-    expect(responsesRequest(fetchImpl)).toMatchObject({
-      model: 'gpt-4.1',
-      max_output_tokens: 64,
-      temperature: 0.2,
+    const completion = await provider!.generate({
+      system: 'Extract JSON.',
+      messages: [{ role: 'user', content: 'Note body' }],
+    })
+    expect(completion).toEqual({
+      text: '{"people":[]}',
+      model: 'claude-sonnet',
+      usage: { inputTokens: 50, outputTokens: 12 },
     })
   })
 
-  it('replays Astra reasoning with its tool call and matching result', async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(textResponse('Found the project.'))
-    const result = await generateText({
-      model: languageModelFor(astra, 'sk-test', fetchImpl),
-      system: 'Find records.',
-      messages: fitChatMessagesToContextWindow([
-        { role: 'user', content: 'Find project plans.' },
-        {
-          role: 'assistant',
-          content: [
-            { type: 'reasoning', text: '', providerOptions: { openai: { itemId: 'rs_test' } } },
-            {
-              type: 'tool-call',
-              toolCallId: 'call_test',
-              toolName: 'findRecords',
-              input: { query: 'project plans' },
-              providerOptions: { openai: { itemId: 'fc_test' } },
-            },
-          ],
-        },
-        {
-          role: 'tool',
-          content: [{
-            type: 'tool-result',
-            toolCallId: 'call_test',
-            toolName: 'findRecords',
-            output: { type: 'text', value: 'One matching project.' },
-          }],
-        },
-      ], { contextWindow: 1_050_000, systemPrompt: 'Find records.' }),
-      tools: { findRecords: tool({ inputSchema: z.object({ query: z.string() }) }) },
-      maxRetries: 0,
+  it('clears the extraction provider when no signed-in CLI is detected', async () => {
+    await installModel()
+    expect(getModelProvider()).not.toBeNull()
+
+    coreMocks.cliAiDetect.mockResolvedValue({
+      claude: { ...readyDetection.claude, authenticated: false, available: false },
+      codex: { ...readyDetection.codex, installed: false, authenticated: false, available: false },
     })
 
-    expect(result.text).toBe('Found the project.')
-    expect(responsesRequest(fetchImpl)).toHaveProperty('input', [
-      { role: 'developer', content: 'Find records.' },
-      { role: 'user', content: [{ type: 'input_text', text: 'Find project plans.' }] },
-      { type: 'item_reference', id: 'rs_test' },
-      {
-        type: 'function_call',
-        call_id: 'call_test',
-        name: 'findRecords',
-        arguments: '{"query":"project plans"}',
-      },
-      { type: 'function_call_output', call_id: 'call_test', output: 'One matching project.' },
-    ])
+    await refreshModelProvider()
+    expect(getModelProvider()).toBeNull()
+  })
+
+  it('reuses precomputed detection in refreshModelProvider without re-running cliAiDetect', async () => {
+    coreMocks.cliAiDetect.mockClear()
+
+    await refreshModelProvider({ settings: defaultSettings, detection: readyDetection })
+
+    expect(coreMocks.cliAiDetect).not.toHaveBeenCalled()
+    expect(getModelProvider()?.id).toBe('claude')
   })
 })

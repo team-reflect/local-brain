@@ -51,6 +51,18 @@ describe('command registry', () => {
 
     expect(ctx.openTaskCreate).toHaveBeenCalledOnce()
   })
+
+  it('toggles the sidebar through view.toggleSidebar when supported', async () => {
+    const toggleSidebar = vi.fn()
+    const ctx = { ...context(), toggleSidebar }
+    registerAppCommands()
+
+    await runCommand('view.toggleSidebar', ctx)
+    expect(toggleSidebar).toHaveBeenCalledOnce()
+
+    // Safe no-op when a caller omits optional toggleSidebar.
+    await expect(runCommand('view.toggleSidebar', context())).resolves.toBeUndefined()
+  })
 })
 
 describe('keybindings', () => {
@@ -92,5 +104,9 @@ describe('keybindings', () => {
     expect(
       eventMatchesBinding({ key: 'k', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false }, 'Mod-k'),
     ).toBe(false)
+    expect(parseBinding('Mod-\\')).toEqual({ mod: true, shift: false, alt: false, key: '\\' })
+    expect(
+      eventMatchesBinding({ key: '\\', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false }, 'Mod-\\'),
+    ).toBe(true)
   })
 })

@@ -1,18 +1,28 @@
-//! Thin Tauri command surface for local embeddings and vector persistence.
+//! Thin Tauri command surface for local embeddings (`llama-cpp-2` +
+//! EmbeddingGemma 300M Q8_0, 256-dim, asymmetric query/document prompts) and
+//! `sqlite-vec` vector persistence.
 //!
-//! Delegates model downloading, ONNX inference, and `sqlite-vec` persistence to
-//! [`brain_embed`]. Semantic search is strictly additive: every runtime failure
-//! degrades cleanly to `EmbedStatus::Failed` while lexical search keeps working.
+//! Delegates model downloading, llama.cpp inference, and `sqlite-vec`
+//! persistence to [`brain_embed`]. Semantic search is strictly additive: every
+//! runtime failure degrades cleanly to `EmbedStatus::Failed` or
+//! `EmbedStatus::Unsupported` while lexical search keeps working.
+//!
+//! Unlike Reflect Open, the desktop has no Tauri event channel wired into the
+//! IPC bridge, so progress is *polled*: `embed_status` reports the latest byte
+//! counts written by the background downloader.
 
 mod runtime;
 
-use brain_embed::{effective_cache_dir, EmbeddedChunk};
+use brain_embed::{effective_cache_dir, supported};
 use tauri::{AppHandle, Manager, State};
 
 use crate::db::{ActiveDatabaseIdentity, DbState};
 use crate::error::{AppError, AppResult};
 
-pub use runtime::{EmbedState, EmbedStatus};
+pub use runtime::{ChunkToEmbed, EmbedState, EmbedStatus};
+
+// The SQLite vec0 schema must always match the embedding runtime's vector width.
+const _: () = assert!(brain_embed::VECTOR_DIM == brain_schema::EMBEDDING_DIMS);
 
 /// Current runtime status. Poll this; it carries live download progress.
 #[tauri::command]
@@ -28,45 +38,69 @@ pub fn embed_database_identity(db: State<'_, DbState>) -> AppResult<ActiveDataba
 }
 
 /// Ensure the model is loaded, downloading it on first use. Idempotent: a
-/// concurrent call while loading returns immediately. Runs the load on a
-/// blocking thread — model init is seconds even when cached.
+/// concurrent call while loading returns immediately. Runs the load off the UI
+/// thread.
 #[tauri::command]
 pub async fn embed_ensure(app: AppHandle, state: State<'_, EmbedState>) -> AppResult<EmbedStatus> {
-    // Resolve the cache dir BEFORE flipping to Loading so `download_missing_with_progress`
-    // and `load_with_cache_dir` always use the same effective directory.
+    if !supported() {
+        return Ok(EmbedStatus::Unsupported);
+    }
+
+    // Resolve the cache dir BEFORE flipping to Loading: it's the only step here
+    // that may fail without a guaranteed state transition afterwards.
     let app_data_models = app
         .path()
         .app_data_dir()
         .map_err(|err| AppError::io(format!("no app data dir: {err}")))?
         .join("models");
+    let hf_home_overridden = std::env::var("HF_HOME")
+        .ok()
+        .is_some_and(|value| !value.trim().is_empty());
     let cache_dir = effective_cache_dir(&app_data_models);
-    Ok(state.ensure_loaded(cache_dir).await)
+    Ok(state
+        .ensure_loaded(app_data_models, cache_dir, hf_home_overridden)
+        .await)
 }
 
-/// Embed a batch of texts → 384-dim vectors, off the UI thread. Errors if the
-/// model isn't `Ready` (callers gate on `embed_status`/`embed_ensure`).
+/// Embed a single search query using the query prompt -> 256-dim unit vector.
+/// Rejects if unsupported or the model is not `Ready`.
 #[tauri::command]
-pub async fn embed_texts(
-    texts: Vec<String>,
-    state: State<'_, EmbedState>,
-) -> AppResult<Vec<Vec<f32>>> {
-    state.embed_texts(texts).await
+pub async fn embed_query(text: String, state: State<'_, EmbedState>) -> AppResult<Vec<f32>> {
+    state.embed_query(text).await
 }
 
-/// Apply a batch of freshly-embedded chunks: upsert each `(chunk_id, model_id)`
-/// row and its vec0 vector, but only on the exact database connection the TS
-/// pipeline inspected before doing model work.
+/// Embed a batch of pending content chunks using the document prompt and write
+/// them atomically to SQLite on the expected database connection + generation.
+///
+/// Deduplicates identical `content_hash` values within the batch and acquires
+/// the model mutex *per unique chunk* so an interactive [`embed_query`] call
+/// can interleave between chunks of a backfill batch.
 #[tauri::command]
-pub async fn embed_apply(
+pub async fn embed_chunks(
     db: State<'_, DbState>,
+    state: State<'_, EmbedState>,
     expected_database_path: String,
     expected_generation: u64,
-    chunks: Vec<EmbeddedChunk>,
+    chunks: Vec<ChunkToEmbed>,
 ) -> AppResult<usize> {
+    if !supported() {
+        return Err(runtime::unsupported_error());
+    }
     let db = db.inner().clone();
+    if chunks.is_empty() {
+        return tauri::async_runtime::spawn_blocking(move || {
+            db.with_expected_connection_mut(&expected_database_path, expected_generation, |conn| {
+                brain_embed::apply_chunks(conn, &[]).map_err(AppError::from)
+            })
+        })
+        .await
+        .map_err(|err| AppError::io(format!("embedding apply task panicked: {err}")))?;
+    }
+
+    let embedded = state.embed_chunks(chunks).await?;
     tauri::async_runtime::spawn_blocking(move || {
         db.with_expected_connection_mut(&expected_database_path, expected_generation, |conn| {
-            brain_embed::apply_chunks(conn, &chunks).map_err(AppError::from)
+            brain_embed::apply_chunks(conn, &embedded).map_err(AppError::from)
         })
     })
     .await
@@ -110,26 +144,68 @@ pub async fn embed_clear(
 }
 
 #[cfg(test)]
-mod e2e {
-    //! End-to-end validation of the real native path via [`brain_embed::LocalEmbedder`].
-    //! Ignored by default because it downloads ~90MB on first run; exercise with:
-    //!   cargo test -p local-brain-desktop -- --ignored embeds_and_ranks_by_meaning
+mod cache_dir {
+    //! The effective cache path must be ONE value shared by the download and
+    //! the loader (Bugbot #27): `HF_HOME` overrides the app-data default when
+    //! set and non-empty, otherwise the default wins.
 
-    use brain_embed::{apply_chunks, vector_json, EmbeddedChunk, LocalEmbedder, MODEL_ID};
+    use brain_embed::resolve_cache_dir;
+    use std::path::{Path, PathBuf};
 
     #[test]
-    #[ignore = "downloads ~90MB model; run with --ignored and network access"]
+    fn defaults_when_hf_home_unset() {
+        let default = Path::new("/app/data/models");
+        assert_eq!(resolve_cache_dir(None, default), default.to_path_buf());
+    }
+
+    #[test]
+    fn defaults_when_hf_home_empty() {
+        let default = Path::new("/app/data/models");
+        assert_eq!(
+            resolve_cache_dir(Some(String::new()), default),
+            default.to_path_buf()
+        );
+    }
+
+    #[test]
+    fn overrides_with_hf_home_when_set() {
+        let default = Path::new("/app/data/models");
+        assert_eq!(
+            resolve_cache_dir(Some("/custom/hf".to_string()), default),
+            PathBuf::from("/custom/hf")
+        );
+    }
+}
+
+#[cfg(test)]
+mod e2e {
+    //! End-to-end validation of the real native path: the actual EmbeddingGemma
+    //! model produces 256-dim vectors with asymmetric prompts, `apply_chunks`
+    //! stores them, and a real vec0 cosine-KNN ranks a query by *meaning*.
+    //! Ignored by default because it downloads ~334 MB on first run; exercise
+    //! with:
+    //!   GGML_METAL_NO_RESIDENCY=1 cargo test -p local-brain-desktop -- --ignored embeds_and_ranks_by_meaning
+
+    use brain_embed::{
+        apply_chunks, vector_json, EmbeddedChunk, LocalEmbedder, MODEL_ID, VECTOR_DIM,
+    };
+
+    #[test]
+    #[ignore = "downloads ~334MB model if not cached; run with --ignored and GGML_METAL_NO_RESIDENCY=1 on macOS"]
     fn embeds_and_ranks_by_meaning() {
         let mut model = LocalEmbedder::load_default().unwrap();
-        let docs = vec![
-            "Quarterly revenue grew on strong enterprise software sales.".to_string(),
-            "My cat likes to nap in the afternoon sun by the window.".to_string(),
+        let docs = [
+            "Quarterly revenue grew on strong enterprise software sales.",
+            "My cat likes to nap in the afternoon sun by the window.",
         ];
-        let vectors = model.embed_texts(&docs).unwrap();
+        let vectors: Vec<Vec<f32>> = docs
+            .iter()
+            .map(|doc| model.embed_document(doc).unwrap())
+            .collect();
         assert_eq!(
             vectors[0].len(),
-            brain_embed::VECTOR_DIM,
-            "LocalEmbedder must produce 384-dim vectors"
+            VECTOR_DIM,
+            "EmbeddingGemma must produce {VECTOR_DIM}-dim vectors"
         );
 
         let conn = brain_schema::open_in_memory().unwrap();
@@ -154,6 +230,7 @@ mod e2e {
             .collect();
         apply_chunks(&conn, &chunks).unwrap();
 
+        // A finance-flavoured query should rank the revenue chunk first.
         let query = model
             .embed_query("How did our company sales perform last quarter?")
             .unwrap();

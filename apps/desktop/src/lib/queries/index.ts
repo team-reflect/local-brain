@@ -6,6 +6,7 @@
  */
 export * from './keys'
 export * from './brains'
+export * from './calendar'
 export * from './records'
 export * from './corrections'
 export * from './suggestions'

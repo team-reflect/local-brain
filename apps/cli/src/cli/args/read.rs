@@ -9,7 +9,7 @@ pub struct SearchArgs {
 
 #[derive(Parser)]
 pub struct EmbedArgs {
-    /// Report embedding coverage without loading the ONNX model.
+    /// Report embedding coverage without loading the embedding model.
     #[arg(long, conflicts_with = "rebuild")]
     pub status: bool,
     /// Number of content chunks to embed per batch.

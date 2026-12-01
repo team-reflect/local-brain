@@ -123,7 +123,7 @@ pub fn apply_chunks(conn: &Connection, chunks: &[EmbeddedChunk]) -> Result<usize
 /// Upsert each chunk's embedding in lenient backfill mode: validates vector
 /// dimensions and finite floats up front (failing the batch on model errors),
 /// then skips any individual chunk whose `content_chunks` row was modified or
-/// deleted concurrently while ONNX inference was running.
+/// deleted concurrently while model inference was running.
 pub(crate) fn apply_chunks_lenient(
     conn: &Connection,
     chunks: &[EmbeddedChunk],

@@ -7,14 +7,38 @@ export {
 } from './getters'
 export { setSetting, deleteSetting } from './setters'
 export {
+  MODEL_PREFERRED_CLI_KEY,
+  MODEL_CLI_MODELS_KEY,
+  MODEL_CLI_BINARY_PATHS_KEY,
+  DEFAULT_MODEL_SETTINGS,
+  cliProviderStringMapSchema,
+  preferredCliProviderSchema,
   getModelSettings,
-  setAiProvidersState,
-  updateAiProvidersState,
-  MODEL_AI_PROVIDERS_KEY,
-  MODEL_DEFAULT_AI_PROVIDER_KEY,
-  aiProviderConfigSchema,
-  aiProvidersSchema,
-  defaultAiProviderIdSchema,
+  setModelSettings,
+  updateModelSettings,
+  type CliProviderStringMap,
   type ModelSettings,
-  type AiProviderConfig,
+  type ModelSettingsPatch,
 } from './model'
+export {
+  CALENDAR_SETTINGS_KEY,
+  DEFAULT_CALENDAR_SETTINGS,
+  calendarSettingsSchema,
+  getCalendarSettings,
+  setCalendarSettings,
+  defaultSelectedCalendarIds,
+  type CalendarSettings,
+} from './calendar'
+export {
+  CHAT_MODEL_SELECTION_KEY,
+  CHAT_SYSTEM_PROMPT_KEY,
+  CHAT_SYSTEM_PROMPT_MAX_LENGTH,
+  chatModelSelectionSchema,
+  chatSystemPromptSchema,
+  normalizeChatSystemPrompt,
+  getChatSettings,
+  setChatModelSelection,
+  setChatSystemPrompt,
+  type ChatModelSelection,
+  type ChatSettings,
+} from './chat'

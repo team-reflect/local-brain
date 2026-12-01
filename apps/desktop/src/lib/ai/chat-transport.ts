@@ -14,6 +14,7 @@ import {
   buildChatTools,
   createChatId,
   fitChatMessagesToContextWindow,
+  getChatSettings,
   isAppError,
   loadChatBrainOverview,
   localDateString,
@@ -25,10 +26,15 @@ import {
   persistAssistantForTurn,
   prepareRegenerationTurn,
 } from './chat-persistence'
-import { createResponseUIStream, staticAssistantStream } from './chat-stream-adapter'
+import {
+  abortedEmptyStream,
+  createResponseUIStream,
+  staticAssistantStream,
+} from './chat-stream-adapter'
 import {
   buildAssistantTextMessage,
   createChatTurnLifecycle,
+  isAbortFailure,
   resolveTurnQuestion,
 } from './chat-turn-lifecycle'
 import { chatTurnPolicy } from './chat-turn-policy'
@@ -41,9 +47,15 @@ const MAX_OUTPUT_TOKENS = 8192
 
 export interface ChatTransportOptions {
   modelSelection?: LanguageModelSelection | null
+  /** Lazy getter evaluated on each turn so a stable transport reflects model changes. */
+  getModelSelection?: () => LanguageModelSelection | null
   onConversationTitleUpdated?: (conversationId: string) => void
+  /** Invoked when a turn completes with the exact conversation id that finished. */
+  onTurnFinished?: (conversationId: string) => void
   /** Brain path of the workspace that created this transport. */
   expectedDatabasePath?: string
+  /** Lazy getter evaluated on each turn so a stable transport tracks resolved brain path. */
+  getExpectedDatabasePath?: () => string | undefined
 }
 
 function responseMessageIdForTurn(messages: readonly UIMessage[]): string {
@@ -53,17 +65,23 @@ function responseMessageIdForTurn(messages: readonly UIMessage[]): string {
 
 async function loadChatContext(): Promise<{ system: string }> {
   const today = localDateString()
-  const overview = await loadChatBrainOverview().catch(() => null)
-  return { system: buildChatSystemPrompt({ today, overview }) }
+  const [overview, chatSettings] = await Promise.all([
+    loadChatBrainOverview().catch(() => null),
+    getChatSettings().catch(() => null),
+  ])
+  const customSystemPrompt = chatSettings?.systemPrompt ?? ''
+  return {
+    system: buildChatSystemPrompt({ today, overview, customSystemPrompt }),
+  }
 }
 
 function contextWindowForModel(label: string): number {
   const separator = label.indexOf('/')
   if (separator <= 0 || separator === label.length - 1) return DEFAULT_CONTEXT_WINDOW
   const provider = aiProviderIdSchema.safeParse(label.slice(0, separator))
-  return provider.success
-    ? modelContextWindow(provider.data, label.slice(separator + 1))
-    : DEFAULT_CONTEXT_WINDOW
+  if (!provider.success) return DEFAULT_CONTEXT_WINDOW
+  const modelId = label.slice(separator + 1)
+  return modelContextWindow(provider.data, modelId === 'default' ? null : modelId)
 }
 
 export function createChatTransport(options: ChatTransportOptions = {}): ChatTransport<UIMessage> {
@@ -74,21 +92,30 @@ export function createChatTransport(options: ChatTransportOptions = {}): ChatTra
         chatId,
         ...(abortSignal ? { abortSignal } : {}),
       })
+      const abortEarly = async (): Promise<ReturnType<typeof abortedEmptyStream>> => {
+        await lifecycle.finishEarlyAbort()
+        return abortedEmptyStream()
+      }
+
       let responseId = trigger === 'regenerate-message' ? null : responseMessageIdForTurn(messages)
       let responseModel: string | null = null
 
       try {
+        if (abortSignal?.aborted) return await abortEarly()
+
         const turnIdentity = await activeDatabaseIdentity()
         lifecycle.setIdentity(turnIdentity)
-        if (
-          options.expectedDatabasePath &&
-          turnIdentity.databasePath !== options.expectedDatabasePath
-        ) {
+        const expectedDatabasePath = options.getExpectedDatabasePath
+          ? options.getExpectedDatabasePath()
+          : options.expectedDatabasePath
+        if (expectedDatabasePath && turnIdentity.databasePath !== expectedDatabasePath) {
           throw {
             kind: 'stale',
             message: 'The active brain changed before this Chat turn could start.',
           }
         }
+        if (abortSignal?.aborted) return await abortEarly()
+
         const { shouldGenerateTitle, titleUserText } = await resolveTurnQuestion(
           trigger,
           chatId,
@@ -107,18 +134,26 @@ export function createChatTransport(options: ChatTransportOptions = {}): ChatTra
             await beginAssistantPersistenceTurn(chatId, responseId, turnIdentity, null),
           )
         }
+        if (abortSignal?.aborted) return await abortEarly()
 
+        const modelSelection = options.getModelSelection
+          ? options.getModelSelection()
+          : options.modelSelection
         const [{ model, label }, { system }] = await Promise.all([
-          resolveLanguageModel(options.modelSelection),
+          resolveLanguageModel(modelSelection),
           loadChatContext(),
         ])
         responseModel = label
+        if (abortSignal?.aborted) return await abortEarly()
+
         await assertActiveDatabaseIdentity(turnIdentity)
         const contextWindow = contextWindowForModel(label)
         const modelMessages = fitChatMessagesToContextWindow(
           await convertToModelMessages(messages),
           { contextWindow, systemPrompt: system },
         )
+        if (abortSignal?.aborted) return await abortEarly()
+
         await assertActiveDatabaseIdentity(turnIdentity)
         const responseTurn = lifecycle.getAssistantTurn()
         if (!responseId || !responseTurn) {
@@ -169,9 +204,14 @@ export function createChatTransport(options: ChatTransportOptions = {}): ChatTra
           lifecycle,
           shouldGenerateTitle,
           titleUserText,
+          ...(abortSignal ? { abortSignal } : {}),
           onConversationTitleUpdated: options.onConversationTitleUpdated,
+          onTurnFinished: options.onTurnFinished,
         })
       } catch (error) {
+        if (isAbortFailure(error, abortSignal)) {
+          return await abortEarly()
+        }
         lifecycle.removeAbortListener()
         const messageText = errorMessage(error)
         const errorTurn = lifecycle.getAssistantTurn()

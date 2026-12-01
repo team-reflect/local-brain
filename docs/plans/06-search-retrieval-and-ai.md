@@ -49,13 +49,16 @@ Chat conversations, daily report/todo retrieval, and model boundary settings.
   to it so a brain switch cannot redirect an in-flight operation.
 - Extracted memories and tasks cite `content_chunks` through `evidence_refs`.
 - Daily reports and todo lists should use retrieval/citation machinery where useful.
-- Settings controls AI providers.
-- OpenAI includes [GPT-6 Astra](https://developers.openai.com/api/docs/models/gpt-6-astra)
-  (`gpt-6-astra`, 1,050,000-token context). Chat, titles, and briefs use Responses;
-  extraction uses text-only Chat Completions. Astra requests omit sampling settings
-  and allow at least 25,000 tokens for reasoning plus output, following OpenAI's
-  [reasoning guidance](https://developers.openai.com/api/docs/guides/reasoning).
-  Existing provider selections and the default for new configurations are unchanged.
+- Local Brain auto-detects locally installed and signed-in Claude CLI (`claude`) and
+  Codex CLI (`codex`) and uses the user's existing CLI subscription automatically (no
+  API keys or OS keychain provider secrets).
+- Settings controls AI CLI preferences: detected `claude` / `codex` status, preferred
+  CLI (`auto`, `claude`, `codex`), optional per-CLI model override (blank uses the CLI
+  default), and optional custom binary path override.
+- Chat uses the Vercel AI SDK (`ai`, `@ai-sdk/react`) through a custom CLI-backed
+  `LanguageModelV3` over Tauri IPC (`cli_ai_detect`, `cli_ai_start`, `cli_ai_cancel`),
+  preserving read tools, citations, and explicit approval before write tools mutate
+  SQLite.
 - There is no row-level sensitivity label schema for launch.
 
 ## Reflect Open Patterns To Reuse
@@ -106,17 +109,30 @@ Chat conversations, daily report/todo retrieval, and model boundary settings.
    - exact name/title promotion
    - rank-based lexical + semantic fusion
    - recency as a tie-break unless chronological ordering is explicitly requested
-6. Embedding generation for chunks (shipped — see `docs/reflect-embeddings/`):
+6. Embedding generation for chunks (shipped — see
+   [TDR 0001](../decisions/0001-llama-cpp-embeddings.md) for current architecture and
+   [docs/reflect-embeddings/](../reflect-embeddings/final-report.md) for the initial
+   historical rollout):
    - paragraph-aware chunking in `packages/core` (`ingest/chunk.ts`); vectors are a
      rebuildable projection over the durable `content_chunks` table
-   - `fastembed` runtime in Rust (`all-MiniLM-L6-v2`, 384-dim), desktop only
-   - model downloaded on demand into app data (never bundled), progress polled
-   - vectors stored in `sqlite-vec` (`chunk_embeddings` + `chunk_vectors` vec0, cosine)
+   - `llama-cpp-2` runtime in Rust (`crates/brain-embed`) running EmbeddingGemma 300M
+     `Q8_0` (`embeddinggemma-300m-q8_0-d256`, 256-dim Matryoshka, asymmetric query/
+     document prompts, 2048-token window), shared by desktop and CLI
+   - model (~330 MB) downloaded on demand via direct resumable SHA-256 HTTP download
+     (no `hf-hub`), with read-only reuse of Reflect Desktop's cached GGUF when present,
+     byte progress polled, and automatic cleanup of obsolete files in Local Brain's own
+     `models/` directory
+   - vectors stored in `sqlite-vec` (`chunk_embeddings` + `chunk_vectors` vec0
+     `float[256]`, cosine, `MAX_COSINE_DISTANCE = 0.6`)
+   - prompt-aware native commands `embed_query` and `embed_chunks` (per-chunk model
+     locking so interactive queries interleave with backfill; chunk vectors never cross
+     IPC back to JS; cooperative pacing on background backfill)
    - chunk text hashes skip unchanged work; a hash/model mismatch is excluded from
      semantic reads immediately, then replaced or pruned asynchronously
    - successful in-app writes trigger incremental catch-up; a cheap periodic status
      check every 60 seconds discovers CLI/external writes while the app remains open
-   - failure means semantic unavailable, not app failure (lexical fallback)
+   - unsupported devices (Intel macOS, non-AVX2 x86_64) or runtime failures degrade
+     cleanly to lexical FTS5 search without failing the app
 7. Add retrieval API for agent and Chat workflows:
    - question
    - selected filters/context
@@ -133,10 +149,11 @@ Chat conversations, daily report/todo retrieval, and model boundary settings.
 8. Build Chat:
    - top-level route and sidebar item
    - durable chat conversations and messages in SQLite
-   - sidebar titles generated from the first turn when an AI provider is available,
+   - sidebar titles generated from the first turn when a local AI CLI is available,
      with the first user prompt as an immediate fallback
-   - Vercel AI SDK client-side streaming with BYOK provider keys fetched from the
-     keychain per request
+   - Vercel AI SDK (`ai`, `@ai-sdk/react`) streaming via a custom CLI-backed
+     `LanguageModelV3` over Tauri IPC (`cli_ai_detect`, `cli_ai_start`,
+     `cli_ai_cancel`) invoking auto-detected `claude` or `codex`
    - tool calls and results persisted in local message JSON for an inspectable trace;
      prior turns retain call/result shape but raw results are elided from later model
      requests
@@ -161,8 +178,8 @@ Chat conversations, daily report/todo retrieval, and model boundary settings.
      a pending approval may be dismissed but must be retried before it can execute
    - write tools for core CRM records require explicit user approval before mutation
 9. Add model boundary checks:
-   - require configured key or local model
-   - show when external calls are disabled
+   - require an available signed-in local AI CLI (`claude` or `codex`)
+   - show clear setup guidance when neither CLI is installed or signed in
    - include only source text needed for extraction
    - construct external model context through one checked helper/type
 10. Add retrieval endpoints for agent workflows:
@@ -209,7 +226,8 @@ Chat conversations, daily report/todo retrieval, and model boundary settings.
 - Asset search is navigational; factual report citations still come from
   document/interaction chunks.
 - Semantic search can be unavailable while lexical search still works.
-- The app behaves clearly when no AI provider or local model is configured.
+- The app behaves clearly when neither Claude CLI nor Codex CLI is installed or signed
+  in.
 
 ## Tests or Verification
 
@@ -223,15 +241,15 @@ Chat conversations, daily report/todo retrieval, and model boundary settings.
 - Unit test context-window trimming, final-step synthesis, batched record reads, and
   unsupported citation refs.
 - Integration test cited task/memory evidence persistence.
-- Render test Chat empty/no-provider states and unit test the client transport with
-  mocked retrieval, keychain, and AI SDK streaming.
+- Render test Chat empty/no-CLI states and unit test the CLI-backed `LanguageModelV3`
+  and client transport with mocked retrieval, IPC CLI events, and AI SDK streaming.
 
 ## Open Questions
 
-- The embedding backend is `fastembed` + `sqlite-vec` (see `docs/reflect-embeddings/`).
-  Bundling/notarizing the ONNX runtime and the on-demand model download still need a
-  packaging pass (Plan 09); the runtime degrades to lexical if unavailable.
-- Semantic search is desktop-only for now — the `brain` CLI's search stays lexical (no
-  embedding runtime in the CLI binary).
+- The embedding backend is `llama-cpp-2` (EmbeddingGemma 300M `Q8_0`, 256-dim) +
+  `sqlite-vec` via `crates/brain-embed`, shared by desktop and CLI (see
+  [TDR 0001](../decisions/0001-llama-cpp-embeddings.md)). Because `llama.cpp` compiles
+  from source, there is no prebuilt ONNX Runtime dylib to bundle or notarize;
+  unsupported platforms (Intel macOS, non-AVX2 x86_64) degrade to lexical FTS5 search.
 - Graph data filters by node type, date range, project, and relationship strength are
   optional follow-up.

@@ -3,7 +3,7 @@ import { db } from './client'
 import { archiveRecord } from './records'
 import { archiveConversation } from '../domains/chat/setters'
 import { rebuildSearchIndexes } from '../domains/maintenance'
-import { updateAiProvidersState } from '../domains/settings/model'
+import { updateModelSettings } from '../domains/settings/model'
 import { acceptSuggestion } from '../domains/suggestions/setters'
 import { isAppError, type AppError } from '../errors'
 import { runExtraction, setExtractor } from '../extraction/extractor'
@@ -148,28 +148,30 @@ describe('DatabaseIdentity stale-rejection safety', () => {
     expect(capturedBatch?.['statements']).toHaveLength(6)
   })
 
-  it('updateAiProvidersState rejects stale writes when the brain switches mid-update', async () => {
+  it('updateModelSettings rejects stale writes when the brain switches mid-update', async () => {
     let active: { databasePath: string; generation: number } = BRAIN_A
+    let reads = 0
     setBridge({
       invoke(command, args) {
         if (command === 'active_database_identity') return Promise.resolve(active)
         if (command === 'db_query') {
           assertIdentityArgs(args, active)
+          reads += 1
+          if (reads === 3) {
+            active = BRAIN_B
+          }
           return Promise.resolve([])
         }
         if (command === 'db_batch') {
           assertIdentityArgs(args, active)
-          return Promise.resolve([1, 1])
+          return Promise.resolve([1, 1, 1])
         }
         return Promise.reject(new Error(`unexpected command: ${command}`))
       },
     })
 
     await expect(
-      updateAiProvidersState((state) => {
-        active = BRAIN_B
-        return state
-      }),
+      updateModelSettings({ preferredProvider: 'claude' }),
     ).rejects.toMatchObject({ kind: 'stale' })
   })
 

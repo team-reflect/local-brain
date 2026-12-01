@@ -11,9 +11,15 @@ struct FixedQueryEmbedder {
 }
 
 impl TextEmbedder for FixedQueryEmbedder {
-    fn embed_batch(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedError> {
+    fn embed_document(&mut self, _text: &str) -> Result<Vec<f32>, EmbedError> {
+        Err(EmbedError::Model(
+            "retrieve must call embed_query, not embed_document".into(),
+        ))
+    }
+
+    fn embed_query(&mut self, _text: &str) -> Result<Vec<f32>, EmbedError> {
         match &self.vector {
-            Ok(vec) => Ok(texts.iter().map(|_| vec.clone()).collect()),
+            Ok(vec) => Ok(vec.clone()),
             Err(msg) => Err(EmbedError::Model(msg.clone())),
         }
     }

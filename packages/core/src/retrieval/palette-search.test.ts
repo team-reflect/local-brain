@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { EMBEDDING_MODEL_ID } from '../embeddings/model'
 import { setBridge } from '../ipc/bridge'
 import { paletteSearch } from './palette-search'
 
@@ -43,10 +44,10 @@ function installPaletteBridge(options: {
         return Promise.resolve(
           options.ready === false
             ? { status: 'uninitialized' }
-            : { status: 'ready', model: 'all-MiniLM-L6-v2' },
+            : { status: 'ready', model: EMBEDDING_MODEL_ID },
         )
       }
-      if (command === 'embed_texts') return Promise.resolve([[0.1, 0.2, 0.3]])
+      if (command === 'embed_query') return Promise.resolve([0.1, 0.2, 0.3])
       if (command === 'db_query') {
         const sql = String((args as { sql: string }).sql)
         if (sql.includes('settings')) {
@@ -82,7 +83,7 @@ describe('paletteSearch', () => {
 
     expect(hits.map((hit) => hit.id)).toEqual(['d1'])
     expect(commands).not.toContain('embed_status')
-    expect(commands).not.toContain('embed_texts')
+    expect(commands).not.toContain('embed_query')
   })
 
   it('includes a semantic-only navigable result when vectors contribute', async () => {
@@ -148,7 +149,7 @@ describe('paletteSearch', () => {
 
     expect(hits.map((hit) => hit.id)).toEqual(['d1'])
     expect(commands).not.toContain('embed_status')
-    expect(commands).not.toContain('embed_texts')
+    expect(commands).not.toContain('embed_query')
   })
 
   it('ignores non-navigable semantic source types', async () => {

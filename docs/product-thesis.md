@@ -14,8 +14,8 @@ are.
 - Local desktop agents are becoming normal.
 - Those agents need durable user context that survives any one chat thread.
 - Users need inspectable memory, not opaque model recall.
-- SQLite, Tauri, local embeddings, and BYOK extraction make a local-first product
-  realistic.
+- SQLite, Tauri, local embeddings, and local AI CLIs (`claude` and `codex`) make a
+  local-first product realistic without API-key setup or a hosted proxy.
 
 ## Core Loop
 
@@ -52,7 +52,8 @@ interaction.
   treated as artifacts.
 - **Memories:** hidden atomic claims extracted from records: facts, preferences,
   decisions, commitments, instructions, risks, and ideas.
-- **Settings:** about, brain identity, AI providers, and semantic search.
+- **Settings:** about, brain identity, AI CLI preferences (`claude` / `codex` status,
+  preferred CLI, optional model and binary path overrides), and semantic search.
 
 ## User Experience
 
@@ -79,7 +80,7 @@ The graph is the default Network tab, alongside People and Organizations.
 ## Technical Bet
 
 Reflect Open is the technology base: Tauri, React, Rust native capabilities, SQLite,
-local search, local embeddings where practical, keychain secrets, and sidecar tools.
+local search, local embeddings where practical, local CLI runners, and sidecar tools.
 
 Local Brain diverges in storage philosophy. Reflect Open treats markdown as durable
 knowledge and SQLite as a projection. Local Brain treats SQLite as durable knowledge

@@ -16,7 +16,7 @@ import {
   rollbackRegeneratedAssistantForTurn,
   type AssistantPersistenceTurn,
 } from './chat-persistence'
-import { uiMessageJson, uiMessageText } from './ui-message-utils'
+import { isRecord, uiMessageJson, uiMessageText } from './ui-message-utils'
 
 export interface TurnQuestion {
   shouldGenerateTitle: boolean
@@ -54,6 +54,25 @@ export function buildAssistantTextMessage(messageId: string, text: string): UIMe
   }
 }
 
+/** Return true when an error or signal represents a user-initiated abort. */
+export function isAbortFailure(error: unknown, abortSignal?: AbortSignal): boolean {
+  if (abortSignal?.aborted) return true
+  if (error instanceof Error && error.name === 'AbortError') return true
+  return isRecord(error) && error['name'] === 'AbortError'
+}
+
+function titleSeedForMessage(message: UIMessage | undefined): string {
+  if (!message) return ''
+  const text = uiMessageText(message).trim()
+  if (text) return text
+  for (const part of message.parts) {
+    if (part.type !== 'file') continue
+    const filename = typeof part.filename === 'string' ? part.filename.trim() : ''
+    return filename || 'Image'
+  }
+  return ''
+}
+
 async function persistLatestUser(
   conversationId: string,
   messages: readonly UIMessage[],
@@ -62,10 +81,10 @@ async function persistLatestUser(
   const latest = messages[messages.length - 1]
   if (!latest || latest.role !== 'user') throw new Error('Chat needs a user message to send.')
   const text = uiMessageText(latest).trim()
-  const titleUserText = uiMessageText(
-    messages.find((message) => message.role === 'user') ?? latest,
-  ).trim()
-  const conversation = await ensureConversation(conversationId, titleForQuestion(text), identity)
+  const firstUser = messages.find((message) => message.role === 'user') ?? latest
+  const titleUserText = titleSeedForMessage(firstUser)
+  const fallbackTitle = titleForQuestion(titleSeedForMessage(latest))
+  const conversation = await ensureConversation(conversationId, fallbackTitle, identity)
   const shouldGenerateTitle =
     conversation.createdConversation || conversation.title === titleForQuestion(titleUserText)
   await appendChatMessage(
@@ -94,11 +113,11 @@ export async function resolveTurnQuestion(
   if (trigger === 'submit-message' && latest?.role === 'user') {
     return persistLatestUser(conversationId, messages, identity)
   }
-  const question = uiMessageText(
+  const seed = titleSeedForMessage(
     latestUser ?? latest ?? buildAssistantTextMessage(createChatId(), ''),
-  ).trim()
-  await ensureConversation(conversationId, titleForQuestion(question), identity)
-  return { shouldGenerateTitle: false, titleUserText: question }
+  )
+  await ensureConversation(conversationId, titleForQuestion(seed), identity)
+  return { shouldGenerateTitle: false, titleUserText: seed }
 }
 
 export interface ChatTurnLifecycle {
@@ -113,6 +132,7 @@ export interface ChatTurnLifecycle {
   readonly markFailed: () => void
   readonly finishPersistenceOwnership: (turn: AssistantPersistenceTurn) => void
   readonly removeAbortListener: () => void
+  readonly finishEarlyAbort: () => Promise<void>
 }
 
 /**
@@ -196,6 +216,15 @@ export function createChatTurnLifecycle({
     }
   }
 
+  const finishEarlyAbort = async (): Promise<void> => {
+    removeAbortListener()
+    revokeResponseApprovals()
+    if (trigger === 'regenerate-message') {
+      await startRegenerationRollback()?.catch(() => undefined)
+    }
+    if (assistantTurn) finishPersistenceOwnership(assistantTurn)
+  }
+
   return {
     isFailed: () => responseFailed,
     setIdentity: (next) => {
@@ -213,5 +242,6 @@ export function createChatTurnLifecycle({
     markFailed,
     finishPersistenceOwnership,
     removeAbortListener,
+    finishEarlyAbort,
   }
 }

@@ -131,6 +131,7 @@ impl From<brain_embed::EmbedError> for AppError {
             brain_embed::EmbedError::Model(message) | brain_embed::EmbedError::Io(message) => {
                 AppError::io(message)
             }
+            brain_embed::EmbedError::Unsupported(message) => AppError::unknown(message),
         }
     }
 }
@@ -167,7 +168,7 @@ mod tests {
             AppError::from(EmbedError::InvalidDimension {
                 chunk_id: "c1".into(),
                 actual: 3,
-                expected: 384,
+                expected: brain_embed::VECTOR_DIM,
             }),
             AppError::Parse { .. }
         ));
@@ -176,12 +177,16 @@ mod tests {
             AppError::Stale { .. }
         ));
         assert!(matches!(
-            AppError::from(EmbedError::Model("onnx".into())),
+            AppError::from(EmbedError::Model("llama".into())),
             AppError::Io { .. }
         ));
         assert!(matches!(
             AppError::from(EmbedError::Io("cache".into())),
             AppError::Io { .. }
+        ));
+        assert!(matches!(
+            AppError::from(EmbedError::Unsupported("intel mac".into())),
+            AppError::Unknown { .. }
         ));
     }
 }

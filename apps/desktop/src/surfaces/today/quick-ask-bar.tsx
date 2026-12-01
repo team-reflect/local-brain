@@ -25,13 +25,13 @@ export function QuickAskBar({ onAsk }: { onAsk: (query: string) => void }): Reac
           onChange={(event) => setQuickAsk(event.currentTarget.value)}
           aria-label="Ask your brain"
           placeholder="Ask your brain anything…"
-          className="h-9 rounded-lg pr-9 pl-8 text-sm shadow-2xs"
+          className="lb-glass-input h-9 rounded-xl pr-9 pl-8 text-sm outline-none transition-[border-color,box-shadow,background-color]"
         />
         <button
           type="submit"
           aria-label="Ask"
           disabled={!quickAsk.trim()}
-          className="absolute right-2 inline-flex items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
+          className="absolute right-2 inline-flex cursor-default select-none items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
         >
           <kbd className={keycapClass}>↵</kbd>
         </button>

@@ -81,7 +81,7 @@ fn retrieve_hit_json(hit: &RetrievedChunkRow) -> Value {
 /// Reusable hybrid retrieval returning the structured JSON response payload.
 ///
 /// Pass an already-loaded `LocalEmbedder` (for example from a long-lived
-/// `brain mcp` server) to avoid cold-loading ONNX per call, or `None` to
+/// `brain mcp` server) to avoid cold-loading the embedding model per call, or `None` to
 /// lazily load the local model only when embeddings exist in the database.
 pub fn retrieve_value(
     conn: &Connection,
@@ -152,6 +152,7 @@ pub(super) fn retrieve_outcome<E: TextEmbedder>(
     let should_try_semantic = sort == "relevance"
         && !args.lexical_only
         && args.limit > 0
+        && (embedder.is_some() || brain_embed::supported())
         && has_embeddings(conn).unwrap_or(false);
 
     if should_try_semantic {

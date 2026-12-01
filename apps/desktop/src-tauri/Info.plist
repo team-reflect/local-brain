@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged into platform bundle Info.plists by tauri-build (and embedded into
+     dev binaries), so permission prompts work in dev and release builds. -->
+<plist version="1.0">
+<dict>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Local Brain reads your Apple Calendar locally to show upcoming meetings and match attendees to people in your brain. Access is read-only and stays on this device.</string>
+	<!-- Pre-Sonoma systems prompt with the legacy key. -->
+	<key>NSCalendarsUsageDescription</key>
+	<string>Local Brain reads your Apple Calendar locally to show upcoming meetings and match attendees to people in your brain. Access is read-only and stays on this device.</string>
+</dict>
+</plist>

@@ -33,6 +33,15 @@ export function staticAssistantStream(
   })
 }
 
+/** Emit a clean abort-only UI message stream when a turn is stopped before streaming begins. */
+export function abortedEmptyStream(): ReadableStream<UIMessageChunk> {
+  return createUIMessageStream<UIMessage>({
+    execute: ({ writer }) => {
+      writer.write({ type: 'abort' })
+    },
+  })
+}
+
 /**
  * Watch a teed UI stream and persist the assistant snapshot as soon as a
  * pending tool approval appears so reload never loses the approval card.
@@ -93,7 +102,9 @@ export function createResponseUIStream({
   lifecycle,
   shouldGenerateTitle,
   titleUserText,
+  abortSignal,
   onConversationTitleUpdated,
+  onTurnFinished,
 }: {
   rawStream: ReadableStream<UIMessageChunk>
   messages: readonly UIMessage[]
@@ -107,7 +118,9 @@ export function createResponseUIStream({
   lifecycle: ChatTurnLifecycle
   shouldGenerateTitle: boolean
   titleUserText: string
+  abortSignal?: AbortSignal
   onConversationTitleUpdated: ((conversationId: string) => void) | undefined
+  onTurnFinished: ((conversationId: string) => void) | undefined
 }): ReadableStream<UIMessageChunk> {
   const latest = messages[messages.length - 1]
   const stream = createUIMessageStream<UIMessage>({
@@ -152,13 +165,14 @@ export function createResponseUIStream({
       }
     },
     onFinish: async ({ responseMessage, finishReason, isAborted }) => {
+      const aborted = isAborted || Boolean(abortSignal?.aborted)
       const status =
         finishReason === 'error'
           ? 'error'
           : messageHasAwaitingToolApproval(responseMessage)
             ? 'streaming'
             : 'done'
-      const failedResponse = isAborted || lifecycle.isFailed() || finishReason === 'error'
+      const failedResponse = aborted || lifecycle.isFailed() || finishReason === 'error'
       try {
         if (failedResponse) lifecycle.revokeResponseApprovals()
         if (trigger === 'regenerate-message' && failedResponse) {
@@ -177,10 +191,16 @@ export function createResponseUIStream({
       } finally {
         lifecycle.removeAbortListener()
         lifecycle.finishPersistenceOwnership(responseTurn)
+        onTurnFinished?.(chatId)
       }
-      if (shouldGenerateTitle && finishReason !== 'error') {
+      const assistantText = uiMessageText(responseMessage)
+      if (
+        shouldGenerateTitle &&
+        finishReason !== 'error' &&
+        (!aborted || assistantText.trim().length > 0)
+      ) {
         generateAndPersistConversationTitle({
-          assistantText: uiMessageText(responseMessage),
+          assistantText,
           conversationId: chatId,
           model,
           onUpdated: onConversationTitleUpdated,

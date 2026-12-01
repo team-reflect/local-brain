@@ -20,6 +20,7 @@ export function SemanticSearchSettings(): ReactNode {
   const rebuild = useRebuildEmbeddings()
   const status = query.data
   const runtime = status?.runtime
+  const unsupported = runtime?.status === 'unsupported'
   const busy = setEnabled.isPending || backfill.isPending || rebuild.isPending
   const actionError = backfill.error ?? rebuild.error ?? setEnabled.error
 
@@ -37,13 +38,19 @@ export function SemanticSearchSettings(): ReactNode {
         description="Find records by meaning in command-palette search and Chat. Vectors are computed on this machine with a local model."
       >
         <div className="mt-3 flex flex-col gap-3 text-sm">
-          {status && !status.enabled ? (
+          {unsupported ? (
+            <p className="text-xs text-muted-foreground">
+              Semantic search is not supported on this device.
+            </p>
+          ) : null}
+
+          {!unsupported && status && !status.enabled ? (
             <div>
               <Button variant="primary" disabled={busy} onClick={() => setEnabled.mutate(true)}>
                 Enable semantic search
               </Button>
               <p className="mt-2 text-xs text-muted-foreground">
-                Turning this on downloads the model (~90 MB) once, then indexes your existing
+                Turning this on downloads the model (~330 MB) once, then indexes your existing
                 records.
               </p>
               {status.totalChunks > 0 ? (
@@ -55,11 +62,11 @@ export function SemanticSearchSettings(): ReactNode {
             </div>
           ) : null}
 
-          {status?.enabled && runtime?.status === 'loading' ? (
+          {!unsupported && status?.enabled && runtime?.status === 'loading' ? (
             <ModelDownloadProgress progress={runtime.progress} />
           ) : null}
 
-          {status?.enabled && runtime?.status === 'failed' ? (
+          {!unsupported && status?.enabled && runtime?.status === 'failed' ? (
             <div className="rounded-md border border-destructive/40 bg-destructive/5 px-4 py-3 text-xs text-destructive">
               <p>Couldn’t load the embedding model: {runtime.message}</p>
               <div className="mt-3 flex items-center gap-2">
@@ -73,14 +80,14 @@ export function SemanticSearchSettings(): ReactNode {
             </div>
           ) : null}
 
-          {status?.enabled && runtime?.status !== 'failed' && status.backfillError ? (
+          {!unsupported && status?.enabled && runtime?.status !== 'failed' && status.backfillError ? (
             <div className="rounded-md border border-destructive/40 bg-destructive/5 px-4 py-3 text-xs text-destructive">
               Indexing stopped after an error: {status.backfillError}. Use “Update index” or
               “Rebuild index” to try again.
             </div>
           ) : null}
 
-          {actionError && !status?.backfillError ? (
+          {!unsupported && actionError && !status?.backfillError ? (
             <div
               role="alert"
               className="rounded-md border border-destructive/40 bg-destructive/5 px-4 py-3 text-xs text-destructive"
@@ -89,7 +96,7 @@ export function SemanticSearchSettings(): ReactNode {
             </div>
           ) : null}
 
-          {status?.enabled && (runtime?.status === 'ready' || runtime?.status === 'uninitialized') ? (
+          {!unsupported && status?.enabled && (runtime?.status === 'ready' || runtime?.status === 'uninitialized') ? (
             <div className="rounded-md border border-border bg-background px-4 py-3">
               {status.totalChunks > 0 ? (
                 <div className="mb-3 flex flex-col gap-1.5">
@@ -158,7 +165,7 @@ export function SemanticSearchSettings(): ReactNode {
             </div>
           ) : null}
 
-          {status?.enabled && runtime?.status !== 'failed' ? (
+          {!unsupported && status?.enabled && runtime?.status !== 'failed' ? (
             <div className="flex flex-wrap items-center gap-2">
               <Button variant="primary" disabled={busy} onClick={() => backfill.mutate()}>
                 {backfill.isPending ? 'Updating…' : 'Update index'}

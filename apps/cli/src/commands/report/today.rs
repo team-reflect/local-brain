@@ -429,7 +429,7 @@ pub fn daily_brief_value(conn: &Connection, db_path: Option<&Path>) -> Result<Va
         }
     }
     let interactions = recent_interactions(conn, 5)?;
-    let upcoming = upcoming_events(conn, 20)?;
+    let (upcoming, calendar_source) = upcoming_events(conn, 20)?;
     let recent_changes =
         recent_changes_since(conn, &recent_change_since, Some(&recent_change_until), 12)?;
     let relationships = relationship_context(conn, 8)?;
@@ -444,6 +444,7 @@ pub fn daily_brief_value(conn: &Connection, db_path: Option<&Path>) -> Result<Va
         "tasks": { "overdue": overdue, "today": due_today, "soon": soon, "open": open },
         "waitingItems": waiting_items,
         "recentInteractions": interactions,
+        "calendarSource": calendar_source,
         "upcomingEvents": upcoming,
         "recentChanges": recent_changes,
         "relationshipContext": relationships,

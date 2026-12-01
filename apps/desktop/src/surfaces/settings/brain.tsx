@@ -118,7 +118,7 @@ export function BrainSettings(): ReactNode {
 
       <SettingsField legend="Folder">
         <div className="mt-2 flex items-center gap-2">
-          <code className="min-w-0 flex-1 truncate rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-card-foreground">
+          <code className="min-w-0 flex-1 truncate select-text rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-card-foreground">
             {brain.rootPath}
           </code>
           <Button

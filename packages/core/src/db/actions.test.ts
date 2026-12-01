@@ -5,8 +5,11 @@ import {
   createPerson,
   completeTask,
   listPeople,
+  MODEL_CLI_BINARY_PATHS_KEY,
+  MODEL_CLI_MODELS_KEY,
+  MODEL_PREFERRED_CLI_KEY,
   setBridge,
-  setAiProvidersState,
+  setModelSettings,
   setTaskCompleted,
   updateMemory,
   updateTask,
@@ -219,16 +222,23 @@ describe('domain actions', () => {
     expect(calls[1]?.command).toBe('db_query')
   })
 
-  it('setAiProvidersState writes provider list and default in one batch', async () => {
-    await setAiProvidersState(
-      [{ id: 'cfg-a', provider: 'anthropic', model: 'claude-sonnet-4-6', keyHint: 'abcde' }],
-      'cfg-a',
-    )
+  it('setModelSettings writes CLI preference, models, and binary paths in one batch', async () => {
+    await setModelSettings({
+      preferredProvider: 'codex',
+      models: { claude: ' sonnet ', codex: '   ' },
+      binaryPaths: { claude: null, codex: '/opt/homebrew/bin/codex' },
+    })
     expect(calls[0]?.command).toBe('db_batch')
     const statements = calls[0]?.args['statements'] as Array<{ sql: string; params: unknown[] }>
-    expect(statements).toHaveLength(2)
+    expect(statements).toHaveLength(3)
     expect(statements[0]?.sql).toContain('insert into "settings"')
-    expect(statements[0]?.params).toContain('model.aiProviders')
-    expect(statements[1]?.params).toContain('model.defaultAiProviderId')
+    expect(statements[0]?.params).toContain(MODEL_PREFERRED_CLI_KEY)
+    expect(statements[0]?.params).toContain(JSON.stringify('codex'))
+    expect(statements[1]?.params).toContain(MODEL_CLI_MODELS_KEY)
+    expect(statements[1]?.params).toContain(JSON.stringify({ claude: 'sonnet', codex: null }))
+    expect(statements[2]?.params).toContain(MODEL_CLI_BINARY_PATHS_KEY)
+    expect(statements[2]?.params).toContain(
+      JSON.stringify({ claude: null, codex: '/opt/homebrew/bin/codex' }),
+    )
   })
 })

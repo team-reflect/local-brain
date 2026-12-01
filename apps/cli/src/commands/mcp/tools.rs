@@ -17,7 +17,7 @@ use crate::commands::read::{
     get_records_value, retrieve_value, search_value, show_value, GetRecordsArgs, RetrieveArgs,
     DEFAULT_RECORD_DETAIL_CHARS, MAX_RECORD_DETAIL_CHARS,
 };
-use crate::commands::report::{calendar_value, daily_brief_value, CalendarArgs};
+use crate::commands::report::{calendar_value, daily_brief_value, CalendarArgs, CalendarSource};
 use crate::commands::{parse_evidence_refs, parse_links};
 use crate::error::CliError;
 
@@ -178,6 +178,10 @@ fn tool_calendar(conn: &Connection, args: &Map<String, Value>) -> Result<Value, 
     let before = opt_str(args, "before");
     let limit = opt_usize(args, "limit", 30).clamp(1, 200);
     let query = opt_str(args, "query");
+    let source = match opt_str(args, "source") {
+        Some(raw) => CalendarSource::parse(raw)?,
+        None => CalendarSource::Auto,
+    };
     calendar_value(
         conn,
         CalendarArgs {
@@ -185,6 +189,7 @@ fn tool_calendar(conn: &Connection, args: &Map<String, Value>) -> Result<Value, 
             before,
             limit,
             query,
+            source,
         },
     )
 }

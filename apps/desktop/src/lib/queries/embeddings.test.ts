@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { type EmbeddingsStatus, type EmbedStatus, setBridge } from '@local-brain/core'
+import {
+  EMBEDDING_MODEL_ID,
+  type EmbeddingsStatus,
+  type EmbedStatus,
+  setBridge,
+} from '@local-brain/core'
 import { runExclusiveBackfill } from '../embeddings-coordinator'
 import {
   backfillEmbeddingsNow,
@@ -45,13 +50,12 @@ function installBridge(
         case 'embed_ensure':
           return Promise.resolve(ensure)
         case 'embed_clear':
-        case 'embed_apply':
         case 'embed_delete':
           return Promise.resolve(0)
-        case 'embed_texts':
+        case 'embed_chunks':
           return options.failEmbed
-            ? Promise.reject(new Error('onnx blew up'))
-            : Promise.resolve((params[0] as { texts?: string[] })?.texts?.map(() => []) ?? [])
+            ? Promise.reject(new Error('llama runtime blew up'))
+            : Promise.resolve(((args as { chunks?: unknown[] }).chunks ?? []).length)
         // backfill's prune + pending scans read the content set here.
         case 'db_query': {
           const sql = String((args as { sql?: unknown }).sql ?? '')
@@ -95,8 +99,8 @@ function installBridge(
 function status(overrides: Partial<EmbeddingsStatus> = {}): EmbeddingsStatus {
   return {
     enabled: true,
-    runtime: { status: 'ready', model: 'all-MiniLM-L6-v2' },
-    modelId: 'all-MiniLM-L6-v2',
+    runtime: { status: 'ready', model: EMBEDDING_MODEL_ID },
+    modelId: EMBEDDING_MODEL_ID,
     indexed: 10,
     totalChunks: 10,
     pending: 0,
@@ -154,13 +158,16 @@ describe('embeddingsRefetchInterval', () => {
     ).toBe(60_000)
   })
 
-  it('stops polling a failed runtime or a sticky backfill error', () => {
+  it('stops polling a failed runtime, unsupported runtime, or sticky backfill error', () => {
+    expect(
+      embeddingsRefetchInterval(status({ runtime: { status: 'unsupported' } })),
+    ).toBe(false)
     expect(
       embeddingsRefetchInterval(status({ runtime: { status: 'failed', message: 'boom' } })),
     ).toBe(false)
-    expect(embeddingsRefetchInterval(status({ backfillError: 'onnx blew up' }))).toBe(false)
+    expect(embeddingsRefetchInterval(status({ backfillError: 'llama runtime blew up' }))).toBe(false)
     // Even with chunks pending, a sticky error must not resume the retry loop.
-    expect(embeddingsRefetchInterval(status({ pending: 3, backfillError: 'onnx blew up' }))).toBe(
+    expect(embeddingsRefetchInterval(status({ pending: 3, backfillError: 'llama runtime blew up' }))).toBe(
       false,
     )
   })
@@ -171,25 +178,31 @@ describe('backfillEmbeddingsNow', () => {
 
   it('runs a non-destructive backfill and records today', async () => {
     const bridge = installBridge(
-      { status: 'ready', model: 'all-MiniLM-L6-v2' },
+      { status: 'ready', model: EMBEDDING_MODEL_ID },
       { pendingChunk: true },
     )
     await expect(backfillEmbeddingsNow()).resolves.toBeUndefined()
     expect(bridge.commands).toContain('embed_ensure')
-    expect(bridge.commands).toContain('embed_texts')
+    expect(bridge.commands).toContain('embed_chunks')
     expect(bridge.commands).not.toContain('embed_clear')
     expect(bridge.persistedDay()).toBe(todayLocalDayKey())
   })
 
   it('persists the backfill error when manual backfill fails', async () => {
     const bridge = installBridge(
-      { status: 'ready', model: 'all-MiniLM-L6-v2' },
+      { status: 'ready', model: EMBEDDING_MODEL_ID },
       { pendingChunk: true, failEmbed: true },
     )
-    await expect(backfillEmbeddingsNow()).rejects.toThrow(/onnx blew up/)
+    await expect(backfillEmbeddingsNow()).rejects.toThrow(/llama runtime blew up/)
     expect(bridge.commands).not.toContain('embed_clear')
     expect(bridge.persistedDay()).toBe(todayLocalDayKey())
-    expect(bridge.persistedError()).toBe('onnx blew up')
+    expect(bridge.persistedError()).toBe('llama runtime blew up')
+  })
+
+  it('rejects cleanly when the device is unsupported', async () => {
+    const bridge = installBridge({ status: 'unsupported' }, { pendingChunk: true })
+    await expect(backfillEmbeddingsNow()).rejects.toThrow(/not supported on this device/)
+    expect(bridge.commands).not.toContain('embed_chunks')
   })
 })
 
@@ -197,7 +210,7 @@ describe('rebuildEmbeddings', () => {
   afterEach(() => setBridge({ invoke: () => Promise.reject(new Error('no bridge')) }))
 
   it('clears and backfills when the runtime is ready', async () => {
-    const { commands } = installBridge({ status: 'ready', model: 'all-MiniLM-L6-v2' })
+    const { commands } = installBridge({ status: 'ready', model: EMBEDDING_MODEL_ID })
     await expect(rebuildEmbeddings()).resolves.toBeUndefined()
     expect(commands).toContain('embed_ensure')
     expect(commands).toContain('embed_clear')
@@ -205,12 +218,12 @@ describe('rebuildEmbeddings', () => {
 
   it('persists the backfill error when a ready-runtime rebuild fails mid-pass', async () => {
     const bridge = installBridge(
-      { status: 'ready', model: 'all-MiniLM-L6-v2' },
+      { status: 'ready', model: EMBEDDING_MODEL_ID },
       { pendingChunk: true, failEmbed: true },
     )
-    await expect(rebuildEmbeddings()).rejects.toThrow(/onnx blew up/)
+    await expect(rebuildEmbeddings()).rejects.toThrow(/llama runtime blew up/)
     // The failure is surfaced, not swallowed: the UI reads this from the status.
-    expect(bridge.persistedError()).toBe('onnx blew up')
+    expect(bridge.persistedError()).toBe('llama runtime blew up')
   })
 
   it('does not clear when ensure resolves still loading', async () => {
@@ -221,8 +234,14 @@ describe('rebuildEmbeddings', () => {
   })
 
   it('does not clear when the model failed to load', async () => {
-    const { commands } = installBridge({ status: 'failed', message: 'onnx blew up' })
-    await expect(rebuildEmbeddings()).rejects.toThrow(/failed to load: onnx blew up/)
+    const { commands } = installBridge({ status: 'failed', message: 'llama runtime blew up' })
+    await expect(rebuildEmbeddings()).rejects.toThrow(/failed to load: llama runtime blew up/)
+    expect(commands).not.toContain('embed_clear')
+  })
+
+  it('does not clear when the device is unsupported', async () => {
+    const { commands } = installBridge({ status: 'unsupported' })
+    await expect(rebuildEmbeddings()).rejects.toThrow(/not supported on this device/)
     expect(commands).not.toContain('embed_clear')
   })
 
@@ -231,7 +250,7 @@ describe('rebuildEmbeddings', () => {
     // EmbeddingsSync incremental pass that already holds the shared mutex. The
     // rebuild must not run `embed_clear` until that pass settles, or the wipe
     // could land mid-pass and leave part of the corpus unembedded.
-    const { commands } = installBridge({ status: 'ready', model: 'all-MiniLM-L6-v2' })
+    const { commands } = installBridge({ status: 'ready', model: EMBEDDING_MODEL_ID })
     let releaseIncremental: () => void = () => {}
     const incremental = runExclusiveBackfill(
       () =>
@@ -257,11 +276,11 @@ describe('rebuildEmbeddings', () => {
     // A rebuild prepared for a disabled/switched brain must abort before clearing
     // vectors. Clearing first would turn a harmless stale action into index loss.
     const { commands } = installBridge(
-      { status: 'ready', model: 'all-MiniLM-L6-v2' },
+      { status: 'ready', model: EMBEDDING_MODEL_ID },
       { pendingChunk: true },
     )
     await expect(rebuildEmbeddings({ isStale: () => true })).resolves.toBeUndefined()
     expect(commands).not.toContain('embed_clear')
-    expect(commands).not.toContain('embed_texts')
+    expect(commands).not.toContain('embed_chunks')
   })
 })

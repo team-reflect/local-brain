@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { setBridge } from '@local-brain/core'
 import { render, type RenderResult } from '@testing-library/react'
 import { RouterProvider } from '../routing/router'
+import { ChatSessionProvider } from '../providers/chat-session'
 import { ThemeProvider } from '../providers/theme-provider'
 import { UpdateProvider } from '../providers/update-provider'
 
@@ -16,6 +17,10 @@ export interface FakeBridgeOptions {
    * `undefined` to fall through to the built-in defaults.
    */
   respond?: (command: string, args: Record<string, unknown>) => unknown
+  /**
+   * Optional event subscription handler for native IPC events (e.g. `calendar:changed`).
+   */
+  listen?: (event: string, handler: (payload: unknown) => void) => Promise<() => void> | (() => void)
 }
 
 /**
@@ -49,6 +54,29 @@ export function installFakeBridge(options: FakeBridgeOptions = {}): void {
           return Promise.resolve({ databasePath: '/test/brain.sqlite', generation: 1 })
         case 'app_version':
           return Promise.resolve({ name: 'Local Brain', version: '0.1.0', platform: 'test' })
+        case 'cli_ai_detect':
+          return Promise.resolve({
+            claude: {
+              id: 'claude',
+              installed: false,
+              authenticated: false,
+              available: false,
+              binaryPath: null,
+              version: null,
+              authSummary: null,
+              detail: 'Install Claude Code CLI and run `claude auth login`.',
+            },
+            codex: {
+              id: 'codex',
+              installed: false,
+              authenticated: false,
+              available: false,
+              binaryPath: null,
+              version: null,
+              authSummary: null,
+              detail: 'Install Codex CLI and run `codex login`.',
+            },
+          })
         case 'cli_status':
           return Promise.resolve({
             supported: true,
@@ -172,10 +200,21 @@ export function installFakeBridge(options: FakeBridgeOptions = {}): void {
               },
             ],
           })
+        case 'calendar_authorization_status':
+          return Promise.resolve('unsupported')
+        case 'calendar_request_access':
+          return Promise.resolve(false)
+        case 'calendar_list_calendars':
+        case 'calendar_list_events':
+          return Promise.resolve([])
+        case 'calendar_open_system_settings':
+          return Promise.resolve(null)
         default:
           return Promise.resolve(null)
       }
     },
+    listen: (event, handler) =>
+      Promise.resolve(options.listen ? options.listen(event, handler) : () => {}),
   })
 }
 
@@ -187,7 +226,9 @@ function Providers({ children }: { children: ReactNode }): ReactElement {
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
         <UpdateProvider autoCheck={false}>
-          <RouterProvider>{children}</RouterProvider>
+          <RouterProvider>
+            <ChatSessionProvider>{children}</ChatSessionProvider>
+          </RouterProvider>
         </UpdateProvider>
       </QueryClientProvider>
     </ThemeProvider>

@@ -75,6 +75,7 @@ describe('SettingsNavigator scroll-spy', () => {
       about: 24,
       appearance: 180,
       brain: 380,
+      calendar: 480,
       sync: 580,
       'ai-providers': 740,
       search: 960,
@@ -106,7 +107,7 @@ describe('SettingsNavigator scroll-spy', () => {
       screen.getByRole('button', { name: 'Semantic search' }).getAttribute('aria-current'),
     ).toBe('location')
     expect(
-      screen.getByRole('button', { name: 'AI providers' }).getAttribute('aria-current'),
+      screen.getByRole('button', { name: 'AI' }).getAttribute('aria-current'),
     ).toBeNull()
 
     // Simulate scrolling to the bottom for CLI & agents.

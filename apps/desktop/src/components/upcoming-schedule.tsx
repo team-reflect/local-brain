@@ -1,200 +1,348 @@
-import { useMemo, useState, type ReactNode } from 'react'
-import { AlertTriangle, Calendar, MapPin } from 'lucide-react'
-import { localDateString } from '@local-brain/core'
-import { getProjectColor } from '../lib/project-colors'
-import { useUpcomingEvents } from '../lib/queries'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { ExternalLink } from 'lucide-react'
 import {
-  detectEventConflicts,
-  formatEventTime,
-  groupUpcomingEventsByDay,
-} from '../lib/schedule-utils'
-import { sectionLabel } from '../lib/ui'
-import { cn } from '../lib/utils'
+  defaultSelectedCalendarIds,
+  localDateString,
+  type CalendarAuthorizationStatus,
+} from '@local-brain/core'
+import { getProjectColor } from '../lib/project-colors'
+import {
+  CALENDAR_AUTH_KEY,
+  useCalendarAuthorization,
+  useCalendarChangeSubscription,
+  useCalendars,
+  useCalendarSettings,
+  useConnectCalendar,
+  useLiveUpcomingEvents,
+  useOpenCalendarSystemSettings,
+  useUpcomingEvents,
+} from '../lib/queries'
+import { errorMessage } from '../lib/utils'
+import { useRouter } from '../routing/router'
+import { Button } from './button'
 import { useInspector } from './inspector-sheet'
 import { QueryError } from './query-error'
+import {
+  detectEventConflicts,
+  detectLiveEventConflicts,
+  formatEventTime,
+  formatLiveEventTime,
+  groupLiveEventsByDay,
+  groupUpcomingEventsByDay,
+} from './upcoming-schedule-helpers'
+import {
+  ScheduleFrame,
+  ScheduleListBody,
+  type ScheduleRowItem,
+  type ScheduleWindow,
+} from './upcoming-schedule-view'
 
-export { detectEventConflicts, groupUpcomingEventsByDay } from '../lib/schedule-utils'
+export {
+  detectEventConflicts,
+  detectLiveEventConflicts,
+  groupLiveEventsByDay,
+  groupUpcomingEventsByDay,
+} from './upcoming-schedule-helpers'
 
-type ScheduleWindow = 7 | 14
-
-const INITIAL_VISIBLE_DAYS = 3
+function isAccessBlocked(status: CalendarAuthorizationStatus | undefined): boolean {
+  return status === 'denied' || status === 'restricted' || status === 'writeOnly'
+}
 
 /**
- * Compact executive schedule strip for Today. Supports switching between 7-day
- * and 14-day horizons, groups events by day, flags overlapping meetings with an
- * amber `Conflict` pill, and opens clicked events in the slide-over inspector.
+ * Compact executive schedule strip for Today. Uses live macOS EventKit
+ * calendars (auto-refreshing via `calendar:changed`) and falls back cleanly
+ * to persisted SQLite upcoming events on unsupported platforms.
  */
 export function UpcomingSchedule(): ReactNode {
   const [days, setDays] = useState<ScheduleWindow>(7)
-  const [showAllDays, setShowAllDays] = useState(false)
+  const { navigate } = useRouter()
+  const authQuery = useCalendarAuthorization()
+  const settingsQuery = useCalendarSettings()
+  const status = authQuery.data
+  const openCalendarSettings = (): void => navigate({ kind: 'settings', section: 'calendar' })
+
+  if (status === 'unsupported') {
+    return (
+      <LegacyUpcomingSchedule
+        days={days}
+        onDaysChange={setDays}
+        onOpenSettings={openCalendarSettings}
+      />
+    )
+  }
+
+  if (authQuery.isError && status === undefined) {
+    return (
+      <ScheduleFrame
+        days={days}
+        onDaysChange={setDays}
+        eventCount={0}
+        onOpenSettings={openCalendarSettings}
+      >
+        <div className="p-3">
+          <QueryError
+            title="Could not check Apple Calendar access"
+            error={authQuery.error}
+            onRetry={() => void authQuery.refetch()}
+          />
+        </div>
+      </ScheduleFrame>
+    )
+  }
+
+  if (status === 'fullAccess' && settingsQuery.isError && !settingsQuery.data) {
+    return (
+      <ScheduleFrame
+        days={days}
+        onDaysChange={setDays}
+        eventCount={0}
+        onOpenSettings={openCalendarSettings}
+      >
+        <div className="p-3">
+          <QueryError
+            title="Could not load calendar settings"
+            error={settingsQuery.error}
+            onRetry={() => void settingsQuery.refetch()}
+          />
+        </div>
+      </ScheduleFrame>
+    )
+  }
+
+  if (authQuery.isPending || (status === 'fullAccess' && settingsQuery.isPending)) {
+    return (
+      <ScheduleFrame
+        days={days}
+        onDaysChange={setDays}
+        eventCount={0}
+        onOpenSettings={openCalendarSettings}
+      >
+        <div className="px-4 py-3 text-xs text-muted-foreground">Loading schedule…</div>
+      </ScheduleFrame>
+    )
+  }
+
+  return (
+    <LiveUpcomingSchedule
+      days={days}
+      onDaysChange={setDays}
+      status={status ?? 'notDetermined'}
+      enabled={settingsQuery.data?.enabled ?? false}
+      selectedCalendarIds={settingsQuery.data?.selectedCalendarIds ?? null}
+      onOpenSettings={openCalendarSettings}
+    />
+  )
+}
+
+function LiveUpcomingSchedule(props: {
+  days: ScheduleWindow
+  onDaysChange: (days: ScheduleWindow) => void
+  status: CalendarAuthorizationStatus
+  enabled: boolean
+  selectedCalendarIds: string[] | null
+  onOpenSettings: () => void
+}): ReactNode {
+  const queryClient = useQueryClient()
   const { openInspector } = useInspector()
-  const query = useUpcomingEvents(days)
+  const connectCalendar = useConnectCalendar()
+  const openSystemSettings = useOpenCalendarSystemSettings()
   const today = localDateString()
 
-  const events = query.data ?? []
+  const blocked = isAccessBlocked(props.status)
+  const isConnected = props.status === 'fullAccess' && props.enabled
+  const needsDefaultCalendars = isConnected && props.selectedCalendarIds === null
+  const calendarsQuery = useCalendars(needsDefaultCalendars)
+  useCalendarChangeSubscription(isConnected)
+
+  useEffect(() => {
+    if (!blocked || typeof window === 'undefined') return
+    const onFocus = (): void => void queryClient.invalidateQueries({ queryKey: CALENDAR_AUTH_KEY })
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [blocked, queryClient])
+
+  const effectiveCalendarIds = useMemo(() => {
+    if (props.selectedCalendarIds !== null) return props.selectedCalendarIds
+    return calendarsQuery.data ? defaultSelectedCalendarIds(calendarsQuery.data) : []
+  }, [calendarsQuery.data, props.selectedCalendarIds])
+
+  const liveQuery = useLiveUpcomingEvents(
+    props.days,
+    effectiveCalendarIds,
+    isConnected &&
+      !(needsDefaultCalendars && calendarsQuery.isPending) &&
+      effectiveCalendarIds.length > 0,
+  )
+
+  const events = useMemo(
+    () => (isConnected && effectiveCalendarIds.length > 0 ? (liveQuery.data ?? []) : []),
+    [effectiveCalendarIds.length, isConnected, liveQuery.data],
+  )
+  const conflicts = useMemo(() => detectLiveEventConflicts(events), [events])
+  const rowGroups = useMemo(
+    () =>
+      groupLiveEventsByDay(events, today).map((group) => ({
+        ...group,
+        events: group.events.map<ScheduleRowItem>((event) => ({
+          key: event.occurrenceKey,
+          timeLabel: formatLiveEventTime(event),
+          title: event.title,
+          hasConflict: conflicts.has(event.occurrenceKey),
+          dotColor: event.calendarColor,
+          location: event.displayLocation,
+          secondaryLabel: event.calendarTitle || null,
+          hasVideo: Boolean(event.meetingUrl),
+          onSelect: () =>
+            openInspector({ kind: 'calendar-event', id: event.occurrenceKey, event }),
+        })),
+      })),
+    [conflicts, events, openInspector, today],
+  )
+
+  let body: ReactNode
+  if (blocked) {
+    body = (
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+        <p className="text-xs text-muted-foreground">
+          {props.status === 'writeOnly'
+            ? 'Local Brain needs Full Calendar Access in System Settings to read upcoming events.'
+            : 'Calendar access is disabled in macOS Privacy & Security.'}
+        </p>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={openSystemSettings.isPending}
+          onClick={() => openSystemSettings.mutate()}
+        >
+          <ExternalLink aria-hidden className="size-3.5" />
+          <span>Open System Settings</span>
+        </Button>
+      </div>
+    )
+  } else if (props.status === 'notDetermined' || !props.enabled) {
+    body = (
+      <div className="flex flex-col gap-2 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-muted-foreground">
+            Connect Apple Calendar to view live upcoming events across your accounts.
+          </p>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={connectCalendar.isPending}
+              onClick={() => connectCalendar.mutate()}
+            >
+              {connectCalendar.isPending ? 'Connecting…' : 'Connect Apple Calendar'}
+            </Button>
+            <Button variant="ghost" size="sm" onClick={props.onOpenSettings}>
+              Choose calendars
+            </Button>
+          </div>
+        </div>
+        {connectCalendar.isError ? (
+          <p role="alert" className="text-xs text-destructive">
+            {errorMessage(connectCalendar.error)}
+          </p>
+        ) : null}
+      </div>
+    )
+  } else if (needsDefaultCalendars && calendarsQuery.isError && !calendarsQuery.data) {
+    body = (
+      <div className="p-3">
+        <QueryError
+          title="Could not load calendars"
+          error={calendarsQuery.error}
+          onRetry={() => void calendarsQuery.refetch()}
+        />
+      </div>
+    )
+  } else if (needsDefaultCalendars && calendarsQuery.isPending) {
+    body = <div className="px-4 py-3 text-xs text-muted-foreground">Loading schedule…</div>
+  } else if (effectiveCalendarIds.length === 0) {
+    body = (
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+        <p className="text-xs text-muted-foreground">No calendars selected.</p>
+        <Button variant="outline" size="sm" onClick={props.onOpenSettings}>
+          Choose calendars in Settings
+        </Button>
+      </div>
+    )
+  } else {
+    body = (
+      <ScheduleListBody
+        days={props.days}
+        groups={rowGroups}
+        isPending={liveQuery.isPending}
+        isError={liveQuery.isError && !liveQuery.data}
+        error={liveQuery.error}
+        onRetry={() => void liveQuery.refetch()}
+      />
+    )
+  }
+
+  return (
+    <ScheduleFrame
+      days={props.days}
+      onDaysChange={props.onDaysChange}
+      eventCount={isConnected ? events.length : 0}
+      onOpenSettings={props.onOpenSettings}
+    >
+      {body}
+    </ScheduleFrame>
+  )
+}
+
+function LegacyUpcomingSchedule(props: {
+  days: ScheduleWindow
+  onDaysChange: (days: ScheduleWindow) => void
+  onOpenSettings: () => void
+}): ReactNode {
+  const { openInspector } = useInspector()
+  const query = useUpcomingEvents(props.days)
+  const today = localDateString()
+  const events = useMemo(() => query.data ?? [], [query.data])
   const conflicts = useMemo(() => detectEventConflicts(events), [events])
-  const groups = useMemo(() => groupUpcomingEventsByDay(events, today), [events, today])
-  const visibleGroups = showAllDays ? groups : groups.slice(0, INITIAL_VISIBLE_DAYS)
-  const hiddenDayCount = Math.max(0, groups.length - visibleGroups.length)
-  const hiddenEventCount = useMemo(
-    () => groups.slice(INITIAL_VISIBLE_DAYS).reduce((sum, g) => sum + g.events.length, 0),
-    [groups],
+
+  const rowGroups = useMemo(
+    () =>
+      groupUpcomingEventsByDay(events, today).map((group) => ({
+        ...group,
+        events: group.events.map<ScheduleRowItem>((event) => {
+          const primaryProject = event.projects[0] ?? null
+          const projectColor = primaryProject ? getProjectColor(primaryProject.name) : null
+          return {
+            key: event.id,
+            timeLabel: formatEventTime(event),
+            title: event.title ?? 'Untitled event',
+            hasConflict: conflicts.has(event.id),
+            location: event.venueName ?? event.location,
+            secondaryLabel: primaryProject?.name ?? null,
+            secondaryDotClassName: projectColor?.dot ?? null,
+            hasVideo: false,
+            onSelect: () => openInspector({ kind: 'interaction', id: event.id }),
+          }
+        }),
+      })),
+    [conflicts, events, openInspector, today],
   )
 
   return (
-    <section aria-label="Upcoming schedule" className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <Calendar aria-hidden className="size-3.5 text-muted-foreground" />
-          <h2 className={sectionLabel}>Upcoming schedule</h2>
-          {events.length > 0 ? (
-            <span className="tabular-nums rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
-              {events.length}
-            </span>
-          ) : null}
-        </div>
-
-        <div
-          role="group"
-          aria-label="Schedule horizon"
-          className="inline-flex items-center rounded-md border border-border bg-secondary/50 p-0.5"
-        >
-          {([7, 14] as const).map((option) => (
-            <button
-              key={option}
-              type="button"
-              aria-pressed={days === option}
-              onClick={() => setDays(option)}
-              className={cn(
-                'tabular-nums rounded px-2 py-0.5 font-mono text-[11px] font-medium transition-colors',
-                days === option
-                  ? 'bg-card text-foreground shadow-2xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {option}d
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="lb-card-elevated rounded-xl">
-        {query.isError && !query.data ? (
-          <div className="p-3">
-            <QueryError
-              title="Could not load upcoming schedule"
-              error={query.error}
-              onRetry={() => void query.refetch()}
-            />
-          </div>
-        ) : query.isPending ? (
-          <div className="px-4 py-3 text-xs text-muted-foreground">Loading schedule…</div>
-        ) : groups.length === 0 ? (
-          <p className="px-4 py-3 text-xs text-muted-foreground">
-            No upcoming events in the next {days} days.
-          </p>
-        ) : (
-          <>
-            <div className="divide-y divide-border/70">
-              {visibleGroups.map((group) => (
-                <div key={group.dayKey} className="px-3.5 py-2.5">
-                  <div className="mb-1.5 flex items-center gap-2 px-1">
-                    <span className="tabular-nums font-mono text-[10.5px] font-semibold tracking-wider text-muted-foreground">
-                      {group.headerLabel}
-                    </span>
-                    {group.dayBadge ? (
-                      <span
-                        className={cn(
-                          'rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none',
-                          group.dayBadge === 'Today'
-                            ? 'bg-primary/12 text-primary'
-                            : 'bg-secondary text-muted-foreground',
-                        )}
-                      >
-                        {group.dayBadge}
-                      </span>
-                    ) : null}
-                  </div>
-
-                  <ul className="flex flex-col gap-0.5">
-                    {group.events.map((event) => {
-                      const hasConflict = conflicts.has(event.id)
-                      const location = event.venueName ?? event.location
-                      const primaryProject = event.projects[0] ?? null
-                      const projectColor = primaryProject
-                        ? getProjectColor(primaryProject.name)
-                        : null
-
-                      return (
-                        <li key={event.id}>
-                          <button
-                            type="button"
-                            onClick={() => openInspector({ kind: 'interaction', id: event.id })}
-                            className="group flex w-full items-start gap-3 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-secondary/60"
-                          >
-                            <span className="tabular-nums w-[68px] shrink-0 pt-0.5 font-mono text-[11px] font-medium text-muted-foreground">
-                              {formatEventTime(event)}
-                            </span>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="truncate text-[13px] font-medium text-foreground">
-                                  {event.title ?? 'Untitled event'}
-                                </span>
-                                {hasConflict ? (
-                                  <span
-                                    className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-amber-700 dark:text-amber-300"
-                                    title="Overlaps with another event on the same day"
-                                  >
-                                    <AlertTriangle aria-hidden className="size-2.5" />
-                                    Conflict
-                                  </span>
-                                ) : null}
-                              </div>
-
-                              {location || primaryProject ? (
-                                <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                                  {location ? (
-                                    <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                                      <MapPin aria-hidden className="size-3 shrink-0 opacity-70" />
-                                      <span className="truncate">{location}</span>
-                                    </span>
-                                  ) : null}
-                                  {primaryProject && projectColor ? (
-                                    <span className="inline-flex shrink-0 items-center gap-1">
-                                      <span
-                                        aria-hidden
-                                        className={cn('size-1.5 rounded-full', projectColor.dot)}
-                                      />
-                                      <span>{primaryProject.name}</span>
-                                    </span>
-                                  ) : null}
-                                </div>
-                              ) : null}
-                            </div>
-                          </button>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                </div>
-              ))}
-            </div>
-            {hiddenDayCount > 0 || showAllDays ? (
-              <div className="border-t border-border/70 px-3.5 py-1.5">
-                <button
-                  type="button"
-                  onClick={() => setShowAllDays((prev) => !prev)}
-                  className="text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
-                >
-                  {showAllDays
-                    ? 'Show fewer days'
-                    : `Show ${hiddenEventCount} more ${hiddenEventCount === 1 ? 'event' : 'events'} across ${hiddenDayCount} ${hiddenDayCount === 1 ? 'day' : 'days'}`}
-                </button>
-              </div>
-            ) : null}
-          </>
-        )}
-      </div>
-    </section>
+    <ScheduleFrame
+      days={props.days}
+      onDaysChange={props.onDaysChange}
+      eventCount={events.length}
+      onOpenSettings={props.onOpenSettings}
+    >
+      <ScheduleListBody
+        days={props.days}
+        groups={rowGroups}
+        isPending={query.isPending}
+        isError={query.isError && !query.data}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+      />
+    </ScheduleFrame>
   )
 }

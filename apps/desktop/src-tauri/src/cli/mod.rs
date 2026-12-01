@@ -1,10 +1,12 @@
 //! Bundled `brain` CLI sidecar installer commands.
 //!
 //! Submodules:
-//! - [`install`]: symlink classification, atomic symlink swap, and PATH/version
-//!   probing
+//! - [`install`]: symlink classification, atomic symlink swap, and version probing
+//! - [`shell_path`]: interactive login shell `PATH` detection with timeout and
+//!   process-group cleanup
 
 mod install;
+mod shell_path;
 
 use serde::Serialize;
 
@@ -35,6 +37,9 @@ pub struct CliStatus {
     pub install_state: CliInstallState,
 }
 
+/// Inspects the bundled `brain` CLI install state and whether its target
+/// directory is on the user's `PATH`. Runs off the UI thread because probing
+/// the user's interactive login shell can invoke slow rc files.
 #[tauri::command]
 pub async fn cli_status() -> AppResult<CliStatus> {
     tauri::async_runtime::spawn_blocking(|| Ok(status_for(&runtime_paths()?)))
@@ -42,6 +47,7 @@ pub async fn cli_status() -> AppResult<CliStatus> {
         .map_err(|err| AppError::io(format!("cli status task panicked: {err}")))?
 }
 
+/// Installs or repairs the `~/.local/bin/brain` symlink off the UI thread.
 #[tauri::command]
 pub async fn cli_install() -> AppResult<CliStatus> {
     tauri::async_runtime::spawn_blocking(|| {
@@ -52,6 +58,7 @@ pub async fn cli_install() -> AppResult<CliStatus> {
     .map_err(|err| AppError::io(format!("cli install task panicked: {err}")))?
 }
 
+/// Removes the `~/.local/bin/brain` symlink off the UI thread.
 #[tauri::command]
 pub async fn cli_uninstall() -> AppResult<CliStatus> {
     tauri::async_runtime::spawn_blocking(|| {
@@ -71,9 +78,10 @@ mod tests {
     use tempfile::TempDir;
 
     use super::install::{
-        classify_install, create_symlink, install_for, path_list_contains_dir, status_for,
-        uninstall_for, CliPaths, CLI_BINARY,
+        classify_install, create_symlink, install_for, status_for, uninstall_for, CliPaths,
+        CLI_BINARY,
     };
+    use super::shell_path::path_list_contains_dir;
     use super::CliInstallState;
 
     fn paths_for(root: &Path) -> CliPaths {

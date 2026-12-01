@@ -53,6 +53,36 @@ function TaskMetadata({ task, today }: { task: TaskListItem; today: string }): R
   )
 }
 
+/** Fixed-width project dot slot that keeps task titles aligned across mixed lists. */
+export function ProjectDotSlot({
+  projectName,
+  reserveSlot,
+  className,
+}: {
+  projectName: string | null | undefined
+  reserveSlot: boolean
+  className?: string
+}): ReactNode {
+  if (!reserveSlot) return null
+  if (!projectName) {
+    return (
+      <span
+        aria-hidden
+        data-project-dot-spacer=""
+        className={cn('size-1.5 shrink-0', className)}
+      />
+    )
+  }
+  const color = getProjectColor(projectName)
+  return (
+    <span
+      aria-hidden
+      title={projectName}
+      className={cn('size-1.5 shrink-0 rounded-full', color.dot, className)}
+    />
+  )
+}
+
 /** Compact actionable task rows shared by Today and linked-record sections. */
 export function TaskList<T extends TaskListItem>({
   tasks,
@@ -61,12 +91,12 @@ export function TaskList<T extends TaskListItem>({
 }: TaskListProps<T>): ReactNode {
   const { navigate } = useRouter()
   const today = localDateString()
+  const hasAnyProject = tasks.some((task) => Boolean(task.projectName))
 
   return (
     <ul className="flex flex-col gap-0.5">
       {tasks.map((task) => {
         const completed = isTerminalTaskStatus(task.status)
-        const projectColor = task.projectName ? getProjectColor(task.projectName) : null
 
         return (
           <li
@@ -86,13 +116,7 @@ export function TaskList<T extends TaskListItem>({
               className="flex min-w-0 flex-1 items-center justify-between gap-3 py-1.5 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
             >
               <span className="flex min-w-0 items-center gap-2">
-                {projectColor && task.projectName ? (
-                  <span
-                    aria-hidden
-                    title={task.projectName}
-                    className={cn('size-1.5 shrink-0 rounded-full', projectColor.dot)}
-                  />
-                ) : null}
+                <ProjectDotSlot projectName={task.projectName} reserveSlot={hasAnyProject} />
                 <span
                   className={cn(
                     'truncate text-foreground',

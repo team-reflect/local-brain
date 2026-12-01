@@ -1,0 +1,297 @@
+import { sql } from 'kysely'
+import { db } from '../../db/client'
+import { localDateString } from '../../db/time'
+import {
+  listNativeCalendarEvents,
+  type CalendarAttendee,
+  type CalendarEvent,
+} from '../../ipc/calendar'
+import { normalizeEmail } from '../../text/normalize'
+import { cleanCalendarNotes, extractMeetingUrl, resolveDisplayLocation } from './notes'
+
+export { cleanCalendarNotes, extractMeetingUrl } from './notes'
+
+/**
+ * Live calendar display policy, video link extraction, note cleaning, and
+ * Local Brain CRM person enrichment for native EventKit events.
+ */
+
+export interface LiveCalendarAttendee extends CalendarAttendee {
+  /** Matched non-archived Local Brain person ID, or `null` if unknown. */
+  personId: string | null
+  /** Matched Local Brain person full name, or `null` if unknown. */
+  personName: string | null
+}
+
+export interface LiveCalendarEvent extends Omit<CalendarEvent, 'organizer' | 'attendees'> {
+  /** Stable per-occurrence key (`${id}:${startsAt}`), safe for recurring events. */
+  occurrenceKey: string
+  /** Extracted video conference URL (Zoom, Google Meet, Teams, etc.), if present. */
+  meetingUrl: string | null
+  /** Physical or room location, or `null` when `location` only holds `meetingUrl`. */
+  displayLocation: string | null
+  /** Human-readable notes with Google Meet boilerplate and HTML markup cleaned. */
+  cleanNotes: string | null
+  organizer: LiveCalendarAttendee | null
+  attendees: LiveCalendarAttendee[]
+}
+
+export interface ListLiveUpcomingEventsOptions {
+  /** Number of local days to query starting from local midnight of `now` (clamped to 1..365). */
+  days: number
+  /** Native EventKit calendar identifiers to include. */
+  calendarIds: readonly string[]
+  /** Reference timestamp for computing the local day window (defaults to `new Date()`). */
+  now?: Date
+}
+
+export interface ResolvedCalendarPerson {
+  id: string
+  fullName: string
+}
+
+const PLACEHOLDER_TITLES = new Set(['block', 'busy'])
+const MIN_DAYS = 1
+const MAX_DAYS = 365
+const EMAIL_QUERY_BATCH_SIZE = 200
+
+/** True when the current user explicitly declined this event. */
+export function isDeclinedByCurrentUser(event: CalendarEvent): boolean {
+  return event.attendees.some(
+    (attendee) => attendee.isCurrentUser && attendee.status === 'declined',
+  )
+}
+
+function isDisplayableEvent(event: CalendarEvent): boolean {
+  if (event.canceled || isDeclinedByCurrentUser(event)) {
+    return false
+  }
+  const normalizedTitle = event.title.trim().toLowerCase()
+  if (normalizedTitle.length === 0 || PLACEHOLDER_TITLES.has(normalizedTitle)) {
+    return false
+  }
+  return true
+}
+
+function duplicatePreferenceScore(event: CalendarEvent): number {
+  if (event.organizer?.isCurrentUser) return 3
+  if (event.attendees.some((attendee) => attendee.isCurrentUser && attendee.status === 'accepted')) {
+    return 2
+  }
+  if (
+    event.attendees.some((attendee) => attendee.isCurrentUser && attendee.status === 'tentative')
+  ) {
+    return 1
+  }
+  return 0
+}
+
+function compareCalendarEvents(first: CalendarEvent, second: CalendarEvent): number {
+  const firstDay = localDateString(new Date(first.startsAt))
+  const secondDay = localDateString(new Date(second.startsAt))
+  if (firstDay !== secondDay) {
+    return firstDay.localeCompare(secondDay)
+  }
+  if (first.allDay !== second.allDay) {
+    return first.allDay ? -1 : 1
+  }
+  if (first.startsAt !== second.startsAt) {
+    return first.startsAt - second.startsAt
+  }
+  return first.title.localeCompare(second.title)
+}
+
+/**
+ * Filter raw native calendar events to displayable occurrences, deduplicate
+ * repeated or cross-calendar copies (preferring the calendar where the current
+ * user is organizer/accepted), keep all-day events, and sort chronologically
+ * with all-day events first on each local day.
+ */
+export function filterDisplayableCalendarEvents(events: readonly CalendarEvent[]): CalendarEvent[] {
+  const kept: CalendarEvent[] = []
+  const byOccurrenceKey = new Map<string, number>()
+  const bySemanticKey = new Map<string, number[]>()
+
+  for (const event of events) {
+    if (!isDisplayableEvent(event)) {
+      continue
+    }
+
+    const occurrenceKey = `${event.id}:${event.startsAt}`
+    const semanticKey = `${event.title.trim().toLowerCase()}|${event.allDay ? '1' : '0'}|${event.startsAt}|${event.endsAt}`
+
+    let existingIndex = byOccurrenceKey.get(occurrenceKey)
+    if (existingIndex === undefined) {
+      // Only collapse distinct IDs across different calendars (e.g. a shared invite
+      // appearing on two enabled accounts); keep distinct events on the same calendar
+      // so same-title conflicts stay visible.
+      const semanticCandidates = bySemanticKey.get(semanticKey)
+      if (semanticCandidates) {
+        existingIndex = semanticCandidates.find((idx) => {
+          const candidate = kept[idx]
+          return candidate !== undefined && candidate.calendarId !== event.calendarId
+        })
+      }
+    }
+
+    if (existingIndex === undefined) {
+      const nextIndex = kept.length
+      kept.push(event)
+      byOccurrenceKey.set(occurrenceKey, nextIndex)
+      const list = bySemanticKey.get(semanticKey)
+      if (list) {
+        list.push(nextIndex)
+      } else {
+        bySemanticKey.set(semanticKey, [nextIndex])
+      }
+      continue
+    }
+
+    const existing = kept[existingIndex]
+    if (existing && duplicatePreferenceScore(event) > duplicatePreferenceScore(existing)) {
+      kept[existingIndex] = event
+      byOccurrenceKey.set(occurrenceKey, existingIndex)
+    }
+  }
+
+  return kept.sort(compareCalendarEvents)
+}
+
+/**
+ * Batch-resolve normalized attendee/organizer emails against non-archived Local
+ * Brain people (`person_emails` joined with `people`).
+ */
+export async function resolveCalendarPeopleByEmail(
+  emails: readonly string[],
+): Promise<Map<string, ResolvedCalendarPerson>> {
+  const uniqueEmails: string[] = []
+  const seen = new Set<string>()
+  for (const rawEmail of emails) {
+    const normalized = normalizeEmail(rawEmail)
+    if (normalized && !seen.has(normalized)) {
+      seen.add(normalized)
+      uniqueEmails.push(normalized)
+    }
+  }
+
+  const resolved = new Map<string, ResolvedCalendarPerson>()
+  if (uniqueEmails.length === 0) {
+    return resolved
+  }
+
+  for (let offset = 0; offset < uniqueEmails.length; offset += EMAIL_QUERY_BATCH_SIZE) {
+    const batch = uniqueEmails.slice(offset, offset + EMAIL_QUERY_BATCH_SIZE)
+    const rows = await db
+      .selectFrom('personEmails')
+      .innerJoin('people', 'people.id', 'personEmails.personId')
+      .select([
+        'personEmails.normalizedEmail as normalizedEmail',
+        'people.id as id',
+        'people.fullName as fullName',
+      ])
+      .where('people.archivedAt', 'is', null)
+      .where('personEmails.normalizedEmail', 'in', batch)
+      .orderBy('personEmails.isPrimary', 'desc')
+      .orderBy('people.fullName', 'asc')
+      .execute()
+
+    for (const row of rows) {
+      const key = normalizeEmail(row.normalizedEmail)
+      if (key && !resolved.has(key)) {
+        resolved.set(key, { id: row.id, fullName: row.fullName })
+      }
+    }
+
+    const unmatched = batch.filter((email) => !resolved.has(email))
+    if (unmatched.length > 0) {
+      const primaryRows = await db
+        .selectFrom('people')
+        .select(['people.id as id', 'people.fullName as fullName', 'people.primaryEmail as primaryEmail'])
+        .where('people.archivedAt', 'is', null)
+        .where(sql<string>`lower(people.primary_email)`, 'in', unmatched)
+        .orderBy('people.fullName', 'asc')
+        .execute()
+
+      for (const row of primaryRows) {
+        const key = normalizeEmail(row.primaryEmail)
+        if (key && !resolved.has(key)) {
+          resolved.set(key, { id: row.id, fullName: row.fullName })
+        }
+      }
+    }
+  }
+
+  return resolved
+}
+
+function enrichAttendee(
+  attendee: CalendarAttendee,
+  peopleByEmail: ReadonlyMap<string, ResolvedCalendarPerson>,
+): LiveCalendarAttendee {
+  const normalized = normalizeEmail(attendee.email)
+  const matched = normalized ? peopleByEmail.get(normalized) : undefined
+  return {
+    ...attendee,
+    personId: matched?.id ?? null,
+    personName: matched?.fullName ?? null,
+  }
+}
+
+function startOfLocalDay(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, 0, 0, 0)
+}
+
+function addLocalDays(date: Date, days: number): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days, 0, 0, 0, 0)
+}
+
+/**
+ * Fetch live upcoming EventKit events across `[startOfLocalDay(now), startOfLocalDay(now) + days]`,
+ * apply display filtering and deduplication, extract meeting links and cleaned notes,
+ * and enrich attendees/organizers with matching Local Brain people in one batched query.
+ */
+export async function listLiveUpcomingEvents(
+  options: ListLiveUpcomingEventsOptions,
+): Promise<LiveCalendarEvent[]> {
+  if (options.calendarIds.length === 0) {
+    return []
+  }
+
+  const clampedDays = Math.max(MIN_DAYS, Math.min(MAX_DAYS, Math.floor(options.days)))
+  const now = options.now ?? new Date()
+  const start = startOfLocalDay(now)
+  const end = addLocalDays(start, clampedDays)
+
+  const rawEvents = await listNativeCalendarEvents(
+    { start: start.getTime(), end: end.getTime() - 1 },
+    options.calendarIds,
+  )
+  const displayable = filterDisplayableCalendarEvents(rawEvents)
+
+  const emails: string[] = []
+  for (const event of displayable) {
+    if (event.organizer?.email) {
+      emails.push(event.organizer.email)
+    }
+    for (const attendee of event.attendees) {
+      if (attendee.email) {
+        emails.push(attendee.email)
+      }
+    }
+  }
+
+  const peopleByEmail = await resolveCalendarPeopleByEmail(emails)
+
+  return displayable.map((event) => {
+    const meetingUrl = extractMeetingUrl(event)
+    return {
+      ...event,
+      occurrenceKey: `${event.id}:${event.startsAt}`,
+      meetingUrl,
+      displayLocation: resolveDisplayLocation(event.location, meetingUrl),
+      cleanNotes: cleanCalendarNotes(event.notes),
+      organizer: event.organizer ? enrichAttendee(event.organizer, peopleByEmail) : null,
+      attendees: event.attendees.map((attendee) => enrichAttendee(attendee, peopleByEmail)),
+    }
+  })
+}

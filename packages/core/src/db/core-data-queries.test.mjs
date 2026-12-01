@@ -8,7 +8,6 @@
 
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
-  archiveInteraction,
   archiveProject,
   archiveTask,
   createDocument,
@@ -28,7 +27,6 @@ import {
   listProjectSummaries,
   listRecentInteractions,
   listTasks,
-  listUpcomingEvents,
   newId,
   recomputeRelationshipIntelligence,
   retrieve,
@@ -170,89 +168,6 @@ describe('core data layer queries (real SQLite)', () => {
 
       const byName = await listPeople({ sort: 'name', asOf: AS_OF })
       expect(byName.map((p) => p.id)).toEqual([quietId, recentId, strongId])
-    })
-  })
-
-  describe('listUpcomingEvents', () => {
-    it('returns upcoming non-archived events within the horizon with projects and participants', async () => {
-      const projectId = await createProject({ name: 'House Remodel' })
-      const personId = await createPerson({ fullName: 'Elena Vance' })
-
-      await createInteraction({
-        kind: 'event',
-        title: 'Past event',
-        occurredAt: '2026-11-29T10:00:00.000Z',
-      })
-      await createInteraction({
-        kind: 'email',
-        title: 'Future non-event email',
-        occurredAt: '2026-12-02T10:00:00.000Z',
-      })
-      const archivedId = await createInteraction({
-        kind: 'event',
-        title: 'Cancelled archived event',
-        occurredAt: '2026-12-02T11:00:00.000Z',
-      })
-      await archiveInteraction(archivedId)
-
-      const eventDay2 = await createInteraction(
-        {
-          kind: 'event',
-          title: 'Cabinet Walkthrough',
-          summary: 'Review walnut samples.',
-          occurredAt: '2026-12-02T15:00:00.000Z',
-          location: 'Austin Studio',
-          metadataJson: JSON.stringify({ channel: 'Google Calendar' }),
-        },
-        [{ personId }, { displayName: 'Contractor Sam' }],
-      )
-      const eventDay1 = await createInteraction({
-        kind: 'event',
-        title: 'Dentist Checkup',
-        occurredAt: '2026-12-01T09:30:00.000Z',
-      })
-      const eventDay12 = await createInteraction({
-        kind: 'event',
-        title: 'Flight to NYC',
-        occurredAt: '2026-12-12T08:00:00.000Z',
-      })
-
-      await db
-        .insertInto('projectInteractions')
-        .values({ id: newId(), projectId, interactionId: eventDay2 })
-        .execute()
-      await db
-        .insertInto('interactionEventDetails')
-        .values({
-          interactionId: eventDay1,
-          subtype: 'appointment',
-          isAllDay: 0,
-          providerName: 'Apple Calendar',
-          venueName: 'Downtown Dental',
-        })
-        .execute()
-
-      const week = await listUpcomingEvents({ days: 7, asOf: AS_OF })
-      expect(week.map((event) => event.id)).toEqual([eventDay1, eventDay2])
-      expect(week[0]).toMatchObject({
-        title: 'Dentist Checkup',
-        channel: 'Apple Calendar',
-        subtype: 'appointment',
-        venueName: 'Downtown Dental',
-        isAllDay: false,
-      })
-      expect(week[1]).toMatchObject({
-        title: 'Cabinet Walkthrough',
-        channel: 'Google Calendar',
-        projects: [{ id: projectId, name: 'House Remodel' }],
-        people: [
-          { id: personId, name: 'Elena Vance' },
-          { id: null, name: 'Contractor Sam' },
-        ],
-      })
-
-      const twoWeeks = await listUpcomingEvents({ days: 14, asOf: AS_OF })
-      expect(twoWeeks.map((event) => event.id)).toEqual([eventDay1, eventDay2, eventDay12])
     })
   })
 

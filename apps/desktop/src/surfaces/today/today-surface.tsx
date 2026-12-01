@@ -9,9 +9,9 @@ import {
 } from '../../components/task-completion-feedback'
 import { UpcomingSchedule } from '../../components/upcoming-schedule'
 import {
+  useCliAiDetection,
   useDailyBriefNote,
   useGenerateDailyBrief,
-  useModelSettings,
   useProjects,
   useRecentInteractions,
   useSelf,
@@ -53,7 +53,7 @@ export function TodaySurface(): ReactNode {
   const tasks = useTasks()
   const projects = useProjects()
   const recentInteractions = useRecentInteractions(RECENT_INTERACTIONS_LIMIT)
-  const modelSettings = useModelSettings()
+  const cliDetection = useCliAiDetection()
   const dailyBrief = useDailyBriefNote(today)
   const generateBrief = useGenerateDailyBrief(today)
   const generateBriefMutate = generateBrief.mutate
@@ -76,7 +76,9 @@ export function TodaySurface(): ReactNode {
 
   const firstName = extractFirstName(self.data?.preferredName, self.data?.fullName)
   const greeting = `${timeOfDayGreeting()}, ${firstName}`
-  const providersReady = Boolean(modelSettings.data && modelSettings.data.providers.length > 0)
+  const providersReady = Boolean(
+    cliDetection.data && (cliDetection.data.claude.available || cliDetection.data.codex.available),
+  )
 
   useEffect(() => {
     if (
@@ -106,10 +108,10 @@ export function TodaySurface(): ReactNode {
   return (
     <TaskCompletionFeedbackProvider>
       <div className="mx-auto flex w-full max-w-[1260px] flex-col gap-6">
-        <header className="flex flex-col gap-4 border-b border-border pb-4 md:flex-row md:items-end md:justify-between">
+        <header className="flex flex-col gap-4 border-b border-border/70 pb-4 md:flex-row md:items-end md:justify-between">
           <div className="min-w-0">
             <p className={sectionLabel}>{todayLabel()}</p>
-            <h1 className="mt-1 text-2xl font-semibold tracking-tight text-balance text-foreground">
+            <h1 className="mt-1 text-2xl font-semibold tracking-[-0.02em] text-balance text-foreground">
               {greeting}
             </h1>
           </div>
@@ -129,10 +131,12 @@ export function TodaySurface(): ReactNode {
               generating={generateBriefPending}
               error={generateBrief.error}
               loadError={dailyBrief.error}
+              detectionError={cliDetection.error}
               providersReady={providersReady}
-              settingsLoading={modelSettings.isPending}
+              settingsLoading={cliDetection.isPending}
               onGenerate={() => generateBriefMutate()}
               onRetry={() => void dailyBrief.refetch()}
+              onRetryDetection={() => void cliDetection.refetch()}
               onConfigure={() => navigate({ kind: 'settings', section: 'ai-providers' })}
             />
 

@@ -7,6 +7,7 @@ export interface CommandContext {
   forward: () => void
   openPalette: () => void
   openTaskCreate: () => void
+  toggleSidebar?: () => void
 }
 
 /**

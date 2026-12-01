@@ -14,20 +14,32 @@ import { type EmbedStatus, embedStatusSchema } from './model'
  * Every call funnels through the validated `call()` boundary; the UI and the
  * pipeline never reach for the bridge directly.
  *
- * Generation/storage split: `embedTexts` turns text into vectors (fastembed),
- * while `embedApply`/`embedDelete`/`embedClear` write the `chunk_embeddings` +
- * `chunk_vectors` projection (the rowid coupling that `db_batch` can't express).
+ * Asymmetric native boundary: `embedQuery` encodes a search query with the
+ * query prompt and returns its vector for KNN, while `embedChunks` encodes
+ * document chunks with the document prompt and persists `chunk_embeddings` +
+ * `chunk_vectors` directly in Rust so batch vectors never cross IPC back to JS.
  */
 
-/** One freshly-embedded content chunk to persist. */
-export interface EmbeddedChunkInput {
-  chunkId: string
-  contentHash: string
-  modelId: string
-  vector: number[]
-}
+const chunkToEmbedSchema = z.object({
+  chunkId: z.string().min(1),
+  contentHash: z.string().min(1),
+  text: z.string(),
+})
 
-const vectorsSchema = z.array(z.array(z.number()))
+/** One content chunk to embed with the document prompt and persist natively. */
+export type ChunkToEmbed = z.infer<typeof chunkToEmbedSchema>
+
+const embedQueryPayloadSchema = z.object({
+  text: z.string(),
+})
+
+const embedChunksPayloadSchema = z.object({
+  expectedDatabasePath: z.string().min(1),
+  expectedGeneration: z.number().int().nonnegative(),
+  chunks: z.array(chunkToEmbedSchema),
+})
+
+const vectorSchema = z.array(z.number())
 
 /** Exact active connection an asynchronous embedding pass is bound to. */
 export type EmbeddingDatabaseIdentity = DatabaseIdentity
@@ -66,17 +78,26 @@ export function embedEnsure(): Promise<EmbedStatus> {
   return call('embed_ensure', {}, embedStatusSchema)
 }
 
-/** Embed a batch of texts → vectors. Rejects unless the runtime is `ready`. */
-export function embedTexts(texts: readonly string[]): Promise<number[][]> {
-  return call('embed_texts', { texts }, vectorsSchema)
+/** Embed a search query with the query prompt → vector. Rejects unless `ready`. */
+export function embedQuery(text: string): Promise<number[]> {
+  const payload = embedQueryPayloadSchema.parse({ text })
+  return call('embed_query', payload, vectorSchema)
 }
 
-/** Persist a batch of embedded chunks (upsert per chunk+model). */
-export function embedApply(
+/**
+ * Embed a batch of content chunks with the document prompt and persist them
+ * atomically in Rust (`chunk_embeddings` + `chunk_vectors`). Returns the number
+ * of embedded chunks persisted.
+ */
+export function embedChunks(
   identity: DatabaseIdentity,
-  chunks: readonly EmbeddedChunkInput[],
+  chunks: readonly ChunkToEmbed[],
 ): Promise<number> {
-  return call('embed_apply', { ...expectedDatabaseArgs(identity), chunks }, affectedSchema)
+  const payload = embedChunksPayloadSchema.parse({
+    ...expectedDatabaseArgs(identity),
+    chunks,
+  })
+  return call('embed_chunks', payload, affectedSchema)
 }
 
 /** Drop embeddings for content chunks that no longer exist (pruning). */

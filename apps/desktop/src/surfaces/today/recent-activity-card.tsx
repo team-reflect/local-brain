@@ -62,7 +62,7 @@ export function RecentActivityCard(props: RecentActivityCardProps): ReactNode {
                   <button
                     type="button"
                     onClick={() => props.onOpenInteraction(interaction.id)}
-                    className="flex w-full items-center justify-between gap-2.5 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-secondary/60"
+                    className="flex w-full cursor-default select-none items-center justify-between gap-2.5 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-foreground/[0.045]"
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       <InteractionChannelIcon kind={interaction.kind} />

@@ -1,0 +1,47 @@
+[package]
+name = "brain-calendar"
+version = "0.1.0"
+edition = "2021"
+description = "Live read-only Apple Calendar (EventKit) bridge for Local Brain desktop and CLI"
+
+[dependencies]
+serde = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = { workspace = true }
+objc2 = { workspace = true }
+objc2-app-kit = { workspace = true, features = [
+  "std",
+  "NSColor",
+  "NSColorSpace",
+  "objc2-core-foundation",
+] }
+objc2-event-kit = { workspace = true, features = [
+  "std",
+  "EKCalendar",
+  "EKCalendarItem",
+  "EKEvent",
+  "EKEventStore",
+  "EKObject",
+  "EKParticipant",
+  "EKSource",
+  "EKTypes",
+  "block2",
+  "objc2-app-kit",
+] }
+objc2-foundation = { workspace = true, features = [
+  "std",
+  "NSArray",
+  "NSDate",
+  "NSEnumerator",
+  "NSError",
+  "NSNotification",
+  "NSObject",
+  "NSOperation",
+  "NSString",
+  "NSURL",
+  "block2",
+] }
+
+[dev-dependencies]
+serde_json = { workspace = true }

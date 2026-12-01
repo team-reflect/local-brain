@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { EMBEDDING_MODEL_ID } from '../embeddings/model'
 import { setBridge } from '../ipc/bridge'
 import { retrieve } from './retrieve'
 
@@ -13,7 +14,7 @@ import { retrieve } from './retrieve'
 
 interface BridgeOptions {
   /** Runtime status the mocked `embed_status` reports. */
-  status?: 'ready' | 'uninitialized' | 'throw'
+  status?: 'ready' | 'uninitialized' | 'unsupported' | 'throw'
   /** Value of the `embeddings.enabled` setting (default: enabled). */
   enabled?: boolean
 }
@@ -51,13 +52,14 @@ function installBridge(options: BridgeOptions = {}) {
       commands.push(command)
       if (command === 'embed_status') {
         if (options.status === 'throw') return Promise.reject(new Error('no runtime'))
+        if (options.status === 'unsupported') return Promise.resolve({ status: 'unsupported' })
         return Promise.resolve(
           options.status === 'ready'
-            ? { status: 'ready', model: 'all-MiniLM-L6-v2' }
+            ? { status: 'ready', model: EMBEDDING_MODEL_ID }
             : { status: 'uninitialized' },
         )
       }
-      if (command === 'embed_texts') return Promise.resolve([[0.1, 0.2, 0.3]])
+      if (command === 'embed_query') return Promise.resolve([0.1, 0.2, 0.3])
       if (command === 'db_query') {
         const sql = String((args as { sql: string }).sql)
         // The `embeddings.enabled` kill-switch read (defaults to enabled here).
@@ -86,9 +88,9 @@ function installEmptyKnnBridge() {
   setBridge({
     invoke: (command, args) => {
       if (command === 'embed_status') {
-        return Promise.resolve({ status: 'ready', model: 'all-MiniLM-L6-v2' })
+        return Promise.resolve({ status: 'ready', model: EMBEDDING_MODEL_ID })
       }
-      if (command === 'embed_texts') return Promise.resolve([[0.1, 0.2, 0.3]])
+      if (command === 'embed_query') return Promise.resolve([0.1, 0.2, 0.3])
       if (command === 'db_query') {
         const sql = String((args as { sql: string }).sql)
         if (sql.includes('settings')) return Promise.resolve([{ valueJson: 'true' }])
@@ -115,6 +117,14 @@ describe('retrieve modes', () => {
     installBridge({ status: 'uninitialized' })
     const result = await retrieve('quarterly planning', { mode: 'hybrid' })
     expect(result.semanticAvailable).toBe(false)
+    expect(result.chunks.every((c) => c.chunkId.startsWith('l') || c.chunkId === 'shared')).toBe(true)
+  })
+
+  it('hybrid degrades to lexical when the runtime is unsupported', async () => {
+    const commands = installBridge({ status: 'unsupported' })
+    const result = await retrieve('quarterly planning', { mode: 'hybrid' })
+    expect(result.semanticAvailable).toBe(false)
+    expect(commands).not.toContain('embed_query')
     expect(result.chunks.every((c) => c.chunkId.startsWith('l') || c.chunkId === 'shared')).toBe(true)
   })
 
@@ -156,7 +166,7 @@ describe('retrieve modes', () => {
           if (command === 'embed_status') {
             return Promise.resolve(
               config.status === 'ready'
-                ? { status: 'ready', model: 'all-MiniLM-L6-v2' }
+                ? { status: 'ready', model: EMBEDDING_MODEL_ID }
                 : { status: 'uninitialized' },
             )
           }
@@ -201,19 +211,19 @@ describe('retrieve modes', () => {
   it('hybrid starts lexical FTS before waiting for semantic embedding', async () => {
     const events: string[] = []
     let resolveLexical: ((rows: unknown[]) => void) | undefined
-    let resolveEmbedding: ((vectors: number[][]) => void) | undefined
+    let resolveEmbedding: ((vector: number[]) => void) | undefined
     const embeddingStarted = new Promise<void>((resolve) => {
       setBridge({
         invoke: (command, args) => {
           if (command === 'embed_status') {
             events.push('status')
-            return Promise.resolve({ status: 'ready', model: 'all-MiniLM-L6-v2' })
+            return Promise.resolve({ status: 'ready', model: EMBEDDING_MODEL_ID })
           }
-          if (command === 'embed_texts') {
+          if (command === 'embed_query') {
             events.push('embed-start')
             resolve()
-            return new Promise<number[][]>((resolveVectors) => {
-              resolveEmbedding = resolveVectors
+            return new Promise<number[]>((resolveVector) => {
+              resolveEmbedding = resolveVector
             })
           }
           if (command === 'db_query') {
@@ -246,7 +256,7 @@ describe('retrieve modes', () => {
     expect(lexicalIndex).toBeLessThan(embedStartIndex)
 
     resolveLexical?.([lexicalRow('l1', -4)])
-    resolveEmbedding?.([[0.1, 0.2, 0.3]])
+    resolveEmbedding?.([0.1, 0.2, 0.3])
     const result = await resultPromise
 
     expect(result.semanticAvailable).toBe(true)
@@ -259,8 +269,8 @@ describe('retrieve modes', () => {
     function installBoostBridge() {
       setBridge({
         invoke: (command, args) => {
-          if (command === 'embed_status') return Promise.resolve({ status: 'ready', model: 'all-MiniLM-L6-v2' })
-          if (command === 'embed_texts') return Promise.resolve([[0.1, 0.2, 0.3]])
+          if (command === 'embed_status') return Promise.resolve({ status: 'ready', model: EMBEDDING_MODEL_ID })
+          if (command === 'embed_query') return Promise.resolve([0.1, 0.2, 0.3])
           if (command === 'db_query') {
             const sql = String((args as { sql: string }).sql)
             if (sql.includes('settings')) return Promise.resolve([{ valueJson: 'true' }])
@@ -302,7 +312,7 @@ describe('retrieve modes', () => {
     expect(result.semanticAvailable).toBe(false)
     // The kill-switch must short-circuit before any embed work touches vectors.
     expect(commands).not.toContain('embed_status')
-    expect(commands).not.toContain('embed_texts')
+    expect(commands).not.toContain('embed_query')
     expect(result.chunks.every((c) => c.chunkId.startsWith('l') || c.chunkId === 'shared')).toBe(true)
   })
 
@@ -310,7 +320,7 @@ describe('retrieve modes', () => {
     const commands = installBridge({ status: 'ready', enabled: false })
     const result = await retrieve('quarterly planning', { mode: 'semantic' })
     expect(result.semanticAvailable).toBe(false)
-    expect(commands).not.toContain('embed_texts')
+    expect(commands).not.toContain('embed_query')
   })
 
   it('hybrid does not run semantic KNN for a whitespace-only query', async () => {
@@ -320,7 +330,7 @@ describe('retrieve modes', () => {
     // not claim semantic availability just because the runtime is ready.
     expect(result.semanticAvailable).toBe(false)
     expect(commands).not.toContain('embed_status')
-    expect(commands).not.toContain('embed_texts')
+    expect(commands).not.toContain('embed_query')
   })
 
   it('hybrid degrades to lexical when KNN yields no neighbours within cutoff', async () => {
@@ -347,7 +357,7 @@ describe('retrieve modes', () => {
     const result = await retrieve('   ', { mode: 'semantic' })
     expect(result.semanticAvailable).toBe(false)
     expect(result.chunks).toEqual([])
-    expect(commands).not.toContain('embed_texts')
+    expect(commands).not.toContain('embed_query')
   })
 
   it('browses by filter when there is no query, without consulting embeddings', async () => {
@@ -355,7 +365,7 @@ describe('retrieve modes', () => {
     const result = await retrieve('', { recordTypes: ['document'] })
     // A query-less browse never embeds — there is nothing to embed.
     expect(commands).not.toContain('embed_status')
-    expect(commands).not.toContain('embed_texts')
+    expect(commands).not.toContain('embed_query')
     expect(result.semanticAvailable).toBe(false)
     expect(result.chunks.length).toBeGreaterThan(0)
     // Browse hits carry their record date so the model can reason about freshness.
@@ -374,7 +384,7 @@ describe('retrieve modes', () => {
     const result = await retrieve('quarterly planning', { sort: 'recency' })
     expect(result.semanticAvailable).toBe(false)
     expect(commands).not.toContain('embed_status')
-    expect(commands).not.toContain('embed_texts')
+    expect(commands).not.toContain('embed_query')
     expect(result.chunks.length).toBeGreaterThan(0)
   })
 })

@@ -13,7 +13,7 @@ use crate::store::{apply_chunks_lenient, prune_orphans, EmbeddedChunk};
 use crate::{EmbedError, MODEL_ID};
 
 /// Maximum number of `content_hash -> vector` entries cached in memory during a
-/// single backfill run to avoid redundant ONNX inference on duplicate chunk text.
+/// single backfill run to avoid redundant model inference on duplicate chunk text.
 const MAX_RUN_VECTOR_CACHE: usize = 4096;
 
 /// Summary returned by [`embed_pending_chunks`].
@@ -92,7 +92,7 @@ pub fn embed_pending_chunks(
 ///
 /// Pending chunks are fetched in cursor-paginated batches of `batch_size` so
 /// memory stays bounded regardless of database size. If a chunk is modified or
-/// deleted concurrently during ONNX inference, that individual chunk is skipped
+/// deleted concurrently during model inference, that individual chunk is skipped
 /// rather than aborting the backfill run.
 pub fn embed_pending_chunks_with_progress<E: TextEmbedder>(
     conn: &mut Connection,
@@ -140,7 +140,7 @@ pub fn embed_pending_chunks_with_progress<E: TextEmbedder>(
             *rem = rem.saturating_sub(batch.len());
         }
 
-        // Deduplicate identical `content_hash`es before running ONNX inference
+        // Deduplicate identical `content_hash`es before running model inference
         // to save compute while still persisting the vector for every pending
         // chunk row so CLI and Desktop agree 100% on coverage.
         let mut unique_hashes: Vec<String> = Vec::new();
@@ -164,7 +164,7 @@ pub fn embed_pending_chunks_with_progress<E: TextEmbedder>(
         }
 
         if !unique_texts.is_empty() {
-            let computed = embedder.embed_batch(&unique_texts)?;
+            let computed = embedder.embed_documents(&unique_texts)?;
             if computed.len() != unique_hashes.len() {
                 return Err(EmbedError::Model(format!(
                     "embedder returned {} vectors for {} unique texts",
@@ -242,17 +242,17 @@ mod tests {
     }
 
     impl TextEmbedder for CountingFakeEmbedder {
-        fn embed_batch(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedError> {
-            let mut out = Vec::with_capacity(texts.len());
-            for text in texts {
-                self.inferred_texts.push(text.clone());
-                let mut vec = vec![0.0f32; VECTOR_DIM];
-                let first_byte = text.bytes().next().unwrap_or(1) as f32;
-                vec[0] = 1.0;
-                vec[1] = first_byte / 255.0;
-                out.push(vec);
-            }
-            Ok(out)
+        fn embed_document(&mut self, text: &str) -> Result<Vec<f32>, EmbedError> {
+            self.inferred_texts.push(text.to_string());
+            let mut vec = vec![0.0f32; VECTOR_DIM];
+            let first_byte = text.bytes().next().unwrap_or(1) as f32;
+            vec[0] = 1.0;
+            vec[1] = first_byte / 255.0;
+            Ok(vec)
+        }
+
+        fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, EmbedError> {
+            self.embed_document(text)
         }
     }
 
@@ -379,7 +379,7 @@ mod tests {
         }
 
         impl TextEmbedder for MutatingEmbedder {
-            fn embed_batch(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedError> {
+            fn embed_document(&mut self, _text: &str) -> Result<Vec<f32>, EmbedError> {
                 if !self.mutated {
                     self.mutated = true;
                     let concurrent = brain_schema::open_and_migrate(&self.db_path).unwrap();
@@ -395,7 +395,11 @@ mod tests {
                         .unwrap();
                 }
 
-                Ok(texts.iter().map(|_| unit_vector(1.0)).collect())
+                Ok(unit_vector(1.0))
+            }
+
+            fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, EmbedError> {
+                self.embed_document(text)
             }
         }
 

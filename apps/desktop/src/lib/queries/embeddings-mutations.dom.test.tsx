@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { type EmbedStatus, setBridge } from '@local-brain/core'
+import { EMBEDDING_MODEL_ID, type EmbedStatus, setBridge } from '@local-brain/core'
 import { renderHook, waitFor } from '@testing-library/react'
 import { EMBEDDINGS_STATUS_KEY } from './embeddings'
 import {
@@ -21,9 +21,9 @@ import {
  * failed run still refreshes the cache immediately.
  */
 
-/** A bridge whose runtime is `ready` with one pending chunk, but `embed_texts` fails. */
+/** A bridge whose runtime is `ready` with one pending chunk, but `embed_chunks` fails. */
 function installEmbeddingMutationBridge(
-  ensure: EmbedStatus = { status: 'ready', model: 'm' },
+  ensure: EmbedStatus = { status: 'ready', model: EMBEDDING_MODEL_ID },
   options: { failEmbed?: boolean } = { failEmbed: true },
 ) {
   const commands: string[] = []
@@ -38,13 +38,12 @@ function installEmbeddingMutationBridge(
         case 'embed_ensure':
           return Promise.resolve(ensure)
         case 'embed_clear':
-        case 'embed_apply':
         case 'embed_delete':
           return Promise.resolve(0)
-        case 'embed_texts':
+        case 'embed_chunks':
           return options.failEmbed
-            ? Promise.reject(new Error('onnx blew up'))
-            : Promise.resolve(((args as { texts: string[] }).texts ?? []).map(() => []))
+            ? Promise.reject(new Error('llama runtime blew up'))
+            : Promise.resolve(((args as { chunks?: unknown[] }).chunks ?? []).length)
         case 'db_query': {
           const sql = String((args as { sql?: unknown }).sql ?? '')
           if (sql.includes('from "chunk_embeddings"')) return Promise.resolve([]) // no orphans
@@ -98,7 +97,7 @@ describe('embedding mutation invalidation', () => {
 
   it('manual backfill invalidates status, records today, and does not clear vectors', async () => {
     const bridge = installEmbeddingMutationBridge(
-      { status: 'ready', model: 'm' },
+      { status: 'ready', model: EMBEDDING_MODEL_ID },
       { failEmbed: false },
     )
     const { result, invalidate } = renderWithClient(() => useBackfillEmbeddingsNow())
@@ -106,7 +105,7 @@ describe('embedding mutation invalidation', () => {
     result.current.mutate()
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
-    expect(bridge.commands).toContain('embed_texts')
+    expect(bridge.commands).toContain('embed_chunks')
     expect(bridge.commands).not.toContain('embed_clear')
     expect(bridge.persistedDay()).toBe(todayLocalDayKey())
     expect(invalidate).toHaveBeenCalledWith({ queryKey: EMBEDDINGS_STATUS_KEY })

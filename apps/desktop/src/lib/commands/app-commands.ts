@@ -18,6 +18,13 @@ export const APP_COMMANDS: readonly AppCommand[] = [
   { id: 'go.brain', title: 'Brain settings', keywords: ['workspace', 'switch', 'brains', 'picker'], keybinding: 'Mod-Shift-B', run: (c) => c.navigate({ kind: 'settings', section: 'brain' }) },
   { id: 'palette.open', title: 'Open command palette', keybinding: 'Mod-k', run: (c) => c.openPalette() },
   {
+    id: 'view.toggleSidebar',
+    title: 'Toggle sidebar',
+    keywords: ['sidebar', 'navigation', 'panel'],
+    keybinding: 'Mod-\\',
+    run: (c) => c.toggleSidebar?.(),
+  },
+  {
     id: 'task.create',
     title: 'Create task',
     keywords: ['new task', 'add task', 'todo'],

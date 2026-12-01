@@ -1,18 +1,44 @@
 import type { ReactNode } from 'react'
-import { Database, KeyRound, Terminal, Sparkles } from 'lucide-react'
+import { Cpu, Database, Sparkles, Terminal } from 'lucide-react'
+import type { CliAiDetection } from '@local-brain/core'
 import {
+  useCliAiDetection,
   useCompleteFirstRun,
   useDatabasePath,
   useFirstRun,
-  useModelStatus,
 } from '../lib/queries'
 import { useRouter } from '../routing/router'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog'
 
+function cliAiSummary(
+  detection: CliAiDetection | undefined,
+  isPending: boolean,
+  isError: boolean,
+): string {
+  if (isPending && !detection) {
+    return 'Checking for locally installed Claude CLI or Codex CLI…'
+  }
+  if (isError && !detection) {
+    return 'Could not check local AI CLIs. Review AI settings.'
+  }
+  const claudeReady = Boolean(detection?.claude.available)
+  const codexReady = Boolean(detection?.codex.available)
+  if (claudeReady && codexReady) {
+    return 'Claude CLI and Codex CLI detected and ready.'
+  }
+  if (claudeReady) {
+    return 'Claude CLI detected and ready.'
+  }
+  if (codexReady) {
+    return 'Codex CLI detected and ready.'
+  }
+  return 'Install and sign in to Claude CLI or Codex CLI to enable Chat and Daily Brief.'
+}
+
 /**
  * First-run onboarding (Plan 09). Shown once on a fresh install: it confirms
- * where the local brain lives, the model-boundary status for extraction, and how to
- * start — set an AI provider or drive it from the `brain` CLI.
+ * where the local brain lives, auto-detected Claude/Codex CLI availability, and
+ * how to drive the brain from the `brain` CLI.
  * Dismissing it sets a settings flag so it never reappears.
  *
  * Built on the shared {@link Dialog} primitive, so focus trap, focus restore, and
@@ -24,7 +50,7 @@ export function FirstRun(): ReactNode {
   const firstRun = useFirstRun()
   const complete = useCompleteFirstRun()
   const dbPath = useDatabasePath()
-  const model = useModelStatus()
+  const cliDetection = useCliAiDetection()
   const { navigate } = useRouter()
 
   // Only show once we know it hasn't been completed (avoid a flash while loading).
@@ -66,12 +92,11 @@ export function FirstRun(): ReactNode {
             </span>
           </li>
           <li className="flex items-start gap-2.5">
-            <KeyRound className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+            <Cpu className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
             <span>
-              <span className="font-medium text-foreground">Bring your own model (optional)</span>
+              <span className="font-medium text-foreground">Local AI CLI (optional)</span>
               <span className="mt-0.5 block text-muted-foreground">
-                Extraction stays off until you add an AI provider.{' '}
-                {model.data?.configured ? 'A model is configured.' : 'No model is configured yet.'}
+                {cliAiSummary(cliDetection.data, cliDetection.isPending, cliDetection.isError)}
               </span>
             </span>
           </li>
@@ -97,7 +122,7 @@ export function FirstRun(): ReactNode {
             }}
             className="text-sm text-muted-foreground hover:text-foreground"
           >
-            Set up an AI provider
+            AI settings
           </button>
           <button
             type="button"

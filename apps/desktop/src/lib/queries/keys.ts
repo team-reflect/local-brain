@@ -98,6 +98,16 @@ export const queryKeys = {
 
   modelStatus: () => ['model-status'] as const,
   modelSettings: () => ['model-settings'] as const,
+  chatSettings: () => ['chat-settings'] as const,
+  cliAiDetection: () => ['cli-ai-detection'] as const,
+  calendar: () => ['calendar'] as const,
+  calendarAuthorization: () => ['calendar', 'authorization'] as const,
+  calendarSettings: () => ['calendar', 'settings'] as const,
+  calendars: () => ['calendar', 'calendars'] as const,
+  calendarLiveEvents: (days?: number, calendarIds?: readonly string[]) =>
+    days === undefined || calendarIds === undefined
+      ? (['calendar', 'live-events'] as const)
+      : (['calendar', 'live-events', days, calendarIds] as const),
   databasePath: () => ['database-path'] as const,
   appVersion: () => ['app-version'] as const,
   cliStatus: () => ['cli-status'] as const,

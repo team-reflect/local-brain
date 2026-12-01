@@ -14,6 +14,7 @@ export {
   trimToNull,
 } from './text/normalize'
 export { sanitizeSnippet, type SanitizeSnippetOptions } from './text/sanitize-snippet'
+export { formatInteractionNotes } from './text/format-interaction-notes'
 
 export * from './ipc'
 export * from './db'
@@ -25,6 +26,7 @@ export * from './domains/suggestions'
 export * from './domains/tasks'
 export * from './domains/documents'
 export * from './domains/interactions'
+export * from './domains/calendar'
 export * from './domains/assets'
 export * from './domains/organizations'
 export * from './domains/sources'

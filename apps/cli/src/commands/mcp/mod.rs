@@ -29,6 +29,13 @@ impl WarmEmbedder {
         conn: &Connection,
     ) -> Option<&mut brain_embed::LocalEmbedder> {
         if matches!(self, Self::Uninitialized) {
+            if !brain_embed::supported() {
+                eprintln!(
+                    "brain mcp: local embeddings unsupported on this platform/CPU, using lexical search"
+                );
+                *self = Self::Unavailable;
+                return None;
+            }
             if !brain_embed::has_embeddings(conn).unwrap_or(false) {
                 return None;
             }

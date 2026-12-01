@@ -24,7 +24,7 @@ export function NetworkDetailDrawer({
     <Drawer open direction="right" onOpenChange={(next) => (next ? undefined : onClose())}>
       <DrawerContent
         className={cn(
-          'h-full max-h-full max-w-none rounded-none rounded-l-lg border-y-0 border-r-0 bg-popover text-popover-foreground shadow-[0_18px_48px_rgba(2,6,23,0.22)] sm:max-w-none',
+          'h-full max-h-full max-w-none rounded-none rounded-l-2xl text-popover-foreground sm:max-w-none',
           detail.kind === 'organization'
             ? 'w-[min(52rem,calc(100vw-4rem))] min-w-[44rem]'
             : 'w-[min(40rem,calc(100vw-4rem))] min-w-[36rem]',
@@ -37,7 +37,7 @@ export function NetworkDetailDrawer({
           onClick={onClose}
           aria-label="Close details"
           title="Close"
-          className="absolute right-3 top-3 z-10 inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+          className="absolute right-3 top-3 z-10 inline-flex size-8 cursor-default select-none items-center justify-center rounded-md text-muted-foreground transition-[color,background-color,transform] duration-100 hover:bg-foreground/[0.06] hover:text-foreground active:scale-[0.985]"
         >
           <X className="size-4" />
         </button>

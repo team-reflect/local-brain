@@ -1,6 +1,6 @@
 import { sql } from 'kysely'
 import { db } from '../db/client'
-import { embedStatus, embedTexts } from '../embeddings/commands'
+import { embedQuery, embedStatus } from '../embeddings/commands'
 import { isEmbedReady } from '../embeddings/model'
 import { semanticHits } from '../embeddings/semantic'
 import { isEmbeddingsEnabled } from '../embeddings/status'
@@ -274,8 +274,8 @@ export async function semanticChunkCandidates(
     if (!(await isEmbeddingsEnabled())) return null
     const status = await embedStatus()
     if (!isEmbedReady(status)) return null
-    const [vector] = await embedTexts([query])
-    if (!vector?.length) return null
+    const vector = await embedQuery(query)
+    if (vector.length === 0) return null
     const hits = await semanticHits(vector, {
       limit: limit * 2,
       filters,

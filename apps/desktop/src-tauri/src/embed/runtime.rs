@@ -1,17 +1,26 @@
-//! In-process local embedding runtime state backed by [`brain_embed::LocalEmbedder`].
+//! In-process local embedding runtime state backed by [`brain_embed::LocalEmbedder`]
+//! (`llama-cpp-2` + EmbeddingGemma 300M Q8_0, 256-dim, asymmetric query/document
+//! prompts).
 //!
-//! The model (`all-MiniLM-L6-v2`, 384-dim) is downloaded on demand into app
-//! data via [`LocalEmbedder::download_missing_with_progress`] and loaded off
-//! the UI thread. Every failure degrades to a reported `Failed` status so
-//! semantic search never takes the desktop app down.
+//! The model (~334 MB GGUF) is downloaded on demand into app data (or reused
+//! read-only from Reflect Desktop's cache when present) and loaded off the UI
+//! thread. Every failure degrades to a reported `Failed` or `Unsupported` status
+//! so semantic search never takes the desktop app down.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use brain_embed::{LocalEmbedder, MODEL_ID};
-use serde::Serialize;
+use brain_embed::{
+    download_model, remove_other_models, supported, EmbeddedChunk, LocalEmbedder, MODEL_ID,
+    MODEL_SIZE,
+};
+use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
+
+/// How many newly-downloaded bytes accumulate between progress updates.
+const PROGRESS_STEP: u64 = 1024 * 1024;
 
 /// Byte counts for an active model download. Absent until the download starts;
 /// after the last byte it stays at 100% through the model-load phase.
@@ -32,16 +41,29 @@ pub struct ByteProgress {
 pub enum EmbedStatus {
     /// No model loaded yet; `embed_ensure` will download/load it.
     Uninitialized,
-    /// Download/load in progress (first run downloads ~90MB). The runtime keeps
-    /// the latest byte counts so polls report real progress.
+    /// Download/load in progress (first run downloads ~334 MB). The runtime
+    /// keeps the latest byte counts so polls report real progress.
     Loading {
         #[serde(skip_serializing_if = "Option::is_none")]
         progress: Option<ByteProgress>,
     },
-    /// `embed_texts` is ready; `model` is recorded per vector (rebuild key).
+    /// `embed_query` / `embed_chunks` are ready; `model` is recorded per vector.
     Ready { model: String },
     /// Load failed; semantic search is unavailable (lexical still works).
     Failed { message: String },
+    /// This platform or CPU cannot run the local embedding runtime (e.g. Intel
+    /// macOS or an x86_64 CPU without AVX2/FMA/F16C).
+    Unsupported,
+}
+
+/// One pending content chunk sent from the TS backfill pipeline to
+/// `embed_chunks`. Vectors never cross the IPC bridge.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChunkToEmbed {
+    pub chunk_id: String,
+    pub content_hash: String,
+    pub text: String,
 }
 
 #[derive(Default)]
@@ -51,8 +73,9 @@ pub(super) enum Runtime {
     Loading {
         progress: Option<ByteProgress>,
     },
-    // `LocalEmbedder::embed_texts` takes `&mut self`, so the model sits behind
-    // its own Mutex — embed calls serialize, which batching makes irrelevant.
+    // llama.cpp's context encode takes `&mut self`, so the model sits behind
+    // its own Mutex. `embed_chunks` locks per unique chunk so interactive
+    // `embed_query` calls can interleave between chunks of a backfill batch.
     Ready(Arc<Mutex<LocalEmbedder>>),
     Failed(String),
 }
@@ -60,6 +83,43 @@ pub(super) enum Runtime {
 /// Process-wide embedding runtime state.
 #[derive(Clone, Default)]
 pub struct EmbedState(Arc<Mutex<Runtime>>);
+
+pub(super) fn unsupported_error() -> AppError {
+    AppError::unknown("the embedding runtime is not supported on this platform")
+}
+
+/// Deduplicate identical `content_hash`es within `chunks`, invoke `embed_one`
+/// once per unique chunk, and assemble `EmbeddedChunk` payloads in the original
+/// order.
+pub(super) fn embed_chunk_batch(
+    chunks: Vec<ChunkToEmbed>,
+    mut embed_one: impl FnMut(&str) -> AppResult<Vec<f32>>,
+) -> AppResult<Vec<EmbeddedChunk>> {
+    let mut vectors_by_hash: HashMap<String, Vec<f32>> = HashMap::new();
+    for chunk in &chunks {
+        if vectors_by_hash.contains_key(&chunk.content_hash) {
+            continue;
+        }
+        let vector = embed_one(&chunk.text)?;
+        vectors_by_hash.insert(chunk.content_hash.clone(), vector);
+    }
+
+    Ok(chunks
+        .into_iter()
+        .map(|chunk| {
+            let vector = vectors_by_hash
+                .get(&chunk.content_hash)
+                .cloned()
+                .unwrap_or_default();
+            EmbeddedChunk {
+                chunk_id: chunk.chunk_id,
+                content_hash: chunk.content_hash,
+                model_id: MODEL_ID.to_string(),
+                vector,
+            }
+        })
+        .collect())
+}
 
 impl EmbedState {
     /// Lock the runtime state, recovering from a poisoned mutex rather than
@@ -77,6 +137,9 @@ impl EmbedState {
 
     /// Snapshot the current runtime status.
     pub fn status(&self) -> EmbedStatus {
+        if !supported() {
+            return EmbedStatus::Unsupported;
+        }
         status_of(&self.lock_state())
     }
 
@@ -93,7 +156,16 @@ impl EmbedState {
 
     /// Ensure the embedding model is downloaded and loaded from `cache_dir`.
     /// Idempotent while `Loading` or `Ready`.
-    pub async fn ensure_loaded(&self, cache_dir: PathBuf) -> EmbedStatus {
+    pub async fn ensure_loaded(
+        &self,
+        app_data_models: PathBuf,
+        cache_dir: PathBuf,
+        hf_home_overridden: bool,
+    ) -> EmbedStatus {
+        if !supported() {
+            return EmbedStatus::Unsupported;
+        }
+
         {
             let mut runtime = self.lock_state();
             match &*runtime {
@@ -104,23 +176,44 @@ impl EmbedState {
             }
         }
 
-        // From here every path — success, download/load failure, or even a
+        // From here every path — success, download error, load failure, even a
         // panicked blocking task — must land the state in Ready or Failed so
         // the runtime can never wedge in Loading.
-        let progress_state = self.clone();
-        let loaded: Result<LocalEmbedder, String> =
-            match tauri::async_runtime::spawn_blocking(move || {
-                LocalEmbedder::download_missing_with_progress(&cache_dir, |downloaded, total| {
-                    progress_state.store_progress(ByteProgress { downloaded, total });
+        let mut stored_bytes: Option<u64> = None;
+        let downloaded = download_model(&cache_dir, |bytes| {
+            // `abs_diff`: the count drops to zero if the server ignores Range
+            // and restarts from byte 0.
+            let due = stored_bytes
+                .is_none_or(|last| bytes.abs_diff(last) >= PROGRESS_STEP || bytes == MODEL_SIZE);
+            if due {
+                stored_bytes = Some(bytes);
+                self.store_progress(ByteProgress {
+                    downloaded: bytes,
+                    total: MODEL_SIZE,
+                });
+            }
+        })
+        .await
+        .map_err(|err| err.to_string());
+
+        let loaded: Result<LocalEmbedder, String> = match downloaded {
+            Ok(path) => {
+                match tauri::async_runtime::spawn_blocking(move || {
+                    let embedder =
+                        LocalEmbedder::load_from_file(&path).map_err(|err| err.to_string())?;
+                    if !hf_home_overridden {
+                        remove_other_models(&app_data_models, &path);
+                    }
+                    Ok(embedder)
                 })
-                .map_err(|err| err.to_string())?;
-                LocalEmbedder::load_with_cache_dir(&cache_dir).map_err(|err| err.to_string())
-            })
-            .await
-            {
-                Ok(result) => result,
-                Err(err) => Err(format!("embedding load task panicked: {err}")),
-            };
+                .await
+                {
+                    Ok(result) => result,
+                    Err(err) => Err(format!("embedding load task panicked: {err}")),
+                }
+            }
+            Err(message) => Err(message),
+        };
 
         let mut runtime = self.lock_state();
         *runtime = match loaded {
@@ -130,20 +223,49 @@ impl EmbedState {
         status_of(&runtime)
     }
 
-    /// Embed a batch of texts into 384-dim vectors off the UI thread.
-    pub async fn embed_texts(&self, texts: Vec<String>) -> AppResult<Vec<Vec<f32>>> {
-        let model = {
-            let runtime = self.lock_state();
-            match &*runtime {
-                Runtime::Ready(model) => Arc::clone(model),
-                _ => return Err(AppError::io("embedding model is not loaded")),
-            }
-        };
+    fn ready_model(&self) -> AppResult<Arc<Mutex<LocalEmbedder>>> {
+        let runtime = self.lock_state();
+        match &*runtime {
+            Runtime::Ready(model) => Ok(Arc::clone(model)),
+            _ => Err(AppError::io("embedding model is not loaded")),
+        }
+    }
+
+    /// Embed a single search query using the query prompt -> 256-dim unit vector.
+    pub async fn embed_query(&self, text: String) -> AppResult<Vec<f32>> {
+        if !supported() {
+            return Err(unsupported_error());
+        }
+        let model = self.ready_model()?;
         tauri::async_runtime::spawn_blocking(move || {
             let mut model = model
                 .lock()
                 .map_err(|_| AppError::io("embedding model lock poisoned"))?;
-            model.embed_texts(&texts).map_err(AppError::from)
+            model
+                .embed_query(&text)
+                .map_err(|err| AppError::io(format!("embedding failed: {err}")))
+        })
+        .await
+        .map_err(|err| AppError::io(format!("embedding task panicked: {err}")))?
+    }
+
+    /// Embed a batch of pending chunks using the document prompt off the UI
+    /// thread, locking per unique chunk so interactive [`Self::embed_query`]
+    /// calls can interleave.
+    pub async fn embed_chunks(&self, chunks: Vec<ChunkToEmbed>) -> AppResult<Vec<EmbeddedChunk>> {
+        if !supported() {
+            return Err(unsupported_error());
+        }
+        let model = self.ready_model()?;
+        tauri::async_runtime::spawn_blocking(move || {
+            embed_chunk_batch(chunks, |text| {
+                let mut guard = model
+                    .lock()
+                    .map_err(|_| AppError::io("embedding model lock poisoned"))?;
+                guard
+                    .embed_document(text)
+                    .map_err(|err| AppError::io(format!("embedding failed: {err}")))
+            })
         })
         .await
         .map_err(|err| AppError::io(format!("embedding task panicked: {err}")))?
@@ -197,7 +319,7 @@ mod tests {
             total: 2,
         });
         assert_eq!(
-            state.status(),
+            status_of(&state.lock_state()),
             EmbedStatus::Loading {
                 progress: Some(ByteProgress {
                     downloaded: 2,
@@ -221,6 +343,50 @@ mod tests {
             downloaded: 10,
             total: 100,
         });
-        assert_eq!(state.status(), EmbedStatus::Uninitialized);
+        assert_eq!(status_of(&state.lock_state()), EmbedStatus::Uninitialized);
+    }
+
+    #[test]
+    fn deduplicates_identical_hashes_and_preserves_order() {
+        let chunks = vec![
+            ChunkToEmbed {
+                chunk_id: "c1".into(),
+                content_hash: "h-shared".into(),
+                text: "Shared text".into(),
+            },
+            ChunkToEmbed {
+                chunk_id: "c2".into(),
+                content_hash: "h-unique".into(),
+                text: "Unique text".into(),
+            },
+            ChunkToEmbed {
+                chunk_id: "c3".into(),
+                content_hash: "h-shared".into(),
+                text: "Shared text".into(),
+            },
+        ];
+
+        let mut inferred = Vec::new();
+        let embedded = embed_chunk_batch(chunks, |text| {
+            inferred.push(text.to_string());
+            Ok(vec![inferred.len() as f32])
+        })
+        .unwrap();
+
+        assert_eq!(inferred, vec!["Shared text", "Unique text"]);
+        assert_eq!(embedded.len(), 3);
+        assert_eq!(embedded[0].chunk_id, "c1");
+        assert_eq!(embedded[0].vector, vec![1.0]);
+        assert_eq!(embedded[1].chunk_id, "c2");
+        assert_eq!(embedded[1].vector, vec![2.0]);
+        assert_eq!(embedded[2].chunk_id, "c3");
+        assert_eq!(embedded[2].vector, vec![1.0]);
+        assert!(embedded.iter().all(|c| c.model_id == MODEL_ID));
+    }
+
+    #[test]
+    fn serializes_unsupported_status_tag() {
+        let value = serde_json::to_value(EmbedStatus::Unsupported).unwrap();
+        assert_eq!(value, serde_json::json!({ "status": "unsupported" }));
     }
 }

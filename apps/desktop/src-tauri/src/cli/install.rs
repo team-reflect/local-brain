@@ -1,12 +1,12 @@
-//! CLI symlink classification, atomic install/uninstall, and PATH/version probing.
+//! CLI symlink classification, atomic install/uninstall, and version probing.
 
 use std::env;
-use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use super::shell_path::target_dir_on_path;
 use super::{CliInstallState, CliStatus};
 use crate::error::{AppError, AppResult};
 
@@ -157,7 +157,7 @@ fn absolutize_symlink_target(link: &Path, target: &Path) -> PathBuf {
     link.parent().unwrap_or_else(|| Path::new(".")).join(target)
 }
 
-fn same_path(first: &Path, second: &Path) -> bool {
+pub(super) fn same_path(first: &Path, second: &Path) -> bool {
     if first == second {
         return true;
     }
@@ -196,41 +196,6 @@ fn symlink_target(path: &Path) -> Option<PathBuf> {
         return None;
     }
     fs::read_link(path).ok()
-}
-
-fn target_dir_on_path(dir: &Path) -> bool {
-    process_path_contains_dir(dir) || shell_path_contains_dir(dir).unwrap_or(false)
-}
-
-fn process_path_contains_dir(dir: &Path) -> bool {
-    let Some(path) = env::var_os("PATH") else {
-        return false;
-    };
-    path_list_contains_dir(dir, &path)
-}
-
-fn shell_path_contains_dir(dir: &Path) -> Option<bool> {
-    let path = login_shell_path()?;
-    Some(path_list_contains_dir(dir, &path))
-}
-
-fn login_shell_path() -> Option<OsString> {
-    let shell = env::var_os("SHELL")
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| OsString::from("/bin/zsh"));
-    let output = Command::new(shell)
-        .args(["-lc", "printf %s \"$PATH\""])
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    Some(OsString::from(String::from_utf8(output.stdout).ok()?))
-}
-
-pub(super) fn path_list_contains_dir(dir: &Path, path: &std::ffi::OsStr) -> bool {
-    env::split_paths(path).any(|entry| same_path(&entry, dir))
 }
 
 fn version_for(binary: &Path) -> Option<String> {

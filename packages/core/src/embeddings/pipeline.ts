@@ -5,12 +5,11 @@ import type { DatabaseIdentity } from '../db/identity'
 import { isAppError } from '../errors'
 import { contentHash } from '../ingest/hash'
 import {
-  type EmbeddedChunkInput,
-  embedApply,
+  type ChunkToEmbed,
+  embedChunks,
   embedClear,
   embedDatabaseIdentity,
   embedDelete,
-  embedTexts,
   isEmbeddingDatabaseIdentityCurrent,
 } from './commands'
 import { EMBEDDING_MODEL_ID } from './model'
@@ -22,12 +21,26 @@ import { EMBEDDING_MODEL_ID } from './model'
  * a chunk is only re-embedded when its text hash (for the current model) has no
  * stored vector, so re-runs after a partial pass are cheap.
  *
- * Generation runs in the Rust runtime (fastembed); this module orchestrates
- * which chunks to embed and persists the results through `embedApply`.
+ * Generation and vector persistence run natively in Rust (`embedChunks`) so
+ * vectors never cross IPC back to JavaScript; this module orchestrates pending
+ * discovery, batching, cooperative cancellation, and optional background pacing.
  */
 
-/** How many chunk texts to embed per `embed_texts` call. */
+/** How many chunk texts to embed per `embed_chunks` call. */
 const EMBED_BATCH = 32
+
+/** Upper bound on background pacing rest between batches. */
+const MAX_PACE_SLEEP_MS = 5_000
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms)
+  })
+}
+
+function defaultNow(): number {
+  return Date.now()
+}
 
 export interface BackfillProgress {
   /** Chunks embedded so far this run. */
@@ -37,12 +50,27 @@ export interface BackfillProgress {
 }
 
 export interface BackfillOptions {
-  modelId?: string
+  /**
+   * Model identifier used for pending-chunk discovery. Must match
+   * {@link EMBEDDING_MODEL_ID}, because native `embed_chunks` always persists
+   * vectors under the runtime's pinned model.
+   */
+  modelId?: typeof EMBEDDING_MODEL_ID
   onProgress?: (progress: BackfillProgress) => void
   /** Abort cooperatively between batches (e.g. semantic search was disabled). */
   isStale?: () => boolean
   /** Bind a larger clear + backfill operation to one captured connection. */
   databaseIdentity?: DatabaseIdentity
+  /**
+   * Rest between batches for the elapsed embed time (capped at 5s) so
+   * background indexing leaves headroom for interactive queries and UI work.
+   * Defaults to `false` so manual rebuilds and tests run at full speed.
+   */
+  pace?: boolean
+  /** Injectable sleep timer for deterministic pacing tests. */
+  sleep?: (ms: number) => Promise<void>
+  /** Injectable millisecond clock for deterministic pacing tests. */
+  now?: () => number
 }
 
 export interface BackfillResult {
@@ -176,6 +204,11 @@ async function assertBackfillCurrent(
  */
 export async function backfillEmbeddings(options: BackfillOptions = {}): Promise<BackfillResult> {
   const modelId = options.modelId ?? EMBEDDING_MODEL_ID
+  if (modelId !== EMBEDDING_MODEL_ID) {
+    throw new Error(
+      `Unsupported embedding modelId "${String(modelId)}": native embed_chunks only persists "${EMBEDDING_MODEL_ID}"`,
+    )
+  }
   const identity = options.databaseIdentity ?? (await embedDatabaseIdentity())
   let pruned = 0
   let done = 0
@@ -191,24 +224,31 @@ export async function backfillEmbeddings(options: BackfillOptions = {}): Promise
 
     const total = pending.length
     options.onProgress?.({ done, total })
+    const sleep = options.sleep ?? defaultSleep
+    const now = options.now ?? defaultNow
 
     for (let i = 0; i < pending.length; i += EMBED_BATCH) {
       await assertBackfillCurrent(identity, options.isStale)
       const chunkBatch = pending.slice(i, i + EMBED_BATCH)
-      const vectors = await embedTexts(chunkBatch.map((chunk) => chunk.text))
-      // Model work is the long await in this loop. Re-check immediately after it
-      // so a brain switch/unmount cannot proceed to a write even before the native
-      // identity guard gets the final say.
-      await assertBackfillCurrent(identity, options.isStale)
-      const payload: EmbeddedChunkInput[] = chunkBatch.map((chunk, index) => ({
+      const payload: ChunkToEmbed[] = chunkBatch.map((chunk) => ({
         chunkId: chunk.chunkId,
         contentHash: chunk.contentHash,
-        modelId,
-        vector: vectors[index] ?? [],
+        text: chunk.text,
       }))
-      await embedApply(identity, payload)
+      const started = now()
+      const embeddedCount = await embedChunks(identity, payload)
+      const elapsed = Math.floor(now() - started)
       done += chunkBatch.length
       options.onProgress?.({ done, total })
+
+      // Re-check staleness immediately after native model + write work so a
+      // disable/unmount/brain-switch exits without sleeping or starting another batch.
+      await assertBackfillCurrent(identity, options.isStale)
+
+      if (options.pace && embeddedCount > 0 && elapsed > 0) {
+        await sleep(Math.min(elapsed, MAX_PACE_SLEEP_MS))
+        await assertBackfillCurrent(identity, options.isStale)
+      }
     }
     return { status: 'completed', embedded: done, pruned }
   } catch (error) {

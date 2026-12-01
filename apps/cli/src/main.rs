@@ -22,6 +22,12 @@ use serde_json::json;
 use output::diag;
 
 fn main() -> ExitCode {
+    // ggml registers every Metal buffer in a residency set and asserts at exit
+    // that none is left, but the embedding model lives for the whole process.
+    // Must run before any other thread starts.
+    #[cfg(target_os = "macos")]
+    std::env::set_var("GGML_METAL_NO_RESIDENCY", "1");
+
     let parsed = cli::Cli::parse();
     let json = parsed.json;
     match cli::run(parsed) {

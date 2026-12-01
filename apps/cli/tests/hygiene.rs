@@ -916,12 +916,12 @@ fn archive_interaction_and_document_cleans_vectors_and_records_provenance() {
                 .unwrap()
         };
         assert_eq!(chunks.len(), 2);
-        let vec_json = format!("[{}]", vec!["0.0"; 384].join(","));
+        let vec_json = format!("[{}]", vec!["0.0"; brain_embed::VECTOR_DIM].join(","));
         for (chunk_id, hash) in chunks {
             conn.execute(
                 "INSERT INTO chunk_embeddings (chunk_id, content_hash, model_id)
-                 VALUES (?1, ?2, 'all-MiniLM-L6-v2')",
-                params![chunk_id, hash],
+                 VALUES (?1, ?2, ?3)",
+                params![chunk_id, hash, brain_embed::MODEL_ID],
             )
             .unwrap();
             let emb_id = conn.last_insert_rowid();

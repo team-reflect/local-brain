@@ -83,7 +83,12 @@ export function DataList<T>({
   }
 
   return (
-    <div className={cn('flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-border', className)}>
+    <div
+      className={cn(
+        'lb-card-elevated flex h-full min-h-0 flex-col overflow-hidden rounded-xl',
+        className,
+      )}
+    >
       {hasError ? (
         <QueryError
           title={errorTitle}
@@ -95,11 +100,15 @@ export function DataList<T>({
       <div className="min-h-0 flex-1 overflow-auto overscroll-contain">
         <table className="w-full border-collapse text-sm">
           <thead>
-          <tr className="border-b border-border bg-secondary/40 text-left">
+          <tr className="border-b border-border/70 text-left">
             {columns.map((column) => (
               <th
                 key={column.key}
-                className={cn('sticky top-0 z-10 bg-secondary/40 px-3 py-2', sectionLabel, column.className)}
+                className={cn(
+                  'sticky top-0 z-10 border-b border-border/70 bg-secondary/70 px-3 py-2 backdrop-blur-md select-none',
+                  sectionLabel,
+                  column.className,
+                )}
               >
                 {column.header}
               </th>
@@ -118,9 +127,9 @@ export function DataList<T>({
                   : undefined
               }
               className={cn(
-                'border-b border-border/60 last:border-b-0',
+                'border-b border-border/55 bg-transparent last:border-b-0',
                 onRowClick
-                  ? 'cursor-pointer transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50'
+                  ? 'cursor-default transition-colors hover:bg-foreground/[0.04] focus-visible:bg-foreground/[0.05]'
                   : undefined,
               )}
             >
@@ -176,7 +185,10 @@ function VirtualDataList<T>({
     <div
       role="table"
       aria-rowcount={rows.length + 1}
-      className={cn('flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-border text-sm', className)}
+      className={cn(
+        'lb-card-elevated flex h-full min-h-0 flex-col overflow-hidden rounded-xl text-sm',
+        className,
+      )}
     >
       {error !== undefined ? (
         <QueryError
@@ -189,7 +201,7 @@ function VirtualDataList<T>({
       <div role="rowgroup">
         <div
           role="row"
-          className="grid border-b border-border bg-secondary/40 text-left"
+          className="grid border-b border-border/70 bg-secondary/70 text-left backdrop-blur-md select-none"
           style={{ gridTemplateColumns }}
         >
           {columns.map((column) => (
@@ -232,9 +244,9 @@ function VirtualDataList<T>({
                     : undefined
                 }
                 className={cn(
-                  'absolute inset-x-0 grid border-b border-border/60 bg-background',
+                  'absolute inset-x-0 grid border-b border-border/55 bg-transparent',
                   clickable
-                    ? 'cursor-pointer transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50'
+                    ? 'cursor-default transition-colors hover:bg-foreground/[0.04] focus-visible:bg-foreground/[0.05]'
                     : undefined,
                 )}
                 style={{

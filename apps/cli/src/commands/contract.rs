@@ -123,7 +123,7 @@ fn contract_commands_read() -> Value {
         },
         "embed": {
             "usage": "brain --json embed [--status] [--batch-size 64] [--limit <n>] [--rebuild]",
-            "returns": "incremental local ONNX embedding backfill summary (modelId, embedded, skipped, pruned, remaining, totalChunks, coveragePct, elapsedMs) or read-only --status summary",
+            "returns": "incremental local embedding backfill summary (modelId, embedded, skipped, pruned, remaining, totalChunks, coveragePct, elapsedMs) or read-only --status summary",
         },
         "retrieve": {
             "usage": "brain --json retrieve [query] [--record-type <type>...] [--kind <interaction-kind>...] [--person <name-or-id>] [--project <name-or-id>] [--after <iso|date>] [--before <iso|date>] [--sort relevance|recency] [--limit 20] [--max-per-record <n>]",
@@ -343,8 +343,8 @@ fn contract_commands_intelligence() -> Value {
             "returns": "AI-ready daily brief context: generatedAt, date, userName, task buckets, waitingItems, recentInteractions (<= now), upcomingEvents (next 14 days), recentChanges, relationshipContext, activeProjects, latestDailyBrief, health, and counts",
         },
         "calendar": {
-            "usage": "brain --json calendar [--after YYYY-MM-DD] [--before YYYY-MM-DD] [--limit 30] [--query <substring>]",
-            "returns": "chronological ascending events and meetings with location, start/end, participants, summary/excerpt, and structured booking/lodging/flight metadata",
+            "usage": "brain --json calendar [--after YYYY-MM-DD] [--before YYYY-MM-DD] [--limit 30] [--query <substring>] [--source auto|live|db] | brain --json calendar calendars",
+            "returns": "chronological ascending events and meetings (live macOS EventKit when enabled & authorized, else SQLite database fallback) with calendarSource, location, start/end, CRM-resolved participants, summary/excerpt, and structured booking/lodging/flight metadata",
         },
         "reportDaily": {
             "usage": "brain --json report daily",

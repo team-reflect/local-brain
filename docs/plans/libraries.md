@@ -34,17 +34,19 @@ See [Design System](../design-system.md).
 
 - **rusqlite:** SQLite access from Rust.
 - **bundled SQLite with FTS5:** lexical search support without relying on system SQLite.
-- **sqlite-vec:** local vector search, following Reflect Open if packaging remains
-  reliable.
-- **fastembed:** local embeddings, with packaging/notarization caveats inherited from
-  Reflect Open.
-- **keyring:** OS keychain access for provider secrets.
+- **sqlite-vec:** local vector search (`chunk_vectors` at 256 dimensions, cosine).
+- **llama-cpp-2 (`llama.cpp`):** local embeddings running EmbeddingGemma 300M `Q8_0`
+  (256-dim Matryoshka), compiled from source via CMake with no prebuilt ONNX Runtime
+  dylib. Replaces `fastembed`; see
+  [TDR 0001](../decisions/0001-llama-cpp-embeddings.md).
+- **reqwest (rustls):** direct resumable SHA-256 model downloads (replaces `hf-hub`).
 - **serde/serde_json:** IPC and CLI JSON.
 - **clap:** CLI command parsing.
 - **jiff:** CLI local date/time handling for Today and daily reports.
 - **blake3:** content hashing for imported documents/interactions and duplicate
   detection.
-- **tempfile:** safe temporary files for tests and import operations.
+- **tempfile:** safe temporary files and isolated working directories for tests, import
+  operations, and local AI CLI runs.
 - **trash:** OS trash integration for user-facing destructive file operations.
 - **ulid:** Rust-side sortable IDs when generated outside SQLite.
 - **notify / notify-debouncer-full:** optional folder watching if folder import becomes
@@ -53,11 +55,15 @@ See [Design System](../design-system.md).
 ## Search and AI
 
 - **FTS5:** first lexical search path.
-- **Local embeddings runtime:** follow Reflect Open's Rust-side embedding direction when
-  possible.
-- **Vercel AI SDK:** BYOK provider calls and streaming from the desktop Chat
-  surface (`ai`, `@ai-sdk/react`, `@ai-sdk/openai`, `@ai-sdk/anthropic`,
-  `@ai-sdk/google`). Do not add a hosted Local Brain model proxy for MVP.
+- **Local embeddings runtime:** `llama-cpp-2` + EmbeddingGemma 300M `Q8_0` (256-dim)
+  in `crates/brain-embed`, shared by desktop and CLI (see
+  [TDR 0001](../decisions/0001-llama-cpp-embeddings.md)).
+- **Vercel AI SDK:** Chat streaming and tool orchestration from the desktop Chat
+  surface (`ai`, `@ai-sdk/react`) via a custom CLI-backed `LanguageModelV3` over Tauri
+  IPC (`cli_ai_detect`, `cli_ai_start`, `cli_ai_cancel`) that invokes auto-detected
+  local Claude CLI (`claude`) or Codex CLI (`codex`) binaries using the user's existing
+  CLI subscription. Do not add per-provider API-key SDK packages or a hosted Local Brain
+  model proxy for MVP.
 
 ## Tooling
 

@@ -47,11 +47,11 @@ export function BriefSections({ content }: { content: string }): ReactNode {
       {primarySection ? (
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center gap-2">
-            <h3 className="text-[13px] font-semibold tracking-tight text-foreground">
+            <h3 className="text-[13px] font-semibold tracking-[-0.01em] text-foreground">
               {primarySection.title}
             </h3>
             {primarySection.bulletCount > 0 ? (
-              <span className="tabular-nums rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
+              <span className="lb-tabular select-none rounded-full border border-border/75 bg-secondary/75 px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
                 {primarySection.bulletCount}
               </span>
             ) : null}
@@ -61,7 +61,7 @@ export function BriefSections({ content }: { content: string }): ReactNode {
       ) : null}
 
       {secondarySections.length > 0 ? (
-        <div className="divide-y divide-border/70 border-t border-border/70 pt-1">
+        <div className="divide-y divide-border/65 border-t border-border/65 pt-1">
           {secondarySections.map((section) => {
             const expanded = openSections.has(section.id)
             return (
@@ -70,7 +70,7 @@ export function BriefSections({ content }: { content: string }): ReactNode {
                   type="button"
                   aria-expanded={expanded}
                   onClick={() => toggleSection(section.id)}
-                  className="flex w-full items-center justify-between gap-2 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-secondary/60"
+                  className="flex w-full cursor-default select-none items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-foreground/[0.045]"
                 >
                   <span className="flex min-w-0 items-center gap-1.5">
                     {expanded ? (
@@ -85,10 +85,10 @@ export function BriefSections({ content }: { content: string }): ReactNode {
                   {section.bulletCount > 0 ? (
                     <span
                       className={cn(
-                        'tabular-nums shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none',
+                        'lb-tabular shrink-0 rounded-full border px-1.5 py-0.5 font-mono text-[10px] leading-none',
                         expanded
-                          ? 'bg-accent text-accent-foreground'
-                          : 'bg-secondary text-muted-foreground',
+                          ? 'border-primary/25 bg-accent/75 text-accent-foreground'
+                          : 'border-border/75 bg-secondary/70 text-muted-foreground',
                       )}
                     >
                       {section.bulletCount}
@@ -116,10 +116,12 @@ export interface DailyBriefPanelProps {
   generating: boolean
   error: Error | null
   loadError: Error | null
+  detectionError?: Error | null
   providersReady: boolean
   settingsLoading: boolean
   onGenerate: () => void
   onRetry: () => void
+  onRetryDetection?: () => void
   onConfigure: () => void
 }
 
@@ -130,10 +132,12 @@ export function DailyBriefPanel({
   generating,
   error,
   loadError,
+  detectionError = null,
   providersReady,
   settingsLoading,
   onGenerate,
   onRetry,
+  onRetryDetection,
   onConfigure,
 }: DailyBriefPanelProps): ReactNode {
   const hasBrief = note !== null
@@ -153,6 +157,18 @@ export function DailyBriefPanel({
         {!generating ? <RefreshCw aria-hidden className="size-3" /> : null}
         {generating ? 'Generating' : 'Regenerate'}
       </Button>
+    ) : detectionError ? (
+      onRetryDetection ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={settingsLoading}
+          onClick={onRetryDetection}
+          className="h-auto px-0 text-[11px] font-medium text-muted-foreground underline-offset-4 hover:bg-transparent hover:text-foreground hover:underline"
+        >
+          Retry AI check
+        </Button>
+      ) : null
     ) : (
       <Button
         size="sm"
@@ -161,7 +177,7 @@ export function DailyBriefPanel({
         onClick={onConfigure}
         className="h-auto px-0 text-[11px] font-medium text-muted-foreground underline-offset-4 hover:bg-transparent hover:text-foreground hover:underline"
       >
-        Add provider
+        Configure AI
       </Button>
     )
   ) : null
@@ -171,9 +187,15 @@ export function DailyBriefPanel({
       {generating ? <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> : null}
       {generating ? 'Generating' : 'Generate'}
     </Button>
+  ) : detectionError ? (
+    onRetryDetection ? (
+      <Button size="sm" variant="outline" disabled={settingsLoading} onClick={onRetryDetection}>
+        Retry AI check
+      </Button>
+    ) : null
   ) : (
     <Button size="sm" variant="primary" disabled={settingsLoading} onClick={onConfigure}>
-      Add provider
+      Configure AI
     </Button>
   )
 
@@ -212,6 +234,15 @@ export function DailyBriefPanel({
         ) : error ? (
           <Alert variant="error" className="mb-3">
             {error.message}
+          </Alert>
+        ) : detectionError ? (
+          <Alert variant="error" className="mb-3">
+            Could not check local AI CLI status.
+            {onRetryDetection ? (
+              <Button className="ml-2" size="sm" variant="outline" onClick={onRetryDetection}>
+                Retry
+              </Button>
+            ) : null}
           </Alert>
         ) : null}
 

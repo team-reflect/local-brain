@@ -560,13 +560,14 @@ impl RetrieveArgs {
 }
 
 impl CalendarArgs {
-    pub fn to_command(&self) -> report::CalendarArgs<'_> {
-        report::CalendarArgs {
+    pub fn to_command(&self) -> Result<report::CalendarArgs<'_>, CliError> {
+        Ok(report::CalendarArgs {
             after: self.after.as_deref(),
             before: self.before.as_deref(),
             limit: self.limit,
             query: self.query.as_deref(),
-        }
+            source: report::CalendarSource::parse(&self.source)?,
+        })
     }
 }
 

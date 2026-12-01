@@ -136,8 +136,8 @@ describe('CommandPalette', () => {
     const ctx = context()
     installFakeBridge({
       respond: (command) => {
-        if (command === 'embed_status') return { status: 'ready', model: 'all-MiniLM-L6-v2' }
-        if (command === 'embed_texts') return [[0.1, 0.2, 0.3]]
+        if (command === 'embed_status') return { status: 'ready', model: 'embeddinggemma-300m-q8_0-d256' }
+        if (command === 'embed_query') return [0.1, 0.2, 0.3]
         return undefined
       },
       query: (sql, params) => {

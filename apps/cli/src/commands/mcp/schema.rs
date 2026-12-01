@@ -118,14 +118,15 @@ pub(super) fn tool_definitions() -> Value {
         },
         {
             "name": "brain_calendar",
-            "description": "Chronological ascending events and meetings with location, start/end, participants, summary/excerpt, and structured booking/lodging/flight metadata.",
+            "description": "Chronological ascending events and meetings (live macOS EventKit when enabled and authorized, or SQLite database fallback) with location, start/end, CRM-resolved participants, summary/excerpt, and structured booking/lodging/flight metadata.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "after": { "type": "string", "description": "Start date or ISO timestamp (defaults to today)." },
                     "before": { "type": "string", "description": "End date or ISO timestamp (defaults to +14 days)." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 200, "default": 30 },
-                    "query": { "type": "string", "description": "Optional substring filter across title, location, summary, details, and participants." }
+                    "query": { "type": "string", "description": "Optional substring filter across title, location, summary, details, and participants." },
+                    "source": { "type": "string", "enum": ["auto", "live", "db"], "default": "auto", "description": "Calendar source: auto (live EventKit when enabled & authorized, else database), live (require EventKit), or db (SQLite only)." }
                 }
             }
         },

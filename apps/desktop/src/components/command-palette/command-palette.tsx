@@ -180,7 +180,7 @@ export function CommandPalette({
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? undefined : handleClose())}>
       <DialogContent
-        className="w-[92vw] max-w-[840px] border-border/90 bg-popover shadow-[0_20px_60px_rgba(2,6,23,0.28)]"
+        className="w-[92vw] max-w-[840px] rounded-2xl"
         aria-label="Search records or run a command"
       >
         <VisuallyHidden.Root>
@@ -190,9 +190,9 @@ export function CommandPalette({
           shouldFilter={false}
           value={selectedValue}
           onValueChange={(value) => setUserSelectedKey(value)}
-          className="bg-popover"
+          className="bg-transparent"
         >
-          <div className="flex items-center gap-2.5 border-b border-border px-4">
+          <div className="flex items-center gap-2.5 border-b border-border/70 px-4">
             <Search aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             <CommandInput
               ref={inputRef}
@@ -204,45 +204,45 @@ export function CommandPalette({
               placeholder="Search records or run a command…"
               className="py-3.5 text-[14px]"
             />
-            <kbd className={cn(keycapClass, 'shrink-0')}>
+            <kbd className={cn(keycapClass, 'shrink-0 select-none')}>
               {trimmed.length > 0 && !commandsOnly ? '⌘↵ Ask' : 'Esc'}
             </kbd>
           </div>
 
           {!commandsOnly ? (
-            <div
-              role="group"
-              aria-label="Filter results by type"
-              className="scrollbar-none flex items-center gap-1 overflow-x-auto border-b border-border/70 bg-background/40 px-3 py-2"
-            >
-              {SPOTLIGHT_FILTERS.map((filter) => {
-                const active = activeFilter === filter.id
-                const count = trimmed.length > 0 ? filterCounts[filter.id] : 0
-                return (
-                  <button
-                    key={filter.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => {
-                      handleFilterChange(filter.id)
-                      inputRef.current?.focus()
-                    }}
-                    className={cn(
-                      'inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
-                      active
-                        ? 'bg-secondary text-foreground shadow-xs ring-1 ring-border/70'
-                        : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
-                    )}
-                  >
-                    <span>{filter.label}</span>
-                    {trimmed.length > 0 && count > 0 ? (
-                      <span className="tabular-nums font-mono text-[10px] text-muted-foreground">
-                        {count}
-                      </span>
-                    ) : null}
-                  </button>
-                )
-              })}
+            <div className="scrollbar-none overflow-x-auto border-b border-border/65 bg-foreground/[0.025] px-3 py-1.5">
+              <div
+                role="group"
+                aria-label="Filter results by type"
+                className="lb-segmented-track inline-flex items-center"
+              >
+                {SPOTLIGHT_FILTERS.map((filter) => {
+                  const active = activeFilter === filter.id
+                  const count = trimmed.length > 0 ? filterCounts[filter.id] : 0
+                  return (
+                    <button
+                      key={filter.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        handleFilterChange(filter.id)
+                        inputRef.current?.focus()
+                      }}
+                      className={cn(
+                        'lb-segmented-item inline-flex shrink-0 cursor-default select-none items-center gap-1.5 px-2.5 py-1 text-xs font-medium',
+                        active && 'lb-segmented-item-active',
+                      )}
+                    >
+                      <span>{filter.label}</span>
+                      {trimmed.length > 0 && count > 0 ? (
+                        <span className="lb-tabular font-mono text-[10px] text-muted-foreground">
+                          {count}
+                        </span>
+                      ) : null}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
           ) : null}
 
@@ -253,14 +253,14 @@ export function CommandPalette({
                   <button
                     type="button"
                     onClick={() => escalateToAsk(trimmed)}
-                    className="flex w-full items-center gap-2.5 rounded-md bg-accent/55 px-2.5 py-2 text-left text-xs text-foreground transition-colors hover:bg-accent"
+                    className="flex w-full cursor-default select-none items-center gap-2.5 rounded-lg border border-primary/20 bg-accent/55 px-2.5 py-2 text-left text-xs text-foreground transition-colors hover:bg-accent/80"
                   >
                     <Sparkles aria-hidden className="size-3.5 shrink-0 text-primary" />
                     <span className="min-w-0 flex-1 truncate">
                       <span className="font-medium text-primary">Ask Brain:</span>{' '}
                       <span className="text-foreground">“{trimmed}”</span>
                     </span>
-                    <kbd className={cn(keycapClass, 'shrink-0 bg-background/80')}>⌘↵</kbd>
+                    <kbd className={cn(keycapClass, 'shrink-0 bg-background/70')}>⌘↵</kbd>
                   </button>
                 </div>
               ) : null}
@@ -284,7 +284,7 @@ export function CommandPalette({
                           key={item.key}
                           value={item.key}
                           onSelect={item.run}
-                          className="items-start gap-2.5 py-2"
+                          className="items-start gap-2.5 py-2 data-[selected=true]:bg-foreground/[0.07]"
                         >
                           <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center text-muted-foreground">
                             {projectDot ? (
@@ -321,7 +321,7 @@ export function CommandPalette({
                         key={item.key}
                         value={item.key}
                         onSelect={item.run}
-                        className="gap-2.5 py-1.5"
+                        className="gap-2.5 py-1.5 data-[selected=true]:bg-foreground/[0.07]"
                       >
                         <Terminal aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
                         <span className="min-w-0 flex-1 truncate">{item.label}</span>
@@ -335,7 +335,7 @@ export function CommandPalette({
 
             <div
               aria-label="Record preview"
-              className="hidden min-h-0 flex-1 flex-col border-l border-border bg-card/40 md:flex"
+              className="hidden min-h-0 flex-1 flex-col border-l border-border/70 bg-foreground/[0.025] md:flex"
             >
               <SpotlightPreviewPane
                 selectedItem={selectedItem}
@@ -345,7 +345,7 @@ export function CommandPalette({
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-3 border-t border-border/80 bg-background/50 px-4 py-2 text-[11px] text-muted-foreground">
+          <div className="flex select-none items-center justify-between gap-3 border-t border-border/70 bg-foreground/[0.025] px-4 py-2 text-[11px] text-muted-foreground">
             <div className="flex items-center gap-3">
               <span className="inline-flex items-center gap-1">
                 <kbd className={keycapClass}>↑↓</kbd>

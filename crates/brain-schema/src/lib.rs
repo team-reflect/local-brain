@@ -23,7 +23,8 @@ pub use manifest::{
     write_brains_manifest_atomic, BrainsManifest, BrainsManifestEntry, BRAINS_MANIFEST_VERSION,
 };
 pub use migrations::{
-    migrate, migrate_to_version, schema_version, validate_migrations, LATEST_SCHEMA_VERSION,
+    migrate, migrate_to_version, schema_version, validate_migrations, EMBEDDING_DIMS,
+    LATEST_SCHEMA_VERSION,
 };
 pub use paths::{
     app_data_dir, bootstrap_brain_root, resolve_brain_root, resolve_brain_root_from_env,

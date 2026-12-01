@@ -279,7 +279,11 @@ pub fn run(cli: Cli) -> Result<(), CliError> {
         }
         Command::Calendar(a) => {
             let conn = db::open_existing(&db_path)?;
-            report::calendar(&conn, json, a.to_command())
+            if a.list_calendars || matches!(a.action, Some(CalendarCommand::Calendars)) {
+                report::calendar_list_calendars(&conn, json)
+            } else {
+                report::calendar(&conn, json, a.to_command()?)
+            }
         }
         Command::Brief { what } => match what {
             BriefCommand::Get(a) => {
@@ -393,5 +397,51 @@ pub fn run(cli: Cli) -> Result<(), CliError> {
             let conn = db::open_existing(&db_path)?;
             graph_cmd::graph(&conn, json)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::*;
+
+    #[test]
+    fn calendar_cli_parses_source_and_calendars_subcommand() {
+        let parsed = Cli::try_parse_from([
+            "brain",
+            "--json",
+            "calendar",
+            "--after",
+            "2026-12-01",
+            "--before",
+            "2026-12-15",
+            "--source",
+            "db",
+        ])
+        .unwrap();
+        let Command::Calendar(args) = parsed.command else {
+            panic!("expected Calendar command");
+        };
+        assert!(args.action.is_none());
+        assert!(!args.list_calendars);
+        assert_eq!(args.source, "db");
+        assert_eq!(
+            args.to_command().unwrap().source,
+            report::CalendarSource::Db
+        );
+
+        let sub = Cli::try_parse_from(["brain", "--json", "calendar", "calendars"]).unwrap();
+        let Command::Calendar(args) = sub.command else {
+            panic!("expected Calendar command");
+        };
+        assert!(matches!(args.action, Some(CalendarCommand::Calendars)));
+
+        let flag =
+            Cli::try_parse_from(["brain", "--json", "calendar", "--list-calendars"]).unwrap();
+        let Command::Calendar(args) = flag.command else {
+            panic!("expected Calendar command");
+        };
+        assert!(args.list_calendars);
     }
 }

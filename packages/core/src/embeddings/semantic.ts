@@ -44,10 +44,11 @@ const DEFAULT_RECORD_CHUNK_CAP = 2
 
 /**
  * Cosine-distance cutoff: neighbours farther than this are noise, not matches.
- * Tuned for all-MiniLM-L6-v2 (a real match sits well under 0.7; unrelated text
- * lands above it), inherited from Reflect's tuning of the same model.
+ * Calibrated for 256-dim EmbeddingGemma (matching Reflect Open's calibration:
+ * relevant chunks land well under 0.6 while unrelated or gibberish queries land
+ * farther).
  */
-export const MAX_COSINE_DISTANCE = 0.7
+export const MAX_COSINE_DISTANCE = 0.6
 
 interface SemanticHitRow {
   chunkId: string

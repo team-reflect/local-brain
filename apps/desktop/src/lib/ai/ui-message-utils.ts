@@ -22,6 +22,11 @@ export interface ToolApprovalResponse {
   approved: boolean
 }
 
+export interface ToolPartPendingOptions {
+  /** True once the assistant turn is no longer actively streaming. */
+  settled?: boolean
+}
+
 /** Narrow an unknown value to a plain object record (excluding null and arrays). */
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -150,9 +155,25 @@ export function toolNameFromPart(part: ToolPart): string {
   return part.type.startsWith('tool-') ? part.type.slice(5) : part.type
 }
 
-/** True while the model is still calling the tool or waiting for its result. */
-export function isToolPartPending(part: ToolPart): boolean {
+/**
+ * True while the model is still calling the tool or waiting for its result.
+ * When `options.settled` is true, an unfinished tool call is no longer running
+ * (the turn finished, errored, or was stopped).
+ */
+export function isToolPartPending(
+  part: ToolPart,
+  options?: ToolPartPendingOptions,
+): boolean {
+  if (options?.settled) return false
   return part.state === 'input-streaming' || part.state === 'input-available'
+}
+
+/**
+ * True when a tool call remains in a pending state (`input-streaming` or
+ * `input-available`) after its assistant turn already settled.
+ */
+export function isToolPartInterrupted(part: ToolPart, settled: boolean): boolean {
+  return settled && isToolPartPending(part)
 }
 
 /** True when a write tool is paused on an explicit user approval decision. */
@@ -190,6 +211,16 @@ function parsePersistedPart(raw: unknown): UIMessage['parts'][number] | null {
   }
   if (type === 'step-start') {
     return { type: 'step-start' }
+  }
+  if (
+    type === 'file' &&
+    typeof raw['url'] === 'string' &&
+    typeof raw['mediaType'] === 'string'
+  ) {
+    const filename = typeof raw['filename'] === 'string' ? raw['filename'] : undefined
+    return filename !== undefined
+      ? { type: 'file', url: raw['url'], mediaType: raw['mediaType'], filename }
+      : { type: 'file', url: raw['url'], mediaType: raw['mediaType'] }
   }
   if (type.startsWith('tool-')) {
     const toolPart = asToolPart(raw)

@@ -1,6 +1,6 @@
 import { sql } from 'kysely'
 import { db } from '../db/client'
-import { embedStatus, embedTexts } from '../embeddings/commands'
+import { embedQuery, embedStatus } from '../embeddings/commands'
 import { isEmbedReady } from '../embeddings/model'
 import { fuseRanked, semanticHits } from '../embeddings/semantic'
 import { isEmbeddingsEnabled } from '../embeddings/status'
@@ -39,7 +39,7 @@ export {
  * optional explicit-link boost.
  *
  * `mode` accepts `lexical | semantic | hybrid`. Semantic/hybrid use the local
- * embedding runtime (sqlite-vec + fastembed, desktop): when the user has enabled
+ * embedding runtime (sqlite-vec + llama-cpp-2, desktop): when the user has enabled
  * semantic search AND the runtime is `ready`, the query is embedded and vector
  * neighbours are blended with lexical hits via Reciprocal Rank Fusion. When
  * semantic search is disabled, the runtime is unavailable — no model loaded, a
@@ -303,8 +303,8 @@ export async function retrieve(query: string, options: RetrieveOptions = {}): Pr
   }
 
   async function runSemanticHits(searchLimit: number): Promise<RetrievedChunk[] | null> {
-    const [vector] = await embedTexts([query])
-    if (!vector || vector.length === 0) return null
+    const vector = await embedQuery(query)
+    if (vector.length === 0) return null
 
     const semantic = await semanticHits(vector, { limit: searchLimit, filters })
     return semantic.length > 0 ? semantic : null
@@ -332,7 +332,7 @@ export async function retrieve(query: string, options: RetrieveOptions = {}): Pr
 
       try {
         // Yield so Kysely's driver dispatches the lexical `db_query` before
-        // `embed_texts` starts on the bridge.
+        // `embed_query` starts on the bridge.
         await Promise.resolve()
         await Promise.resolve()
         const semantic = await runSemanticHits(candidateLimit)

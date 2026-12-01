@@ -6,16 +6,16 @@ import { cn } from '../../lib/utils'
 export function DueDatePill({ label, tone }: { label: string; tone: DueDateTone }): ReactNode {
   const toneClass =
     tone === 'danger'
-      ? 'bg-destructive/12 text-destructive'
+      ? 'border-destructive/25 bg-destructive/12 text-destructive dark:border-destructive/30 dark:bg-destructive/15'
       : tone === 'warning'
-        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+        ? 'border-amber-500/30 bg-amber-500/15 text-amber-700 dark:border-amber-400/25 dark:text-amber-300'
         : tone === 'soon'
-          ? 'bg-secondary text-foreground'
-          : 'text-muted-foreground'
+          ? 'border-border/75 bg-secondary/75 text-foreground'
+          : 'border-transparent text-muted-foreground'
   return (
     <span
       className={cn(
-        'tabular-nums shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[10.5px] font-medium leading-none whitespace-nowrap',
+        'lb-tabular shrink-0 select-none rounded-full border px-1.5 py-0.5 font-mono text-[10.5px] font-medium leading-none whitespace-nowrap',
         toneClass,
       )}
     >

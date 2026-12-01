@@ -42,6 +42,13 @@ export function todayLocalDayKey(now: Date = new Date()): string {
  */
 export function embeddingsRefetchInterval(data: EmbeddingsStatus | undefined): number | false {
   if (!data || !data.enabled) return false
+  // Never poll an unsupported platform (e.g. Intel macOS or CPUs without AVX2).
+  if (data.runtime.status === 'unsupported') return false
+  // Don't fast-poll a `failed` runtime or a runtime whose last backfill threw:
+  // pending never drains on its own in either case, and `EmbeddingsSync` no
+  // longer auto-retries the load or the backfill. Recovery comes from an
+  // explicit user action (re-enable / rebuild), whose mutation invalidates
+  // this query (and clears the sticky backfill error first).
   if (data.runtime.status === 'failed' || data.backfillError) return false
   if (data.runtime.status === 'loading') return ACTIVE_REFETCH_MS
   if (activeBackfillCount() > 0 && (data.pending > 0 || data.orphaned > 0)) {

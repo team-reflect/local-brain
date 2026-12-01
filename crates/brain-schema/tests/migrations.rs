@@ -1,6 +1,6 @@
 use brain_schema::{
     migrate, migrate_to_version, open_in_memory, register_sqlite_vec, schema_version,
-    validate_migrations, LATEST_SCHEMA_VERSION,
+    validate_migrations, EMBEDDING_DIMS, LATEST_SCHEMA_VERSION,
 };
 use rusqlite::Connection;
 
@@ -30,13 +30,13 @@ fn chunk_embeddings_tables_exist() {
 #[test]
 fn vec0_knn_orders_by_cosine_distance() {
     let conn = open_in_memory().unwrap();
-    // A tiny 384-dim space: one basis vector and its near/far neighbours.
-    let mut unit = vec![0.0f32; 384];
+    // A tiny 256-dim space: one basis vector and its near/far neighbours.
+    let mut unit = vec![0.0f32; EMBEDDING_DIMS];
     unit[0] = 1.0;
-    let mut near = vec![0.0f32; 384];
+    let mut near = vec![0.0f32; EMBEDDING_DIMS];
     near[0] = 0.9;
     near[1] = 0.1;
-    let mut far = vec![0.0f32; 384];
+    let mut far = vec![0.0f32; EMBEDDING_DIMS];
     far[1] = 1.0; // orthogonal to the query
 
     let to_json = |v: &[f32]| {
@@ -150,6 +150,79 @@ fn task_status_migration_normalizes_legacy_ui_values() {
     assert_eq!(
         changed_timestamps, 0,
         "status normalization must not create artificial recent activity"
+    );
+}
+
+#[test]
+fn embedding_gemma_migration_clears_old_vectors_and_preserves_durable_chunks() {
+    register_sqlite_vec().unwrap();
+    let mut conn = Connection::open_in_memory().unwrap();
+    migrate_to_version(&mut conn, 6).unwrap();
+
+    conn.execute(
+        "INSERT INTO documents (id, title, body_text) VALUES ('d1', 'Spec', 'Durable content')",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO content_chunks (id, record_type, record_id, chunk_index, text, content_hash)
+         VALUES ('c1', 'document', 'd1', 0, 'Durable content', 'hash-1')",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO chunk_embeddings (chunk_id, content_hash, model_id)
+         VALUES ('c1', 'hash-1', 'all-MiniLM-L6-v2')",
+        [],
+    )
+    .unwrap();
+    let old_id = conn.last_insert_rowid();
+    let old_vec_json = format!("[{}]", vec!["0.0"; 384].join(","));
+    conn.execute(
+        "INSERT INTO chunk_vectors (rowid, embedding) VALUES (?1, ?2)",
+        rusqlite::params![old_id, old_vec_json],
+    )
+    .unwrap();
+
+    migrate(&mut conn).unwrap();
+
+    assert_eq!(schema_version(&conn).unwrap(), LATEST_SCHEMA_VERSION as i64);
+    let chunk_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM content_chunks WHERE id = 'c1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        chunk_count, 1,
+        "durable content_chunks must survive migration"
+    );
+
+    let emb_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM chunk_embeddings", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(emb_count, 0, "old chunk_embeddings must be cleared");
+
+    let vec_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM chunk_vectors", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(vec_count, 0, "old chunk_vectors must be cleared");
+
+    // The recreated vec0 table accepts 256-dim vectors and rejects 384-dim vectors.
+    let new_vec_json = format!("[{}]", vec!["0.0"; EMBEDDING_DIMS].join(","));
+    conn.execute(
+        "INSERT INTO chunk_vectors (rowid, embedding) VALUES (1, ?1)",
+        rusqlite::params![new_vec_json],
+    )
+    .unwrap();
+    let stale_dim_insert = conn.execute(
+        "INSERT INTO chunk_vectors (rowid, embedding) VALUES (2, ?1)",
+        rusqlite::params![old_vec_json],
+    );
+    assert!(
+        stale_dim_insert.is_err(),
+        "recreated chunk_vectors must reject legacy 384-dim vectors"
     );
 }
 

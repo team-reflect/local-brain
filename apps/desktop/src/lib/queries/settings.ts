@@ -1,30 +1,30 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  aiKeySecretName,
-  apiKeyHint,
   appVersion,
+  cliAiDetect,
   cliInstall,
   cliStatus,
   cliUninstall,
   databasePath,
+  getChatSettings,
   getModelSettings,
-  keychainDelete,
-  keychainGet,
-  keychainSet,
+  normalizeChatSystemPrompt,
+  setChatModelSelection,
+  setChatSystemPrompt,
   skillInstall,
   skillStatus,
   skillUninstall,
-  updateAiProvidersState,
-  withAiProviderAdded,
-  withAiProviderRemoved,
-  type AiProviderConfig,
-  type AiProviderId,
+  updateModelSettings,
+  type ChatModelSelection,
+  type ChatSettings,
+  type ModelSettingsPatch,
 } from '@local-brain/core'
 import { queryKeys } from './keys'
 
 /**
- * Settings surface hooks (Plan 08/09): app version, storage path, the model
- * boundary, the keychain-backed provider key, and first-run onboarding.
+ * Settings surface hooks (Plan 08/09): app version, storage path, local CLI AI
+ * detection and preferences, chat settings, the `brain` CLI/skill installers,
+ * and first-run onboarding.
  */
 
 export function useAppVersion() {
@@ -80,7 +80,67 @@ export function useUninstallSkill() {
 }
 
 export function useModelSettings() {
-  return useQuery({ queryKey: queryKeys.modelSettings(), queryFn: getModelSettings })
+  return useQuery({ queryKey: queryKeys.modelSettings(), queryFn: () => getModelSettings() })
+}
+
+export function useChatSettings() {
+  return useQuery({ queryKey: queryKeys.chatSettings(), queryFn: () => getChatSettings() })
+}
+
+export function useSetChatModelSelection() {
+  const queryClient = useQueryClient()
+  const chatSettingsKey = queryKeys.chatSettings()
+  return useMutation({
+    mutationFn: (selection: ChatModelSelection | null) => setChatModelSelection(selection),
+    onMutate: async (selection) => {
+      await queryClient.cancelQueries({ queryKey: chatSettingsKey })
+      const previous = queryClient.getQueryData<ChatSettings>(chatSettingsKey)
+      queryClient.setQueryData<ChatSettings>(chatSettingsKey, (current) => ({
+        modelSelection: selection,
+        systemPrompt: current?.systemPrompt ?? '',
+      }))
+      return { previous }
+    },
+    onError: (_error, _selection, context) => {
+      if (context?.previous !== undefined) {
+        queryClient.setQueryData(chatSettingsKey, context.previous)
+      }
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: chatSettingsKey })
+    },
+    meta: { affectsChunks: false },
+  })
+}
+
+export function useSetChatSystemPrompt() {
+  const queryClient = useQueryClient()
+  const chatSettingsKey = queryKeys.chatSettings()
+  return useMutation({
+    mutationFn: (systemPrompt: string) => setChatSystemPrompt(systemPrompt),
+    onSuccess: (_data, systemPrompt) => {
+      const normalized = normalizeChatSystemPrompt(systemPrompt)
+      queryClient.setQueryData<ChatSettings>(chatSettingsKey, (current) => ({
+        modelSelection: current?.modelSelection ?? null,
+        systemPrompt: normalized,
+      }))
+      void queryClient.invalidateQueries({ queryKey: chatSettingsKey })
+    },
+    meta: { affectsChunks: false },
+  })
+}
+
+export function useCliAiDetection() {
+  return useQuery({
+    queryKey: queryKeys.cliAiDetection(),
+    queryFn: async () => {
+      const settings = await getModelSettings()
+      return cliAiDetect({
+        claudePath: settings.binaryPaths.claude,
+        codexPath: settings.binaryPaths.codex,
+      })
+    },
+  })
 }
 
 async function refreshModelQueries(queryClient: ReturnType<typeof useQueryClient>): Promise<void> {
@@ -88,36 +148,13 @@ async function refreshModelQueries(queryClient: ReturnType<typeof useQueryClient
   await refreshModelProvider()
   void queryClient.invalidateQueries({ queryKey: queryKeys.modelStatus() })
   void queryClient.invalidateQueries({ queryKey: queryKeys.modelSettings() })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.cliAiDetection() })
 }
 
-export interface NewAiProvider {
-  provider: AiProviderId
-  model: string
-  apiKey: string
-  isDefault: boolean
-}
-
-export function useAddAiProvider() {
+export function useUpdateModelSettings() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async (draft: NewAiProvider) => {
-      const id = crypto.randomUUID()
-      const key = draft.apiKey.trim()
-      const entry: AiProviderConfig = {
-        id,
-        provider: draft.provider,
-        model: draft.model,
-        keyHint: apiKeyHint(key),
-      }
-      const secretName = aiKeySecretName(id)
-      await keychainSet(secretName, key)
-      try {
-        await updateAiProvidersState((state) => withAiProviderAdded(state, entry, draft.isDefault))
-      } catch (error) {
-        await keychainDelete(secretName).catch(() => {})
-        throw error
-      }
-    },
+    mutationFn: (patch: ModelSettingsPatch) => updateModelSettings(patch),
     onSuccess: async () => {
       await refreshModelQueries(queryClient)
     },
@@ -125,63 +162,34 @@ export function useAddAiProvider() {
   })
 }
 
-export function useRemoveAiProvider() {
+export function useRecheckCliAi() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async (id: string) => {
-      const secretName = aiKeySecretName(id)
-      const priorSecret = await keychainGet(secretName).catch(() => null)
-      await keychainDelete(secretName)
-      try {
-        await updateAiProvidersState((state) => withAiProviderRemoved(state, id))
-      } catch (error) {
-        if (priorSecret) await keychainSet(secretName, priorSecret).catch(() => {})
-        throw error
-      }
-    },
-    onSuccess: async () => {
-      await refreshModelQueries(queryClient)
-    },
-    meta: { affectsChunks: false },
-  })
-}
-
-export function useMakeDefaultAiProvider() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async (id: string) => {
-      await updateAiProvidersState((state) => ({
-        providers: state.providers,
-        defaultProviderId: id,
-      }))
-    },
-    onSuccess: async () => {
-      await refreshModelQueries(queryClient)
-    },
-    meta: { affectsChunks: false },
-  })
-}
-
-export function useUpdateAiProviderModel() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async ({ id, model }: { id: string; model: string }) => {
-      const nextModel = model.trim()
-      if (!nextModel) throw new Error('Choose a default model.')
-
-      await updateAiProvidersState((state) => {
-        let found = false
-        const providers = state.providers.map((provider) => {
-          if (provider.id !== id) return provider
-          found = true
-          return { ...provider, model: nextModel }
-        })
-        if (!found) throw new Error('AI provider no longer exists.')
-        return { providers, defaultProviderId: state.defaultProviderId }
+    mutationFn: async () => {
+      const settings = await getModelSettings()
+      const detection = await cliAiDetect({
+        claudePath: settings.binaryPaths.claude,
+        codexPath: settings.binaryPaths.codex,
       })
+      const latestSettings = await getModelSettings()
+      const pathsUnchanged =
+        latestSettings.binaryPaths.claude === settings.binaryPaths.claude &&
+        latestSettings.binaryPaths.codex === settings.binaryPaths.codex
+      if (!pathsUnchanged) {
+        return { detection, stale: true }
+      }
+      const { refreshModelProvider } = await import('../ai/install-model')
+      await refreshModelProvider({ settings: latestSettings, detection })
+      return { detection, stale: false }
     },
-    onSuccess: async () => {
-      await refreshModelQueries(queryClient)
+    onSuccess: ({ detection, stale }) => {
+      if (!stale) {
+        queryClient.setQueryData(queryKeys.cliAiDetection(), detection)
+      } else {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.cliAiDetection() })
+      }
+      void queryClient.invalidateQueries({ queryKey: queryKeys.modelStatus() })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.modelSettings() })
     },
     meta: { affectsChunks: false },
   })

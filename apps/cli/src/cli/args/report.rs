@@ -2,8 +2,16 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
+#[derive(Subcommand)]
+pub enum CalendarCommand {
+    /// List live macOS EventKit calendars and authorization status.
+    Calendars,
+}
+
 #[derive(Parser)]
 pub struct CalendarArgs {
+    #[command(subcommand)]
+    pub action: Option<CalendarCommand>,
     /// Start date or ISO timestamp (defaults to today).
     #[arg(long)]
     pub after: Option<String>,
@@ -16,6 +24,12 @@ pub struct CalendarArgs {
     /// Optional substring filter across title, location, summary, details, and participants.
     #[arg(long)]
     pub query: Option<String>,
+    /// Calendar source: auto (live EventKit when enabled & authorized, else db), live, or db.
+    #[arg(long, default_value = "auto", value_name = "auto|live|db")]
+    pub source: String,
+    /// List live EventKit calendars and authorization status instead of querying events.
+    #[arg(long)]
+    pub list_calendars: bool,
 }
 
 #[derive(Parser)]

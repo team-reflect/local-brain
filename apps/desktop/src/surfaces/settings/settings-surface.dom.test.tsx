@@ -1,14 +1,51 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
-import { setModelProvider } from '@local-brain/core'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import type { CliAiDetection } from '@local-brain/core'
+import { EMBEDDING_MODEL_ID, setModelProvider } from '@local-brain/core'
 import { SettingsSurface } from '.'
 import { installFakeBridge, renderWithProviders } from '../../test/utils'
+
+function makeDetection(overrides?: {
+  claude?: Partial<CliAiDetection['claude']>
+  codex?: Partial<CliAiDetection['codex']>
+}): CliAiDetection {
+  return {
+    claude: {
+      id: 'claude',
+      installed: false,
+      authenticated: false,
+      available: false,
+      binaryPath: null,
+      version: null,
+      authSummary: null,
+      detail: 'Install Claude Code CLI and run `claude auth login`.',
+      ...overrides?.claude,
+    },
+    codex: {
+      id: 'codex',
+      installed: false,
+      authenticated: false,
+      available: false,
+      binaryPath: null,
+      version: null,
+      authSummary: null,
+      detail: 'Install Codex CLI and run `codex login`.',
+      ...overrides?.codex,
+    },
+  }
+}
 
 describe('SettingsSurface (Plan 08)', () => {
   beforeEach(() => {
     setModelProvider(null)
-    installFakeBridge({ queryRows: [] })
+    installFakeBridge({
+      queryRows: [],
+      respond: (command) => {
+        if (command === 'cli_ai_detect') return makeDetection()
+        return undefined
+      },
+    })
   })
 
   it('does not expose backup & export settings', () => {
@@ -47,58 +84,104 @@ describe('SettingsSurface (Plan 08)', () => {
     expect(screen.getByRole('button', { name: 'Check for updates' })).toBeDefined()
   })
 
-  it('renders AI providers as a Reflect-style row card with an add dialog', async () => {
+  it('renders detected AI CLIs with status, active badge, re-check, and no API key or keychain UI', async () => {
+    let detectCalls = 0
+    installFakeBridge({
+      respond: (command) => {
+        if (command === 'cli_ai_detect') {
+          detectCalls += 1
+          return makeDetection({
+            claude: {
+              installed: true,
+              authenticated: true,
+              available: true,
+              binaryPath: '/opt/homebrew/bin/claude',
+              version: 'claude 2.1.0',
+              authSummary: 'Claude Max (claude.ai)',
+              detail: null,
+            },
+            codex: {
+              installed: true,
+              authenticated: false,
+              available: false,
+              binaryPath: '/usr/local/bin/codex',
+              version: 'codex 0.42.0',
+              authSummary: null,
+              detail: 'Not signed in. Run `codex login` in your terminal.',
+            },
+          })
+        }
+        return undefined
+      },
+      queryRows: [],
+    })
+
     renderWithProviders(<SettingsSurface section="ai-providers" />)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Add provider' })).toBeDefined())
-    expect(screen.getByText(/No AI providers configured/)).toBeDefined()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add provider' }))
+    expect(screen.getByRole('heading', { name: 'AI' })).toBeDefined()
+    expect(await screen.findByText('Ready')).toBeDefined()
+    expect(screen.getByText('Active')).toBeDefined()
+    expect(screen.getByText('Not signed in')).toBeDefined()
+    expect(screen.getByText('Claude Max (claude.ai) · claude 2.1.0')).toBeDefined()
+    expect(screen.getByText('/opt/homebrew/bin/claude')).toBeDefined()
+    expect(screen.getByText(/Run `codex login` in your terminal/)).toBeDefined()
 
-    expect(await screen.findByRole('dialog', { name: 'Add AI provider' })).toBeDefined()
-    expect(screen.getByText('Provider')).toBeDefined()
-    expect(screen.getByText('Default model')).toBeDefined()
-    expect(screen.getByText('API key')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Add provider' })).toBeNull()
+    expect(screen.queryByLabelText(/API key/i)).toBeNull()
+    expect(screen.queryByText(/keychain/i)).toBeNull()
+
+    const callsBeforeRecheck = detectCalls
+    fireEvent.click(screen.getByRole('button', { name: 'Re-check' }))
+    await waitFor(() => expect(detectCalls).toBeGreaterThan(callsBeforeRecheck))
   })
 
-  it('selects Astra for an existing provider without replacing its key', async () => {
+  it('updates preferred CLI, model overrides, and custom binary paths without keychain writes', async () => {
     const batches: Array<Array<{ params: unknown[] }>> = []
-    const keychainWrites: string[] = []
+    const commands: string[] = []
+    const storedSettings = new Map<string, string>()
+
     installFakeBridge({
       respond: (command, args) => {
-        if (command === 'keychain_set' || command === 'keychain_delete') {
-          keychainWrites.push(command)
+        commands.push(command)
+        if (command === 'cli_ai_detect') {
+          return makeDetection({
+            claude: {
+              installed: true,
+              authenticated: true,
+              available: true,
+              binaryPath: '/opt/homebrew/bin/claude',
+              version: 'claude 2.1.0',
+              authSummary: 'Claude Max (claude.ai)',
+              detail: null,
+            },
+            codex: {
+              installed: true,
+              authenticated: true,
+              available: true,
+              binaryPath: '/opt/homebrew/bin/codex',
+              version: 'codex 0.42.0',
+              authSummary: 'Logged in using ChatGPT',
+              detail: null,
+            },
+          })
         }
         if (command === 'db_batch') {
           const statements = args['statements'] as Array<{ params: unknown[] }>
           batches.push(statements)
+          for (const statement of statements) {
+            const [key, valueJson] = statement.params
+            if (typeof key === 'string' && typeof valueJson === 'string') {
+              storedSettings.set(key, valueJson)
+            }
+          }
           return statements.map(() => 1)
         }
         return undefined
       },
       query: (_sql, params) => {
         const key = params[0]
-        if (key === 'model.aiProviders') {
-          return [
-            {
-              valueJson: JSON.stringify([
-                {
-                  id: 'provider-1',
-                  provider: 'openai',
-                  model: 'gpt-5.4',
-                  keyHint: '12345',
-                },
-                {
-                  id: 'provider-2',
-                  provider: 'openai',
-                  model: 'gpt-5.5',
-                  keyHint: '67890',
-                },
-              ]),
-            },
-          ]
-        }
-        if (key === 'model.defaultAiProviderId') {
-          return [{ valueJson: JSON.stringify('provider-1') }]
+        if (typeof key === 'string' && storedSettings.has(key)) {
+          return [{ valueJson: storedSettings.get(key) }]
         }
         return []
       },
@@ -106,48 +189,33 @@ describe('SettingsSurface (Plan 08)', () => {
 
     renderWithProviders(<SettingsSurface section="ai-providers" />)
 
-    fireEvent.click(
-      await screen.findByRole('button', {
-        name: 'Edit model for OpenAI — GPT-5.4, API key ending 12345',
-      }),
-    )
-
-    expect(await screen.findByRole('dialog', { name: 'Edit OpenAI' })).toBeDefined()
-    const model = screen.getByLabelText('Default model')
-    expect(model.getAttribute('value')).toBe('gpt-5.4')
-
-    expect(screen.getByText('GPT-6 Astra').getAttribute('value')).toBe('gpt-6-astra')
-    fireEvent.change(model, { target: { value: 'gpt-6-astra' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save model' }))
+    const preferredSelect = await screen.findByLabelText('Preferred CLI')
+    fireEvent.change(preferredSelect, { target: { value: 'codex' } })
 
     await waitFor(() => expect(batches).toHaveLength(1))
-    const providerStatement = batches[0]?.find((statement) =>
-      statement.params.includes('model.aiProviders'),
+    expect(storedSettings.get('model.preferredCliProvider')).toBe(JSON.stringify('codex'))
+
+    const claudeModel = screen.getByLabelText('Claude CLI model')
+    fireEvent.change(claudeModel, { target: { value: 'opus' } })
+    // Typing alone must not fire a save mutation on every keystroke.
+    expect(batches).toHaveLength(1)
+
+    fireEvent.blur(claudeModel)
+    await waitFor(() => expect(batches).toHaveLength(2))
+    expect(storedSettings.get('model.cliModels')).toBe(
+      JSON.stringify({ claude: 'opus', codex: null }),
     )
-    expect(providerStatement?.params).toContain(
-      JSON.stringify([
-        {
-          id: 'provider-1',
-          provider: 'openai',
-          model: 'gpt-6-astra',
-          keyHint: '12345',
-        },
-        {
-          id: 'provider-2',
-          provider: 'openai',
-          model: 'gpt-5.5',
-          keyHint: '67890',
-        },
-      ]),
+
+    fireEvent.click(screen.getByRole('button', { name: /Advanced: custom binary paths/ }))
+    const codexPath = await screen.findByLabelText('Codex CLI binary path')
+    fireEvent.change(codexPath, { target: { value: '/custom/bin/codex' } })
+    fireEvent.keyDown(codexPath, { key: 'Enter' })
+
+    await waitFor(() => expect(batches).toHaveLength(3))
+    expect(storedSettings.get('model.cliBinaryPaths')).toBe(
+      JSON.stringify({ claude: null, codex: '/custom/bin/codex' }),
     )
-    const defaultStatement = batches[0]?.find((statement) =>
-      statement.params.includes('model.defaultAiProviderId'),
-    )
-    expect(defaultStatement?.params).toContain(JSON.stringify('provider-1'))
-    expect(keychainWrites).toEqual([])
-    await waitFor(() =>
-      expect(screen.queryByRole('dialog', { name: 'Edit OpenAI' })).toBeNull(),
-    )
+    expect(commands.filter((cmd) => cmd.startsWith('keychain_'))).toEqual([])
   })
 
   it('shows manual semantic backfill as the primary action and keeps rebuild available', async () => {
@@ -156,10 +224,10 @@ describe('SettingsSurface (Plan 08)', () => {
       respond: (command) => {
         commands.push(command)
         if (command === 'embed_status') {
-          return { status: 'ready', model: 'all-MiniLM-L6-v2' }
+          return { status: 'ready', model: EMBEDDING_MODEL_ID }
         }
         if (command === 'embed_ensure') {
-          return { status: 'ready', model: 'all-MiniLM-L6-v2' }
+          return { status: 'ready', model: EMBEDDING_MODEL_ID }
         }
         return undefined
       },
@@ -196,7 +264,7 @@ describe('SettingsSurface (Plan 08)', () => {
     installFakeBridge({
       respond: (command) => {
         if (command === 'embed_status') {
-          return { status: 'ready', model: 'all-MiniLM-L6-v2' }
+          return { status: 'ready', model: EMBEDDING_MODEL_ID }
         }
         return undefined
       },
@@ -540,11 +608,49 @@ describe('SettingsSurface (Plan 08)', () => {
     expect(commands).toContain('skill_uninstall')
   })
 
+  it('shows the ~330 MB download note before semantic search is enabled', async () => {
+    installFakeBridge({
+      respond: (command) => {
+        if (command === 'embed_status') return { status: 'uninitialized' }
+        return undefined
+      },
+      query: () => [],
+    })
+
+    renderWithProviders(<SettingsSurface section="search" />)
+
+    expect(await screen.findByRole('button', { name: 'Enable semantic search' })).toBeDefined()
+    expect(screen.getByText(/downloads the model \(~330 MB\) once/)).toBeDefined()
+  })
+
+  it('shows an unsupported notice and hides controls on unsupported devices', async () => {
+    installFakeBridge({
+      respond: (command) => {
+        if (command === 'embed_status') return { status: 'unsupported' }
+        return undefined
+      },
+      query: (sql, params) => {
+        if (sql.includes('settings') && params[0] === 'embeddings.enabled') {
+          return [{ valueJson: 'true' }]
+        }
+        return []
+      },
+    })
+
+    renderWithProviders(<SettingsSurface section="search" />)
+
+    expect(await screen.findByText('Semantic search is not supported on this device.')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Enable semantic search' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Update index' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Rebuild index' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Disable' })).toBeNull()
+  })
+
   it('shows byte-level semantic model download progress', async () => {
     installFakeBridge({
       respond: (command) => {
         if (command === 'embed_status') {
-          return { status: 'loading', progress: { downloaded: 45_000_000, total: 90_000_000 } }
+          return { status: 'loading', progress: { downloaded: 165_000_000, total: 330_000_000 } }
         }
         return undefined
       },
@@ -566,10 +672,10 @@ describe('SettingsSurface (Plan 08)', () => {
       name: 'Semantic search model download',
     })
     expect(bar.getAttribute('aria-valuenow')).toBe('50')
-    expect(bar.getAttribute('aria-valuetext')).toBe('Downloading model, 50%, 45 MB of 90 MB')
+    expect(bar.getAttribute('aria-valuetext')).toBe('Downloading model, 50%, 165 MB of 330 MB')
     expect(screen.getByText('Downloading model')).toBeDefined()
     expect(screen.getByText('50%')).toBeDefined()
-    expect(screen.getByText('45 MB of 90 MB')).toBeDefined()
+    expect(screen.getByText('165 MB of 330 MB')).toBeDefined()
   })
 
   it('shows an indeterminate semantic model preparation state before byte counts arrive', async () => {
@@ -607,7 +713,7 @@ describe('SettingsSurface (Plan 08)', () => {
     installFakeBridge({
       respond: (command) => {
         if (command === 'embed_status') {
-          return { status: 'loading', progress: { downloaded: 90_000_000, total: 90_000_000 } }
+          return { status: 'loading', progress: { downloaded: 330_000_000, total: 330_000_000 } }
         }
         return undefined
       },
@@ -629,17 +735,17 @@ describe('SettingsSurface (Plan 08)', () => {
       name: 'Semantic search model download',
     })
     expect(bar.getAttribute('aria-valuenow')).toBe('100')
-    expect(bar.getAttribute('aria-valuetext')).toBe('Loading model, 100%, 90 MB downloaded')
+    expect(bar.getAttribute('aria-valuetext')).toBe('Loading model, 100%, 330 MB downloaded')
     expect(screen.getByText('Loading model...')).toBeDefined()
     expect(screen.getByText('100%')).toBeDefined()
-    expect(screen.getByText('90 MB downloaded')).toBeDefined()
+    expect(screen.getByText('330 MB downloaded')).toBeDefined()
   })
 
   it('does not show loading-model state before the final model bytes arrive', async () => {
     installFakeBridge({
       respond: (command) => {
         if (command === 'embed_status') {
-          return { status: 'loading', progress: { downloaded: 89_600_000, total: 90_000_000 } }
+          return { status: 'loading', progress: { downloaded: 329_000_000, total: 330_000_000 } }
         }
         return undefined
       },
@@ -674,7 +780,7 @@ describe('SettingsSurface (Plan 08)', () => {
           return { status: 'failed', message: 'download failed' }
         }
         if (command === 'embed_ensure') {
-          return { status: 'ready', model: 'all-MiniLM-L6-v2' }
+          return { status: 'ready', model: EMBEDDING_MODEL_ID }
         }
         return undefined
       },
@@ -712,7 +818,7 @@ describe('SettingsSurface (Plan 08)', () => {
       respond: (command) => {
         commands.push(command)
         if (command === 'embed_status' || command === 'embed_ensure') {
-          return { status: 'ready', model: 'all-MiniLM-L6-v2' }
+          return { status: 'ready', model: EMBEDDING_MODEL_ID }
         }
         return undefined
       },
@@ -816,14 +922,61 @@ describe('SettingsSurface (Plan 08)', () => {
     expect(screen.getByRole('button', { name: 'Sync & automation' })).toBeDefined()
     expect(screen.getByRole('heading', { name: 'Sync & automation' })).toBeDefined()
 
-    expect(await screen.findByText('WhatsApp')).toBeDefined()
-    expect(screen.getByText('Gmail')).toBeDefined()
-    expect(screen.getByText('Calendar')).toBeDefined()
+    const sourceList = await screen.findByRole('list', { name: 'Synced source lanes' })
+    expect(within(sourceList).getByText('WhatsApp')).toBeDefined()
+    expect(within(sourceList).getByText('Gmail')).toBeDefined()
+    expect(within(sourceList).getByText('Calendar')).toBeDefined()
     expect(screen.getByText('Stale')).toBeDefined()
     expect(screen.getAllByText('Fresh').length).toBeGreaterThanOrEqual(2)
     expect(screen.getByText('96% indexed')).toBeDefined()
     expect(screen.getByText('96 / 100 chunks')).toBeDefined()
     expect(screen.getByText(/5d behind/)).toBeDefined()
     expect(screen.getByText(/4 stale open tasks/)).toBeDefined()
+  })
+
+  it('renders the Calendar section in the navigator and settings column', async () => {
+    installFakeBridge({
+      respond: (command) => {
+        if (command === 'calendar_authorization_status') return 'notDetermined'
+        return undefined
+      },
+    })
+
+    renderWithProviders(<SettingsSurface section="calendar" />)
+
+    expect(screen.getByRole('button', { name: 'Calendar' })).toBeDefined()
+    expect(screen.getByRole('heading', { name: 'Calendar' })).toBeDefined()
+    expect(await screen.findByText('Apple Calendar')).toBeDefined()
+    expect(await screen.findByRole('button', { name: 'Connect Apple Calendar' })).toBeDefined()
+  })
+
+  it('lets the user toggle theme and window translucency in Appearance settings', () => {
+    localStorage.clear()
+    delete document.documentElement.dataset['translucent']
+
+    renderWithProviders(<SettingsSurface section="appearance" />)
+
+    expect(screen.getByText('Theme')).toBeDefined()
+    expect(screen.getByText('Window appearance')).toBeDefined()
+
+    const translucentRadio = screen.getByRole<HTMLInputElement>('radio', { name: /Translucent/ })
+    const solidRadio = screen.getByRole<HTMLInputElement>('radio', { name: /Solid/ })
+
+    expect(solidRadio.checked).toBe(true)
+    expect(translucentRadio.checked).toBe(false)
+    expect(document.documentElement.dataset['translucent']).toBe('false')
+
+    fireEvent.click(translucentRadio)
+
+    expect(translucentRadio.checked).toBe(true)
+    expect(solidRadio.checked).toBe(false)
+    expect(document.documentElement.dataset['translucent']).toBe('true')
+    expect(localStorage.getItem('appearance.translucent')).toBe('true')
+
+    fireEvent.click(solidRadio)
+
+    expect(solidRadio.checked).toBe(true)
+    expect(document.documentElement.dataset['translucent']).toBe('false')
+    expect(localStorage.getItem('appearance.translucent')).toBe('false')
   })
 })

@@ -62,6 +62,8 @@ export interface GuardedBackfillOptions {
   rethrowOnError?: boolean
   /** Cooperative abort check evaluated between batches and before commits. */
   isStale?: () => boolean
+  /** Pace background batches so interactive queries stay responsive. */
+  pace?: boolean
 }
 
 async function isIdentityStale(
@@ -85,9 +87,11 @@ export async function runGuardedBackfill(options: GuardedBackfillOptions = {}): 
       if (!isEmbedReady(status)) {
         const verb = options.actionLabel ?? 'backfill'
         throw new Error(
-          status.status === 'failed'
-            ? `Embedding model failed to load: ${status.message}`
-            : `Embedding model is still loading; ${verb} once it is ready.`,
+          status.status === 'unsupported'
+            ? 'Semantic search is not supported on this device.'
+            : status.status === 'failed'
+              ? `Embedding model failed to load: ${status.message}`
+              : `Embedding model is still loading; ${verb} once it is ready.`,
         )
       }
     }
@@ -110,6 +114,7 @@ export async function runGuardedBackfill(options: GuardedBackfillOptions = {}): 
         await backfillEmbeddings({
           databaseIdentity: identity,
           ...(options.isStale === undefined ? {} : { isStale: options.isStale }),
+          ...(options.pace === undefined ? {} : { pace: options.pace }),
         })
         if (!options.clearErrorBefore) {
           if (await isIdentityStale(identity, options.isStale)) return
@@ -187,7 +192,7 @@ export function createEmbeddingsSyncController(
 
   const sync = (data: EmbeddingsStatus | undefined): void => {
     if (disposed) return
-    if (!data || !data.enabled) {
+    if (!data || !data.enabled || data.runtime.status === 'unsupported') {
       automaticEnsureBlocked = false
       automaticBackfillBlocked = false
       clearAutomaticRetry()
@@ -255,6 +260,7 @@ export function createEmbeddingsSyncController(
         clearErrorBefore: false,
         rethrowOnError: false,
         isStale,
+        pace: true,
       })
       void queryClient.invalidateQueries({ queryKey: statusKey })
 

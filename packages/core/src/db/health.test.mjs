@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
+  EMBEDDING_MODEL_ID,
   bulkArchiveStaleTasks,
   db,
   getBrainHealth,
@@ -50,9 +51,9 @@ describe('brain health and task triage (real SQLite)', () => {
       .run()
     sqlite
       .prepare(
-        "INSERT INTO chunk_embeddings (id, chunk_id, content_hash, model_id) VALUES (1, 'c1', 'h1', 'all-MiniLM-L6-v2')",
+        'INSERT INTO chunk_embeddings (id, chunk_id, content_hash, model_id) VALUES (1, ?, ?, ?)',
       )
-      .run()
+      .run('c1', 'h1', EMBEDDING_MODEL_ID)
     sqlite
       .prepare(
         `INSERT INTO tasks (id, title, status, due_at, created_at, updated_at) VALUES

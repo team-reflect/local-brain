@@ -1,5 +1,5 @@
-//! `brain embed` — inspect embedding coverage and run incremental local ONNX
-//! backfill + orphan pruning over `content_chunks`.
+//! `brain embed` — inspect embedding coverage and run incremental local
+//! embedding backfill + orphan pruning over `content_chunks`.
 //!
 //! Progress diagnostics go strictly to stderr; stdout carries only JSON (with
 //! `--json`) or a concise one-line summary.
@@ -8,12 +8,19 @@ use std::time::Instant;
 
 use brain_embed::{
     clear_embeddings, embed_pending_chunks_with_progress, embedding_status, ensure_chunk_hashes,
-    prune_orphans, EmbedRunSummary, LocalEmbedder, TextEmbedder, MODEL_ID,
+    has_complete_model_cache, prune_orphans, resolve_default_cache_dir, supported, EmbedRunSummary,
+    LocalEmbedder, TextEmbedder, MODEL_ID, MODEL_SIZE,
 };
 use rusqlite::Connection;
 
 use crate::error::CliError;
 use crate::output::{diag, print_json};
+
+// The SQLite vec0 schema must always match the embedding runtime's vector width.
+const _: () = assert!(brain_embed::VECTOR_DIM == brain_schema::EMBEDDING_DIMS);
+
+/// Emit download progress to stderr every 16 MiB (and at completion).
+const DOWNLOAD_PROGRESS_STEP: u64 = 16 * 1024 * 1024;
 
 /// Options for `brain embed` backfill execution.
 #[derive(Debug, Clone, Copy)]
@@ -23,7 +30,7 @@ pub struct EmbedRunArgs {
     pub rebuild: bool,
 }
 
-/// `brain embed --status` — read-only embedding coverage without loading ONNX.
+/// `brain embed --status` — read-only embedding coverage without loading the model.
 pub fn status(conn: &Connection, json: bool) -> Result<(), CliError> {
     let summary = embedding_status(conn).map_err(|err| CliError::Runtime(err.to_string()))?;
     if json {
@@ -82,7 +89,8 @@ fn run_inner<E: TextEmbedder>(
         tx.commit()?;
     }
 
-    // Fast path: check once before paying ONNX model startup cost.
+    // Fast path: check once before paying model startup cost. If nothing needs
+    // inference, prune any orphans without loading the model.
     ensure_chunk_hashes(conn).map_err(|err| CliError::Runtime(err.to_string()))?;
     let before = embedding_status(conn).map_err(|err| CliError::Runtime(err.to_string()))?;
     if before.pending_chunks == 0 || args.limit == Some(0) {
@@ -125,9 +133,38 @@ fn run_inner<E: TextEmbedder>(
         )
         .map_err(|err| CliError::Runtime(err.to_string()))?
     } else {
-        diag(&format!("loading embedding model {MODEL_ID}..."));
-        let mut embedder = LocalEmbedder::load_default()
-            .map_err(|err| CliError::Runtime(format!("failed to load embedding model: {err}")))?;
+        if !supported() {
+            return Err(CliError::Runtime(
+                "local embeddings are not supported on this platform or CPU (requires Apple Silicon, or x86_64 with AVX2/FMA/F16C)"
+                    .into(),
+            ));
+        }
+        let cache_dir = resolve_default_cache_dir();
+        if !has_complete_model_cache(&cache_dir) {
+            diag(&format!(
+                "downloading embedding model {MODEL_ID} ({:.1} MB) into {}...",
+                MODEL_SIZE as f64 / (1024.0 * 1024.0),
+                cache_dir.display()
+            ));
+        } else {
+            diag(&format!("loading embedding model {MODEL_ID}..."));
+        }
+        let mut last_logged: Option<u64> = None;
+        let mut embedder = LocalEmbedder::load_default_with_progress(|downloaded| {
+            let due = last_logged.is_none_or(|prev| {
+                downloaded.abs_diff(prev) >= DOWNLOAD_PROGRESS_STEP || downloaded == MODEL_SIZE
+            });
+            if due {
+                last_logged = Some(downloaded);
+                let pct = (downloaded as f64 / MODEL_SIZE as f64) * 100.0;
+                diag(&format!(
+                    "downloaded {:.1}/{:.1} MB ({pct:.0}%)",
+                    downloaded as f64 / (1024.0 * 1024.0),
+                    MODEL_SIZE as f64 / (1024.0 * 1024.0),
+                ));
+            }
+        })
+        .map_err(|err| CliError::Runtime(format!("failed to load embedding model: {err}")))?;
         diag(&format!(
             "loaded {MODEL_ID} from {}",
             embedder.cache_dir().display()
@@ -156,16 +193,15 @@ mod tests {
     struct StubEmbedder;
 
     impl TextEmbedder for StubEmbedder {
-        fn embed_batch(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedError> {
-            Ok(texts
-                .iter()
-                .map(|text| {
-                    let mut v = vec![0.0f32; VECTOR_DIM];
-                    v[0] = 1.0;
-                    v[1] = (text.len() as f32) / 100.0;
-                    v
-                })
-                .collect())
+        fn embed_document(&mut self, text: &str) -> Result<Vec<f32>, EmbedError> {
+            let mut v = vec![0.0f32; VECTOR_DIM];
+            v[0] = 1.0;
+            v[1] = (text.len() as f32) / 100.0;
+            Ok(v)
+        }
+
+        fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, EmbedError> {
+            self.embed_document(text)
         }
     }
 
