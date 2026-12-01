@@ -154,6 +154,7 @@ pub fn default_selected_calendar_ids(calendars: &[CalendarInfo]) -> Vec<String> 
 }
 
 /// Extract an email address from a participant URL string (e.g. `mailto:alice@example.com`).
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn extract_mailto_email(address: &str) -> Option<String> {
     let trimmed = address.trim();
     if trimmed
