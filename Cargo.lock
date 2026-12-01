@@ -2335,7 +2335,7 @@ dependencies = [
 
 [[package]]
 name = "local-brain-desktop"
-version = "0.1.28"
+version = "0.1.29"
 dependencies = [
  "brain-embed",
  "brain-schema",
