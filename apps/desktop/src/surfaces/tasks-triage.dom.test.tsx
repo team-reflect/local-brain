@@ -4,7 +4,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { localDateString } from '@local-brain/core'
 import { InspectorSheetProvider } from '../components/inspector-sheet'
 import { TasksSurface } from './tasks'
-import { addDaysToIsoDate } from './today-task-groups'
+import { addDaysToIsoDate } from '../lib/task-utils'
 import { rawTaskRow, type RawTaskRow } from '../test/task-completion-fixtures'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
 

@@ -28,6 +28,7 @@ export function useAppShortcuts(context: CommandContext): void {
         target !== null &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
           target.isContentEditable)
 
       for (const command of listCommands()) {

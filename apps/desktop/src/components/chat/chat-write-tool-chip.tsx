@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { Check, PencilLine, X } from 'lucide-react'
+import { isChatWriteToolName } from '@local-brain/core'
 import { useTask } from '../../lib/queries'
 import { Button } from '../button'
 import {
@@ -155,7 +156,7 @@ function WriteApprovalRow({
     ? 'h-6 w-6 px-0 py-0 border-destructive/30 bg-destructive/5 text-destructive disabled:opacity-100'
     : 'h-6 w-6 px-0 py-0'
   const approveButtonClass = state === 'approved'
-    ? 'h-6 w-6 px-0 py-0 border-emerald-200 bg-emerald-50 text-emerald-600 disabled:opacity-100'
+    ? 'h-6 w-6 px-0 py-0 border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 disabled:opacity-100'
     : 'h-6 w-6 px-0 py-0'
 
   return (
@@ -379,7 +380,7 @@ function TaskWriteToolChip({
 
 /** True when a tool name has a write-approval renderer. */
 export function isWriteToolName(toolName: string): boolean {
-  return Object.hasOwn(WRITE_TOOL_LABEL, toolName)
+  return isChatWriteToolName(toolName) || Object.hasOwn(WRITE_TOOL_LABEL, toolName)
 }
 
 function shouldResolveTaskContext(part: ToolPart): boolean {

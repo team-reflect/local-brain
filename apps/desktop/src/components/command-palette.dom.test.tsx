@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { ASK_QUERY_EVENT, ASK_QUERY_STORAGE_KEY, CommandPalette } from './command-palette'
+import { CommandPalette } from './command-palette'
 import { registerAppCommands } from '../lib/commands/app-commands'
 import { resetCommands } from '../lib/commands/registry'
 import type { CommandContext } from '../lib/commands/types'
@@ -32,7 +32,6 @@ describe('CommandPalette', () => {
     installFakeBridge({ queryRows: [] })
     HTMLElement.prototype.scrollIntoView = vi.fn()
     window.history.replaceState({}, '', '/today')
-    window.sessionStorage.removeItem(ASK_QUERY_STORAGE_KEY)
   })
 
   it('filters commands by query and runs the selected one on Enter', () => {
@@ -126,7 +125,7 @@ describe('CommandPalette', () => {
     expect(within(list).getAllByText('Document')).toHaveLength(1)
     expect(within(list).queryByText(/deadbeef1234/)).toBeNull()
     expect(within(list).queryByText(/2026-06-01T10:15/)).toBeNull()
-    expect(within(list).getByText('Go to Chat')).toBeDefined()
+    expect(within(list).getByText('Go to Ask')).toBeDefined()
 
     const records = within(list).getByText('Records')
     const commands = within(list).getByText('Commands')
@@ -281,43 +280,34 @@ describe('CommandPalette', () => {
 
     // Tab advances from All -> People
     fireEvent.keyDown(input, { key: 'Tab' })
-    expect(screen.getByRole('tab', { name: /People/ }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('button', { name: /People/ }).getAttribute('aria-pressed')).toBe('true')
     expect(within(list).getByText('Vince Rivera')).toBeDefined()
     expect(within(list).queryByText('Vince countertop estimate')).toBeNull()
     expect(within(list).queryByText('Vince email thread')).toBeNull()
 
     // Clicking Emails chip filters to email interactions only
-    fireEvent.click(screen.getByRole('tab', { name: /Emails/ }))
-    expect(screen.getByRole('tab', { name: /Emails/ }).getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: /Emails/ }))
+    expect(screen.getByRole('button', { name: /Emails/ }).getAttribute('aria-pressed')).toBe('true')
     expect(within(list).getByText('Vince email thread')).toBeDefined()
     expect(within(list).queryByText('Vince Rivera')).toBeNull()
   })
 
-  it('escalates typed query to Ask Brain on ⌘Enter and click', () => {
+  it('escalates typed query to Ask Brain on ⌘Enter via typed chat route', () => {
     const ctx = context()
     const onClose = vi.fn()
-    const receivedEvents: string[] = []
-    const listener = (event: Event): void => {
-      receivedEvents.push(String((event as CustomEvent<string>).detail))
-    }
-    window.addEventListener(ASK_QUERY_EVENT, listener)
 
-    try {
-      renderWithProviders(<CommandPalette open onClose={onClose} context={ctx} />)
-      const input = screen.getByPlaceholderText(/Search records or run a command/)
-      fireEvent.change(input, { target: { value: "What is Vince's phone?" } })
+    renderWithProviders(<CommandPalette open onClose={onClose} context={ctx} />)
+    const input = screen.getByPlaceholderText(/Search records or run a command/)
+    fireEvent.change(input, { target: { value: "What is Vince's phone?" } })
 
-      expect(screen.getByText(/Ask Brain:/)).toBeDefined()
-      fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
+    expect(screen.getByText(/Ask Brain:/)).toBeDefined()
+    fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
 
-      expect(onClose).toHaveBeenCalledTimes(1)
-      expect(ctx.navigate).toHaveBeenCalledWith({ kind: 'chat' })
-      expect(window.location.pathname).toBe('/chat')
-      expect(new URLSearchParams(window.location.search).get('q')).toBe("What is Vince's phone?")
-      expect(receivedEvents).toEqual(["What is Vince's phone?"])
-    } finally {
-      window.removeEventListener(ASK_QUERY_EVENT, listener)
-    }
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(ctx.navigate).toHaveBeenCalledWith({
+      kind: 'chat',
+      initialQuery: "What is Vince's phone?",
+    })
   })
 
   it('shows live person preview with 1-click CopyChips for email and phone', async () => {

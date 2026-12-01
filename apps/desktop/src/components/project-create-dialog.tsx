@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { AlertCircle } from 'lucide-react'
-import { useBlockingModal } from '../lib/commands/use-blocking-modal'
 import { useCreateProject } from '../lib/queries'
 import { Button } from './button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog'
@@ -19,8 +18,6 @@ export function ProjectCreateDialog({ open, onClose, onCreated }: ProjectCreateD
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [error, setError] = useState<string | null>(null)
-
-  useBlockingModal(open)
 
   useEffect(() => {
     if (!open) return

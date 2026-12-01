@@ -252,10 +252,10 @@ describe('SettingsSurface (Plan 08)', () => {
             supported: true,
             bundledPath: '/Applications/Local Brain.app/Contents/MacOS/brain',
             bundledVersion: 'brain 0.1.0',
-            installTargetPath: '/Users/alex/.local/bin/brain',
-            installTargetDir: '/Users/alex/.local/bin',
+            installTargetPath: '/mock-home/.local/bin/brain',
+            installTargetDir: '/mock-home/.local/bin',
             targetDirOnPath: true,
-            installedPath: '/Users/alex/Downloads/Local Brain.app/Contents/MacOS/brain',
+            installedPath: '/mock-home/Downloads/Local Brain.app/Contents/MacOS/brain',
             installedVersion: 'brain 0.0.9',
             installState: 'stale',
           }
@@ -278,8 +278,8 @@ describe('SettingsSurface (Plan 08)', () => {
             supported: true,
             bundledPath: '/Applications/Local Brain.app/Contents/MacOS/brain',
             bundledVersion: 'brain 0.1.0',
-            installTargetPath: '/Users/alex/.local/bin/brain',
-            installTargetDir: '/Users/alex/.local/bin',
+            installTargetPath: '/mock-home/.local/bin/brain',
+            installTargetDir: '/mock-home/.local/bin',
             targetDirOnPath: true,
             installedPath: null,
             installedVersion: null,
@@ -307,8 +307,8 @@ describe('SettingsSurface (Plan 08)', () => {
             supported: true,
             bundledPath: '/Applications/Local Brain.app/Contents/MacOS/brain',
             bundledVersion: 'brain 0.1.0',
-            installTargetPath: '/Users/alex/.local/bin/brain',
-            installTargetDir: '/Users/alex/.local/bin',
+            installTargetPath: '/mock-home/.local/bin/brain',
+            installTargetDir: '/mock-home/.local/bin',
             targetDirOnPath: false,
             installedPath: null,
             installedVersion: null,
@@ -321,7 +321,7 @@ describe('SettingsSurface (Plan 08)', () => {
 
     renderWithProviders(<SettingsSurface section="cli-agents" />)
 
-    expect(await screen.findByText('/Users/alex/.local/bin is not on PATH')).toBeDefined()
+    expect(await screen.findByText('/mock-home/.local/bin is not on PATH')).toBeDefined()
     expect(screen.getByText('export PATH="$HOME/.local/bin:$PATH"')).toBeDefined()
   })
 
@@ -337,9 +337,9 @@ describe('SettingsSurface (Plan 08)', () => {
     renderWithProviders(<SettingsSurface section="cli-agents" />)
 
     expect(await screen.findByText('Agent skills are not installed')).toBeDefined()
-    expect(screen.getByText('/Users/alex/.agents/skills/brain')).toBeDefined()
-    expect(screen.getByText('/Users/alex/.agents/skills/brain-backfill')).toBeDefined()
-    expect(screen.getByText('/Users/alex/.agents/skills/brain-task-review')).toBeDefined()
+    expect(screen.getByText('/mock-home/.agents/skills/brain')).toBeDefined()
+    expect(screen.getByText('/mock-home/.agents/skills/brain-backfill')).toBeDefined()
+    expect(screen.getByText('/mock-home/.agents/skills/brain-task-review')).toBeDefined()
 
     fireEvent.click(screen.getByRole('button', { name: 'Install skills' }))
 
@@ -353,19 +353,19 @@ describe('SettingsSurface (Plan 08)', () => {
         if (command === 'skill_status') {
           return {
             supported: true,
-            installTargetDir: '/Users/alex/.agents/skills',
+            installTargetDir: '/mock-home/.agents/skills',
             installState: 'stale',
             skills: [
               {
                 id: 'brain',
-                installTargetDir: '/Users/alex/.agents/skills/brain',
+                installTargetDir: '/mock-home/.agents/skills/brain',
                 bundledHash: 'abc123abc123abc123',
                 installedHash: 'old123old123',
                 installState: 'stale',
               },
               {
                 id: 'brain-backfill',
-                installTargetDir: '/Users/alex/.agents/skills/brain-backfill',
+                installTargetDir: '/mock-home/.agents/skills/brain-backfill',
                 bundledHash: 'def456def456def456',
                 installedHash: 'def456def456def456',
                 installState: 'current',
@@ -389,19 +389,19 @@ describe('SettingsSurface (Plan 08)', () => {
         if (command === 'skill_status') {
           return {
             supported: true,
-            installTargetDir: '/Users/alex/.agents/skills',
+            installTargetDir: '/mock-home/.agents/skills',
             installState: 'missing',
             skills: [
               {
                 id: 'brain',
-                installTargetDir: '/Users/alex/.agents/skills/brain',
+                installTargetDir: '/mock-home/.agents/skills/brain',
                 bundledHash: 'abc123abc123abc123',
                 installedHash: 'abc123abc123abc123',
                 installState: 'current',
               },
               {
                 id: 'brain-backfill',
-                installTargetDir: '/Users/alex/.agents/skills/brain-backfill',
+                installTargetDir: '/mock-home/.agents/skills/brain-backfill',
                 bundledHash: 'def456def456def456',
                 installedHash: null,
                 installState: 'missing',
@@ -426,19 +426,19 @@ describe('SettingsSurface (Plan 08)', () => {
         if (command === 'skill_status') {
           return {
             supported: true,
-            installTargetDir: '/Users/alex/.agents/skills',
+            installTargetDir: '/mock-home/.agents/skills',
             installState: 'conflict',
             skills: [
               {
                 id: 'brain',
-                installTargetDir: '/Users/alex/.agents/skills/brain',
+                installTargetDir: '/mock-home/.agents/skills/brain',
                 bundledHash: 'abc123abc123abc123',
                 installedHash: null,
                 installState: 'conflict',
               },
               {
                 id: 'brain-backfill',
-                installTargetDir: '/Users/alex/.agents/skills/brain-backfill',
+                installTargetDir: '/mock-home/.agents/skills/brain-backfill',
                 bundledHash: 'def456def456def456',
                 installedHash: null,
                 installState: 'missing',
@@ -465,19 +465,19 @@ describe('SettingsSurface (Plan 08)', () => {
         if (command === 'skill_status') {
           return {
             supported: true,
-            installTargetDir: '/Users/alex/.agents/skills',
+            installTargetDir: '/mock-home/.agents/skills',
             installState: 'conflict',
             skills: [
               {
                 id: 'brain',
-                installTargetDir: '/Users/alex/.agents/skills/brain',
+                installTargetDir: '/mock-home/.agents/skills/brain',
                 bundledHash: 'abc123abc123abc123',
                 installedHash: 'abc123abc123abc123',
                 installState: 'current',
               },
               {
                 id: 'brain-backfill',
-                installTargetDir: '/Users/alex/.agents/skills/brain-backfill',
+                installTargetDir: '/mock-home/.agents/skills/brain-backfill',
                 bundledHash: 'def456def456def456',
                 installedHash: null,
                 installState: 'conflict',
@@ -506,19 +506,19 @@ describe('SettingsSurface (Plan 08)', () => {
         if (command === 'skill_status') {
           return {
             supported: true,
-            installTargetDir: '/Users/alex/.agents/skills',
+            installTargetDir: '/mock-home/.agents/skills',
             installState: 'current',
             skills: [
               {
                 id: 'brain',
-                installTargetDir: '/Users/alex/.agents/skills/brain',
+                installTargetDir: '/mock-home/.agents/skills/brain',
                 bundledHash: 'abc123abc123abc123',
                 installedHash: 'abc123abc123abc123',
                 installState: 'current',
               },
               {
                 id: 'brain-backfill',
-                installTargetDir: '/Users/alex/.agents/skills/brain-backfill',
+                installTargetDir: '/mock-home/.agents/skills/brain-backfill',
                 bundledHash: 'def456def456def456',
                 installedHash: 'def456def456def456',
                 installState: 'current',
@@ -770,8 +770,8 @@ describe('SettingsSurface (Plan 08)', () => {
             supported: true,
             bundledPath: '/Applications/Local Brain.app/Contents/MacOS/brain',
             bundledVersion: 'brain 0.1.0',
-            installTargetPath: '/Users/alex/.local/bin/brain',
-            installTargetDir: '/Users/alex/.local/bin',
+            installTargetPath: '/mock-home/.local/bin/brain',
+            installTargetDir: '/mock-home/.local/bin',
             targetDirOnPath: true,
             installedPath: '/Applications/Local Brain.app/Contents/MacOS/brain',
             installedVersion: 'brain 0.1.0',

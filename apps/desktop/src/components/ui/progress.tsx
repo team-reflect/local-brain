@@ -11,9 +11,10 @@ import { cn } from '../../lib/utils'
  */
 function Progress({
   className,
+  indicatorClassName,
   value,
   ...props
-}: ComponentProps<typeof ProgressPrimitive.Root>): ReactNode {
+}: ComponentProps<typeof ProgressPrimitive.Root> & { indicatorClassName?: string | undefined }): ReactNode {
   const indeterminate = value === null || value === undefined
   return (
     <ProgressPrimitive.Root
@@ -27,6 +28,7 @@ function Progress({
         className={cn(
           'h-full rounded-full bg-primary transition-[width] duration-200',
           indeterminate && 'w-full animate-pulse bg-primary/40',
+          indicatorClassName,
         )}
         style={indeterminate ? undefined : { width: `${value}%` }}
       />

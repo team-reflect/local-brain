@@ -1,6 +1,7 @@
 import { memo, useCallback, useMemo, type ReactNode } from 'react'
 import type { UIMessage } from 'ai'
 import { Sparkles } from 'lucide-react'
+import { asToolPart } from '../../lib/ai/ui-message-utils'
 import { useRouter } from '../../routing/router'
 import { useInspector } from '../inspector-sheet'
 import { Bubble, BubbleContent } from '../ui/bubble'
@@ -20,13 +21,13 @@ import {
   routeForChatSource,
   type ChatSource,
 } from './chat-sources'
-import { ChatToolChip, type ToolApprovalResponse, type ToolPart } from './chat-tool-chip'
+import { ChatToolChip, type ToolApprovalResponse } from './chat-tool-chip'
 import { inspectorTargetForChatSource } from './chat-tool-sources'
 
 /** Curated starter prompts displayed on a fresh Ask thread. */
 export const ASK_STARTER_PROMPTS: readonly string[] = [
   "What's on my calendar this week?",
-  'Summarize open House items',
+  'Summarize my active projects',
   'What am I waiting on?',
   'Who have I been in touch with recently?',
 ]
@@ -168,11 +169,8 @@ const ChatMessageRow = memo(function ChatMessageRow({
         <Bubble variant="ghost" className="max-w-full">
           <BubbleContent className="flex w-full max-w-full flex-col gap-2">
             {message.parts.map((part, index) => {
-              const partRecord = part as Record<string, unknown>
-              const partType = String(partRecord['type'] ?? '')
-
-              if (partType === 'text') {
-                const text = String(partRecord['text'] ?? '')
+              if (part.type === 'text') {
+                const text = part.text
                 if (isStreaming) {
                   return (
                     <div
@@ -193,20 +191,21 @@ const ChatMessageRow = memo(function ChatMessageRow({
                 ) : null
               }
 
-              if (partType === 'reasoning') {
+              if (part.type === 'reasoning') {
                 return (
                   <Marker key={`${message.id}-${index}`} className="text-xs">
-                    <MarkerContent>{String(partRecord['text'] ?? '')}</MarkerContent>
+                    <MarkerContent>{part.text}</MarkerContent>
                   </Marker>
                 )
               }
 
-              if (partType.startsWith('tool-')) {
+              const toolPart = asToolPart(part)
+              if (toolPart) {
                 return (
                   <Marker key={`${message.id}-${index}`}>
                     <MarkerContent className="w-full">
                       <ChatToolChip
-                        part={partRecord as unknown as ToolPart}
+                        part={toolPart}
                         onApprovalResponse={onToolApprovalResponse}
                         onOpenSource={onOpenSource}
                       />

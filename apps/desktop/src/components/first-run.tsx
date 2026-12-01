@@ -6,7 +6,6 @@ import {
   useFirstRun,
   useModelStatus,
 } from '../lib/queries'
-import { useBlockingModal } from '../lib/commands/use-blocking-modal'
 import { useRouter } from '../routing/router'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog'
 
@@ -30,10 +29,6 @@ export function FirstRun(): ReactNode {
 
   // Only show once we know it hasn't been completed (avoid a flash while loading).
   const shown = firstRun.data === false
-
-  // While shown, suppress global shortcuts (⌘K, navigation, …) so the gate also
-  // blocks keyboard users; Radix already blocks pointer/focus to the background.
-  useBlockingModal(shown)
 
   if (!shown) return null
 

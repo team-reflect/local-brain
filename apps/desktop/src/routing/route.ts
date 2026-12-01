@@ -21,7 +21,7 @@ export type Route =
   | { kind: 'document'; id: string }
   | { kind: 'interaction'; id: string }
   | { kind: 'asset'; id: string }
-  | { kind: 'chat'; conversationId?: string }
+  | { kind: 'chat'; conversationId?: string; initialQuery?: string }
   | { kind: 'settings'; section?: string }
 
 export const HOME_ROUTE: Route = { kind: 'today' }
@@ -71,8 +71,10 @@ export function routesEqual(a: Route, b: Route): boolean {
       return a.id === (b as { id: string }).id
     case 'settings':
       return a.section === (b as Extract<Route, { kind: 'settings' }>).section
-    case 'chat':
-      return a.conversationId === (b as Extract<Route, { kind: 'chat' }>).conversationId
+    case 'chat': {
+      const other = b as Extract<Route, { kind: 'chat' }>
+      return a.conversationId === other.conversationId && a.initialQuery === other.initialQuery
+    }
     default:
       return true
   }
@@ -103,8 +105,12 @@ export function routeToPath(route: Route): string {
       return `/interactions/${encodeURIComponent(route.id)}`
     case 'asset':
       return `/assets/${encodeURIComponent(route.id)}`
-    case 'chat':
-      return route.conversationId ? `/chat?conversation=${encodeURIComponent(route.conversationId)}` : '/chat'
+    case 'chat': {
+      const parts: string[] = []
+      if (route.conversationId) parts.push(`conversation=${encodeURIComponent(route.conversationId)}`)
+      if (route.initialQuery) parts.push(`q=${encodeURIComponent(route.initialQuery)}`)
+      return parts.length > 0 ? `/chat?${parts.join('&')}` : '/chat'
+    }
     case 'settings':
       return route.section ? `/settings?section=${encodeURIComponent(route.section)}` : '/settings'
   }
@@ -159,8 +165,13 @@ export function routeFromPath(pathWithQuery: string): Route {
       return { kind: 'network', tab: 'graph' }
     case 'ask':
     case 'chat': {
-      const conversationId = query.get('conversation')
-      return conversationId ? { kind: 'chat', conversationId } : { kind: 'chat' }
+      const conversationId = query.get('conversation')?.trim() || undefined
+      const initialQuery = query.get('q')?.trim() || undefined
+      return {
+        kind: 'chat',
+        ...(conversationId ? { conversationId } : {}),
+        ...(initialQuery ? { initialQuery } : {}),
+      }
     }
     case 'settings': {
       const section = query.get('section')

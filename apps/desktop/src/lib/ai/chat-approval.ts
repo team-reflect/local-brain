@@ -11,14 +11,19 @@ import {
   type ChatStatus,
   type DatabaseIdentity,
 } from '@local-brain/core'
+import { invalidateChatTurnQueries } from '../queries/chat'
+import { errorMessage } from '../utils'
 import {
+  asToolPart,
+  isToolPartAwaitingApproval,
   messageHasAwaitingToolApproval,
   toolNameFromPart,
+  toToolUIPart,
+  uiMessageJson,
+  uiMessageText,
   type ToolApprovalResponse,
   type ToolPart,
-} from '../../components/chat/chat-tool-chip'
-import { invalidateChatTurnQueries } from '../queries'
-import { errorMessage } from '../utils'
+} from './ui-message-utils'
 
 declare const chatApprovalLeaseBrand: unique symbol
 
@@ -91,20 +96,17 @@ export function revokeChatApprovalDatabaseIdentities(
   return true
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function uiMessageText(message: UIMessage): string {
-  return message.parts
-    .filter((part) => part.type === 'text')
-    .map((part) => part.text)
-    .join('')
-}
-
-function uiMessageJson(message: UIMessage): Record<string, unknown> {
-  const cloned: unknown = JSON.parse(JSON.stringify(message))
-  return isRecord(cloned) ? cloned : {}
+/** Prune all process-local approval leases (e.g. on brain switch or test teardown). */
+export function clearChatApprovalLeases(): void {
+  for (const record of liveApprovalLeases.values()) {
+    record.state = 'superseded'
+  }
+  for (const record of revokedApprovalLeases.values()) {
+    record.state = 'superseded'
+  }
+  liveApprovalLeases.clear()
+  revokedApprovalLeases.clear()
+  inFlightRestoredApprovalIds.clear()
 }
 
 function messageStatus(message: UIMessage): ChatStatus {
@@ -129,10 +131,9 @@ function findApprovalTarget(
   for (const [messageIndex, message] of messages.entries()) {
     if (message.role !== 'assistant') continue
     for (const [partIndex, part] of message.parts.entries()) {
-      const record = part as Record<string, unknown>
-      if (!String(record['type'] ?? '').startsWith('tool-')) continue
-      const toolPart = record as unknown as ToolPart
-      const awaiting = messageHasAwaitingToolApproval({ role: message.role, parts: [part] })
+      const toolPart = asToolPart(part)
+      if (!toolPart) continue
+      const awaiting = isToolPartAwaitingApproval(toolPart)
       if (toolPart.approval?.id === approvalId && (!awaitingOnly || awaiting)) {
         return { messageIndex, partIndex, part: toolPart }
       }
@@ -150,7 +151,7 @@ function replaceToolPart(
   const updatedMessages = messages.map((message, messageIndex) => {
     if (messageIndex !== target.messageIndex) return message
     const parts = message.parts.map((part, partIndex) =>
-      partIndex === target.partIndex ? (nextPart as unknown as UIMessage['parts'][number]) : part,
+      partIndex === target.partIndex ? toToolUIPart(nextPart) : part,
     )
     updatedMessage = { ...message, parts }
     return updatedMessage

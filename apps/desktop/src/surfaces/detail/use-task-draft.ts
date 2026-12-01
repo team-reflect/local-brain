@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
-import type { Task, TaskPatch } from '@local-brain/core'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { localDateString, type Task, type TaskPatch } from '@local-brain/core'
 import { useUpdateTask, type TaskWithIdentity } from '../../lib/queries'
 import { errorMessage } from '../../lib/utils'
 
-interface TaskForm {
+export interface TaskForm {
   title: string
   description: string
   status: string
@@ -20,7 +20,7 @@ interface DraftSnapshot {
   saveState: 'idle' | 'saving' | 'error'
 }
 
-interface TaskDraft extends DraftSnapshot {
+export interface TaskDraft extends DraftSnapshot {
   patchForm: (patch: Partial<TaskForm>) => void
   flush: () => Promise<void>
 }
@@ -44,39 +44,26 @@ export function useTaskDraft(task: TaskWithIdentity): TaskDraft {
     databaseIdentity: task.databaseIdentity,
   }).current
   const updateTask = useUpdateTask(task.id, state.databaseIdentity)
+  const mutateAsync = updateTask.mutateAsync
 
-  useEffect(() => {
-    state.mounted = true
-    return () => {
-      state.mounted = false
-      void flush()
-    }
-  }, [])
+  const publish = useCallback(
+    (failure: string | null = null): void => {
+      if (!state.mounted) return
+      const error = validateForm(state.form) ?? failure
+      setSnapshot({
+        form: state.form,
+        error,
+        saveState: error
+          ? 'error'
+          : state.saving || !sameForm(state.form, state.saved)
+            ? 'saving'
+            : 'idle',
+      })
+    },
+    [state],
+  )
 
-  useEffect(() => {
-    if (state.saving || !sameForm(state.form, state.saved)) return
-    state.form = state.saved = stateFromTask(task)
-    publish()
-  }, [task])
-
-  function publish(failure: string | null = null): void {
-    if (!state.mounted) return
-    const error = validateForm(state.form) ?? failure
-    setSnapshot({
-      form: state.form,
-      error,
-      saveState: error ? 'error' : state.saving || !sameForm(state.form, state.saved) ? 'saving' : 'idle',
-    })
-  }
-
-  function patchForm(patch: Partial<TaskForm>): void {
-    state.form = { ...state.form, ...patch }
-    clearTimeout(state.timer)
-    publish()
-    if (!validateForm(state.form)) state.timer = setTimeout(() => void flush(), 350)
-  }
-
-  async function flush(): Promise<void> {
+  const flush = useCallback(async (): Promise<void> => {
     clearTimeout(state.timer)
     if (state.saving) return
     if (validateForm(state.form) || sameForm(state.form, state.saved)) {
@@ -89,7 +76,7 @@ export function useTaskDraft(task: TaskWithIdentity): TaskDraft {
     publish()
     let failure: string | null = null
     try {
-      await updateTask.mutateAsync(toTaskPatch(attempted))
+      await mutateAsync(toTaskPatch(attempted))
       state.saved = attempted
     } catch (cause) {
       failure = errorMessage(cause)
@@ -100,7 +87,36 @@ export function useTaskDraft(task: TaskWithIdentity): TaskDraft {
       if (state.form !== attempted) void flush()
       else publish(failure)
     }
-  }
+  }, [mutateAsync, publish, state])
+
+  const flushRef = useRef(flush)
+  useEffect(() => {
+    flushRef.current = flush
+  }, [flush])
+
+  useEffect(() => {
+    state.mounted = true
+    return () => {
+      state.mounted = false
+      void flushRef.current()
+    }
+  }, [state])
+
+  useEffect(() => {
+    if (state.saving || !sameForm(state.form, state.saved)) return
+    state.form = state.saved = stateFromTask(task)
+    publish()
+  }, [publish, state, task])
+
+  const patchForm = useCallback(
+    (patch: Partial<TaskForm>): void => {
+      state.form = { ...state.form, ...patch }
+      clearTimeout(state.timer)
+      publish()
+      if (!validateForm(state.form)) state.timer = setTimeout(() => void flushRef.current(), 350)
+    },
+    [publish, state],
+  )
 
   return { ...snapshot, patchForm, flush }
 }
@@ -121,7 +137,8 @@ function toTaskPatch(form: TaskForm): TaskPatch {
     projectId: form.projectId || null,
     dueAt: form.dueAt || null,
     scheduledFor: form.scheduledFor || null,
-    completedAt: form.status === 'done' ? form.completedAt || todayDate() : form.completedAt || null,
+    completedAt:
+      form.status === 'done' ? form.completedAt || todayDate() : form.completedAt || null,
   }
 }
 
@@ -144,5 +161,5 @@ function sameForm(a: TaskForm, b: TaskForm): boolean {
 
 /** Local calendar date for a task's completion field. */
 export function todayDate(): string {
-  return new Date().toLocaleDateString('en-CA')
+  return localDateString()
 }

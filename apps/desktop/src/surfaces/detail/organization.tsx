@@ -1,19 +1,17 @@
 import type { ReactNode } from 'react'
 import { sanitizeSnippet } from '@local-brain/core'
 import { Badge } from '../../components/badge'
-import { CopyChip, DetailFields, InitialsAvatar } from '../../components/detail-fields'
-import { DetailPage } from '../../components/detail-page'
-import { useInspector } from '../../components/inspector-sheet'
-import { LinkedRecords } from '../../components/linked-records'
 import {
   DetailLink,
   DetailNote,
   DossierTasksSection,
   OrganizationProfilesSection,
   SourceTrailSection,
-  filterPastLinkedInteractions,
-  openLinkedRecord,
-} from '../../components/record-detail-sections'
+} from '../../components/detail'
+import { CopyChip, DetailFields, InitialsAvatar } from '../../components/detail-fields'
+import { DetailPage } from '../../components/detail-page'
+import { openLinkedRecord, useInspector } from '../../components/inspector-sheet'
+import { LinkedRecords } from '../../components/linked-records'
 import {
   useExternalIdentities,
   useOrganization,
@@ -22,6 +20,7 @@ import {
   useRecordProvenance,
   useUnlinkFrom,
 } from '../../lib/queries'
+import { filterPastLinkedInteractions } from '../../lib/record-format'
 import { sectionLabel } from '../../lib/ui'
 import { useRouter } from '../../routing/router'
 

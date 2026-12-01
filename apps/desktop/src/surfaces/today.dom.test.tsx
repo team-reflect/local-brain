@@ -291,7 +291,9 @@ describe('TodaySurface command center layout & interactions', () => {
     fireEvent.change(quickAsk, { target: { value: 'What is on my schedule?' } })
     fireEvent.submit(quickAsk.closest('form') as HTMLFormElement)
 
-    expect(screen.getByTestId('active-route').textContent).toBe(JSON.stringify({ kind: 'chat' }))
+    expect(screen.getByTestId('active-route').textContent).toBe(
+      JSON.stringify({ kind: 'chat', initialQuery: 'What is on my schedule?' }),
+    )
     expect(window.location.search).toBe('?q=What%20is%20on%20my%20schedule%3F')
   })
 

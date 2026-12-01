@@ -14,6 +14,7 @@ import { HOME_ROUTE, type Route, routeFromPath, routesEqual, routeToPath } from 
 interface RouterValue {
   route: Route
   navigate: (route: Route) => void
+  replace: (route: Route) => void
   back: () => void
   forward: () => void
   canBack: boolean
@@ -157,6 +158,39 @@ export function RouterProvider({ children }: { children: ReactNode }): ReactElem
     commitHistory(nextHistory)
   }, [commitHistory, initializeBrowserHistory])
 
+  const replace = useCallback(
+    (next: Route) => {
+      const current = historyRef.current
+      const active = current.stack[current.index]
+      if (active && routesEqual(active.route, next)) return
+
+      const entry = { id: active?.id ?? nextRouterId('entry'), route: next }
+      const stack = current.stack.map((item, idx) => (idx === current.index ? entry : item))
+      const nextHistory: History = {
+        stack,
+        index: current.index,
+        navigationType: 'replace',
+      }
+      if (typeof window !== 'undefined') {
+        initializeBrowserHistory()
+        window.history.replaceState(
+          browserStateAt(
+            {
+              index: nextHistory.index,
+              entryId: entry.id,
+              sessionId: sessionIdRef.current,
+            },
+            window.history.state,
+          ),
+          '',
+          routeToPath(next),
+        )
+      }
+      commitHistory(nextHistory)
+    },
+    [commitHistory, initializeBrowserHistory],
+  )
+
   const back = useCallback(() => {
     if (historyRef.current.index > 0 && typeof window !== 'undefined') {
       window.history.back()
@@ -222,6 +256,7 @@ export function RouterProvider({ children }: { children: ReactNode }): ReactElem
     () => ({
       route,
       navigate,
+      replace,
       back,
       forward,
       canBack: history.index > 0,
@@ -232,6 +267,7 @@ export function RouterProvider({ children }: { children: ReactNode }): ReactElem
     [
       route,
       navigate,
+      replace,
       back,
       forward,
       history.index,

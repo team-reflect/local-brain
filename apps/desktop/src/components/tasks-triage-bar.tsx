@@ -107,7 +107,7 @@ export function TasksTriageBar({
                     <span
                       aria-hidden
                       className={cn(
-                        'lb-tabular rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none',
+                        'tabular-nums rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none',
                         active
                           ? 'bg-secondary text-foreground'
                           : 'bg-background/60 text-muted-foreground',
@@ -121,7 +121,7 @@ export function TasksTriageBar({
             })}
           </div>
 
-          <p className="lb-tabular font-mono text-[11px] text-muted-foreground">
+          <p className="tabular-nums font-mono text-[11px] text-muted-foreground">
             {formatTasksCountSummary(tasksState, visibleCount)}
           </p>
         </div>
@@ -188,7 +188,7 @@ export function TasksTriageBar({
       {view === 'stale' && visibleCount > 0 ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/40 px-3 py-2 text-xs">
           <span className="text-muted-foreground">
-            <span className="lb-tabular font-mono font-medium text-foreground">{visibleCount}</span>{' '}
+            <span className="tabular-nums font-mono font-medium text-foreground">{visibleCount}</span>{' '}
             stale undated {taskNoun} with no updates in over 30 days.
           </span>
           <Button

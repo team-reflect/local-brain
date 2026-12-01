@@ -1,7 +1,6 @@
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
 import type { LinkedTask, ListTasksOptions, SearchHit, Task } from '@local-brain/core'
-import { BRAIN_HEALTH_KEY } from './health'
-import { PALETTE_SEARCH_QUERY_KEY } from './search'
+import { queryKeys } from './keys'
 
 /** Input accepted by the reversible task-completion mutation. */
 export interface SetTaskCompletedInput {
@@ -79,39 +78,40 @@ function optimisticSearchResults(results: SearchHit[], input: SetTaskCompletedIn
 
 export function completionSnapshots(queryClient: QueryClient, id: string): QuerySnapshot[] {
   const entries = [
-    ...queryClient.getQueriesData({ queryKey: ['tasks'] }),
-    ...queryClient.getQueriesData({ queryKey: ['task', id], exact: true }),
+    ...queryClient.getQueriesData({ queryKey: queryKeys.tasks() }),
+    ...queryClient.getQueriesData({ queryKey: queryKeys.task(id), exact: true }),
     ...queryClient.getQueriesData({
       predicate: (query) => isTaskLinkedNeighborhoodKey(query.queryKey),
     }),
-    ...queryClient.getQueriesData({ queryKey: PALETTE_SEARCH_QUERY_KEY }),
+    ...queryClient.getQueriesData({ queryKey: queryKeys.paletteSearch() }),
   ]
   return entries.map(([queryKey, data]) => ({ queryKey, data }))
 }
 
 export async function cancelTaskViews(queryClient: QueryClient, id: string): Promise<void> {
   await Promise.all([
-    queryClient.cancelQueries({ queryKey: ['tasks'] }),
-    queryClient.cancelQueries({ queryKey: ['task', id], exact: true }),
+    queryClient.cancelQueries({ queryKey: queryKeys.tasks() }),
+    queryClient.cancelQueries({ queryKey: queryKeys.task(id), exact: true }),
     queryClient.cancelQueries({
       predicate: (query) => isTaskLinkedNeighborhoodKey(query.queryKey),
     }),
-    queryClient.cancelQueries({ queryKey: PALETTE_SEARCH_QUERY_KEY }),
+    queryClient.cancelQueries({ queryKey: queryKeys.paletteSearch() }),
   ])
 }
 
 export async function invalidateTaskViews(queryClient: QueryClient, id?: string): Promise<void> {
   await Promise.all([
-    queryClient.invalidateQueries({ queryKey: ['tasks'] }),
-    ...(id ? [queryClient.invalidateQueries({ queryKey: ['task', id] })] : []),
+    queryClient.invalidateQueries({ queryKey: queryKeys.tasks() }),
+    ...(id ? [queryClient.invalidateQueries({ queryKey: queryKeys.task(id) })] : []),
     queryClient.invalidateQueries({
       predicate: (query) => isTaskLinkedNeighborhoodKey(query.queryKey),
     }),
-    queryClient.invalidateQueries({ queryKey: ['project-summaries'] }),
-    queryClient.invalidateQueries({ queryKey: ['record-preview'] }),
-    queryClient.invalidateQueries({ queryKey: ['graph'] }),
-    queryClient.invalidateQueries({ queryKey: BRAIN_HEALTH_KEY }),
-    queryClient.invalidateQueries({ queryKey: PALETTE_SEARCH_QUERY_KEY }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.projects() }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.projectSummaries() }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.recordPreview() }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.graph() }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.brainHealth() }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.paletteSearch() }),
   ])
 }
 
@@ -138,7 +138,7 @@ export function applyOptimisticCompletion(
         snapshot.queryKey,
         optimisticLinkedNeighborhood(snapshot.data as TaskLinkedNeighborhood, input),
       )
-    } else if (scope === PALETTE_SEARCH_QUERY_KEY[0] && Array.isArray(snapshot.data)) {
+    } else if (scope === queryKeys.paletteSearch()[0] && Array.isArray(snapshot.data)) {
       queryClient.setQueryData(
         snapshot.queryKey,
         optimisticSearchResults(snapshot.data as SearchHit[], input),

@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import type { UIMessage } from 'ai'
 import { QueryClient } from '@tanstack/react-query'
 import { ChatSurface } from './chat'
 import { CitationList } from '../components/citation-list'
-import { ASK_QUERY_EVENT, ASK_QUERY_STORAGE_KEY } from '../components/command-palette'
 import { CHAT_COMPOSER_PLACEHOLDER } from '../components/chat/chat-composer'
 import { ASK_STARTER_PROMPTS } from '../components/chat/chat-message-list'
 import { InspectorSheetProvider } from '../components/inspector-sheet'
+import { useRouter } from '../routing/router'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
 import { rememberChatApprovalDatabaseIdentity } from '../lib/ai/chat-approval'
 
@@ -136,7 +136,6 @@ describe('ChatSurface', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     window.history.replaceState({}, '', '/chat')
-    window.sessionStorage.removeItem(ASK_QUERY_STORAGE_KEY)
     chatMocks.messages = []
     chatMocks.status = 'ready'
     chatMocks.useChatConfig = null
@@ -1031,14 +1030,31 @@ describe('ChatSurface', () => {
     expect(new URLSearchParams(window.location.search).has('q')).toBe(false)
   })
 
-  it('handles in-place local-brain:ask-query events when already on /chat', async () => {
-    await renderReadyChat()
-
-    act(() => {
-      window.dispatchEvent(
-        new CustomEvent<string>(ASK_QUERY_EVENT, { detail: "What's on my calendar this week?" }),
+  it('handles in-place initialQuery route navigations when already on /chat', async () => {
+    function AskHandoffHarness() {
+      const { navigate, route } = useRouter()
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() =>
+              navigate({ kind: 'chat', initialQuery: "What's on my calendar this week?" })
+            }
+          >
+            Trigger ask
+          </button>
+          <ChatSurface
+            conversationId={route.kind === 'chat' ? route.conversationId : undefined}
+            initialQuery={route.kind === 'chat' ? route.initialQuery : undefined}
+          />
+        </>
       )
-    })
+    }
+
+    renderWithProviders(<AskHandoffHarness />)
+    await screen.findByPlaceholderText(CHAT_COMPOSER_PLACEHOLDER)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Trigger ask' }))
 
     await waitFor(() => expect(chatMocks.sendMessage).toHaveBeenCalledTimes(1))
     expect(chatMocks.sendMessage).toHaveBeenCalledWith(
@@ -1047,6 +1063,7 @@ describe('ChatSurface', () => {
         parts: [{ type: 'text', text: "What's on my calendar this week?" }],
       }),
     )
+    expect(new URLSearchParams(window.location.search).has('q')).toBe(false)
   })
 
   it('falls back gracefully when the saved model is missing or deprecated', async () => {

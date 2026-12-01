@@ -1,12 +1,11 @@
 import type { ReactNode } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { appVersion } from '@local-brain/core'
 import { SettingsSection } from '../../components/settings/section'
+import { useAppVersion } from '../../lib/queries'
 import { useUpdate } from '../../providers/update-provider'
 import { UpdateField } from './update-field'
 
 export function AboutSettings(): ReactNode {
-  const info = useQuery({ queryKey: ['app-version'], queryFn: appVersion })
+  const info = useAppVersion()
   const { supported } = useUpdate()
 
   return (

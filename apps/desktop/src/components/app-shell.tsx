@@ -135,7 +135,7 @@ export function AppShell(): ReactNode {
     <InspectorSheetProvider>
       <div className="flex h-full min-h-0">
         <WindowDragRegion />
-        <aside className="scrollbar-thin flex min-h-0 w-[216px] shrink-0 flex-col overflow-y-auto overscroll-contain border-r border-border bg-[hsl(var(--lb-sidebar))] py-4">
+        <aside className="flex min-h-0 w-[216px] shrink-0 flex-col overflow-y-auto overscroll-contain border-r border-border bg-[hsl(var(--lb-sidebar))] py-4">
           <div aria-hidden className="h-9 shrink-0" />
           <nav className="flex flex-col gap-0.5 px-3 py-1.5">
             {NAV.map((item) => {
@@ -249,7 +249,7 @@ export function AppShell(): ReactNode {
             ref={mainRef}
             tabIndex={-1}
             aria-label={`${activeSection} workspace`}
-            className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-7 py-6 focus:outline-none"
+            className="min-h-0 flex-1 overflow-y-auto px-7 py-6 focus:outline-none"
           >
             <RouteContent route={route} />
           </main>

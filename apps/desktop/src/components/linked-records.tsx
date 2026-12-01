@@ -60,7 +60,7 @@ export function LinkedRecords({
               >
                 <span className="min-w-0 flex-1 truncate text-foreground">{record.title}</span>
                 {subtitle ? (
-                  <span className="lb-tabular shrink-0 font-mono text-[11px] text-muted-foreground">
+                  <span className="tabular-nums shrink-0 font-mono text-[11px] text-muted-foreground">
                     {subtitle}
                   </span>
                 ) : null}

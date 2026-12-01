@@ -2,17 +2,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   aiKeySecretName,
   apiKeyHint,
+  appVersion,
   cliInstall,
   cliStatus,
   cliUninstall,
   databasePath,
   getModelSettings,
-  hardDeleteRecord,
   keychainDelete,
   keychainGet,
-  keychainHas,
   keychainSet,
-  rebuildSearchIndexes,
   skillInstall,
   skillStatus,
   skillUninstall,
@@ -21,27 +19,32 @@ import {
   withAiProviderRemoved,
   type AiProviderConfig,
   type AiProviderId,
-  type DeletableKind,
 } from '@local-brain/core'
+import { queryKeys } from './keys'
 
 /**
- * Settings surface hooks (Plan 08/09): storage path, the model boundary, the
- * keychain-backed provider key, first-run onboarding, and hard-delete.
+ * Settings surface hooks (Plan 08/09): app version, storage path, the model
+ * boundary, the keychain-backed provider key, and first-run onboarding.
  */
 
+export function useAppVersion() {
+  return useQuery({ queryKey: queryKeys.appVersion(), queryFn: appVersion })
+}
+
 export function useDatabasePath() {
-  return useQuery({ queryKey: ['database-path'], queryFn: databasePath })
+  return useQuery({ queryKey: queryKeys.databasePath(), queryFn: databasePath })
 }
 
 export function useCliStatus() {
-  return useQuery({ queryKey: ['cli-status'], queryFn: cliStatus })
+  return useQuery({ queryKey: queryKeys.cliStatus(), queryFn: cliStatus })
 }
 
 export function useInstallCli() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: cliInstall,
-    onSuccess: (status) => queryClient.setQueryData(['cli-status'], status),
+    onSuccess: (status) => queryClient.setQueryData(queryKeys.cliStatus(), status),
+    meta: { affectsChunks: false },
   })
 }
 
@@ -49,19 +52,21 @@ export function useUninstallCli() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: cliUninstall,
-    onSuccess: (status) => queryClient.setQueryData(['cli-status'], status),
+    onSuccess: (status) => queryClient.setQueryData(queryKeys.cliStatus(), status),
+    meta: { affectsChunks: false },
   })
 }
 
 export function useSkillStatus() {
-  return useQuery({ queryKey: ['skill-status'], queryFn: skillStatus })
+  return useQuery({ queryKey: queryKeys.skillStatus(), queryFn: skillStatus })
 }
 
 export function useInstallSkill() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: skillInstall,
-    onSuccess: (status) => queryClient.setQueryData(['skill-status'], status),
+    onSuccess: (status) => queryClient.setQueryData(queryKeys.skillStatus(), status),
+    meta: { affectsChunks: false },
   })
 }
 
@@ -69,24 +74,20 @@ export function useUninstallSkill() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: skillUninstall,
-    onSuccess: (status) => queryClient.setQueryData(['skill-status'], status),
+    onSuccess: (status) => queryClient.setQueryData(queryKeys.skillStatus(), status),
+    meta: { affectsChunks: false },
   })
 }
 
 export function useModelSettings() {
-  return useQuery({ queryKey: ['model-settings'], queryFn: getModelSettings })
-}
-
-export function useKeychainHas(account: string) {
-  return useQuery({ queryKey: ['keychain-has', account], queryFn: () => keychainHas(account) })
+  return useQuery({ queryKey: queryKeys.modelSettings(), queryFn: getModelSettings })
 }
 
 async function refreshModelQueries(queryClient: ReturnType<typeof useQueryClient>): Promise<void> {
   const { refreshModelProvider } = await import('../ai/install-model')
   await refreshModelProvider()
-  void queryClient.invalidateQueries({ queryKey: ['keychain-has'] })
-  void queryClient.invalidateQueries({ queryKey: ['model-status'] })
-  void queryClient.invalidateQueries({ queryKey: ['model-settings'] })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.modelStatus() })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.modelSettings() })
 }
 
 export interface NewAiProvider {
@@ -120,6 +121,7 @@ export function useAddAiProvider() {
     onSuccess: async () => {
       await refreshModelQueries(queryClient)
     },
+    meta: { affectsChunks: false },
   })
 }
 
@@ -140,6 +142,7 @@ export function useRemoveAiProvider() {
     onSuccess: async () => {
       await refreshModelQueries(queryClient)
     },
+    meta: { affectsChunks: false },
   })
 }
 
@@ -155,6 +158,7 @@ export function useMakeDefaultAiProvider() {
     onSuccess: async () => {
       await refreshModelQueries(queryClient)
     },
+    meta: { affectsChunks: false },
   })
 }
 
@@ -179,6 +183,7 @@ export function useUpdateAiProviderModel() {
     onSuccess: async () => {
       await refreshModelQueries(queryClient)
     },
+    meta: { affectsChunks: false },
   })
 }
 
@@ -208,7 +213,7 @@ function writeFirstRunCompleted(): void {
 
 export function useFirstRun() {
   return useQuery({
-    queryKey: ['first-run'],
+    queryKey: queryKeys.firstRun(),
     queryFn: () => readFirstRunCompleted(),
   })
 }
@@ -220,18 +225,7 @@ export function useCompleteFirstRun() {
       writeFirstRunCompleted()
       return Promise.resolve(true)
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['first-run'] }),
-  })
-}
-
-/** Hard-delete a record (with cascade) and rebuild derived indexes. */
-export function useHardDelete() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async (vars: { kind: DeletableKind; id: string }) => {
-      await hardDeleteRecord(vars.kind, vars.id)
-      await rebuildSearchIndexes()
-    },
-    onSuccess: () => queryClient.invalidateQueries(),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.firstRun() }),
+    meta: { affectsChunks: false },
   })
 }

@@ -11,6 +11,8 @@ import {
   type BrainColor,
   type BrainInfo,
 } from '@local-brain/core'
+import { clearChatApprovalLeases } from '../ai/chat-approval'
+import { queryKeys } from './keys'
 
 /**
  * Hooks for the top-level brain picker. Switching the active brain (open/create)
@@ -22,8 +24,8 @@ import {
  * lists. See {@link useApplyBrainSwitch} for the full rationale.
  */
 
-export const BRAINS_KEY = ['brains'] as const
-export const ACTIVE_BRAIN_KEY = ['active-brain'] as const
+export const BRAINS_KEY = queryKeys.brains()
+export const ACTIVE_BRAIN_KEY = queryKeys.activeBrain()
 
 /**
  * Brain-picker queries that are *not* scoped to the contents of a single brain:
@@ -69,6 +71,7 @@ export function useActiveBrain() {
 function useApplyBrainSwitch() {
   const queryClient = useQueryClient()
   return (brain: BrainInfo) => {
+    clearChatApprovalLeases()
     queryClient.setQueryData(ACTIVE_BRAIN_KEY, brain)
     queryClient.setQueryData<BrainInfo[]>(BRAINS_KEY, (list) => seedActiveBrain(list, brain))
     queryClient.removeQueries({ predicate: (query) => !isBrainPickerQuery(query.queryKey) })
@@ -148,6 +151,7 @@ export function useForgetBrain() {
       const active = list.find((brain) => brain.isActive) ?? null
       queryClient.setQueryData(ACTIVE_BRAIN_KEY, active)
       if (!active) {
+        clearChatApprovalLeases()
         queryClient.removeQueries({ predicate: (query) => !isBrainPickerQuery(query.queryKey) })
       }
       void queryClient.invalidateQueries({ queryKey: BRAINS_KEY })
@@ -157,5 +161,8 @@ export function useForgetBrain() {
 }
 
 export function useRevealBrain() {
-  return useMutation({ mutationFn: (rootPath: string) => revealBrain(rootPath) })
+  return useMutation({
+    mutationFn: (rootPath: string) => revealBrain(rootPath),
+    meta: { affectsChunks: false },
+  })
 }

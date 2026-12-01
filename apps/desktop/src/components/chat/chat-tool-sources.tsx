@@ -64,7 +64,7 @@ function SourcePill({
     <>
       <Icon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
       <span className="max-w-[220px] truncate font-medium text-foreground">{title}</span>
-      <span className="lb-tabular shrink-0 font-mono text-[10px] text-muted-foreground">
+      <span className="tabular-nums shrink-0 font-mono text-[10px] text-muted-foreground">
         {source.available ? metadata : 'Unavailable'}
       </span>
     </>

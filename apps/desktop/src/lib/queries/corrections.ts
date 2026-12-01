@@ -10,31 +10,32 @@ import {
   type LinkedRecord,
   type LinkRef,
 } from '@local-brain/core'
+import { invalidateBrainRecordQueries, queryKeys } from './keys'
 
 /**
  * Memories, citations, and the Plan 05b correction mutations (unlink a record,
  * archive/unlink a memory, remove a wrong citation). Corrections touch
  * links/memories that fan out across many detail pages, the graph, and Today,
- * so they invalidate broadly.
+ * so they invalidate brain-record queries without touching app/CLI/picker queries.
  */
 
 export function useMemoriesForRecord(recordType: string, recordId: string) {
   return useQuery({
-    queryKey: ['memories', recordType, recordId],
+    queryKey: queryKeys.memories(recordType, recordId),
     queryFn: () => listMemoriesForRecord(recordType, recordId),
   })
 }
 
 export function useCitationsForSubject(subjectType: string, subjectId: string) {
   return useQuery({
-    queryKey: ['citations', subjectType, subjectId],
+    queryKey: queryKeys.citations(subjectType, subjectId),
     queryFn: () => listCitationsForSubject(subjectType, subjectId),
   })
 }
 
 export function useEvidenceFromDocument(documentId: string) {
   return useQuery({
-    queryKey: ['document', documentId, 'evidence'],
+    queryKey: queryKeys.documentEvidence(documentId),
     queryFn: () => listEvidenceFromDocument(documentId),
   })
 }
@@ -43,7 +44,7 @@ export function useUnlinkRecord() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (vars: { a: LinkRef; b: LinkRef }) => unlinkRecords(vars.a, vars.b),
-    onSuccess: () => queryClient.invalidateQueries(),
+    onSuccess: () => invalidateBrainRecordQueries(queryClient),
   })
 }
 
@@ -64,7 +65,7 @@ export function useArchiveMemory() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (id: string) => archiveMemory(id),
-    onSuccess: () => queryClient.invalidateQueries(),
+    onSuccess: () => invalidateBrainRecordQueries(queryClient),
   })
 }
 
@@ -73,7 +74,7 @@ export function useUnlinkMemory() {
   return useMutation({
     mutationFn: (vars: { memoryId: string; recordType: string; recordId: string }) =>
       unlinkMemoryFromRecord(vars.memoryId, vars.recordType, vars.recordId),
-    onSuccess: () => queryClient.invalidateQueries(),
+    onSuccess: () => invalidateBrainRecordQueries(queryClient),
   })
 }
 
@@ -81,6 +82,6 @@ export function useRemoveEvidenceRef() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (id: string) => removeEvidenceRef(id),
-    onSuccess: () => queryClient.invalidateQueries(),
+    onSuccess: () => invalidateBrainRecordQueries(queryClient),
   })
 }

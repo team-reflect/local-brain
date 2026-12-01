@@ -7,6 +7,7 @@ import {
   type DatabaseIdentity,
   type ExpectedChatAssistantSnapshot,
 } from '@local-brain/core'
+import { uiMessageJson, uiMessageText } from './ui-message-utils'
 
 type PersistedChatStatus = 'submitted' | 'streaming' | 'done' | 'error'
 
@@ -23,20 +24,10 @@ export interface AssistantPersistenceTurn {
 const assistantPersistenceQueues = new Map<string, Promise<void>>()
 const currentAssistantTurns = new Map<string, symbol>()
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function uiMessageText(message: UIMessage): string {
-  return message.parts
-    .filter((part) => part.type === 'text')
-    .map((part) => part.text)
-    .join('')
-}
-
-function uiMessageJson(message: UIMessage): Record<string, unknown> {
-  const cloned: unknown = JSON.parse(JSON.stringify(message))
-  return isRecord(cloned) ? cloned : {}
+/** @internal Clear process-local persistence queues between test runs. */
+export function resetChatPersistenceState(): void {
+  assistantPersistenceQueues.clear()
+  currentAssistantTurns.clear()
 }
 
 function persistedSnapshot(input: {

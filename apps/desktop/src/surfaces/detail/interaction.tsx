@@ -4,16 +4,12 @@ import {
   type InteractionEventDetail,
   type InteractionEventFlightSegment,
 } from '@local-brain/core'
+import { DossierTasksSection } from '../../components/detail'
 import { DetailFields, InitialsAvatar } from '../../components/detail-fields'
 import { DetailPage } from '../../components/detail-page'
-import { useInspector } from '../../components/inspector-sheet'
+import { openLinkedRecord, useInspector } from '../../components/inspector-sheet'
 import { LinkedRecords } from '../../components/linked-records'
 import { PageHead } from '../../components/page-head'
-import {
-  DossierTasksSection,
-  formatBodyProse,
-  openLinkedRecord,
-} from '../../components/record-detail-sections'
 import { Section } from '../../components/section'
 import {
   useInteraction,
@@ -22,13 +18,14 @@ import {
   useInteractionParticipants,
   useUnlinkFrom,
 } from '../../lib/queries'
+import { formatBodyProse } from '../../lib/record-format'
 import { useRouter } from '../../routing/router'
 
 export function InteractionDetail({ id }: { id: string }): ReactNode {
   const { navigate } = useRouter()
   const { openInspector } = useInspector()
   const interaction = useInteraction(id)
-  const eventDetail = useInteractionEventDetail(id)
+  const eventDetail = useInteractionEventDetail(id, interaction.data?.kind === 'event')
   const participants = useInteractionParticipants(id)
   const links = useInteractionLinks(id)
   const onUnlink = useUnlinkFrom({ kind: 'interaction', id })
@@ -48,7 +45,7 @@ export function InteractionDetail({ id }: { id: string }): ReactNode {
                 {
                   label: 'Occurred',
                   value: i.occurredAt ? (
-                    <span className="lb-tabular font-mono text-xs">
+                    <span className="tabular-nums font-mono text-xs">
                       {i.occurredAt.slice(0, 16).replace('T', ' ')}
                     </span>
                   ) : null,

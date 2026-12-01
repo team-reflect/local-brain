@@ -1,5 +1,6 @@
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
+import { activateRowFromKeyboard } from '../lib/keyboard-row'
 import { sectionLabel } from '../lib/ui'
 import { cn } from '../lib/utils'
 import { EmptyState } from './empty-state'
@@ -174,6 +175,7 @@ function VirtualDataList<T>({
   return (
     <div
       role="table"
+      aria-rowcount={rows.length + 1}
       className={cn('flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-border text-sm', className)}
     >
       {error !== undefined ? (
@@ -219,6 +221,7 @@ function VirtualDataList<T>({
                 key={key}
                 ref={virtualizer.measureElement}
                 role="row"
+                aria-rowindex={item.index + 2}
                 data-index={item.index}
                 tabIndex={clickable ? 0 : undefined}
                 onClick={clickable ? () => handleRowClick(row) : undefined}
@@ -255,15 +258,4 @@ function VirtualDataList<T>({
       </div>
     </div>
   )
-}
-
-function activateRowFromKeyboard<T extends HTMLElement>(
-  event: KeyboardEvent<T>,
-  activate: () => void,
-): void {
-  // Nested controls own their own keys; only the focused row itself activates.
-  if (event.target !== event.currentTarget) return
-  if (event.key !== 'Enter' && event.key !== ' ') return
-  event.preventDefault()
-  activate()
 }
