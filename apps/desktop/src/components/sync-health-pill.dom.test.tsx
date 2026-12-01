@@ -67,6 +67,8 @@ describe('SyncHealthPill', () => {
 
     const trigger = screen.getByRole('button', { name: 'Sync health: Synced today' })
     expect(trigger.getAttribute('data-health-state')).toBe('healthy')
+    expect(trigger.className).not.toMatch(/\bborder\b/)
+    expect(trigger.className).not.toMatch(/(?:^|\s)bg-/)
 
     fireEvent.click(trigger)
 
