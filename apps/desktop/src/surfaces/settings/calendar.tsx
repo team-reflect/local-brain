@@ -238,6 +238,26 @@ export function CalendarSettings(): ReactNode {
           </div>
         ) : null}
 
+        {authQuery.isError && status === undefined ? (
+          <div className="mt-3">
+            <QueryError
+              title="Could not check Apple Calendar access"
+              error={authQuery.error}
+              onRetry={() => void authQuery.refetch()}
+            />
+          </div>
+        ) : null}
+
+        {status === 'fullAccess' && settingsQuery.isError && !settingsQuery.data ? (
+          <div className="mt-3">
+            <QueryError
+              title="Could not load calendar settings"
+              error={settingsQuery.error}
+              onRetry={() => void settingsQuery.refetch()}
+            />
+          </div>
+        ) : null}
+
         {actionError ? (
           <Alert variant="error" className="mt-3">
             {errorMessage(actionError)}
@@ -303,6 +323,7 @@ export function CalendarSettings(): ReactNode {
                           <label className="flex cursor-default select-none items-center gap-2.5 px-3 py-2 text-sm text-foreground transition-colors hover:bg-secondary/50">
                             <Checkbox
                               checked={checked}
+                              disabled={busy}
                               onCheckedChange={(next) =>
                                 handleToggleCalendar(calendar.id, next === true)
                               }

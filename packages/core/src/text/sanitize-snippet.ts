@@ -69,18 +69,41 @@ function stripBasicHtml(value: string): string {
     .replace(/&#39;|&apos;/gi, "'")
 }
 
+function isCalendarTimeValue(value: unknown): boolean {
+  if (isRecord(value)) {
+    return typeof value['dateTime'] === 'string' || typeof value['date'] === 'string'
+  }
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value)
+}
+
+function isCalendarAttendeesValue(value: unknown): boolean {
+  if (!Array.isArray(value)) return false
+  return value.some(
+    (item) =>
+      isRecord(item) &&
+      (typeof item['email'] === 'string' ||
+        typeof item['responseStatus'] === 'string' ||
+        typeof item['displayName'] === 'string'),
+  )
+}
+
 function extractReadableFieldsFromRawCalendarJson(text: string): string | null {
   const trimmed = text.trim()
   if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
     try {
       const parsed: unknown = JSON.parse(trimmed)
       if (isRecord(parsed)) {
-        const hasCalendarKeys =
-          'start' in parsed ||
-          'end' in parsed ||
-          'attendees' in parsed ||
-          ('summary' in parsed && ('organizer' in parsed || 'location' in parsed || 'description' in parsed))
-        if (hasCalendarKeys) {
+        const hasCalendarShape =
+          isCalendarTimeValue(parsed['start']) ||
+          isCalendarTimeValue(parsed['end']) ||
+          isCalendarAttendeesValue(parsed['attendees']) ||
+          (typeof parsed['summary'] === 'string' &&
+            (isRecord(parsed['organizer']) ||
+              typeof parsed['htmlLink'] === 'string' ||
+              typeof parsed['iCalUID'] === 'string' ||
+              typeof parsed['location'] === 'string' ||
+              typeof parsed['description'] === 'string'))
+        if (hasCalendarShape) {
           const parts: string[] = []
           for (const key of ['summary', 'title', 'location', 'description'] as const) {
             const field = parsed[key]
@@ -91,6 +114,7 @@ function extractReadableFieldsFromRawCalendarJson(text: string): string | null {
           return parts.join(' ')
         }
       }
+      return null
     } catch {
       // Fall through to truncated-JSON field extraction below.
     }

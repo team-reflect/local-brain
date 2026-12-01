@@ -104,11 +104,14 @@ optional `--person`, `--project`, and `--max-per-record` filters), then
 and bounded chunk text. Use `brain search` for quick lookup/navigation, not as the
 full grounding path. `brain show` accepts either an exact ID or a case-insensitive
 name/prefix/substring for `person`, `organization`, and `project`. Use
-`brain calendar` for chronological upcoming events and meetings (reading live
-macOS EventKit calendars when enabled and authorized via `settings['calendar.v1']`,
-falling back to stored SQLite interactions when unavailable, including location,
-participants, and booking/lodging/flight metadata). The CLI does not
-synthesize answers for you.
+`brain calendar` for chronological upcoming events and meetings. Under the
+default `--source auto`, it reads live macOS EventKit calendars when enabled in
+`settings['calendar.v1']` and authorized, and falls back to stored SQLite
+interactions when unavailable; `--source live` queries EventKit whenever
+authorized even if `settings['calendar.v1']` is disabled. Live EventKit results
+are separate from stored SQLite interactions (including imported travel/lodging
+bookings), so query `--source db` as well when you need stored events. The CLI
+does not synthesize answers for you.
 
 For a daily brief, use `brain --json report daily` as the complete context
 payload. It includes the self display name, task buckets, waiting items, recent

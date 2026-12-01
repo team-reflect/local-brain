@@ -453,4 +453,26 @@ describe('resolveCalendarPeopleByEmail & listLiveUpcomingEvents', () => {
       ],
     })
   })
+
+  it('preserves distinct same-calendar conflicts with identical title and time, prefers higher-scored meeting URLs across fields, and preserves Markdown autolinks', () => {
+    const start = localMs(2026, 12, 2, 10, 0)
+    const end = localMs(2026, 12, 2, 11, 0)
+    const filtered = filterDisplayableCalendarEvents([
+      makeEvent({ id: 'evt-a', calendarId: 'cal-work', title: 'Interview', startsAt: start, endsAt: end }),
+      makeEvent({ id: 'evt-b', calendarId: 'cal-work', title: 'Interview', startsAt: start, endsAt: end }),
+    ])
+    expect(filtered.map((event) => event.id)).toEqual(['evt-a', 'evt-b'])
+
+    expect(
+      extractMeetingUrl({
+        url: 'https://cal.com/alice/30min',
+        location: 'https://meet.google.com/abc-defg-hij',
+        notes: null,
+      }),
+    ).toBe('https://meet.google.com/abc-defg-hij')
+
+    expect(
+      cleanCalendarNotes('See <https://example.com/agenda> and email <alice@example.com> <b>soon</b>.'),
+    ).toBe('See <https://example.com/agenda> and email <alice@example.com> **soon**.')
+  })
 })

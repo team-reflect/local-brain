@@ -81,6 +81,11 @@ Ship the new search experience.`
     expect(sanitizeSnippet(rawJson)).toBe('Design Review Room 4B Walk through [prototype] flows')
   })
 
+  it('preserves non-calendar JSON payloads that happen to contain a numeric start key', () => {
+    const nonCalendar = '{"start":0,"limit":10,"query":"budget"}'
+    expect(sanitizeSnippet(nonCalendar)).toBe(nonCalendar)
+  })
+
   it('collapses excessive whitespace and truncates cleanly when maxLength is given', () => {
     const raw = 'Line one\n\n\n   Line\t\ttwo    Line three'
     expect(sanitizeSnippet(raw)).toBe('Line one Line two Line three')

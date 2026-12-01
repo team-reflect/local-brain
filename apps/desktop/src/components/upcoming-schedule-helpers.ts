@@ -38,21 +38,37 @@ export function detectEventConflicts(events: readonly UpcomingEvent[]): Set<stri
   return collectOverlapIds(byDay)
 }
 
-/** Detect overlapping timed live EventKit events on the same local calendar day. */
+/** Detect overlapping timed live EventKit events, including intervals that cross midnight. */
 export function detectLiveEventConflicts(events: readonly LiveCalendarEvent[]): Set<string> {
-  const byDay = new Map<string, Array<{ id: string; startMs: number; endMs: number }>>()
+  const intervals: Array<{ id: string; startMs: number; endMs: number }> = []
   for (const event of events) {
     if (event.allDay || event.canceled || !Number.isFinite(event.startsAt)) continue
     const endMs =
       Number.isFinite(event.endsAt) && event.endsAt > event.startsAt
         ? event.endsAt
         : event.startsAt + DEFAULT_EVENT_DURATION_MS
-    const dayKey = localDayKeyFromTimestamp(event.startsAt)
-    const bucket = byDay.get(dayKey) ?? []
-    bucket.push({ id: event.occurrenceKey, startMs: event.startsAt, endMs })
-    byDay.set(dayKey, bucket)
+    intervals.push({ id: event.occurrenceKey, startMs: event.startsAt, endMs })
   }
-  return collectOverlapIds(byDay)
+  return collectIntervalOverlaps(intervals)
+}
+
+function collectIntervalOverlaps(
+  intervals: Array<{ id: string; startMs: number; endMs: number }>,
+): Set<string> {
+  const conflicts = new Set<string>()
+  if (intervals.length < 2) return conflicts
+  intervals.sort((a, b) => a.startMs - b.startMs)
+  for (let i = 0; i < intervals.length; i += 1) {
+    const current = intervals[i]
+    if (!current) continue
+    for (let j = i + 1; j < intervals.length; j += 1) {
+      const next = intervals[j]
+      if (!next || next.startMs >= current.endMs) break
+      conflicts.add(current.id)
+      conflicts.add(next.id)
+    }
+  }
+  return conflicts
 }
 
 function collectOverlapIds(
@@ -60,17 +76,8 @@ function collectOverlapIds(
 ): Set<string> {
   const conflicts = new Set<string>()
   for (const bucket of byDay.values()) {
-    if (bucket.length < 2) continue
-    bucket.sort((a, b) => a.startMs - b.startMs)
-    for (let i = 0; i < bucket.length; i += 1) {
-      const current = bucket[i]
-      if (!current) continue
-      for (let j = i + 1; j < bucket.length; j += 1) {
-        const next = bucket[j]
-        if (!next || next.startMs >= current.endMs) break
-        conflicts.add(current.id)
-        conflicts.add(next.id)
-      }
+    for (const id of collectIntervalOverlaps(bucket)) {
+      conflicts.add(id)
     }
   }
   return conflicts

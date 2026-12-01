@@ -611,6 +611,19 @@ fn dedupe_calendar_events(candidates: Vec<(Value, String)>, limit: usize) -> Vec
 
 /// Upcoming events/meetings over the next 14 days for `brain today` /
 /// `brain report daily`, preferring live EventKit when enabled and authorized.
+fn local_today(conn: &Connection) -> Result<String, CliError> {
+    Ok(conn.query_row("SELECT date('now', 'localtime')", [], |row| row.get(0))?)
+}
+
+fn local_soon_cutoff(conn: &Connection, days: i64) -> Result<String, CliError> {
+    let modifier = format!("+{days} days");
+    Ok(conn.query_row(
+        "SELECT date('now', 'localtime', ?1)",
+        params![modifier],
+        |row| row.get(0),
+    )?)
+}
+
 pub(super) fn upcoming_events(
     conn: &Connection,
     limit: i64,
@@ -619,8 +632,8 @@ pub(super) fn upcoming_events(
     if settings.enabled
         && brain_calendar::authorization_status() == CalendarAuthorizationStatus::FullAccess
     {
-        let after = today(conn)?;
-        let before = soon_cutoff(conn, 14)?;
+        let after = local_today(conn)?;
+        let before = local_soon_cutoff(conn, 14)?;
         match fetch_live_events(
             conn,
             &settings,
@@ -833,14 +846,6 @@ pub fn list_calendars(conn: &Connection, json_output: bool) -> Result<(), CliErr
 /// Chronological ascending calendar/events payload shared by `brain calendar`
 /// and `brain_calendar` MCP.
 pub fn calendar_value(conn: &Connection, args: CalendarArgs<'_>) -> Result<Value, CliError> {
-    let after = match args.after.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(v) => v.to_string(),
-        None => today(conn)?,
-    };
-    let before = match args.before.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(v) => v.to_string(),
-        None => soon_cutoff(conn, 14)?,
-    };
     let limit = if args.limit == 0 { 30 } else { args.limit };
     let query = args.query.map(str::trim).filter(|s| !s.is_empty());
 
@@ -860,6 +865,17 @@ pub fn calendar_value(conn: &Connection, args: CalendarArgs<'_>) -> Result<Value
         CalendarSource::Auto => {
             settings.enabled && auth_status == CalendarAuthorizationStatus::FullAccess
         }
+    };
+
+    let after = match args.after.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(v) => v.to_string(),
+        None if use_live => local_today(conn)?,
+        None => today(conn)?,
+    };
+    let before = match args.before.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(v) => v.to_string(),
+        None if use_live => local_soon_cutoff(conn, 14)?,
+        None => soon_cutoff(conn, 14)?,
     };
 
     if use_live {

@@ -65,7 +65,7 @@ const HTML_LI_OPEN_RE = /<li\b[^>]*>/gi
 const HTML_LI_CLOSE_RE = /<\/li>(?!\s*<li\b)/gi
 const HTML_PARAGRAPH_CLOSE_RE = /<\/(?:p|h[1-6]|blockquote|ul|ol)>/gi
 const HTML_BLOCK_CLOSE_RE = /<\/(?:div|tr)>/gi
-const HTML_TAG_RE = /<\/?[a-zA-Z][^>]*>/g
+const HTML_TAG_RE = /<\/?(?!https?:\/\/|mailto:|[^<>\s]+@[^<>\s]+)[a-zA-Z][a-zA-Z0-9-]*(?:\s[^<>]*)?\/?>/g
 const HTML_NUMERIC_ENTITY_RE = /&#(x?[0-9a-fA-F]+);/g
 
 const NAMED_HTML_ENTITIES: Readonly<Record<string, string>> = {
@@ -135,7 +135,7 @@ function compareCalendarEvents(first: CalendarEvent, second: CalendarEvent): num
 export function filterDisplayableCalendarEvents(events: readonly CalendarEvent[]): CalendarEvent[] {
   const kept: CalendarEvent[] = []
   const byOccurrenceKey = new Map<string, number>()
-  const bySemanticKey = new Map<string, number>()
+  const bySemanticKey = new Map<string, number[]>()
 
   for (const event of events) {
     if (!isDisplayableEvent(event)) {
@@ -145,12 +145,30 @@ export function filterDisplayableCalendarEvents(events: readonly CalendarEvent[]
     const occurrenceKey = `${event.id}:${event.startsAt}`
     const semanticKey = `${event.title.trim().toLowerCase()}|${event.allDay ? '1' : '0'}|${event.startsAt}|${event.endsAt}`
 
-    const existingIndex = byOccurrenceKey.get(occurrenceKey) ?? bySemanticKey.get(semanticKey)
+    let existingIndex = byOccurrenceKey.get(occurrenceKey)
+    if (existingIndex === undefined) {
+      // Only collapse distinct IDs across different calendars (e.g. a shared invite
+      // appearing on two enabled accounts); keep distinct events on the same calendar
+      // so same-title conflicts stay visible.
+      const semanticCandidates = bySemanticKey.get(semanticKey)
+      if (semanticCandidates) {
+        existingIndex = semanticCandidates.find((idx) => {
+          const candidate = kept[idx]
+          return candidate !== undefined && candidate.calendarId !== event.calendarId
+        })
+      }
+    }
+
     if (existingIndex === undefined) {
       const nextIndex = kept.length
       kept.push(event)
       byOccurrenceKey.set(occurrenceKey, nextIndex)
-      bySemanticKey.set(semanticKey, nextIndex)
+      const list = bySemanticKey.get(semanticKey)
+      if (list) {
+        list.push(nextIndex)
+      } else {
+        bySemanticKey.set(semanticKey, [nextIndex])
+      }
       continue
     }
 
@@ -158,7 +176,6 @@ export function filterDisplayableCalendarEvents(events: readonly CalendarEvent[]
     if (existing && duplicatePreferenceScore(event) > duplicatePreferenceScore(existing)) {
       kept[existingIndex] = event
       byOccurrenceKey.set(occurrenceKey, existingIndex)
-      bySemanticKey.set(semanticKey, existingIndex)
     }
   }
 
@@ -240,7 +257,9 @@ function scoreMeetingUrl(rawUrl: string): number {
   return 0
 }
 
-function findMeetingUrlInText(text: string | null | undefined): string | null {
+function findScoredMeetingUrlInText(
+  text: string | null | undefined,
+): { url: string; score: number } | null {
   if (!text) return null
   const matches = text.match(URL_EXTRACT_RE)
   if (!matches) return null
@@ -255,21 +274,25 @@ function findMeetingUrlInText(text: string | null | undefined): string | null {
       bestUrl = candidate
     }
   }
-  return bestUrl
+  return bestUrl ? { url: bestUrl, score: bestScore } : null
 }
 
 /**
  * Extract the best video-meeting link (Zoom, Google Meet, Microsoft Teams,
- * Whereby, Cal.com, Webex, FaceTime) from an event's `url`, `location`, or `notes`.
+ * Whereby, Cal.com, Webex, FaceTime) across an event's `url`, `location`, and
+ * `notes`, choosing the highest-scoring link and breaking ties by field order.
  */
 export function extractMeetingUrl(
   event: Pick<CalendarEvent, 'url' | 'location' | 'notes'>,
 ): string | null {
-  return (
-    findMeetingUrlInText(event.url) ??
-    findMeetingUrlInText(event.location) ??
-    findMeetingUrlInText(event.notes)
-  )
+  let best: { url: string; score: number } | null = null
+  for (const field of [event.url, event.location, event.notes]) {
+    const candidate = findScoredMeetingUrlInText(field)
+    if (candidate && (!best || candidate.score > best.score)) {
+      best = candidate
+    }
+  }
+  return best?.url ?? null
 }
 
 function resolveDisplayLocation(

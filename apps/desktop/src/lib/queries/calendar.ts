@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  activeDatabaseIdentity,
   defaultSelectedCalendarIds,
   getCalendarAuthorizationStatus,
   getCalendarSettings,
@@ -72,7 +73,10 @@ export function useLiveUpcomingEvents(
 export function useSetCalendarSettings() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (patch: Partial<CalendarSettings>) => setCalendarSettings(patch),
+    mutationFn: async (patch: Partial<CalendarSettings>) => {
+      const identity = await activeDatabaseIdentity()
+      return setCalendarSettings(patch, identity)
+    },
     onMutate: async (patch) => {
       await queryClient.cancelQueries({ queryKey: CALENDAR_SETTINGS_KEY })
       const previous = queryClient.getQueryData<CalendarSettings>(CALENDAR_SETTINGS_KEY)
@@ -115,6 +119,7 @@ export function useConnectCalendar() {
   const queryClient = useQueryClient()
   return useMutation<ConnectCalendarResult>({
     mutationFn: async () => {
+      const identity = await activeDatabaseIdentity()
       const currentStatus = await getCalendarAuthorizationStatus()
       let granted = currentStatus === 'fullAccess'
 
@@ -136,7 +141,7 @@ export function useConnectCalendar() {
           ? { enabled: true, selectedCalendarIds: defaultSelectedCalendarIds(calendars) }
           : { enabled: true }
 
-      const settings = await setCalendarSettings(patch)
+      const settings = await setCalendarSettings(patch, identity)
       return { granted: true, calendars, settings }
     },
     onSuccess: (result) => {
@@ -177,13 +182,17 @@ export function useCalendarChangeSubscription(enabled: boolean): void {
     void subscribeCalendarChanged(() => {
       void queryClient.invalidateQueries({ queryKey: CALENDARS_KEY })
       void queryClient.invalidateQueries({ queryKey: CALENDAR_LIVE_EVENTS_PREFIX })
-    }).then((dispose) => {
-      if (disposed) {
-        dispose()
-      } else {
-        unlisten = dispose
-      }
     })
+      .then((dispose) => {
+        if (disposed) {
+          dispose()
+        } else {
+          unlisten = dispose
+        }
+      })
+      .catch(() => {
+        // Subscription failures degrade cleanly to manual/focus refresh without unhandled rejections.
+      })
 
     return () => {
       disposed = true

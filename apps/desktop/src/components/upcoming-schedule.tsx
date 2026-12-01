@@ -78,6 +78,34 @@ export function UpcomingSchedule(): ReactNode {
     return <LegacyUpcomingSchedule days={days} onDaysChange={setDays} onOpenSettings={openCalendarSettings} />
   }
 
+  if (authQuery.isError && status === undefined) {
+    return (
+      <ScheduleFrame days={days} onDaysChange={setDays} eventCount={0} onOpenSettings={openCalendarSettings}>
+        <div className="p-3">
+          <QueryError
+            title="Could not check Apple Calendar access"
+            error={authQuery.error}
+            onRetry={() => void authQuery.refetch()}
+          />
+        </div>
+      </ScheduleFrame>
+    )
+  }
+
+  if (status === 'fullAccess' && settingsQuery.isError && !settingsQuery.data) {
+    return (
+      <ScheduleFrame days={days} onDaysChange={setDays} eventCount={0} onOpenSettings={openCalendarSettings}>
+        <div className="p-3">
+          <QueryError
+            title="Could not load calendar settings"
+            error={settingsQuery.error}
+            onRetry={() => void settingsQuery.refetch()}
+          />
+        </div>
+      </ScheduleFrame>
+    )
+  }
+
   if (authQuery.isPending || (status === 'fullAccess' && settingsQuery.isPending)) {
     return (
       <ScheduleFrame days={days} onDaysChange={setDays} eventCount={0} onOpenSettings={openCalendarSettings}>
@@ -206,6 +234,16 @@ function LiveUpcomingSchedule(props: {
             {errorMessage(connectCalendar.error)}
           </p>
         ) : null}
+      </div>
+    )
+  } else if (needsDefaultCalendars && calendarsQuery.isError && !calendarsQuery.data) {
+    body = (
+      <div className="p-3">
+        <QueryError
+          title="Could not load calendars"
+          error={calendarsQuery.error}
+          onRetry={() => void calendarsQuery.refetch()}
+        />
       </div>
     )
   } else if (needsDefaultCalendars && calendarsQuery.isPending) {

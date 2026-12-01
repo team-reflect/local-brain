@@ -15,8 +15,10 @@ const LINE_UUID_PIPE_RE = /^([ \t]*)[0-9a-f][0-9a-f-]{5,}[ \t]*\|[ \t]*/gim
 
 const LEGACY_HEADER_LINE_RE =
   /^(Source calendar|Calendar source|Event ID|Calendar event ID|Updated|Start|End|Location|Description|Attendees):[ \t]*(.*)$/i
+const LEGACY_CALENDAR_SOURCE_RE = /^(?:Source calendar|Calendar source|Calendar event ID):/im
 const LEGACY_STRONG_HEADER_RE = /^(?:Source calendar|Calendar source|Event ID|Calendar event ID):/im
 const LEGACY_FIELD_HEADER_RE = /^(?:Start|End|Location|Description|Attendees|Updated):/im
+const LEGACY_TIME_FIELD_RE = /^(?:Start|End):[ \t]*(.+)$/im
 const LEGACY_JSON_START_RE = /^Start:[ \t]*\{/im
 const LEGACY_JSON_ATTENDEES_RE = /^Attendees:[ \t]*\[[ \t]*\{/im
 
@@ -327,7 +329,16 @@ function isLineBasedLegacyCalendarDump(text: string): boolean {
   if (LEGACY_JSON_START_RE.test(text) || LEGACY_JSON_ATTENDEES_RE.test(text)) {
     return true
   }
-  return LEGACY_STRONG_HEADER_RE.test(text) && LEGACY_FIELD_HEADER_RE.test(text)
+  if (LEGACY_CALENDAR_SOURCE_RE.test(text) && LEGACY_FIELD_HEADER_RE.test(text)) {
+    return true
+  }
+  if (LEGACY_STRONG_HEADER_RE.test(text)) {
+    const timeMatch = LEGACY_TIME_FIELD_RE.exec(text)
+    if (timeMatch?.[1] && parseLegacyTime(timeMatch[1].trim()) !== null) {
+      return true
+    }
+  }
+  return false
 }
 
 function parseLineBasedLegacyCalendarDump(text: string): LegacyCalendarDump {
@@ -346,6 +357,14 @@ function parseLineBasedLegacyCalendarDump(text: string): LegacyCalendarDump {
     if (match) {
       const key = match[1]?.toLowerCase() ?? ''
       const value = match[2]?.trim() ?? ''
+
+      // Inside Description:, only Attendees: starts the next section; preserve
+      // any header-like text (e.g. "Location: ...") that belongs to the body.
+      if (activeField === 'description' && key !== 'attendees') {
+        descriptionLines.push(line)
+        continue
+      }
+
       activeField = null
 
       switch (key) {

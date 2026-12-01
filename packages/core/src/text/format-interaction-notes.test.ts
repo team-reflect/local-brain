@@ -104,8 +104,27 @@ f47ac10b-58cc-4372-a567-0e02b2c3d479|## Key Takeaways
     expect(formatted).toContain('- alex@picardo.health — accepted')
   })
 
-  it('leaves normal notes that mention Location or Start untouched', () => {
+  it('leaves normal notes that mention Event ID, Location, or Start untouched', () => {
     const prose = 'Start: Kick off Q1 planning\nLocation: Austin office\nNotes: Bring laptop.'
     expect(formatInteractionNotes(prose)).toBe(prose)
+
+    const incident = 'Incident notes\nEvent ID: auth-failure-42\nLocation: login handler\nDo not retry until audit completes.'
+    expect(formatInteractionNotes(incident)).toBe(incident)
+  })
+
+  it('preserves header-like lines inside a legacy calendar dump description', () => {
+    const raw = [
+      'Source calendar: gws-alex_picardo_health',
+      'Event ID: evt-desc-1',
+      'Start: {"dateTime": "2026-12-01T10:30:00-06:00"}',
+      'Description: Agenda',
+      'Location: Discuss launch cities',
+      'Continue with the budget review.',
+      'Attendees: [{"email": "alex@picardo.health", "responseStatus": "accepted"}]',
+    ].join('\n')
+
+    const formatted = formatInteractionNotes(raw)
+    expect(formatted).toContain('Agenda\nLocation: Discuss launch cities\nContinue with the budget review.')
+    expect(formatted).toContain('- alex@picardo.health — accepted')
   })
 })
