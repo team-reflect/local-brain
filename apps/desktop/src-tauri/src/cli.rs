@@ -1,13 +1,19 @@
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
+#[cfg(unix)]
 use std::io::Read;
+#[cfg(unix)]
+use std::os::fd::AsRawFd;
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::process::Command;
+#[cfg(unix)]
+use std::process::Stdio;
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 use serde::Serialize;
 
@@ -16,9 +22,20 @@ use crate::error::{AppError, AppResult};
 const CLI_BINARY: &str = "brain";
 const PATH_SENTINEL: &str = "__LOCAL_BRAIN_PATH__";
 const SHELL_PROBE_TIMEOUT: Duration = Duration::from_millis(2500);
+#[cfg(unix)]
 const PROBE_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(15);
+#[cfg(unix)]
 const PROBE_STDOUT_DRAIN_MIN: Duration = Duration::from_millis(100);
+#[cfg(unix)]
 const MAX_PROBE_STDOUT_BYTES: usize = 1024 * 1024;
+#[cfg(unix)]
+const POLLIN: i16 = 0x0001;
+#[cfg(unix)]
+const POLLERR: i16 = 0x0008;
+#[cfg(unix)]
+const POLLHUP: i16 = 0x0010;
+#[cfg(unix)]
+const POLLNVAL: i16 = 0x0020;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -379,6 +396,7 @@ fn shell_probe_script(shell: &OsStr) -> &'static str {
     }
 }
 
+#[cfg(unix)]
 fn probe_shell_path(
     shell: &OsStr,
     mode: ShellProbeMode,
@@ -401,68 +419,77 @@ fn probe_shell_path(
     }
     command.env("TERM", "dumb");
 
-    #[cfg(unix)]
-    {
-        extern "C" {
-            fn setsid() -> i32;
-        }
-        // SAFETY: `setsid` is POSIX async-signal-safe and runs in the forked
-        // child before `exec`. Creating a new session gives the probe its own
-        // process group (`pgid == pid`) for timeout cleanup while detaching
-        // from any controlling terminal so `zsh -i` never stops on SIGTTOU.
-        unsafe {
-            command.pre_exec(|| {
-                if setsid() == -1 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
+    extern "C" {
+        fn setsid() -> i32;
+    }
+    // SAFETY: `setsid` is POSIX async-signal-safe and runs in the forked
+    // child before `exec`. Creating a new session gives the probe its own
+    // process group (`pgid == pid`) for timeout cleanup while detaching
+    // from any controlling terminal so `zsh -i` never stops on SIGTTOU.
+    unsafe {
+        command.pre_exec(|| {
+            if setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
     }
 
     let mut child = command.spawn().ok()?;
     let pid = child.id();
     let mut stdout = child.stdout.take()?;
 
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut buffer = Vec::new();
-        let mut chunk = [0_u8; 4096];
-        loop {
-            match stdout.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(count) => {
-                    let remaining_cap = MAX_PROBE_STDOUT_BYTES.saturating_sub(buffer.len());
-                    let to_copy = count.min(remaining_cap);
-                    buffer.extend_from_slice(&chunk[..to_copy]);
-                    let text = String::from_utf8_lossy(&buffer);
-                    if let Some(extracted) = extract_sentinel_path(&text) {
-                        let _ = tx.send(Some(extracted));
-                        return;
-                    }
-                    if buffer.len() >= MAX_PROBE_STDOUT_BYTES {
-                        break;
-                    }
-                }
-                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => break,
-            }
-        }
-        let text = String::from_utf8_lossy(&buffer);
-        let _ = tx.send(extract_sentinel_path(&text));
-    });
-
+    // Drain stdout on the calling thread via POSIX `poll()` instead of a
+    // detached reader thread so:
+    // 1. stdout stays open until the shell exits (an EXIT trap that prints
+    //    after our sentinel will not receive SIGPIPE), and
+    // 2. every return path immediately releases the pipe without leaking a
+    //    blocked reader thread even if a background job leaves the process group.
     let deadline = Instant::now() + timeout;
+    let mut buffer = Vec::new();
+    let mut chunk = [0_u8; 4096];
+    let mut stdout_eof = false;
+
     loop {
+        if !stdout_eof {
+            drain_available_stdout(
+                &mut stdout,
+                &mut buffer,
+                &mut chunk,
+                &mut stdout_eof,
+                deadline,
+            );
+        }
+
         match child.try_wait() {
             Ok(Some(status)) => {
                 if !status.success() {
+                    terminate_process_group(pid);
                     return None;
                 }
-                let wait = deadline
-                    .saturating_duration_since(Instant::now())
-                    .max(PROBE_STDOUT_DRAIN_MIN);
-                return rx.recv_timeout(wait).ok().flatten().map(OsString::from);
+                let drain_deadline = Instant::now() + PROBE_STDOUT_DRAIN_MIN;
+                loop {
+                    let text = String::from_utf8_lossy(&buffer);
+                    if let Some(extracted) = extract_sentinel_path(&text) {
+                        return Some(OsString::from(extracted));
+                    }
+                    if stdout_eof {
+                        return None;
+                    }
+                    let remaining = drain_deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        return None;
+                    }
+                    if poll_stdout(&stdout, remaining) != 0 {
+                        drain_available_stdout(
+                            &mut stdout,
+                            &mut buffer,
+                            &mut chunk,
+                            &mut stdout_eof,
+                            drain_deadline,
+                        );
+                    }
+                }
             }
             Ok(None) => {
                 let remaining = deadline.saturating_duration_since(Instant::now());
@@ -474,13 +501,101 @@ fn probe_shell_path(
                     let _ = child.wait();
                     return None;
                 }
-                std::thread::sleep(remaining.min(PROBE_EXIT_POLL_INTERVAL));
+                let wait = remaining.min(PROBE_EXIT_POLL_INTERVAL);
+                if stdout_eof {
+                    std::thread::sleep(wait);
+                } else {
+                    let _ = poll_stdout(&stdout, wait);
+                }
             }
             Err(_) => {
                 terminate_process_group(pid);
                 let _ = child.kill();
                 let _ = child.wait();
                 return None;
+            }
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn probe_shell_path(
+    _shell: &OsStr,
+    _mode: ShellProbeMode,
+    _timeout: Duration,
+    _probe_env: Option<&ShellProbeEnv<'_>>,
+) -> Option<OsString> {
+    None
+}
+
+#[cfg(unix)]
+fn poll_stdout(stdout: &std::process::ChildStdout, timeout: Duration) -> i16 {
+    #[cfg(target_os = "macos")]
+    type Nfds = u32;
+    #[cfg(not(target_os = "macos"))]
+    type Nfds = usize;
+
+    #[repr(C)]
+    struct PollFd {
+        fd: i32,
+        events: i16,
+        revents: i16,
+    }
+
+    extern "C" {
+        fn poll(fds: *mut PollFd, nfds: Nfds, timeout: i32) -> i32;
+    }
+
+    let timeout_ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
+    let mut pfd = PollFd {
+        fd: stdout.as_raw_fd(),
+        events: POLLIN,
+        revents: 0,
+    };
+    // SAFETY: `pfd` points to a valid single-element `PollFd` for the duration
+    // of the POSIX `poll` call and `stdout` owns the open file descriptor.
+    let rc = unsafe { poll(&mut pfd, 1, timeout_ms) };
+    if rc > 0 {
+        pfd.revents
+    } else {
+        0
+    }
+}
+
+#[cfg(unix)]
+fn drain_available_stdout(
+    stdout: &mut std::process::ChildStdout,
+    buffer: &mut Vec<u8>,
+    chunk: &mut [u8; 4096],
+    stdout_eof: &mut bool,
+    deadline: Instant,
+) {
+    while Instant::now() < deadline {
+        let revents = poll_stdout(stdout, Duration::ZERO);
+        if revents == 0 {
+            break;
+        }
+        if revents & (POLLERR | POLLNVAL) != 0 && revents & POLLIN == 0 {
+            *stdout_eof = true;
+            break;
+        }
+        if revents & (POLLIN | POLLHUP) == 0 {
+            break;
+        }
+        match stdout.read(chunk) {
+            Ok(0) => {
+                *stdout_eof = true;
+                break;
+            }
+            Ok(count) => {
+                let remaining_cap = MAX_PROBE_STDOUT_BYTES.saturating_sub(buffer.len());
+                let to_copy = count.min(remaining_cap);
+                buffer.extend_from_slice(&chunk[..to_copy]);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => {
+                *stdout_eof = true;
+                break;
             }
         }
     }
@@ -513,9 +628,6 @@ fn terminate_process_group(pid: u32) {
         .stderr(Stdio::null())
         .status();
 }
-
-#[cfg(not(unix))]
-fn terminate_process_group(_pid: u32) {}
 
 fn path_list_contains_dir(dir: &Path, path: &OsStr) -> bool {
     env::split_paths(path).any(|entry| same_path(&entry, dir))
@@ -826,18 +938,145 @@ mod tests {
         ));
     }
 
+    #[cfg(unix)]
+    struct PidCleanupGuard(u32);
+
+    #[cfg(unix)]
+    impl Drop for PidCleanupGuard {
+        fn drop(&mut self) {
+            if self.0 > 0 {
+                let _ = Command::new("/bin/kill")
+                    .args(["-KILL", &self.0.to_string()])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    fn process_exists(pid: u32) -> bool {
+        Command::new("/bin/kill")
+            .args(["-0", &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
+    #[cfg(unix)]
+    fn wait_for_process_exit(pid: u32, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        while process_exists(pid) {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        true
+    }
+
+    #[cfg(unix)]
+    fn available_interactive_shell() -> Option<&'static Path> {
+        [Path::new("/bin/zsh"), Path::new("/bin/bash")]
+            .into_iter()
+            .find(|path| path.is_file())
+    }
+
+    #[cfg(unix)]
+    fn write_shell_rc(home: &Path, script: &str) {
+        fs::write(home.join(".zshrc"), script).unwrap();
+        fs::write(home.join(".bash_profile"), script).unwrap();
+        fs::write(home.join(".bashrc"), script).unwrap();
+    }
+
     #[test]
     #[cfg(unix)]
-    fn times_out_when_interactive_shell_hangs() {
-        let zsh = Path::new("/bin/zsh");
-        if !zsh.is_file() {
+    fn preserves_path_when_exit_trap_writes_after_sentinel() {
+        let Some(shell) = available_interactive_shell() else {
             return;
-        }
+        };
+
+        let temp = TempDir::new().unwrap();
+        let home = temp.path().join("home");
+        let install_dir = home.join(".local").join("bin");
+        fs::create_dir_all(&install_dir).unwrap();
+        write_shell_rc(
+            &home,
+            "export PATH=\"$HOME/.local/bin:$PATH\"\ntrap 'sleep 0.05; echo bye' EXIT\n",
+        );
+
+        let probe_env = ShellProbeEnv {
+            home: &home,
+            path: OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin"),
+        };
+
+        assert!(shell_path_contains_dir_for_shell(
+            &install_dir,
+            shell.as_os_str(),
+            SHELL_PROBE_TIMEOUT,
+            Some(&probe_env),
+        ));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn terminates_background_descendant_when_shell_exits_with_error() {
+        let Some(shell) = available_interactive_shell() else {
+            return;
+        };
 
         let temp = TempDir::new().unwrap();
         let home = temp.path().join("home");
         fs::create_dir_all(&home).unwrap();
-        fs::write(home.join(".zshrc"), "/bin/sleep 30\n").unwrap();
+        let pid_file = temp.path().join("helper.pid");
+        let rc = format!(
+            "sleep 30 &\necho \"$!\" > '{}'\nexit 1\n",
+            pid_file.display()
+        );
+        write_shell_rc(&home, &rc);
+
+        let probe_env = ShellProbeEnv {
+            home: &home,
+            path: OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin"),
+        };
+
+        let result = probe_shell_path(
+            shell.as_os_str(),
+            ShellProbeMode::InteractiveLogin,
+            SHELL_PROBE_TIMEOUT,
+            Some(&probe_env),
+        );
+        assert_eq!(result, None);
+
+        let helper_pid: u32 = fs::read_to_string(&pid_file)
+            .expect("helper pid file should be written")
+            .trim()
+            .parse()
+            .expect("numeric helper pid");
+        let _cleanup = PidCleanupGuard(helper_pid);
+
+        assert!(
+            wait_for_process_exit(helper_pid, Duration::from_millis(500)),
+            "background descendant {helper_pid} should terminate after failed shell exit"
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn times_out_when_interactive_shell_hangs() {
+        let Some(shell) = available_interactive_shell() else {
+            return;
+        };
+
+        let temp = TempDir::new().unwrap();
+        let home = temp.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let pid_file = temp.path().join("sleep.pid");
+        let rc = format!("sleep 30 &\necho \"$!\" > '{}'\nwait\n", pid_file.display());
+        write_shell_rc(&home, &rc);
 
         let probe_env = ShellProbeEnv {
             home: &home,
@@ -846,9 +1085,9 @@ mod tests {
 
         let start = Instant::now();
         let result = probe_shell_path(
-            zsh.as_os_str(),
+            shell.as_os_str(),
             ShellProbeMode::InteractiveLogin,
-            Duration::from_millis(200),
+            Duration::from_millis(250),
             Some(&probe_env),
         );
 
@@ -857,6 +1096,18 @@ mod tests {
             start.elapsed() < Duration::from_secs(2),
             "hanging shell probe should abort near timeout, took {:?}",
             start.elapsed()
+        );
+
+        let sleep_pid: u32 = fs::read_to_string(&pid_file)
+            .expect("sleep pid file should be written before timeout")
+            .trim()
+            .parse()
+            .expect("numeric sleep pid");
+        let _cleanup = PidCleanupGuard(sleep_pid);
+
+        assert!(
+            wait_for_process_exit(sleep_pid, Duration::from_millis(500)),
+            "sleep descendant {sleep_pid} should terminate after probe timeout"
         );
     }
 
