@@ -84,7 +84,8 @@ brain --json retrieve "northwind kickoff" [--person "Alice Wyatt"] [--project "H
 brain --json retrieve --record-type interaction --kind email --sort recency --after 2026-06-01
 brain --json get-records interaction:<id> --chunk <chunk-id>
 brain --json show person "Alice Wyatt"
-brain --json calendar [--after YYYY-MM-DD] [--before YYYY-MM-DD] [--query <substring>]
+brain --json calendar [--after YYYY-MM-DD] [--before YYYY-MM-DD] [--query <substring>] [--source auto|live|db]
+brain --json calendar calendars
 brain --json suggest list
 brain --json import audit --limit 100
 brain --json today
@@ -103,8 +104,10 @@ optional `--person`, `--project`, and `--max-per-record` filters), then
 and bounded chunk text. Use `brain search` for quick lookup/navigation, not as the
 full grounding path. `brain show` accepts either an exact ID or a case-insensitive
 name/prefix/substring for `person`, `organization`, and `project`. Use
-`brain calendar` for chronological upcoming events and meetings (including
-location, participants, and booking/lodging/flight metadata). The CLI does not
+`brain calendar` for chronological upcoming events and meetings (reading live
+macOS EventKit calendars when enabled and authorized via `settings['calendar.v1']`,
+falling back to stored SQLite interactions when unavailable, including location,
+participants, and booking/lodging/flight metadata). The CLI does not
 synthesize answers for you.
 
 For a daily brief, use `brain --json report daily` as the complete context

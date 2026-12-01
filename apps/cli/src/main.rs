@@ -1155,8 +1155,16 @@ struct RetrieveArgs {
     lexical_only: bool,
 }
 
+#[derive(Subcommand)]
+enum CalendarCommand {
+    /// List live macOS EventKit calendars and authorization status.
+    Calendars,
+}
+
 #[derive(Parser)]
 struct CalendarArgs {
+    #[command(subcommand)]
+    action: Option<CalendarCommand>,
     /// Start date or ISO timestamp (defaults to today).
     #[arg(long)]
     after: Option<String>,
@@ -1169,6 +1177,12 @@ struct CalendarArgs {
     /// Optional substring filter across title, location, summary, details, and participants.
     #[arg(long)]
     query: Option<String>,
+    /// Calendar source: auto (live EventKit when enabled & authorized, else db), live, or db.
+    #[arg(long, default_value = "auto", value_name = "auto|live|db")]
+    source: String,
+    /// List live EventKit calendars and authorization status instead of querying events.
+    #[arg(long)]
+    list_calendars: bool,
 }
 
 #[derive(Parser)]
@@ -2012,13 +2026,14 @@ impl RetrieveArgs {
 }
 
 impl CalendarArgs {
-    fn to_command(&self) -> report::CalendarArgs<'_> {
-        report::CalendarArgs {
+    fn to_command(&self) -> Result<report::CalendarArgs<'_>, CliError> {
+        Ok(report::CalendarArgs {
             after: self.after.as_deref(),
             before: self.before.as_deref(),
             limit: self.limit,
             query: self.query.as_deref(),
-        }
+            source: report::CalendarSource::parse(&self.source)?,
+        })
     }
 }
 
@@ -2423,7 +2438,11 @@ fn run(cli: Cli) -> Result<(), CliError> {
         }
         Command::Calendar(a) => {
             let conn = db::open_existing(&db_path)?;
-            report::calendar(&conn, json, a.to_command())
+            if a.list_calendars || matches!(a.action, Some(CalendarCommand::Calendars)) {
+                report::calendar_list_calendars(&conn, json)
+            } else {
+                report::calendar(&conn, json, a.to_command()?)
+            }
         }
         Command::Brief { what } => match what {
             BriefCommand::Get(a) => {
@@ -2872,8 +2891,8 @@ fn contract(storage: &db::StoragePaths, _json: bool) -> Result<(), CliError> {
                 "returns": "AI-ready daily brief context: generatedAt, date, userName, task buckets, waitingItems, recentInteractions (<= now), upcomingEvents (next 14 days), recentChanges, relationshipContext, activeProjects, latestDailyBrief, health, and counts",
             },
             "calendar": {
-                "usage": "brain --json calendar [--after YYYY-MM-DD] [--before YYYY-MM-DD] [--limit 30] [--query <substring>]",
-                "returns": "chronological ascending events and meetings with location, start/end, participants, summary/excerpt, and structured booking/lodging/flight metadata",
+                "usage": "brain --json calendar [--after YYYY-MM-DD] [--before YYYY-MM-DD] [--limit 30] [--query <substring>] [--source auto|live|db] | brain --json calendar calendars",
+                "returns": "chronological ascending events and meetings (live macOS EventKit when enabled & authorized, else SQLite database fallback) with calendarSource, location, start/end, CRM-resolved participants, summary/excerpt, and structured booking/lodging/flight metadata",
             },
             "reportDaily": {
                 "usage": "brain --json report daily",
@@ -2915,4 +2934,48 @@ fn contract(storage: &db::StoragePaths, _json: bool) -> Result<(), CliError> {
             },
         ],
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calendar_cli_parses_source_and_calendars_subcommand() {
+        let parsed = Cli::try_parse_from([
+            "brain",
+            "--json",
+            "calendar",
+            "--after",
+            "2026-12-01",
+            "--before",
+            "2026-12-15",
+            "--source",
+            "db",
+        ])
+        .unwrap();
+        let Command::Calendar(args) = parsed.command else {
+            panic!("expected Calendar command");
+        };
+        assert!(args.action.is_none());
+        assert!(!args.list_calendars);
+        assert_eq!(args.source, "db");
+        assert_eq!(
+            args.to_command().unwrap().source,
+            report::CalendarSource::Db
+        );
+
+        let sub = Cli::try_parse_from(["brain", "--json", "calendar", "calendars"]).unwrap();
+        let Command::Calendar(args) = sub.command else {
+            panic!("expected Calendar command");
+        };
+        assert!(matches!(args.action, Some(CalendarCommand::Calendars)));
+
+        let flag =
+            Cli::try_parse_from(["brain", "--json", "calendar", "--list-calendars"]).unwrap();
+        let Command::Calendar(args) = flag.command else {
+            panic!("expected Calendar command");
+        };
+        assert!(args.list_calendars);
+    }
 }

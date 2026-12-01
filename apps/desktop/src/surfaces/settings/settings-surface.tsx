@@ -6,6 +6,7 @@ import { AiProvidersSettings } from '../../components/ai-providers-settings'
 import { AboutSettings } from './about'
 import { AppearanceSettings } from './appearance'
 import { BrainSettings } from './brain'
+import { CalendarSettings } from './calendar'
 import { CliAgentsSettings } from './cli-agents'
 import { DestructiveSettings } from './destructive-settings'
 import { SemanticSearchSettings } from './semantic-search'
@@ -47,6 +48,7 @@ export function SettingsSurface({ section }: { section: string | undefined }): R
         <AboutSettings />
         <AppearanceSettings />
         <BrainSettings />
+        <CalendarSettings />
         <SyncAutomationSettings />
         <AiProvidersSettings />
         <SemanticSearchSettings />

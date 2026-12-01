@@ -17,6 +17,7 @@ export {
   trimToNull,
 } from './text/normalize'
 export { sanitizeSnippet, type SanitizeSnippetOptions } from './text/sanitize-snippet'
+export { formatInteractionNotes } from './text/format-interaction-notes'
 export { type IpcBridge, setBridge, getBridge, hasBridge } from './ipc/bridge'
 export { call } from './ipc/invoke'
 export { appVersion, type AppInfo } from './ipc/commands'
@@ -62,6 +63,30 @@ export {
   type FolderScan,
   type SkippedFile,
 } from './ipc/fs'
+export {
+  CALENDAR_CHANGED_EVENT,
+  calendarAuthorizationStatusSchema,
+  calendarTypeSchema,
+  calendarInfoSchema,
+  calendarAttendeeStatusSchema,
+  calendarAttendeeSchema,
+  calendarAvailabilitySchema,
+  calendarEventSchema,
+  getCalendarAuthorizationStatus,
+  requestCalendarAccess,
+  listNativeCalendars,
+  listNativeCalendarEvents,
+  openCalendarSystemSettings,
+  subscribeCalendarChanged,
+  type CalendarAuthorizationStatus,
+  type CalendarType,
+  type CalendarInfo,
+  type CalendarAttendeeStatus,
+  type CalendarAttendee,
+  type CalendarAvailability,
+  type CalendarEvent,
+  type CalendarRange,
+} from './ipc/calendar'
 
 // Database access layer
 export { db } from './db/client'
@@ -458,6 +483,20 @@ export {
   type EmbeddingsStatus,
 } from './embeddings'
 
+// Live calendar (EventKit filtering, meeting link extraction, and CRM person enrichment)
+export {
+  isDeclinedByCurrentUser,
+  filterDisplayableCalendarEvents,
+  extractMeetingUrl,
+  cleanCalendarNotes,
+  resolveCalendarPeopleByEmail,
+  listLiveUpcomingEvents,
+  type LiveCalendarAttendee,
+  type LiveCalendarEvent,
+  type ListLiveUpcomingEventsOptions,
+  type ResolvedCalendarPerson,
+} from './domains/calendar'
+
 // Settings (typed key/value store backing the model boundary and storage path)
 export {
   getSetting,
@@ -465,6 +504,12 @@ export {
   listSettings,
   setSetting,
   deleteSetting,
+  CALENDAR_SETTINGS_KEY,
+  DEFAULT_CALENDAR_SETTINGS,
+  calendarSettingsSchema,
+  getCalendarSettings,
+  setCalendarSettings,
+  defaultSelectedCalendarIds,
   CHAT_MODEL_SELECTION_KEY,
   CHAT_SYSTEM_PROMPT_KEY,
   CHAT_SYSTEM_PROMPT_MAX_LENGTH,
@@ -475,6 +520,7 @@ export {
   setChatModelSelection,
   setChatSystemPrompt,
   type SettingEntry,
+  type CalendarSettings,
   type ChatModelSelection,
   type ChatSettings,
 } from './domains/settings'

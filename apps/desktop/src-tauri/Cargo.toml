@@ -20,6 +20,7 @@ tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }
+brain-calendar = { workspace = true }
 brain-embed = { workspace = true }
 brain-schema = { workspace = true }
 rusqlite = { workspace = true }

@@ -75,6 +75,7 @@ describe('SettingsNavigator scroll-spy', () => {
       about: 24,
       appearance: 180,
       brain: 380,
+      calendar: 480,
       sync: 580,
       'ai-providers': 740,
       search: 960,

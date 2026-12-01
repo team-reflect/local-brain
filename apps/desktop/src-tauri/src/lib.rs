@@ -6,6 +6,7 @@
 //! skew on schema or SQLite version.
 
 mod brains;
+mod calendar;
 mod cli;
 mod cli_ai;
 mod commands;
@@ -94,6 +95,11 @@ pub fn run() {
             embed::embed_clear,
             fs::read_text_file,
             fs::read_text_folder,
+            calendar::calendar_authorization_status,
+            calendar::calendar_request_access,
+            calendar::calendar_list_calendars,
+            calendar::calendar_list_events,
+            calendar::calendar_open_system_settings,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Local Brain application");
