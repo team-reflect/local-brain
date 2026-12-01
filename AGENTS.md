@@ -68,8 +68,10 @@ create a pull request unless the user has asked you not to. Branch from the curr
 integration branch, use the `codex/` branch prefix by default, and target the
 integration branch with the PR.
 
-1. Check `git status --short` before editing. You may be in a dirty worktree; never
-   overwrite or revert unrelated user changes.
+1. Always verify you are on the latest codebase before doing any work: check `git status --short`,
+   run `git fetch origin master`, and compare `HEAD` against `origin/master`. If on a clean branch
+   with no local commits and behind `origin/master`, fast-forward first; never overwrite or revert
+   unrelated user changes.
 2. Create a short plan and get signoff before proceeding.
 3. Make your changes. Keep product docs, schema docs, generated DB types, and numbered
    plans aligned when you touch durable product or schema behavior.
@@ -85,7 +87,8 @@ integration branch with the PR.
 6. Before declaring work done, run `pnpm check` (typecheck + lint + test). For native,
    CLI, migration, or database changes, also run the relevant cargo checks.
 7. If the change is complete and verified, open a PR unless the user asked you not to
-   or the work was only exploratory/proposal-only.
+   or the work was only exploratory/proposal-only. Confirm the PR is `MERGEABLE` and that CI
+   actually triggered (not silently skipped due to merge conflicts).
 
 Before any `cargo` build/check/test that compiles the desktop crate, stage the CLI
 sidecar once per checkout:
