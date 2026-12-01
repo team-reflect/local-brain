@@ -373,6 +373,9 @@ Settings owns:
 
 - the active brain's identity: name, color, location, and schema version, plus
   the list of known brains (switch / forget / create / open)
+- live Apple Calendar (macOS EventKit read-only access and enabled calendar selection
+  stored in `settings['calendar.v1']`; upcoming schedule is read live rather than
+  batch-synced into SQLite)
 - AI CLI preferences: detected Claude CLI (`claude`) and Codex CLI (`codex`) status,
   preferred CLI (`auto`, `claude`, `codex`), optional per-CLI model override (blank uses
   the CLI default), and optional custom binary path override

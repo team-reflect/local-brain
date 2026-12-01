@@ -91,22 +91,22 @@ jobs:
               esac
 
               case "$changed_path" in
-                Cargo.toml|Cargo.lock|.cargo/config.toml|apps/cli/*|crates/brain-schema/*|\
-                crates/brain-embed/*|apps/desktop/src-tauri/*)
+                Cargo.toml|Cargo.lock|.cargo/config.toml|apps/cli/*|crates/brain-calendar/*|\
+                crates/brain-schema/*|crates/brain-embed/*|apps/desktop/src-tauri/*)
                   rust_fmt=true
                   ;;
               esac
 
               case "$changed_path" in
-                Cargo.toml|Cargo.lock|.cargo/config.toml|apps/cli/*|crates/brain-schema/*|\
-                crates/brain-embed/*)
+                Cargo.toml|Cargo.lock|.cargo/config.toml|apps/cli/*|crates/brain-calendar/*|\
+                crates/brain-schema/*|crates/brain-embed/*)
                   rust_core=true
                   ;;
               esac
 
               case "$changed_path" in
-                Cargo.toml|Cargo.lock|.cargo/config.toml|crates/brain-schema/*|\
-                crates/brain-embed/*|apps/desktop/src-tauri/*|\
+                Cargo.toml|Cargo.lock|.cargo/config.toml|crates/brain-calendar/*|\
+                crates/brain-schema/*|crates/brain-embed/*|apps/desktop/src-tauri/*|\
                 apps/desktop/scripts/build-sidecar.mjs|skills/brain/*|skills/brain-backfill/*|\
                 skills/brain-task-review/*)
                   rust_desktop=true
@@ -214,10 +214,10 @@ jobs:
           cache-on-failure: true
 
       - name: Clippy
-        run: cargo clippy -p brain-schema -p brain-embed -p brain-cli --all-targets -- -D warnings
+        run: cargo clippy -p brain-calendar -p brain-schema -p brain-embed -p brain-cli --all-targets -- -D warnings
 
       - name: Test
-        run: cargo test -p brain-schema -p brain-embed -p brain-cli
+        run: cargo test -p brain-calendar -p brain-schema -p brain-embed -p brain-cli
 
   rust-desktop:
     name: Clippy / test (Rust desktop)

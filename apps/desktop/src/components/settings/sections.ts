@@ -12,6 +12,7 @@ export const SETTINGS_SECTIONS = [
   { id: 'about', title: 'About' },
   { id: 'appearance', title: 'Appearance' },
   { id: 'brain', title: 'Brain' },
+  { id: 'calendar', title: 'Calendar' },
   { id: 'sync', title: 'Sync & automation' },
   { id: 'ai-providers', title: 'AI' },
   { id: 'search', title: 'Semantic search' },

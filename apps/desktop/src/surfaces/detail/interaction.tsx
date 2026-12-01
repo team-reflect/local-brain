@@ -1,9 +1,11 @@
 import type { ReactNode } from 'react'
 import {
+  formatInteractionNotes,
   sanitizeSnippet,
   type InteractionEventDetail,
   type InteractionEventFlightSegment,
 } from '@local-brain/core'
+import { ChatMarkdown } from '../../components/chat/chat-markdown'
 import { DetailFields, InitialsAvatar } from '../../components/detail-fields'
 import { DetailPage } from '../../components/detail-page'
 import { useInspector } from '../../components/inspector-sheet'
@@ -11,7 +13,6 @@ import { LinkedRecords } from '../../components/linked-records'
 import { PageHead } from '../../components/page-head'
 import {
   DossierTasksSection,
-  formatBodyProse,
   openLinkedRecord,
 } from '../../components/record-detail-sections'
 import { Section } from '../../components/section'
@@ -37,7 +38,7 @@ export function InteractionDetail({ id }: { id: string }): ReactNode {
     <DetailPage query={interaction} notFoundTitle="Interaction not found">
       {(i) => {
         const cleanSummary = i.summary ? sanitizeSnippet(i.summary) : null
-        const cleanBody = formatBodyProse(i.bodyText)
+        const cleanBody = formatInteractionNotes(i.bodyText)
 
         return (
           <>
@@ -102,9 +103,7 @@ export function InteractionDetail({ id }: { id: string }): ReactNode {
             </Section>
             {cleanBody ? (
               <Section title="Notes">
-                <div className="lb-prose whitespace-pre-wrap text-sm leading-relaxed text-foreground">
-                  {cleanBody}
-                </div>
+                <ChatMarkdown text={cleanBody} className="lb-prose text-sm" />
               </Section>
             ) : null}
             {links.data ? (

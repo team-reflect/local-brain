@@ -12,12 +12,13 @@ import {
   type ReactNode,
 } from 'react'
 import { ArrowUpRight, X } from 'lucide-react'
+import type { LiveCalendarEvent } from '@local-brain/core'
 import type { Route } from '../routing/route'
 import { useRouter } from '../routing/router'
 import { Loading } from './loading'
 import { Drawer, DrawerContent, DrawerTitle } from './ui/drawer'
 
-/** Record kinds supported by the unified slide-over inspector sheet. */
+/** Persisted record kinds supported by the unified slide-over inspector sheet. */
 export type InspectorTargetKind =
   | 'task'
   | 'person'
@@ -26,15 +27,29 @@ export type InspectorTargetKind =
   | 'interaction'
   | 'project'
 
-/** Active record displayed in the slide-over inspector sheet. */
-export interface InspectorTarget {
+/** Persisted SQLite record target displayed in the slide-over inspector sheet. */
+export interface InspectorRecordTarget {
   kind: InspectorTargetKind
   id: string
 }
 
-/** Optional custom renderer override for a record kind inside {@link InspectorSheetProvider}. */
+/** Live ephemeral EventKit calendar event target displayed in the inspector sheet. */
+export interface InspectorCalendarEventTarget {
+  kind: 'calendar-event'
+  id: string
+  event: LiveCalendarEvent
+}
+
+/** Active target displayed in the slide-over inspector sheet. */
+export type InspectorTarget = InspectorRecordTarget | InspectorCalendarEventTarget
+
+/** Optional custom renderer override for a persisted record kind inside {@link InspectorSheetProvider}. */
 export type InspectorRenderer = (id: string) => ReactNode
-export type InspectorRenderers = Partial<Record<InspectorTargetKind, InspectorRenderer>>
+/** Optional custom renderer override for a live calendar event inside {@link InspectorSheetProvider}. */
+export type InspectorCalendarEventRenderer = (event: LiveCalendarEvent) => ReactNode
+export type InspectorRenderers = Partial<Record<InspectorTargetKind, InspectorRenderer>> & {
+  'calendar-event'?: InspectorCalendarEventRenderer
+}
 
 /** Context value returned by {@link useInspector}. */
 export interface InspectorContextValue {
@@ -43,14 +58,21 @@ export interface InspectorContextValue {
   closeInspector: () => void
 }
 
-const KIND_LABELS: Record<InspectorTargetKind, string> = {
+const KIND_LABELS: Record<InspectorTarget['kind'], string> = {
   task: 'Task',
   person: 'Person',
   organization: 'Organization',
   document: 'Document',
   interaction: 'Interaction',
   project: 'Project',
+  'calendar-event': 'Calendar event',
 }
+
+const CalendarEventDetailLazy = lazy(() =>
+  import('../surfaces/detail/calendar-event').then((module) => ({
+    default: module.CalendarEventDetail,
+  })),
+)
 
 const DEFAULT_DETAIL_COMPONENTS: Record<
   InspectorTargetKind,
@@ -88,8 +110,8 @@ const NOOP_CONTEXT: InspectorContextValue = {
 
 const InspectorContext = createContext<InspectorContextValue>(NOOP_CONTEXT)
 
-/** Convert an {@link InspectorTarget} to its full-page {@link Route}. */
-export function routeForInspectorTarget(target: InspectorTarget): Route {
+/** Convert an {@link InspectorTarget} to its full-page {@link Route}, or `null` for ephemeral live items. */
+export function routeForInspectorTarget(target: InspectorTarget): Route | null {
   switch (target.kind) {
     case 'task':
       return { kind: 'task', id: target.id }
@@ -103,6 +125,8 @@ export function routeForInspectorTarget(target: InspectorTarget): Route {
       return { kind: 'interaction', id: target.id }
     case 'project':
       return { kind: 'project', id: target.id }
+    case 'calendar-event':
+      return null
   }
 }
 
@@ -143,6 +167,7 @@ export function InspectorSheetProvider({
   const expandTarget = useCallback(() => {
     if (!target) return
     const destination = routeForInspectorTarget(target)
+    if (!destination) return
     setTarget(null)
     navigate(destination)
   }, [navigate, target])
@@ -176,15 +201,17 @@ export function InspectorSheetProvider({
                   {KIND_LABELS[target.kind]}
                 </span>
                 <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={expandTarget}
-                    aria-label="Expand to full page"
-                    className="inline-flex h-7 cursor-default select-none items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-[color,background-color,transform] duration-100 hover:bg-foreground/[0.06] hover:text-foreground active:scale-[0.985]"
-                  >
-                    <span>Expand</span>
-                    <ArrowUpRight aria-hidden className="size-3.5" />
-                  </button>
+                  {routeForInspectorTarget(target) !== null ? (
+                    <button
+                      type="button"
+                      onClick={expandTarget}
+                      aria-label="Expand to full page"
+                      className="inline-flex h-7 cursor-default select-none items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-[color,background-color,transform] duration-100 hover:bg-foreground/[0.06] hover:text-foreground active:scale-[0.985]"
+                    >
+                      <span>Expand</span>
+                      <ArrowUpRight aria-hidden className="size-3.5" />
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     onClick={closeInspector}
@@ -214,6 +241,18 @@ function InspectorBody({
   target: InspectorTarget
   renderers?: InspectorRenderers | undefined
 }): ReactNode {
+  if (target.kind === 'calendar-event') {
+    const customCalendarRenderer = renderers?.['calendar-event']
+    if (customCalendarRenderer) {
+      return customCalendarRenderer(target.event)
+    }
+    return (
+      <Suspense fallback={<Loading />}>
+        <CalendarEventDetailLazy event={target.event} />
+      </Suspense>
+    )
+  }
+
   const customRenderer = renderers?.[target.kind]
   if (customRenderer) {
     return customRenderer(target.id)

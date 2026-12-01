@@ -184,4 +184,48 @@ describe('InteractionDetail structured events', () => {
     ).toBeDefined()
     expect(screen.queryByRole('heading', { name: 'Event' })).toBeNull()
   })
+
+  it('formats legacy JSON calendar dumps and renders interaction notes as clean Markdown', async () => {
+    const legacyCalendarBody = [
+      'Source calendar: gws-alicewyatt1_gmail_com',
+      'Event ID: apgoveskdt3999le9umpqj18a8_20261201T163000Z',
+      'Updated: 2026-10-29T13:23:00.511Z',
+      'Alice Session <> Picardo',
+      'Start: {"dateTime": "2026-12-01T10:30:00-06:00", "timeZone": "America/Chicago"}',
+      'End: {"dateTime": "2026-12-01T11:30:00-06:00", "timeZone": "America/Chicago"}',
+      'Location: Picardo Office',
+      'Description: ## Prep\n- Confirm **agenda**',
+      'Attendees: [{"email": "alex@picardo.health", "responseStatus": "needsAction"}, {"email": "alana@picardo.health", "organizer": true, "responseStatus": "accepted"}]',
+    ].join('\n')
+
+    installFakeBridge({
+      query: (sql) => {
+        if (sql.includes('from "interactions"') && sql.includes('where "id" = ?')) {
+          return [
+            {
+              ...interactionRow,
+              id: 'i-legacy',
+              title: 'Alice Session <> Picardo',
+              body_text: legacyCalendarBody,
+            },
+          ]
+        }
+        return []
+      },
+    })
+
+    renderWithProviders(<InteractionDetail id="i-legacy" />)
+
+    expect(await screen.findByRole('heading', { name: 'Alice Session <> Picardo' })).toBeDefined()
+
+    // Legacy raw JSON and noisy internal dump headers must not leak into rendered notes.
+    expect(screen.queryByText(/gws-alicewyatt1_gmail_com/)).toBeNull()
+    expect(screen.queryByText(/apgoveskdt3999le9umpqj18a8/)).toBeNull()
+    expect(screen.queryByText(/"dateTime"/)).toBeNull()
+    expect(screen.queryByText(/"responseStatus"/)).toBeNull()
+
+    // Markdown content renders semantically instead of raw `##` or `**`.
+    expect(screen.getByText('Picardo Office')).toBeDefined()
+    expect(screen.getByText('agenda').tagName).toBe('STRONG')
+  })
 })

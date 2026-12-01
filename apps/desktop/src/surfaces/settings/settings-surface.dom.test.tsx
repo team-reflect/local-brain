@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { CliAiDetection } from '@local-brain/core'
 import { EMBEDDING_MODEL_ID, setModelProvider } from '@local-brain/core'
 import { SettingsSurface } from '.'
@@ -922,15 +922,32 @@ describe('SettingsSurface (Plan 08)', () => {
     expect(screen.getByRole('button', { name: 'Sync & automation' })).toBeDefined()
     expect(screen.getByRole('heading', { name: 'Sync & automation' })).toBeDefined()
 
-    expect(await screen.findByText('WhatsApp')).toBeDefined()
-    expect(screen.getByText('Gmail')).toBeDefined()
-    expect(screen.getByText('Calendar')).toBeDefined()
+    const sourceList = await screen.findByRole('list', { name: 'Synced source lanes' })
+    expect(within(sourceList).getByText('WhatsApp')).toBeDefined()
+    expect(within(sourceList).getByText('Gmail')).toBeDefined()
+    expect(within(sourceList).getByText('Calendar')).toBeDefined()
     expect(screen.getByText('Stale')).toBeDefined()
     expect(screen.getAllByText('Fresh').length).toBeGreaterThanOrEqual(2)
     expect(screen.getByText('96% indexed')).toBeDefined()
     expect(screen.getByText('96 / 100 chunks')).toBeDefined()
     expect(screen.getByText(/5d behind/)).toBeDefined()
     expect(screen.getByText(/4 stale open tasks/)).toBeDefined()
+  })
+
+  it('renders the Calendar section in the navigator and settings column', async () => {
+    installFakeBridge({
+      respond: (command) => {
+        if (command === 'calendar_authorization_status') return 'notDetermined'
+        return undefined
+      },
+    })
+
+    renderWithProviders(<SettingsSurface section="calendar" />)
+
+    expect(screen.getByRole('button', { name: 'Calendar' })).toBeDefined()
+    expect(screen.getByRole('heading', { name: 'Calendar' })).toBeDefined()
+    expect(await screen.findByText('Apple Calendar')).toBeDefined()
+    expect(await screen.findByRole('button', { name: 'Connect Apple Calendar' })).toBeDefined()
   })
 
   it('lets the user toggle theme and window translucency in Appearance settings', () => {

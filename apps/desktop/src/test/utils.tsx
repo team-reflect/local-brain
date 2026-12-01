@@ -17,6 +17,10 @@ export interface FakeBridgeOptions {
    * `undefined` to fall through to the built-in defaults.
    */
   respond?: (command: string, args: Record<string, unknown>) => unknown
+  /**
+   * Optional event subscription handler for native IPC events (e.g. `calendar:changed`).
+   */
+  listen?: (event: string, handler: (payload: unknown) => void) => Promise<() => void> | (() => void)
 }
 
 /**
@@ -196,10 +200,21 @@ export function installFakeBridge(options: FakeBridgeOptions = {}): void {
               },
             ],
           })
+        case 'calendar_authorization_status':
+          return Promise.resolve('unsupported')
+        case 'calendar_request_access':
+          return Promise.resolve(false)
+        case 'calendar_list_calendars':
+        case 'calendar_list_events':
+          return Promise.resolve([])
+        case 'calendar_open_system_settings':
+          return Promise.resolve(null)
         default:
           return Promise.resolve(null)
       }
     },
+    listen: (event, handler) =>
+      Promise.resolve(options.listen ? options.listen(event, handler) : () => {}),
   })
 }
 

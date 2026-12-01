@@ -18,7 +18,7 @@ use super::read::{
     get_records_value, retrieve_value, search_value, show_value, GetRecordsArgs, RetrieveArgs,
     DEFAULT_RECORD_DETAIL_CHARS, MAX_RECORD_DETAIL_CHARS,
 };
-use super::report::{calendar_value, daily_brief_value, CalendarArgs};
+use super::report::{calendar_value, daily_brief_value, CalendarArgs, CalendarSource};
 use super::{now_iso, parse_evidence_refs, parse_links, LinkKind, LinkRef};
 use crate::error::CliError;
 use crate::id::new_id;
@@ -374,14 +374,15 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "brain_calendar",
-            "description": "Chronological ascending events and meetings with location, start/end, participants, summary/excerpt, and structured booking/lodging/flight metadata.",
+            "description": "Chronological ascending events and meetings (live macOS EventKit when enabled and authorized, or SQLite database fallback) with location, start/end, CRM-resolved participants, summary/excerpt, and structured booking/lodging/flight metadata.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "after": { "type": "string", "description": "Start date or ISO timestamp (defaults to today)." },
                     "before": { "type": "string", "description": "End date or ISO timestamp (defaults to +14 days)." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 200, "default": 30 },
-                    "query": { "type": "string", "description": "Optional substring filter across title, location, summary, details, and participants." }
+                    "query": { "type": "string", "description": "Optional substring filter across title, location, summary, details, and participants." },
+                    "source": { "type": "string", "enum": ["auto", "live", "db"], "default": "auto", "description": "Calendar source: auto (live EventKit when enabled & authorized, else database), live (require EventKit), or db (SQLite only)." }
                 }
             }
         },
@@ -649,6 +650,10 @@ fn tool_calendar(conn: &Connection, args: &Map<String, Value>) -> Result<Value, 
     let before = opt_str(args, "before");
     let limit = opt_usize(args, "limit", 30).clamp(1, 200);
     let query = opt_str(args, "query");
+    let source = match opt_str(args, "source") {
+        Some(raw) => CalendarSource::parse(raw)?,
+        None => CalendarSource::Auto,
+    };
     calendar_value(
         conn,
         CalendarArgs {
@@ -656,6 +661,7 @@ fn tool_calendar(conn: &Connection, args: &Map<String, Value>) -> Result<Value, 
             before,
             limit,
             query,
+            source,
         },
     )
 }

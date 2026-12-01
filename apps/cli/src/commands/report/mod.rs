@@ -17,7 +17,10 @@ use serde_json::{json, Value};
 use crate::error::CliError;
 use crate::output::print_json;
 
-pub use calendar::{calendar, calendar_value, CalendarArgs};
+pub use calendar::{
+    calendar, calendar_value, list_calendars as calendar_list_calendars, CalendarArgs,
+    CalendarSource,
+};
 pub use today::{changes, daily_brief_value, import_context, plan_day, report_daily, today_brief};
 
 pub(super) const INTERACTION_EXCERPT_CHARS: usize = 900;
