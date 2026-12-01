@@ -1,4 +1,4 @@
-import type { CliAiDetection, OnboardingAgentTarget } from '@local-brain/core'
+import type { BrainHealthSource, CliAiDetection, OnboardingAgentTarget } from '@local-brain/core'
 
 export type OnboardingStep = 1 | 2 | 3 | 4
 
@@ -182,4 +182,65 @@ export function detectDefaultAgentTarget(
   if (detection?.claude.installed) return 'claude'
   if (detection?.codex.installed) return 'codex'
   return 'claude'
+}
+
+/**
+ * Count sources that actually contain synced records (`count > 0`) rather than
+ * counting seeded/registered empty source rows.
+ */
+export function countSyncedSources(
+  sources: readonly BrainHealthSource[] | undefined,
+): { syncedSourceCount: number; syncedItemCount: number } {
+  if (!sources || sources.length === 0) {
+    return { syncedSourceCount: 0, syncedItemCount: 0 }
+  }
+  let syncedSourceCount = 0
+  let syncedItemCount = 0
+  for (const source of sources) {
+    if (source.count > 0) {
+      syncedSourceCount += 1
+      syncedItemCount += source.count
+    }
+  }
+  return { syncedSourceCount, syncedItemCount }
+}
+
+/**
+ * Write `text` to the system clipboard. Returns `true` only when the Clipboard
+ * API is available and the write succeeds.
+ */
+export async function copyToClipboard(text: string): Promise<boolean> {
+  const clipboard = globalThis.navigator?.clipboard
+  if (!clipboard || typeof clipboard.writeText !== 'function') {
+    return false
+  }
+  try {
+    await clipboard.writeText(text)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Compute the next option index for WAI-ARIA horizontal/vertical roving-tabindex
+ * controls (`role="tablist"` and `role="radiogroup"`). Returns `null` for keys
+ * that do not change selection.
+ */
+export function nextOptionIndex(currentIndex: number, length: number, key: string): number | null {
+  if (length <= 0) return null
+  switch (key) {
+    case 'ArrowRight':
+    case 'ArrowDown':
+      return (currentIndex + 1) % length
+    case 'ArrowLeft':
+    case 'ArrowUp':
+      return (currentIndex - 1 + length) % length
+    case 'Home':
+      return 0
+    case 'End':
+      return length - 1
+    default:
+      return null
+  }
 }

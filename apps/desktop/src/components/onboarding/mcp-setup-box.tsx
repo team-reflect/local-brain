@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { buildMcpSetupSnippet, type OnboardingAgentTarget } from '@local-brain/core'
+import { copyToClipboard, nextOptionIndex } from '../../lib/onboarding'
 import { cn } from '../../lib/utils'
 import { Button } from '../button'
 
@@ -24,7 +25,9 @@ export function McpSetupBox({
 }): ReactNode {
   const [selectedAgent, setSelectedAgent] = useState<OnboardingAgentTarget | null>(null)
   const [copied, setCopied] = useState(false)
+  const [copyError, setCopyError] = useState<string | null>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
 
   const activeAgent: OnboardingAgentTarget = selectedAgent ?? defaultAgent ?? 'claude'
   const snippet = buildMcpSetupSnippet(activeAgent)
@@ -35,11 +38,29 @@ export function McpSetupBox({
     }
   }, [])
 
+  function selectTab(agent: OnboardingAgentTarget): void {
+    setSelectedAgent(agent)
+    setCopied(false)
+    setCopyError(null)
+  }
+
+  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number): void {
+    const nextIdx = nextOptionIndex(index, MCP_TABS.length, event.key)
+    if (nextIdx === null) return
+    event.preventDefault()
+    const nextTab = MCP_TABS[nextIdx]
+    if (!nextTab) return
+    selectTab(nextTab.id)
+    tabRefs.current[nextIdx]?.focus()
+  }
+
   async function handleCopy(): Promise<void> {
-    try {
-      await globalThis.navigator?.clipboard?.writeText(snippet.command)
-    } catch {
-      // Clipboard APIs may be unavailable in locked-down or headless environments.
+    setCopyError(null)
+    const ok = await copyToClipboard(snippet.command)
+    if (!ok) {
+      setCopied(false)
+      setCopyError('Could not copy automatically — select and copy the command above.')
+      return
     }
     setCopied(true)
     if (timerRef.current !== null) clearTimeout(timerRef.current)
@@ -62,18 +83,20 @@ export function McpSetupBox({
           aria-label="MCP client"
           className="lb-segmented-track text-[11px]"
         >
-          {MCP_TABS.map((tab) => {
+          {MCP_TABS.map((tab, index) => {
             const active = tab.id === activeAgent
             return (
               <button
                 key={tab.id}
+                ref={(el) => {
+                  tabRefs.current[index] = el
+                }}
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => {
-                  setSelectedAgent(tab.id)
-                  setCopied(false)
-                }}
+                tabIndex={active ? 0 : -1}
+                onClick={() => selectTab(tab.id)}
+                onKeyDown={(event) => handleTabKeyDown(event, index)}
                 className={cn(
                   'lb-segmented-item px-2 py-0.5 text-[11px]',
                   active && 'lb-segmented-item-active font-medium',
@@ -112,6 +135,12 @@ export function McpSetupBox({
           )}
         </Button>
       </div>
+
+      {copyError ? (
+        <p role="alert" className="text-[11px] text-destructive">
+          {copyError}
+        </p>
+      ) : null}
     </div>
   )
 }

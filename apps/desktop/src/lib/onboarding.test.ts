@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CliAiDetection } from '@local-brain/core'
 import {
   computeOnboardingReadiness,
+  copyToClipboard,
+  countSyncedSources,
   detectDefaultAgentTarget,
+  nextOptionIndex,
   readSetupStripDismissed,
   writeSetupStripDismissed,
 } from './onboarding'
@@ -219,5 +222,58 @@ describe('detectDefaultAgentTarget', () => {
         makeDetection({ installed: false, available: false }, { installed: true, available: false }),
       ),
     ).toBe('codex')
+  })
+})
+
+describe('countSyncedSources', () => {
+  it('counts only sources with ingested records (count > 0)', () => {
+    expect(countSyncedSources(undefined)).toEqual({ syncedSourceCount: 0, syncedItemCount: 0 })
+    expect(
+      countSyncedSources([
+        { slug: 'gmail', name: 'Gmail', count: 0, latestAt: null, daysStale: null, isRecurring: true },
+        { slug: 'granola', name: 'Granola', count: 0, latestAt: null, daysStale: null, isRecurring: true },
+      ]),
+    ).toEqual({ syncedSourceCount: 0, syncedItemCount: 0 })
+    expect(
+      countSyncedSources([
+        { slug: 'gmail', name: 'Gmail', count: 0, latestAt: null, daysStale: null, isRecurring: true },
+        { slug: 'granola', name: 'Granola', count: 14, latestAt: '2026-12-01T10:00:00Z', daysStale: 0.1, isRecurring: true },
+        { slug: 'reflect', name: 'Reflect', count: 3, latestAt: '2026-12-01T09:00:00Z', daysStale: 0.2, isRecurring: true },
+      ]),
+    ).toEqual({ syncedSourceCount: 2, syncedItemCount: 17 })
+  })
+})
+
+describe('copyToClipboard', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('returns true only when clipboard write succeeds and false on unavailable or rejected writes', async () => {
+    vi.stubGlobal('navigator', {})
+    expect(await copyToClipboard('hello')).toBe(false)
+
+    vi.stubGlobal('navigator', {
+      clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+    })
+    expect(await copyToClipboard('hello')).toBe(false)
+
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    expect(await copyToClipboard('hello')).toBe(true)
+    expect(writeText).toHaveBeenCalledWith('hello')
+  })
+})
+
+describe('nextOptionIndex', () => {
+  it('handles arrow wrapping, Home, End, and ignores unrelated keys', () => {
+    expect(nextOptionIndex(0, 3, 'ArrowRight')).toBe(1)
+    expect(nextOptionIndex(2, 3, 'ArrowRight')).toBe(0)
+    expect(nextOptionIndex(0, 3, 'ArrowLeft')).toBe(2)
+    expect(nextOptionIndex(1, 3, 'ArrowUp')).toBe(0)
+    expect(nextOptionIndex(1, 3, 'ArrowDown')).toBe(2)
+    expect(nextOptionIndex(2, 3, 'Home')).toBe(0)
+    expect(nextOptionIndex(0, 3, 'End')).toBe(2)
+    expect(nextOptionIndex(0, 3, 'Enter')).toBeNull()
   })
 })

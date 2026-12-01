@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { CalendarAuthorizationStatus, CliAiDetection } from '@local-brain/core'
 import { OnboardingModalProvider, useOnboardingModal } from '../providers/onboarding-modal'
+import { useRouter } from '../routing/router'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
 import { FirstRun } from './first-run'
 
@@ -486,6 +487,114 @@ describe('FirstRun guided onboarding', () => {
     await waitFor(() =>
       expect(commands.some((c) => c.command === 'calendar_open_system_settings')).toBe(true),
     )
+  })
+
+  it('does not report First sync detected when only empty seeded sources (count 0) exist', async () => {
+    installOnboardingBridge({
+      cliState: 'current',
+      skillState: 'current',
+      syncedSources: [
+        { id: 'src-1', slug: 'gmail', name: 'Gmail', count: 0 },
+        { id: 'src-2', slug: 'granola', name: 'Granola', count: 0 },
+      ],
+    })
+    renderWithProviders(<FirstRun />)
+
+    await screen.findByText('Who does this brain belong to?')
+    fireEvent.click(screen.getByRole('button', { name: /Run Sync/ }))
+
+    expect(await screen.findByText('Listening for first sync…')).toBeDefined()
+    expect(screen.queryByText('First sync detected')).toBeNull()
+  })
+
+  it('reports clipboard copy failure instead of showing Copied', async () => {
+    writeTextMock.mockRejectedValueOnce(new Error('clipboard blocked'))
+    installOnboardingBridge()
+    renderWithProviders(<FirstRun />)
+
+    await screen.findByText('Who does this brain belong to?')
+    fireEvent.click(screen.getByRole('button', { name: /Run Sync/ }))
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy prompt' }))
+    expect(await screen.findByRole('alert')).toBeDefined()
+    expect(screen.queryByText('Copied')).toBeNull()
+  })
+
+  it('supports arrow-key navigation with roving tabIndex on tabs and radio groups', async () => {
+    installOnboardingBridge()
+    renderWithProviders(<FirstRun />)
+
+    await screen.findByText('Who does this brain belong to?')
+    fireEvent.click(screen.getByRole('button', { name: /CLI & Skills/ }))
+
+    const claudeMcpTab = await screen.findByRole('tab', { name: 'Claude Code' })
+    const codexMcpTab = screen.getByRole('tab', { name: 'Codex' })
+    expect(claudeMcpTab.getAttribute('tabindex')).toBe('0')
+    expect(codexMcpTab.getAttribute('tabindex')).toBe('-1')
+    fireEvent.keyDown(claudeMcpTab, { key: 'ArrowRight' })
+    expect(codexMcpTab.getAttribute('aria-selected')).toBe('true')
+    expect(codexMcpTab.getAttribute('tabindex')).toBe('0')
+
+    fireEvent.click(screen.getByRole('button', { name: /Sources/ }))
+    const radio90d = await screen.findByRole('radio', { name: '90d' })
+    const radio1y = screen.getByRole('radio', { name: '1 year' })
+    expect(radio90d.getAttribute('tabindex')).toBe('0')
+    expect(radio1y.getAttribute('tabindex')).toBe('-1')
+    fireEvent.keyDown(radio90d, { key: 'ArrowRight' })
+    expect(radio1y.getAttribute('aria-checked')).toBe('true')
+    expect(radio1y.getAttribute('tabindex')).toBe('0')
+
+    fireEvent.click(screen.getByRole('button', { name: /Generate prompt/ }))
+    const agentClaudeTab = await screen.findByRole('tab', { name: 'Claude Code' })
+    const agentCodexTab = screen.getByRole('tab', { name: 'Codex' })
+    fireEvent.keyDown(agentClaudeTab, { key: 'ArrowRight' })
+    expect(agentCodexTab.getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByText(/\$brain, \$brain-backfill, and \$brain-sync/)).toBeDefined()
+  })
+
+  it('navigates to Today when Open Today is clicked from Settings while Skip for now stays on Settings', async () => {
+    store.set('firstRun.completed', 'true')
+    installOnboardingBridge()
+
+    function RouteObserver() {
+      const { route, navigate } = useRouter()
+      const { openOnboarding } = useOnboardingModal()
+      return (
+        <div>
+          <span data-testid="current-route">{route.kind}</span>
+          <button type="button" onClick={() => navigate({ kind: 'settings' })}>
+            Go Settings
+          </button>
+          <button type="button" onClick={() => openOnboarding(4)}>
+            Open Step 4
+          </button>
+        </div>
+      )
+    }
+
+    renderWithProviders(
+      <OnboardingModalProvider>
+        <RouteObserver />
+        <FirstRun />
+      </OnboardingModalProvider>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Go Settings' }))
+    expect(screen.getByTestId('current-route').textContent).toBe('settings')
+
+    // Skip for now leaves Settings active
+    fireEvent.click(screen.getByRole('button', { name: 'Open Step 4' }))
+    await screen.findByText('Run your first sync')
+    fireEvent.click(screen.getByRole('button', { name: 'Skip for now' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByTestId('current-route').textContent).toBe('settings')
+
+    // Open Today closes onboarding AND navigates to Today
+    fireEvent.click(screen.getByRole('button', { name: 'Open Step 4' }))
+    await screen.findByText('Run your first sync')
+    fireEvent.click(screen.getByRole('button', { name: 'Open Today' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByTestId('current-route').textContent).toBe('today')
   })
 
   it('shows First sync detected on Step 4 when synced sources exist in the brain', async () => {

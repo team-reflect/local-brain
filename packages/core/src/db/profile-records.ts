@@ -108,6 +108,51 @@ export async function createOrganizationProfileRecord(
   return planned.id
 }
 
+export interface PlannedProfileUpdate<T> {
+  clean: T
+  statements: Compilable[]
+}
+
+/**
+ * Validate a person patch and compile the update + profile `content_chunks`
+ * statements for inclusion in an atomic `batch(...)`. Returns `null` if the
+ * person does not exist in `identity`.
+ */
+export async function planPersonUpdate(
+  id: string,
+  patch: PersonPatch,
+  identity: DatabaseIdentity,
+): Promise<PlannedProfileUpdate<PersonPatch> | null> {
+  const clean = validatePersonPatch(patch)
+  const changesProfile = PERSON_PROFILE_COLUMNS.some((column) => clean[column] !== undefined)
+  const updateStatement = db
+    .updateTable('people')
+    .set({ ...clean, updatedAt: nowIso() })
+    .where('id', '=', id)
+
+  if (!changesProfile) {
+    return { clean, statements: [updateStatement] }
+  }
+
+  const existing = await dbForDatabase(identity)
+    .selectFrom('people')
+    .select(PERSON_PROFILE_COLUMNS)
+    .where('id', '=', id)
+    .executeTakeFirst()
+  if (!existing) return null
+
+  const projection = await contentChunkProjection(
+    'person',
+    id,
+    personProfileText(existing, clean),
+    { databaseIdentity: identity },
+  )
+  return {
+    clean,
+    statements: [updateStatement, ...projection.statements],
+  }
+}
+
 /**
  * Update a person; profile-field patches refresh search chunks atomically in
  * the captured brain. Non-profile edits skip the chunk projection.
@@ -122,29 +167,10 @@ export async function updatePersonProfileRecord(
   if (!changesProfile) return updateRecord('people', id, clean, expectedIdentity)
 
   const identity = expectedIdentity ?? (await activeDatabaseIdentity())
-  const existing = await dbForDatabase(identity)
-    .selectFrom('people')
-    .select(PERSON_PROFILE_COLUMNS)
-    .where('id', '=', id)
-    .executeTakeFirst()
-  if (!existing) return 0
+  const planned = await planPersonUpdate(id, clean, identity)
+  if (!planned) return 0
 
-  const projection = await contentChunkProjection(
-    'person',
-    id,
-    personProfileText(existing, clean),
-    { databaseIdentity: identity },
-  )
-  const [affected] = await batch(
-    [
-      db
-        .updateTable('people')
-        .set({ ...clean, updatedAt: nowIso() })
-        .where('id', '=', id),
-      ...projection.statements,
-    ],
-    identity,
-  )
+  const [affected] = await batch(planned.statements, identity)
   return affected ?? 0
 }
 

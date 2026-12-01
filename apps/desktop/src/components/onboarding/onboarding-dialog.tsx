@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowRight } from 'lucide-react'
 import {
   parseEmailList,
@@ -11,6 +11,7 @@ import type { OnboardingStep } from '../../lib/onboarding'
 import { usePersonEmails, useSelf, useUpsertSelfProfile } from '../../lib/queries'
 import { cn } from '../../lib/utils'
 import { useOnboardingModal } from '../../providers/onboarding-modal'
+import { useRouter } from '../../routing/router'
 import { Button } from '../button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog'
 import { StepCliSkills } from './step-cli-skills'
@@ -68,8 +69,17 @@ function OnboardingDialogContent({
   setStep: (step: OnboardingStep) => void
   closeOnboarding: () => void
 }): ReactNode {
+  const { navigate } = useRouter()
   const selfQuery = useSelf()
   const upsertSelf = useUpsertSelfProfile()
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const [loadedEmails, setLoadedEmails] = useState<readonly string[]>([])
   const [nameDraft, setNameDraft] = useState<string | null>(null)
@@ -124,7 +134,7 @@ function OnboardingDialogContent({
   async function handleSelectStep(target: OnboardingStep): Promise<void> {
     if (step === 1 && target !== 1) {
       const saved = await saveIdentityIfChanged()
-      if (!saved) return
+      if (!saved || !mountedRef.current) return
     }
     setStep(target)
   }
@@ -132,7 +142,7 @@ function OnboardingDialogContent({
   async function handlePrimaryAction(): Promise<void> {
     if (step === 1) {
       const saved = await saveIdentityIfChanged()
-      if (!saved) return
+      if (!saved || !mountedRef.current) return
       setStep(2)
       return
     }
@@ -145,6 +155,7 @@ function OnboardingDialogContent({
       return
     }
     closeOnboarding()
+    navigate({ kind: 'today' })
   }
 
   function handleBack(): void {

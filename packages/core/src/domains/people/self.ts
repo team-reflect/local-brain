@@ -7,11 +7,11 @@ import {
   assertActiveDatabaseIdentity,
   type DatabaseIdentity,
 } from '../../db/identity'
+import { planPersonInsert, planPersonUpdate } from '../../db/profile-records'
 import { nowIso } from '../../db/time'
 import { normalizeEmail, squish } from '../../text/normalize'
 import { requireText } from '../../validation'
 import { getSelf } from './getters'
-import { createPerson, updatePerson } from './setters'
 
 /** Input for creating or updating the brain's single `is_self = 1` profile. */
 export interface UpsertSelfProfileInput {
@@ -58,7 +58,7 @@ export async function upsertSelfProfile(
 
   const existing = await getSelf()
   if (!existing) {
-    const personId = await createPerson(
+    const planned = await planPersonInsert(
       {
         fullName,
         isSelf: 1,
@@ -67,24 +67,29 @@ export async function upsertSelfProfile(
       identity,
     )
 
-    if (emails.length > 0) {
-      const statements: Compilable[] = emails.map((email, index) =>
+    const statements: Compilable[] = [
+      ...planned.statements,
+      ...emails.map((email, index) =>
         db.insertInto('personEmails').values({
           id: newId(),
-          personId,
+          personId: planned.id,
           email,
           normalizedEmail: email,
           isPrimary: index === 0 ? 1 : 0,
         }),
-      )
-      await batch(statements, identity)
-    }
-
-    return personId
+      ),
+    ]
+    await batch(statements, identity)
+    return planned.id
   }
 
   const patch = primaryEmail !== null ? { fullName, primaryEmail } : { fullName }
-  await updatePerson(existing.id, patch, identity)
+  const plannedUpdate = await planPersonUpdate(existing.id, patch, identity)
+  if (!plannedUpdate) {
+    throw new Error(`Self profile ${existing.id} no longer exists`)
+  }
+
+  const statements: Compilable[] = [...plannedUpdate.statements]
 
   if (emails.length > 0 && primaryEmail !== null) {
     const currentEmails = await dbForDatabase(identity)
@@ -94,7 +99,6 @@ export async function upsertSelfProfile(
       .execute()
 
     const byNormalized = new Map(currentEmails.map((row) => [row.normalizedEmail, row]))
-    const statements: Compilable[] = []
     const updatedAt = nowIso()
 
     const hasOtherPrimary = currentEmails.some(
@@ -135,11 +139,8 @@ export async function upsertSelfProfile(
         )
       }
     }
-
-    if (statements.length > 0) {
-      await batch(statements, identity)
-    }
   }
 
+  await batch(statements, identity)
   return existing.id
 }

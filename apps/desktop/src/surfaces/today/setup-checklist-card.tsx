@@ -4,6 +4,7 @@ import { Badge } from '../../components/badge'
 import { Button } from '../../components/button'
 import {
   computeOnboardingReadiness,
+  countSyncedSources,
   readSetupStripDismissed,
   writeSetupStripDismissed,
 } from '../../lib/onboarding'
@@ -67,9 +68,7 @@ export function SetupChecklistCard(): ReactNode {
   const totalSkillsCount = skillStatus.data?.skills.length ?? 0
   const calendarConnected =
     calendarAuth.data === 'fullAccess' && calendarSettings.data?.enabled === true
-  const syncedSourceCount = health.data?.sources.length ?? 0
-  const syncedItemCount =
-    health.data?.sources.reduce((sum, source) => sum + source.count, 0) ?? 0
+  const { syncedSourceCount, syncedItemCount } = countSyncedSources(health.data?.sources)
 
   const readiness = computeOnboardingReadiness({
     selfName: self.data?.fullName ?? self.data?.preferredName ?? null,

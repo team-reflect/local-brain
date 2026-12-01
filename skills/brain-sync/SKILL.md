@@ -1,6 +1,6 @@
 ---
 name: brain-sync
-description: Run Local Brain's recurring daily sync loop: incremental delta ingest across the user's connected sources, local embeddings, focused synthesis, full-backlog task reconciliation, and daily brief generation. Use for scheduled or manual daily refreshes and setting up recurring sync automations.
+description: "Run Local Brain's recurring daily sync loop: incremental delta ingest across the user's connected sources, local embeddings, focused synthesis, full-backlog task reconciliation, and daily brief generation. Use for scheduled or manual daily refreshes and setting up recurring sync automations."
 ---
 
 # Local Brain Daily Sync
@@ -127,11 +127,10 @@ Keep entity hygiene tight during incremental sync:
 - Link existing accepted projects from `import-context`. Never auto-create
   unapproved projects; use `brain --json suggest project` with chunk evidence
   when a new workstream emerges.
-- Finalize each imported record with
-  `brain --brain "$BRAIN_ROOT" --json import finalize --record <kind>:<id>`,
-  passing narrow waivers (`--no-derived-actions`, `--no-extracted-facts`,
-  `--no-project-or-task-link`, `--no-entities`, `--raw-text-unavailable`) only
-  when that stage genuinely does not apply.
+- Defer `brain --brain "$BRAIN_ROOT" --json import finalize --record <kind>:<id>`
+  until Stage 2 has created any required AI notes, extracted facts, links, and
+  evidence-backed tasks or memories (running `import finalize` before synthesis
+  returns `complete: false` and writes no finalization marker).
 
 ### Local Embeddings
 
@@ -222,7 +221,24 @@ obligations, and archive genuinely abandoned undated items only with a clear
 reason (`--archive --reason "..."`) or surface them for user review in the
 daily brief.
 
-### 4. Generate and Persist Today's Brief
+### 4. Finalize Newly Imported Records
+
+After synthesis and task reconciliation finish, finalize every newly imported or
+refreshed record and verify the JSON payload (`import finalize` exits `0` even
+when requirements are still missing):
+
+```bash
+brain --brain "$BRAIN_ROOT" --json import finalize --record <kind>:<id>
+```
+
+Inspect the returned JSON and confirm `complete` is `true` and `missing` is
+empty before counting a record as finalized. If `complete` is `false`, either
+supply the missing enrichment listed in `missing` or rerun `import finalize`
+with narrow waivers (`--no-derived-actions`, `--no-extracted-facts`,
+`--no-project-or-task-link`, `--no-entities`, `--raw-text-unavailable`) only
+when that stage genuinely does not apply.
+
+### 5. Generate and Persist Today's Brief
 
 Only after task reconciliation completes, pull the full daily report payload
 (which combines live EventKit or DB calendar events, task buckets, waiting

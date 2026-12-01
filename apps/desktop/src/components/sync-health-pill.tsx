@@ -194,7 +194,7 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
           </div>
 
           <div className="flex flex-col gap-0.5 border-t border-border/60 p-1.5">
-            {sortedSources.length === 0 ? (
+            {!sortedSources.some((source) => source.count > 0) ? (
               <button
                 type="button"
                 onClick={openSyncSetup}

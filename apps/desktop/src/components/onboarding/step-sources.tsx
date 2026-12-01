@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { Calendar, Check, ExternalLink } from 'lucide-react'
 import {
   ONBOARDING_SOURCES,
@@ -7,6 +7,7 @@ import {
   type OnboardingLookback,
   type OnboardingSourceId,
 } from '@local-brain/core'
+import { nextOptionIndex } from '../../lib/onboarding'
 import {
   useCalendarAuthorization,
   useCalendars,
@@ -76,6 +77,28 @@ export function StepSources({
   const settingsQuery = useCalendarSettings()
   const connectCalendar = useConnectCalendar()
   const openSystemSettings = useOpenCalendarSystemSettings()
+  const lookbackRefs = useRef<Array<HTMLButtonElement | null>>([])
+  const cadenceRefs = useRef<Array<HTMLButtonElement | null>>([])
+
+  function handleLookbackKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number): void {
+    const nextIdx = nextOptionIndex(index, LOOKBACK_OPTIONS.length, event.key)
+    if (nextIdx === null) return
+    event.preventDefault()
+    const next = LOOKBACK_OPTIONS[nextIdx]
+    if (!next) return
+    onLookbackChange(next.id)
+    lookbackRefs.current[nextIdx]?.focus()
+  }
+
+  function handleCadenceKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number): void {
+    const nextIdx = nextOptionIndex(index, CADENCE_OPTIONS.length, event.key)
+    if (nextIdx === null) return
+    event.preventDefault()
+    const next = CADENCE_OPTIONS[nextIdx]
+    if (!next) return
+    onCadenceChange(next.id)
+    cadenceRefs.current[nextIdx]?.focus()
+  }
 
   const status = authQuery.data
   const enabled = settingsQuery.data?.enabled ?? false
@@ -209,15 +232,20 @@ export function StepSources({
             aria-label="Initial backfill"
             className="lb-segmented-track grid w-full grid-cols-3 text-[11px]"
           >
-            {LOOKBACK_OPTIONS.map((option) => {
+            {LOOKBACK_OPTIONS.map((option, index) => {
               const active = option.id === lookback
               return (
                 <button
                   key={option.id}
+                  ref={(el) => {
+                    lookbackRefs.current[index] = el
+                  }}
                   type="button"
                   role="radio"
                   aria-checked={active}
+                  tabIndex={active ? 0 : -1}
                   onClick={() => onLookbackChange(option.id)}
+                  onKeyDown={(event) => handleLookbackKeyDown(event, index)}
                   className={cn(
                     'lb-segmented-item py-1 text-center text-[11px]',
                     active && 'lb-segmented-item-active font-medium',
@@ -237,15 +265,20 @@ export function StepSources({
             aria-label="Ongoing sync"
             className="lb-segmented-track grid w-full grid-cols-2 text-[11px]"
           >
-            {CADENCE_OPTIONS.map((option) => {
+            {CADENCE_OPTIONS.map((option, index) => {
               const active = option.id === cadence
               return (
                 <button
                   key={option.id}
+                  ref={(el) => {
+                    cadenceRefs.current[index] = el
+                  }}
                   type="button"
                   role="radio"
                   aria-checked={active}
+                  tabIndex={active ? 0 : -1}
                   onClick={() => onCadenceChange(option.id)}
+                  onKeyDown={(event) => handleCadenceKeyDown(event, index)}
                   className={cn(
                     'lb-segmented-item py-1 text-center text-[11px]',
                     active && 'lb-segmented-item-active font-medium',

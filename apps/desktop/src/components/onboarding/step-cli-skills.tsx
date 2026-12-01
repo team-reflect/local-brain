@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, Check, Copy, Download, RefreshCw } from 'lucide-react'
 import type { CliAiDetection } from '@local-brain/core'
-import { detectDefaultAgentTarget } from '../../lib/onboarding'
+import { copyToClipboard, detectDefaultAgentTarget } from '../../lib/onboarding'
 import {
   useCliAiDetection,
   useCliStatus,
@@ -65,6 +65,7 @@ export function StepCliSkills(): ReactNode {
   const [installingAll, setInstallingAll] = useState(false)
   const [installError, setInstallError] = useState<unknown>(null)
   const [pathCopied, setPathCopied] = useState(false)
+  const [pathCopyError, setPathCopyError] = useState<string | null>(null)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
@@ -128,10 +129,12 @@ export function StepCliSkills(): ReactNode {
   }
 
   async function handleCopyPath(): Promise<void> {
-    try {
-      await globalThis.navigator?.clipboard?.writeText(PATH_EXPORT)
-    } catch {
-      // Clipboard APIs may be unavailable in locked-down or headless environments.
+    setPathCopyError(null)
+    const ok = await copyToClipboard(PATH_EXPORT)
+    if (!ok) {
+      setPathCopied(false)
+      setPathCopyError('Could not copy automatically — select and copy the export line above.')
+      return
     }
     setPathCopied(true)
     if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
@@ -207,34 +210,41 @@ export function StepCliSkills(): ReactNode {
           </div>
 
           {cliData && cliData.supported && !cliData.targetDirOnPath ? (
-            <div className="flex items-center justify-between gap-2 rounded-md border border-amber-500/35 bg-amber-500/12 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-200">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
-                <span className="truncate">
-                  <span className="font-medium">Not on PATH: </span>
-                  <code data-selectable="true" className="font-mono select-text">
-                    {PATH_EXPORT}
-                  </code>
-                </span>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2 rounded-md border border-amber-500/35 bg-amber-500/12 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-200">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
+                  <span className="truncate">
+                    <span className="font-medium">Not on PATH: </span>
+                    <code data-selectable="true" className="font-mono select-text">
+                      {PATH_EXPORT}
+                    </code>
+                  </span>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleCopyPath()}
+                  className="h-6 shrink-0 px-2 text-[11px]"
+                >
+                  {pathCopied ? (
+                    <>
+                      <Check className="size-3 text-emerald-600 dark:text-emerald-400" aria-hidden />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="size-3" aria-hidden />
+                      <span>Copy</span>
+                    </>
+                  )}
+                </Button>
               </div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void handleCopyPath()}
-                className="h-6 shrink-0 px-2 text-[11px]"
-              >
-                {pathCopied ? (
-                  <>
-                    <Check className="size-3 text-emerald-600 dark:text-emerald-400" aria-hidden />
-                    <span>Copied</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="size-3" aria-hidden />
-                    <span>Copy</span>
-                  </>
-                )}
-              </Button>
+              {pathCopyError ? (
+                <p role="alert" className="text-[11px] text-destructive">
+                  {pathCopyError}
+                </p>
+              ) : null}
             </div>
           ) : null}
 

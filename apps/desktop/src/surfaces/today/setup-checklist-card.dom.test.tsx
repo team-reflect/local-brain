@@ -196,6 +196,33 @@ describe('SetupChecklistCard', () => {
     expect(openOnboardingMock).toHaveBeenCalledWith(4)
   })
 
+  it('stays visible on a new brain whose seeded sources all have count 0', () => {
+    queryState.cliState = 'current'
+    queryState.skillState = 'current'
+    queryState.skills = [
+      { id: 'brain', installState: 'current' },
+      { id: 'brain-backfill', installState: 'current' },
+      { id: 'brain-sync', installState: 'current' },
+      { id: 'brain-task-review', installState: 'current' },
+    ]
+    queryState.health = {
+      sources: [
+        { slug: 'gmail', name: 'Gmail', count: 0, latestAt: null, daysStale: null, isRecurring: true },
+        { slug: 'granola', name: 'Granola', count: 0, latestAt: null, daysStale: null, isRecurring: true },
+      ],
+      staleSourceCount: 0,
+      latestSyncAt: null,
+      daysSinceLastSync: null,
+      embeddings: { totalChunks: 0, embeddedChunks: 0, coveragePct: 100 },
+      staleOpenTasks: 0,
+      latestBriefAt: null,
+    }
+
+    render(<SetupChecklistCard />)
+    expect(screen.getByText('Finish setting up Local Brain')).toBeDefined()
+    expect(screen.getByText('1 of 4 ready')).toBeDefined()
+  })
+
   it('hides when CLI and skills are current and at least one source is synced', () => {
     queryState.cliState = 'current'
     queryState.skillState = 'current'

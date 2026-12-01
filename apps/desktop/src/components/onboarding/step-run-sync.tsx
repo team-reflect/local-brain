@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Check, Copy } from 'lucide-react'
 import {
   buildSyncPrompt,
@@ -10,7 +10,10 @@ import {
 } from '@local-brain/core'
 import {
   computeOnboardingReadiness,
+  copyToClipboard,
+  countSyncedSources,
   detectDefaultAgentTarget,
+  nextOptionIndex,
   type OnboardingStep,
 } from '../../lib/onboarding'
 import {
@@ -77,7 +80,9 @@ export function StepRunSync({
   const health = useBrainHealth({ refetchInterval: 4000 })
 
   const [copied, setCopied] = useState(false)
+  const [copyError, setCopyError] = useState<string | null>(null)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const agentTabRefs = useRef<Array<HTMLButtonElement | null>>([])
 
   useEffect(() => {
     return () => {
@@ -101,9 +106,7 @@ export function StepRunSync({
     selfEmails,
   })
 
-  const syncedSources = health.data?.sources ?? []
-  const syncedSourceCount = syncedSources.length
-  const syncedItemCount = syncedSources.reduce((sum, source) => sum + source.count, 0)
+  const { syncedSourceCount, syncedItemCount } = countSyncedSources(health.data?.sources)
   const firstSyncDetected = syncedSourceCount > 0
 
   const calendarConnected =
@@ -124,11 +127,29 @@ export function StepRunSync({
     syncedItemCount,
   })
 
+  function selectAgentTab(agent: OnboardingAgentTarget): void {
+    onAgentChange(agent)
+    setCopied(false)
+    setCopyError(null)
+  }
+
+  function handleAgentTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number): void {
+    const nextIdx = nextOptionIndex(index, AGENT_TABS.length, event.key)
+    if (nextIdx === null) return
+    event.preventDefault()
+    const nextTab = AGENT_TABS[nextIdx]
+    if (!nextTab) return
+    selectAgentTab(nextTab.id)
+    agentTabRefs.current[nextIdx]?.focus()
+  }
+
   async function handleCopyPrompt(): Promise<void> {
-    try {
-      await globalThis.navigator?.clipboard?.writeText(promptText)
-    } catch {
-      // Clipboard APIs may be unavailable in locked-down or headless environments.
+    setCopyError(null)
+    const ok = await copyToClipboard(promptText)
+    if (!ok) {
+      setCopied(false)
+      setCopyError('Could not copy automatically — select and copy the prompt above.')
+      return
     }
     setCopied(true)
     if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
@@ -159,18 +180,20 @@ export function StepRunSync({
       <div className="overflow-hidden rounded-lg border border-border bg-muted/45">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background/85 px-3 py-2">
           <div role="tablist" aria-label="Target agent" className="lb-segmented-track text-[11px]">
-            {AGENT_TABS.map((tab) => {
+            {AGENT_TABS.map((tab, index) => {
               const active = tab.id === activeAgent
               return (
                 <button
                   key={tab.id}
+                  ref={(el) => {
+                    agentTabRefs.current[index] = el
+                  }}
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={() => {
-                    onAgentChange(tab.id)
-                    setCopied(false)
-                  }}
+                  tabIndex={active ? 0 : -1}
+                  onClick={() => selectAgentTab(tab.id)}
+                  onKeyDown={(event) => handleAgentTabKeyDown(event, index)}
                   className={cn(
                     'lb-segmented-item px-2.5 py-0.5 text-[11px]',
                     active && 'lb-segmented-item-active font-medium',
@@ -229,6 +252,12 @@ export function StepRunSync({
           </span>
         </div>
       </div>
+
+      {copyError ? (
+        <p role="alert" className="text-[11px] text-destructive">
+          {copyError}
+        </p>
+      ) : null}
 
       {/* Live Sync Watcher Bar */}
       <div
