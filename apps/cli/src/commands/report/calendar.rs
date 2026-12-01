@@ -867,28 +867,54 @@ pub fn calendar_value(conn: &Connection, args: CalendarArgs<'_>) -> Result<Value
         }
     };
 
-    let after = match args.after.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(v) => v.to_string(),
-        None if use_live => local_today(conn)?,
-        None => today(conn)?,
-    };
-    let before = match args.before.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(v) => v.to_string(),
-        None if use_live => local_soon_cutoff(conn, 14)?,
-        None => soon_cutoff(conn, 14)?,
-    };
+    let explicit_after = args.after.map(str::trim).filter(|s| !s.is_empty());
+    let explicit_before = args.before.map(str::trim).filter(|s| !s.is_empty());
 
     if use_live {
-        let events = fetch_live_events(conn, &settings, &after, &before, query, limit, false)?;
-        return Ok(json!({
-            "after": after,
-            "before": before,
-            "query": query,
-            "calendarSource": "eventkit",
-            "count": events.len(),
-            "events": events,
-        }));
+        let live_after = match explicit_after {
+            Some(v) => v.to_string(),
+            None => local_today(conn)?,
+        };
+        let live_before = match explicit_before {
+            Some(v) => v.to_string(),
+            None => local_soon_cutoff(conn, 14)?,
+        };
+        match fetch_live_events(
+            conn,
+            &settings,
+            &live_after,
+            &live_before,
+            query,
+            limit,
+            false,
+        ) {
+            Ok(events) => {
+                return Ok(json!({
+                    "after": live_after,
+                    "before": live_before,
+                    "query": query,
+                    "calendarSource": "eventkit",
+                    "count": events.len(),
+                    "events": events,
+                }));
+            }
+            Err(err) if args.source == CalendarSource::Live => return Err(err),
+            Err(err) => {
+                eprintln!(
+                    "brain calendar: live EventKit query failed, falling back to database: {err}"
+                );
+            }
+        }
     }
+
+    let after = match explicit_after {
+        Some(v) => v.to_string(),
+        None => today(conn)?,
+    };
+    let before = match explicit_before {
+        Some(v) => v.to_string(),
+        None => soon_cutoff(conn, 14)?,
+    };
 
     let before_bound = inclusive_date_upper_bound(&before);
 

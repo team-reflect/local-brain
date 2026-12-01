@@ -14,8 +14,20 @@ import {
   type CalendarAuthorizationStatus,
   type CalendarInfo,
   type CalendarSettings,
+  type DatabaseIdentity,
   type LiveCalendarEvent,
 } from '@local-brain/core'
+
+async function isSameActiveBrain(expected: DatabaseIdentity): Promise<boolean> {
+  try {
+    const current = await activeDatabaseIdentity()
+    return (
+      current.databasePath === expected.databasePath && current.generation === expected.generation
+    )
+  } catch {
+    return false
+  }
+}
 
 /**
  * TanStack Query hooks for live macOS EventKit calendar integration, persisted
@@ -75,10 +87,12 @@ export function useSetCalendarSettings() {
   return useMutation({
     mutationFn: async (patch: Partial<CalendarSettings>) => {
       const identity = await activeDatabaseIdentity()
-      return setCalendarSettings(patch, identity)
+      const settings = await setCalendarSettings(patch, identity)
+      return { settings, identity }
     },
     onMutate: async (patch) => {
       await queryClient.cancelQueries({ queryKey: CALENDAR_SETTINGS_KEY })
+      const identity = await activeDatabaseIdentity().catch(() => null)
       const previous = queryClient.getQueryData<CalendarSettings>(CALENDAR_SETTINGS_KEY)
       queryClient.setQueryData<CalendarSettings>(CALENDAR_SETTINGS_KEY, (current) => ({
         enabled: patch.enabled ?? current?.enabled ?? false,
@@ -87,15 +101,16 @@ export function useSetCalendarSettings() {
             ? patch.selectedCalendarIds
             : (current?.selectedCalendarIds ?? null),
       }))
-      return { previous }
+      return { previous, identity }
     },
-    onError: (_error, _patch, context) => {
-      if (context?.previous !== undefined) {
-        queryClient.setQueryData(CALENDAR_SETTINGS_KEY, context.previous)
-      }
+    onError: async (_error, _patch, context) => {
+      if (context?.previous === undefined) return
+      if (context.identity && !(await isSameActiveBrain(context.identity))) return
+      queryClient.setQueryData(CALENDAR_SETTINGS_KEY, context.previous)
     },
-    onSuccess: (nextSettings) => {
-      queryClient.setQueryData(CALENDAR_SETTINGS_KEY, nextSettings)
+    onSuccess: async ({ settings, identity }) => {
+      if (!(await isSameActiveBrain(identity))) return
+      queryClient.setQueryData(CALENDAR_SETTINGS_KEY, settings)
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: CALENDAR_SETTINGS_KEY })
@@ -108,6 +123,7 @@ export interface ConnectCalendarResult {
   granted: boolean
   calendars: CalendarInfo[]
   settings: CalendarSettings | null
+  identity: DatabaseIdentity
 }
 
 /**
@@ -128,7 +144,7 @@ export function useConnectCalendar() {
       }
 
       if (!granted) {
-        return { granted: false, calendars: [], settings: null }
+        return { granted: false, calendars: [], settings: null, identity }
       }
 
       const [calendars, currentSettings] = await Promise.all([
@@ -142,13 +158,13 @@ export function useConnectCalendar() {
           : { enabled: true }
 
       const settings = await setCalendarSettings(patch, identity)
-      return { granted: true, calendars, settings }
+      return { granted: true, calendars, settings, identity }
     },
-    onSuccess: (result) => {
+    onSuccess: async (result) => {
       if (result.granted) {
         queryClient.setQueryData<CalendarAuthorizationStatus>(CALENDAR_AUTH_KEY, 'fullAccess')
         queryClient.setQueryData<CalendarInfo[]>(CALENDARS_KEY, result.calendars)
-        if (result.settings) {
+        if (result.settings && (await isSameActiveBrain(result.identity))) {
           queryClient.setQueryData<CalendarSettings>(CALENDAR_SETTINGS_KEY, result.settings)
         }
         void queryClient.invalidateQueries({ queryKey: CALENDAR_LIVE_EVENTS_PREFIX })
