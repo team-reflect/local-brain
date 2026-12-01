@@ -22,6 +22,22 @@ export interface UpsertSelfProfileInput {
 /** Identifier of the created or updated self person record. */
 export type UpsertSelfProfileResult = string
 
+/**
+ * Process-local serialization queue so overlapping `upsertSelfProfile` calls
+ * never interleave their read/plan/commit snapshots across `people` and
+ * `person_emails`.
+ */
+let selfProfileWriteQueue: Promise<void> = Promise.resolve()
+
+function enqueueSelfProfileWrite<T>(task: () => Promise<T>): Promise<T> {
+  const result = selfProfileWriteQueue.then(task, task)
+  selfProfileWriteQueue = result.then(
+    () => undefined,
+    () => undefined,
+  )
+  return result
+}
+
 function normalizeUniqueEmails(emails?: readonly string[]): string[] {
   if (!emails) return []
   const seen = new Set<string>()
@@ -43,7 +59,14 @@ function normalizeUniqueEmails(emails?: readonly string[]): string[] {
  * provided, the first unique normalized email becomes `people.primary_email`
  * and the single `is_primary = 1` handle in `person_emails`.
  */
-export async function upsertSelfProfile(
+export function upsertSelfProfile(
+  input: UpsertSelfProfileInput,
+  expectedIdentity?: DatabaseIdentity,
+): Promise<UpsertSelfProfileResult> {
+  return enqueueSelfProfileWrite(() => runUpsertSelfProfile(input, expectedIdentity))
+}
+
+async function runUpsertSelfProfile(
   input: UpsertSelfProfileInput,
   expectedIdentity?: DatabaseIdentity,
 ): Promise<UpsertSelfProfileResult> {

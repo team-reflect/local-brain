@@ -159,4 +159,29 @@ describe('upsertSelfProfile (real SQLite)', () => {
     }
     expect(await getSelf()).toBeUndefined()
   })
+
+  it('serializes overlapping saves so primaryEmail and person_emails stay consistent', async () => {
+    const id = await upsertSelfProfile({
+      fullName: 'Maya Chen',
+      emails: ['maya@example.org', 'maya@work.example.com'],
+    })
+
+    await Promise.all([
+      upsertSelfProfile({
+        fullName: 'Maya Chen',
+        emails: ['maya@work.example.com', 'maya@example.org'],
+      }),
+      upsertSelfProfile({
+        fullName: 'Maya Chen',
+        emails: ['maya@example.org', 'maya@work.example.com'],
+      }),
+    ])
+
+    const self = await getSelf()
+    const emails = await listPersonEmails(id)
+    expect(self?.primaryEmail).toBe('maya@example.org')
+    expect(emails.filter((row) => row.isPrimary === 1).map((row) => row.normalizedEmail)).toEqual([
+      'maya@example.org',
+    ])
+  })
 })

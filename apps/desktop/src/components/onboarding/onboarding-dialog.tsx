@@ -218,9 +218,10 @@ function OnboardingDialogContent({
                 <button
                   key={item.step}
                   type="button"
+                  disabled={upsertSelf.isPending}
                   aria-current={current ? 'step' : undefined}
                   onClick={() => void handleSelectStep(item.step)}
-                  className="text-left focus-visible:rounded-sm"
+                  className="text-left focus-visible:rounded-sm disabled:opacity-60"
                 >
                   <div
                     className={cn(

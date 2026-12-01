@@ -224,11 +224,14 @@ daily brief.
 ### 4. Finalize Newly Imported Records
 
 After synthesis and task reconciliation finish, finalize every newly imported or
-refreshed record and verify the JSON payload (`import finalize` exits `0` even
-when requirements are still missing):
+refreshed parent `interaction` or `document` (do not finalize attached
+`interaction_transcript` rows separately — meeting enrichment and tags belong on
+the parent `interaction`) and verify the JSON payload (`import finalize` exits
+`0` even when requirements are still missing):
 
 ```bash
-brain --brain "$BRAIN_ROOT" --json import finalize --record <kind>:<id>
+brain --brain "$BRAIN_ROOT" --json import finalize --record interaction:<id>
+brain --brain "$BRAIN_ROOT" --json import finalize --record document:<id>
 ```
 
 Inspect the returned JSON and confirm `complete` is `true` and `missing` is
@@ -269,10 +272,11 @@ brain --brain "$BRAIN_ROOT" --json brief get
 
 ## Setting Up a Recurring Schedule
 
-Use whichever scheduler matches the user's primary agent environment. All
-options rely on the user's locally installed `brain` CLI, installed skills in
-`~/.agents/skills/`, and existing local agent authentication — do not embed API
-keys or credentials in schedule configs.
+Only create or install a recurring schedule when the user explicitly asks to
+automate daily sync. Use whichever scheduler matches the user's primary agent
+environment. All options rely on the user's locally installed `brain` CLI,
+installed skills in `~/.agents/skills/`, and existing local agent authentication
+— do not embed API keys or credentials in schedule configs.
 
 ### Claude Code Scheduled Tasks
 
