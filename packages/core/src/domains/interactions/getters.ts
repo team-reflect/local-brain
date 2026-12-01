@@ -90,6 +90,11 @@ export interface ListUpcomingEventsOptions {
   limit?: number
   /** Reference ISO 8601 timestamp (defaults to {@link nowIso}). */
   asOf?: string
+  /**
+   * Include events from earlier on the same local calendar day as `asOf`
+   * (starting at local midnight). Defaults to `false`.
+   */
+  includeEarlierToday?: boolean
 }
 
 const DEFAULT_UPCOMING_DAYS = 7
@@ -147,14 +152,18 @@ export async function listUpcomingEvents(
   options: ListUpcomingEventsOptions = {},
 ): Promise<UpcomingEvent[]> {
   const startIso = options.asOf ?? nowIso()
-  const parsedStartMs = Date.parse(startIso)
-  const startMs = Number.isNaN(parsedStartMs) ? Date.now() : parsedStartMs
+  const parsedRefMs = Date.parse(startIso)
+  const refMs = Number.isNaN(parsedRefMs) ? Date.now() : parsedRefMs
+  const refDate = new Date(refMs)
+  const startMs = options.includeEarlierToday
+    ? new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate(), 0, 0, 0, 0).getTime()
+    : refMs
   const rawDays = options.days ?? DEFAULT_UPCOMING_DAYS
   const days = Math.max(
     MIN_UPCOMING_DAYS,
     Math.min(MAX_UPCOMING_DAYS, Number.isFinite(rawDays) ? Math.floor(rawDays) : DEFAULT_UPCOMING_DAYS),
   )
-  const endMs = startMs + days * DAY_MS
+  const endMs = refMs + days * DAY_MS
   const startLocalDate = localDateString(new Date(startMs))
   const endLocalDate = localDateString(new Date(endMs))
 

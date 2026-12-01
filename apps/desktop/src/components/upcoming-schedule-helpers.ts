@@ -3,6 +3,16 @@ import { addDaysToIsoDate } from '../surfaces/today-task-groups'
 
 const DEFAULT_EVENT_DURATION_MS = 30 * 60 * 1000
 
+/** Relationship of a schedule event to the current moment. */
+export type EventTemporalState = 'all-day' | 'past' | 'ongoing' | 'upcoming'
+
+/** Minimal timing metadata shared by live EventKit and SQLite schedule rows. */
+export interface ScheduleTimedItem {
+  isAllDay: boolean
+  startMs: number | null
+  endMs: number | null
+}
+
 export interface EventDayGroup<T> {
   dayKey: string
   headerLabel: string
@@ -15,24 +25,75 @@ export function isAllDayEvent(event: UpcomingEvent): boolean {
   return event.durationSeconds !== null && event.durationSeconds >= 23 * 3600
 }
 
+/** Resolve `[startMs, endMs]` for a timed SQLite event, or `null` for all-day/unparseable rows. */
+export function getEventTimeRange(event: UpcomingEvent): { startMs: number; endMs: number } | null {
+  if (isAllDayEvent(event)) return null
+  const startMs = Date.parse(event.occurredAt)
+  if (Number.isNaN(startMs)) return null
+  let endMs = event.endedAt ? Date.parse(event.endedAt) : Number.NaN
+  if (Number.isNaN(endMs) || endMs <= startMs) {
+    const durationMs =
+      event.durationSeconds !== null && event.durationSeconds > 0
+        ? event.durationSeconds * 1000
+        : DEFAULT_EVENT_DURATION_MS
+    endMs = startMs + durationMs
+  }
+  return { startMs, endMs }
+}
+
+/** Resolve `[startMs, endMs]` for a timed live EventKit event, or `null` for all-day/invalid rows. */
+export function getLiveEventTimeRange(
+  event: LiveCalendarEvent,
+): { startMs: number; endMs: number } | null {
+  if (event.allDay || !Number.isFinite(event.startsAt)) return null
+  const endMs =
+    Number.isFinite(event.endsAt) && event.endsAt > event.startsAt
+      ? event.endsAt
+      : event.startsAt + DEFAULT_EVENT_DURATION_MS
+  return { startMs: event.startsAt, endMs }
+}
+
+/** Classify whether a schedule row is all-day, finished, currently in progress, or upcoming. */
+export function getScheduleItemTemporalState(
+  item: ScheduleTimedItem,
+  nowMs: number,
+): EventTemporalState {
+  if (item.isAllDay) return 'all-day'
+  if (item.startMs === null || item.endMs === null) return 'upcoming'
+  if (item.endMs <= nowMs) return 'past'
+  if (item.startMs <= nowMs) return 'ongoing'
+  return 'upcoming'
+}
+
+/**
+ * Find the insertion index for the current-time indicator line within a single
+ * day's chronologically sorted items (all-day items first, then timed items).
+ * Places the indicator after all-day items and timed items that have already
+ * started (`startMs <= nowMs`), right before the next upcoming item.
+ */
+export function findCurrentTimeIndicatorIndex(
+  items: readonly ScheduleTimedItem[],
+  nowMs: number,
+): number {
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]
+    if (!item || item.isAllDay) continue
+    if (item.startMs !== null && item.startMs > nowMs) {
+      return i
+    }
+  }
+  return items.length
+}
+
 /** Detect overlapping timed SQLite events on the same local calendar day. */
 export function detectEventConflicts(events: readonly UpcomingEvent[]): Set<string> {
   const byDay = new Map<string, Array<{ id: string; startMs: number; endMs: number }>>()
   for (const event of events) {
-    if (isAllDayEvent(event)) continue
-    const startMs = Date.parse(event.occurredAt)
-    if (Number.isNaN(startMs)) continue
-    let endMs = event.endedAt ? Date.parse(event.endedAt) : Number.NaN
-    if (Number.isNaN(endMs) || endMs <= startMs) {
-      const durationMs =
-        event.durationSeconds !== null && event.durationSeconds > 0
-          ? event.durationSeconds * 1000
-          : DEFAULT_EVENT_DURATION_MS
-      endMs = startMs + durationMs
-    }
+    const range = getEventTimeRange(event)
+    if (!range) continue
     const dayKey = localCalendarDayKey(event.occurredAt)
     const bucket = byDay.get(dayKey) ?? []
-    bucket.push({ id: event.id, startMs, endMs })
+    bucket.push({ id: event.id, startMs: range.startMs, endMs: range.endMs })
     byDay.set(dayKey, bucket)
   }
   return collectOverlapIds(byDay)
@@ -42,12 +103,10 @@ export function detectEventConflicts(events: readonly UpcomingEvent[]): Set<stri
 export function detectLiveEventConflicts(events: readonly LiveCalendarEvent[]): Set<string> {
   const intervals: Array<{ id: string; startMs: number; endMs: number }> = []
   for (const event of events) {
-    if (event.allDay || event.canceled || !Number.isFinite(event.startsAt)) continue
-    const endMs =
-      Number.isFinite(event.endsAt) && event.endsAt > event.startsAt
-        ? event.endsAt
-        : event.startsAt + DEFAULT_EVENT_DURATION_MS
-    intervals.push({ id: event.occurrenceKey, startMs: event.startsAt, endMs })
+    if (event.canceled) continue
+    const range = getLiveEventTimeRange(event)
+    if (!range) continue
+    intervals.push({ id: event.occurrenceKey, startMs: range.startMs, endMs: range.endMs })
   }
   return collectIntervalOverlaps(intervals)
 }
@@ -157,18 +216,19 @@ export function formatDayEyebrow(dayKey: string): string {
   return `${date.toLocaleDateString('en-US', { weekday: 'short' }).toUpperCase()} ${date.toLocaleDateString('en-US', { month: 'short' }).toUpperCase()} ${d}`
 }
 
+/** Format a millisecond timestamp as a short local clock label (e.g. `11:40 AM`). */
+export function formatClockTime(timestampMs: number): string {
+  return new Date(timestampMs).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+}
+
 export function formatEventTime(event: UpcomingEvent): string {
   if (isAllDayEvent(event)) return 'All day'
   const date = new Date(event.occurredAt)
-  return Number.isNaN(date.getTime())
-    ? '—'
-    : date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  return Number.isNaN(date.getTime()) ? '—' : formatClockTime(date.getTime())
 }
 
 export function formatLiveEventTime(event: LiveCalendarEvent): string {
   if (event.allDay) return 'All day'
   const date = new Date(event.startsAt)
-  return Number.isNaN(date.getTime())
-    ? '—'
-    : date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  return Number.isNaN(date.getTime()) ? '—' : formatClockTime(date.getTime())
 }

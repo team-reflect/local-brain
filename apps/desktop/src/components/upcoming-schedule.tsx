@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Calendar, ExternalLink, MapPin, Settings, Video } from 'lucide-react'
 import {
@@ -24,19 +24,28 @@ import { useRouter } from '../routing/router'
 import { Button } from './button'
 import { useInspector } from './inspector-sheet'
 import { QueryError } from './query-error'
+import { CurrentTimeIndicator, useCurrentTimeMs } from './schedule-time-indicator'
 import {
   detectEventConflicts,
   detectLiveEventConflicts,
+  findCurrentTimeIndicatorIndex,
   formatEventTime,
   formatLiveEventTime,
+  getEventTimeRange,
+  getLiveEventTimeRange,
+  getScheduleItemTemporalState,
   groupLiveEventsByDay,
   groupUpcomingEventsByDay,
+  isAllDayEvent,
   type EventDayGroup,
+  type ScheduleTimedItem,
 } from './upcoming-schedule-helpers'
 
 export {
   detectEventConflicts,
   detectLiveEventConflicts,
+  findCurrentTimeIndicatorIndex,
+  getScheduleItemTemporalState,
   groupLiveEventsByDay,
   groupUpcomingEventsByDay,
 } from './upcoming-schedule-helpers'
@@ -44,7 +53,7 @@ export {
 type ScheduleWindow = 7 | 14
 const INITIAL_VISIBLE_DAYS = 3
 
-interface ScheduleRowItem {
+interface ScheduleRowItem extends ScheduleTimedItem {
   key: string
   timeLabel: string
   title: string
@@ -68,6 +77,8 @@ function isAccessBlocked(status: CalendarAuthorizationStatus | undefined): boole
  */
 export function UpcomingSchedule(): ReactNode {
   const [days, setDays] = useState<ScheduleWindow>(7)
+  const nowMs = useCurrentTimeMs()
+  const today = localDateString(new Date(nowMs))
   const { navigate } = useRouter()
   const authQuery = useCalendarAuthorization()
   const settingsQuery = useCalendarSettings()
@@ -75,7 +86,15 @@ export function UpcomingSchedule(): ReactNode {
   const openCalendarSettings = (): void => navigate({ kind: 'settings', section: 'calendar' })
 
   if (status === 'unsupported') {
-    return <LegacyUpcomingSchedule days={days} onDaysChange={setDays} onOpenSettings={openCalendarSettings} />
+    return (
+      <LegacyUpcomingSchedule
+        days={days}
+        nowMs={nowMs}
+        today={today}
+        onDaysChange={setDays}
+        onOpenSettings={openCalendarSettings}
+      />
+    )
   }
 
   if (authQuery.isError && status === undefined) {
@@ -117,6 +136,8 @@ export function UpcomingSchedule(): ReactNode {
   return (
     <LiveUpcomingSchedule
       days={days}
+      nowMs={nowMs}
+      today={today}
       onDaysChange={setDays}
       status={status ?? 'notDetermined'}
       enabled={settingsQuery.data?.enabled ?? false}
@@ -128,6 +149,8 @@ export function UpcomingSchedule(): ReactNode {
 
 function LiveUpcomingSchedule(props: {
   days: ScheduleWindow
+  nowMs: number
+  today: string
   onDaysChange: (days: ScheduleWindow) => void
   status: CalendarAuthorizationStatus
   enabled: boolean
@@ -138,7 +161,7 @@ function LiveUpcomingSchedule(props: {
   const { openInspector } = useInspector()
   const connectCalendar = useConnectCalendar()
   const openSystemSettings = useOpenCalendarSystemSettings()
-  const today = localDateString()
+  const { today, nowMs } = props
 
   const blocked = isAccessBlocked(props.status)
   const isConnected = props.status === 'fullAccess' && props.enabled
@@ -158,11 +181,17 @@ function LiveUpcomingSchedule(props: {
     return calendarsQuery.data ? defaultSelectedCalendarIds(calendarsQuery.data) : []
   }, [calendarsQuery.data, props.selectedCalendarIds])
 
-  const liveQuery = useLiveUpcomingEvents(
-    props.days,
-    effectiveCalendarIds,
-    isConnected && !(needsDefaultCalendars && calendarsQuery.isPending) && effectiveCalendarIds.length > 0,
-  )
+  const liveEnabled =
+    isConnected && !(needsDefaultCalendars && calendarsQuery.isPending) && effectiveCalendarIds.length > 0
+  const liveQuery = useLiveUpcomingEvents(props.days, effectiveCalendarIds, liveEnabled)
+  const { refetch: refetchLive } = liveQuery
+  const prevTodayRef = useRef(today)
+  useEffect(() => {
+    if (prevTodayRef.current !== today) {
+      prevTodayRef.current = today
+      if (liveEnabled) void refetchLive()
+    }
+  }, [liveEnabled, refetchLive, today])
 
   const events = useMemo(
     () => (isConnected && effectiveCalendarIds.length > 0 ? (liveQuery.data ?? []) : []),
@@ -173,17 +202,23 @@ function LiveUpcomingSchedule(props: {
     () =>
       groupLiveEventsByDay(events, today).map((group) => ({
         ...group,
-        events: group.events.map<ScheduleRowItem>((event) => ({
-          key: event.occurrenceKey,
-          timeLabel: formatLiveEventTime(event),
-          title: event.title,
-          hasConflict: conflicts.has(event.occurrenceKey),
-          dotColor: event.calendarColor,
-          location: event.displayLocation,
-          secondaryLabel: event.calendarTitle || null,
-          hasVideo: Boolean(event.meetingUrl),
-          onSelect: () => openInspector({ kind: 'calendar-event', id: event.occurrenceKey, event }),
-        })),
+        events: group.events.map<ScheduleRowItem>((event) => {
+          const range = getLiveEventTimeRange(event)
+          return {
+            key: event.occurrenceKey,
+            timeLabel: formatLiveEventTime(event),
+            title: event.title,
+            hasConflict: conflicts.has(event.occurrenceKey),
+            dotColor: event.calendarColor,
+            location: event.displayLocation,
+            secondaryLabel: event.calendarTitle || null,
+            hasVideo: Boolean(event.meetingUrl),
+            isAllDay: event.allDay,
+            startMs: range?.startMs ?? null,
+            endMs: range?.endMs ?? null,
+            onSelect: () => openInspector({ kind: 'calendar-event', id: event.occurrenceKey, event }),
+          }
+        }),
       })),
     [conflicts, events, openInspector, today],
   )
@@ -261,6 +296,8 @@ function LiveUpcomingSchedule(props: {
     body = (
       <ScheduleListBody
         days={props.days}
+        today={today}
+        nowMs={nowMs}
         groups={rowGroups}
         isPending={liveQuery.isPending}
         isError={liveQuery.isError && !liveQuery.data}
@@ -284,12 +321,23 @@ function LiveUpcomingSchedule(props: {
 
 function LegacyUpcomingSchedule(props: {
   days: ScheduleWindow
+  nowMs: number
+  today: string
   onDaysChange: (days: ScheduleWindow) => void
   onOpenSettings: () => void
 }): ReactNode {
   const { openInspector } = useInspector()
-  const query = useUpcomingEvents(props.days)
-  const today = localDateString()
+  const { today, nowMs } = props
+  const query = useUpcomingEvents(props.days, { includeEarlierToday: true })
+  const { refetch } = query
+  const prevTodayRef = useRef(today)
+  useEffect(() => {
+    if (prevTodayRef.current !== today) {
+      prevTodayRef.current = today
+      void refetch()
+    }
+  }, [refetch, today])
+
   const events = useMemo(() => query.data ?? [], [query.data])
   const conflicts = useMemo(() => detectEventConflicts(events), [events])
 
@@ -300,6 +348,7 @@ function LegacyUpcomingSchedule(props: {
         events: group.events.map<ScheduleRowItem>((event) => {
           const primaryProject = event.projects[0] ?? null
           const projectColor = primaryProject ? getProjectColor(primaryProject.name) : null
+          const range = getEventTimeRange(event)
           return {
             key: event.id,
             timeLabel: formatEventTime(event),
@@ -309,6 +358,9 @@ function LegacyUpcomingSchedule(props: {
             secondaryLabel: primaryProject?.name ?? null,
             secondaryDotClassName: projectColor?.dot ?? null,
             hasVideo: false,
+            isAllDay: isAllDayEvent(event),
+            startMs: range?.startMs ?? null,
+            endMs: range?.endMs ?? null,
             onSelect: () => openInspector({ kind: 'interaction', id: event.id }),
           }
         }),
@@ -325,6 +377,8 @@ function LegacyUpcomingSchedule(props: {
     >
       <ScheduleListBody
         days={props.days}
+        today={today}
+        nowMs={nowMs}
         groups={rowGroups}
         isPending={query.isPending}
         isError={query.isError && !query.data}
@@ -399,6 +453,8 @@ function ScheduleFrame({
 
 function ScheduleListBody({
   days,
+  today,
+  nowMs,
   groups,
   isPending,
   isError,
@@ -406,6 +462,8 @@ function ScheduleListBody({
   onRetry,
 }: {
   days: ScheduleWindow
+  today: string
+  nowMs: number
   groups: readonly EventDayGroup<ScheduleRowItem>[]
   isPending: boolean
   isError: boolean
@@ -435,84 +493,125 @@ function ScheduleListBody({
   return (
     <>
       <div className="divide-y divide-border/70">
-        {visibleGroups.map((group) => (
-          <div key={group.dayKey} className="px-3.5 py-2.5">
-            <div className="mb-1.5 flex items-center gap-2 px-1">
-              <span className="lb-tabular font-mono text-[10.5px] font-semibold tracking-wider text-muted-foreground">
-                {group.headerLabel}
-              </span>
-              {group.dayBadge ? (
-                <span
-                  className={cn(
-                    'rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none',
-                    group.dayBadge === 'Today' ? 'bg-primary/12 text-primary' : 'bg-secondary text-muted-foreground',
-                  )}
-                >
-                  {group.dayBadge}
+        {visibleGroups.map((group) => {
+          const isTodayGroup = group.dayKey === today
+          const indicatorIndex = isTodayGroup
+            ? findCurrentTimeIndicatorIndex(group.events, nowMs)
+            : -1
+
+          return (
+            <div key={group.dayKey} className="px-3.5 py-2.5">
+              <div className="mb-1.5 flex items-center gap-2 px-1">
+                <span className="lb-tabular font-mono text-[10.5px] font-semibold tracking-wider text-muted-foreground">
+                  {group.headerLabel}
                 </span>
-              ) : null}
-            </div>
-            <ul className="flex flex-col gap-0.5">
-              {group.events.map((item) => (
-                <li key={item.key}>
-                  <button
-                    type="button"
-                    onClick={item.onSelect}
-                    className="group flex w-full cursor-default select-none items-start gap-3 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-secondary/60"
+                {group.dayBadge ? (
+                  <span
+                    className={cn(
+                      'rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none',
+                      group.dayBadge === 'Today' ? 'bg-primary/12 text-primary' : 'bg-secondary text-muted-foreground',
+                    )}
                   >
-                    <span className="lb-tabular w-[68px] shrink-0 pt-0.5 font-mono text-[11px] font-medium text-muted-foreground">
-                      {item.timeLabel}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {item.dotColor !== undefined ? (
-                          <span
-                            aria-hidden
-                            className="size-2 shrink-0 rounded-full bg-muted-foreground/50 ring-1 ring-black/10 dark:ring-white/15"
-                            style={item.dotColor ? { backgroundColor: item.dotColor } : undefined}
-                          />
-                        ) : null}
-                        <span className="truncate text-[13px] font-medium text-foreground">{item.title}</span>
-                        {item.hasVideo ? (
-                          <span title="Video meeting" aria-label="Video meeting" className="inline-flex shrink-0 items-center text-primary/80">
-                            <Video aria-hidden className="size-3" />
-                          </span>
-                        ) : null}
-                        {item.hasConflict ? (
-                          <span
-                            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-amber-700 dark:text-amber-300"
-                            title="Overlaps with another event on the same day"
-                          >
-                            <AlertTriangle aria-hidden className="size-2.5" />
-                            Conflict
-                          </span>
-                        ) : null}
-                      </div>
-                      {item.location || item.secondaryLabel ? (
-                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                          {item.location ? (
-                            <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                              <MapPin aria-hidden className="size-3 shrink-0 opacity-70" />
-                              <span className="truncate">{item.location}</span>
-                            </span>
-                          ) : null}
-                          {item.secondaryLabel ? (
-                            <span className="inline-flex shrink-0 items-center gap-1 truncate opacity-85">
-                              {item.secondaryDotClassName ? (
-                                <span aria-hidden className={cn('size-1.5 rounded-full', item.secondaryDotClassName)} />
-                              ) : null}
-                              <span className="truncate">{item.secondaryLabel}</span>
-                            </span>
-                          ) : null}
-                        </div>
+                    {group.dayBadge}
+                  </span>
+                ) : null}
+              </div>
+              <ul className="flex flex-col gap-0.5">
+                {group.events.map((item, index) => {
+                  const temporalState = isTodayGroup
+                    ? getScheduleItemTemporalState(item, nowMs)
+                    : 'upcoming'
+                  const isPast = temporalState === 'past'
+                  const isOngoing = temporalState === 'ongoing'
+
+                  return (
+                    <Fragment key={item.key}>
+                      {isTodayGroup && indicatorIndex === index ? (
+                        <CurrentTimeIndicator nowMs={nowMs} />
                       ) : null}
-                    </div>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
+                      <li>
+                        <button
+                          type="button"
+                          onClick={item.onSelect}
+                          data-temporal-state={isTodayGroup ? temporalState : undefined}
+                          className={cn(
+                            'group flex w-full cursor-default select-none items-start gap-3 rounded-lg px-2 py-1.5 text-left transition-colors',
+                            isOngoing
+                              ? 'bg-primary/[0.06] hover:bg-primary/10'
+                              : 'hover:bg-secondary/60',
+                            isPast ? 'opacity-55 hover:opacity-90' : null,
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              'lb-tabular w-[68px] shrink-0 pt-0.5 font-mono text-[11px] font-medium',
+                              isOngoing ? 'text-primary' : 'text-muted-foreground',
+                            )}
+                          >
+                            {item.timeLabel}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {item.dotColor !== undefined ? (
+                                <span
+                                  aria-hidden
+                                  className="size-2 shrink-0 rounded-full bg-muted-foreground/50 ring-1 ring-black/10 dark:ring-white/15"
+                                  style={item.dotColor ? { backgroundColor: item.dotColor } : undefined}
+                                />
+                              ) : null}
+                              <span className="truncate text-[13px] font-medium text-foreground">{item.title}</span>
+                              {isOngoing ? (
+                                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/12 px-1.5 py-0.5 text-[10px] font-medium leading-none text-primary">
+                                  <span aria-hidden className="size-1.5 rounded-full bg-primary" />
+                                  Now
+                                </span>
+                              ) : null}
+                              {item.hasVideo ? (
+                                <span title="Video meeting" aria-label="Video meeting" className="inline-flex shrink-0 items-center text-primary/80">
+                                  <Video aria-hidden className="size-3" />
+                                </span>
+                              ) : null}
+                              {item.hasConflict ? (
+                                <span
+                                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-amber-700 dark:text-amber-300"
+                                  title="Overlaps with another event on the same day"
+                                >
+                                  <AlertTriangle aria-hidden className="size-2.5" />
+                                  Conflict
+                                </span>
+                              ) : null}
+                            </div>
+                            {item.location || item.secondaryLabel ? (
+                              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                                {item.location ? (
+                                  <span className="inline-flex min-w-0 items-center gap-1 truncate">
+                                    <MapPin aria-hidden className="size-3 shrink-0 opacity-70" />
+                                    <span className="truncate">{item.location}</span>
+                                  </span>
+                                ) : null}
+                                {item.secondaryLabel ? (
+                                  <span className="inline-flex shrink-0 items-center gap-1 truncate opacity-85">
+                                    {item.secondaryDotClassName ? (
+                                      <span aria-hidden className={cn('size-1.5 rounded-full', item.secondaryDotClassName)} />
+                                    ) : null}
+                                    <span className="truncate">{item.secondaryLabel}</span>
+                                  </span>
+                                ) : null}
+                              </div>
+                            ) : null}
+                          </div>
+                        </button>
+                      </li>
+                    </Fragment>
+                  )
+                })}
+                {isTodayGroup && indicatorIndex === group.events.length ? (
+                  <CurrentTimeIndicator nowMs={nowMs} />
+                ) : null}
+              </ul>
+            </div>
+          )
+        })}
       </div>
       {hiddenDayCount > 0 || showAllDays ? (
         <div className="border-t border-border/70 px-3.5 py-1.5">
