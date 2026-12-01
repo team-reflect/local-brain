@@ -31,7 +31,7 @@ main.tsx → App.tsx
 
 ## Data: the bridge → queries → surfaces pipeline
 
-1. **Bridge (`lib/ipc/tauri-bridge.ts`, `lib/db.ts`).** All native IPC goes through
+1. **Bridge (`lib/ipc/tauri-bridge.ts`).** All native IPC goes through
    Tauri's `invoke`. snake_case from SQLite/Rust is normalized to camelCase here so
    the rest of the app speaks one casing. Zod validates at this boundary.
 2. **Domain logic (`@local-brain/core`).** Surfaces call core
@@ -39,8 +39,9 @@ main.tsx → App.tsx
    raw SQL. The Rust CLI implements its own typed operations over the shared
    schema; it does not call the TypeScript package.
 3. **Query hooks (`lib/queries/*`).** TanStack Query wrappers — one module per
-   concern (`brains`, `records`, `search`, `settings`, `embeddings`,
-   `corrections`, `ingest`). Surfaces consume hooks (`useActiveBrain`,
+   concern (`brains`, `chat`, `corrections`, `daily-brief`, `embeddings`,
+   `health`, `keys`, `model`, `optimistic-tasks`, `records`, `search`,
+   `settings`, `suggestions`, `task-triage`). Surfaces consume hooks (`useActiveBrain`,
    `useEmbeddingsStatus`, …); mutations invalidate the query keys they affect.
    Re-exported through `lib/queries/index.ts`.
 4. **Surfaces (`surfaces/*`)** and **components (`components/*`)** render. Surfaces
@@ -105,7 +106,7 @@ the bridge boundary, not implementation details. Cover any extracted or
 behavior-bearing logic (routing, command filtering, dialog dismissal, status
 formatting).
 
-Pure logic (`routing/route.ts`, `surfaces/graph-layout.ts`,
+Pure logic (`routing/route.ts`, `surfaces/graph/graph-layout.ts`,
 `lib/embeddings-coordinator.ts`, `lib/commands/registry.ts`) has plain unit tests.
 
 ## Verification

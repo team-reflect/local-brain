@@ -203,7 +203,7 @@ Reflect pill: `rounded-full`, small, soft-tinted. Tones `neutral | accent | succ
 warning | danger`. `StatusBadge` maps a status string to a tone once, so screens never
 invent their own status colors.
 
-### Command Palette (`components/command-palette.tsx`)
+### Command Palette (`components/command-palette/`)
 
 Soft scrim, elevated `rounded-xl` card, leading search icon, quiet group labels,
 rounded result rows with a grey-wash active state, mono shortcut hints. Preserve

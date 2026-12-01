@@ -140,7 +140,7 @@ regardless of entry point:
   remains readable, then commit the record and refreshed body chunks together
   against the captured brain identity. Domain setters normalize their own inputs.
 - The `brain` CLI mirrors the storage normalizers and the same preconditions in
-  Rust (`apps/cli/src/commands/add.rs`), the documented twin of the TS boundary.
+  Rust (`apps/cli/src/commands/add/`), the documented twin of the TS boundary.
 
 React components should call core actions through hooks. They should not contain SQL,
 AI/provider logic, extraction logic, or direct Tauri `invoke` calls.
@@ -353,8 +353,8 @@ mono metadata, compact controls, a sunken sidebar, and token-derived graph chrom
 - JSON output shapes should be stable and snapshot-tested.
 - The CLI should share the Rust schema/migration crate with the desktop app.
 - Agent instructions live in `skills/` and are bundled directly by the native
-  skill installer (`apps/desktop/src-tauri/src/skill.rs`). Its managed-skill list
-  owns installation; there is no separate TypeScript skill registry.
+  skill installer (`apps/desktop/src-tauri/src/skill/`). Its managed-skill list
+  (`catalog.rs`) owns installation; there is no separate TypeScript skill registry.
 - Agents should query before writing.
 - Agents should add documents, interactions, assets, tasks, and memories through the CLI.
 - The app does not need a top-level automation log view for launch.
