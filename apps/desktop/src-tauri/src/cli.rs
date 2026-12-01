@@ -1,14 +1,24 @@
 use std::env;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io::Read;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
 use crate::error::{AppError, AppResult};
 
 const CLI_BINARY: &str = "brain";
+const PATH_SENTINEL: &str = "__LOCAL_BRAIN_PATH__";
+const SHELL_PROBE_TIMEOUT: Duration = Duration::from_millis(2500);
+const PROBE_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(15);
+const PROBE_STDOUT_DRAIN_MIN: Duration = Duration::from_millis(100);
+const MAX_PROBE_STDOUT_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,21 +44,41 @@ pub struct CliStatus {
     pub install_state: CliInstallState,
 }
 
+/// Inspects the bundled `brain` CLI install state and whether its target
+/// directory is on the user's `PATH`. Runs off the UI thread because probing
+/// the user's interactive login shell can invoke slow rc files.
 #[tauri::command]
-pub fn cli_status() -> AppResult<CliStatus> {
-    Ok(status_for(&runtime_paths()?))
+pub async fn cli_status() -> AppResult<CliStatus> {
+    run_cli_blocking(|| Ok(status_for(&runtime_paths()?))).await
 }
 
+/// Installs or repairs the `~/.local/bin/brain` symlink off the UI thread.
 #[tauri::command]
-pub fn cli_install() -> AppResult<CliStatus> {
-    let paths = runtime_paths()?;
-    install_for(&paths)
+pub async fn cli_install() -> AppResult<CliStatus> {
+    run_cli_blocking(|| {
+        let paths = runtime_paths()?;
+        install_for(&paths)
+    })
+    .await
 }
 
+/// Removes the `~/.local/bin/brain` symlink off the UI thread.
 #[tauri::command]
-pub fn cli_uninstall() -> AppResult<CliStatus> {
-    let paths = runtime_paths()?;
-    uninstall_for(&paths)
+pub async fn cli_uninstall() -> AppResult<CliStatus> {
+    run_cli_blocking(|| {
+        let paths = runtime_paths()?;
+        uninstall_for(&paths)
+    })
+    .await
+}
+
+async fn run_cli_blocking<F>(task: F) -> AppResult<CliStatus>
+where
+    F: FnOnce() -> AppResult<CliStatus> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|err| AppError::io(format!("CLI status task panicked: {err}")))?
 }
 
 fn install_for(paths: &CliPaths) -> AppResult<CliStatus> {
@@ -247,8 +277,30 @@ fn symlink_target(path: &Path) -> Option<PathBuf> {
     fs::read_link(path).ok()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShellProbeMode {
+    InteractiveLogin,
+    Login,
+    Interactive,
+}
+
+impl ShellProbeMode {
+    fn flags(self) -> &'static [&'static str] {
+        match self {
+            Self::InteractiveLogin => &["-i", "-l", "-c"],
+            Self::Login => &["-l", "-c"],
+            Self::Interactive => &["-i", "-c"],
+        }
+    }
+}
+
+struct ShellProbeEnv<'a> {
+    home: &'a Path,
+    path: &'a OsStr,
+}
+
 fn target_dir_on_path(dir: &Path) -> bool {
-    process_path_contains_dir(dir) || shell_path_contains_dir(dir).unwrap_or(false)
+    process_path_contains_dir(dir) || shell_path_contains_dir(dir)
 }
 
 fn process_path_contains_dir(dir: &Path) -> bool {
@@ -258,26 +310,214 @@ fn process_path_contains_dir(dir: &Path) -> bool {
     path_list_contains_dir(dir, &path)
 }
 
-fn shell_path_contains_dir(dir: &Path) -> Option<bool> {
-    let path = login_shell_path()?;
-    Some(path_list_contains_dir(dir, &path))
+fn shell_path_contains_dir(dir: &Path) -> bool {
+    let shell = default_user_shell();
+    shell_path_contains_dir_for_shell(dir, &shell, SHELL_PROBE_TIMEOUT, None)
 }
 
-fn login_shell_path() -> Option<OsString> {
-    let shell = env::var_os("SHELL")
+fn default_user_shell() -> OsString {
+    env::var_os("SHELL")
         .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| OsString::from("/bin/zsh"));
-    let output = Command::new(shell)
-        .args(["-lc", "printf %s \"$PATH\""])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    Some(OsString::from(String::from_utf8(output.stdout).ok()?))
+        .unwrap_or_else(|| OsString::from("/bin/zsh"))
 }
 
-fn path_list_contains_dir(dir: &Path, path: &std::ffi::OsStr) -> bool {
+fn shell_path_contains_dir_for_shell(
+    dir: &Path,
+    shell: &OsStr,
+    timeout: Duration,
+    probe_env: Option<&ShellProbeEnv<'_>>,
+) -> bool {
+    // Packaged macOS apps launched from Finder/Dock inherit a minimal PATH.
+    // Probe an interactive login shell first so both login profiles (~/.zprofile)
+    // and interactive rc files (~/.zshrc, where PATH exports commonly live) load.
+    let interactive_login =
+        probe_shell_path(shell, ShellProbeMode::InteractiveLogin, timeout, probe_env);
+    if let Some(ref path) = interactive_login {
+        if path_list_contains_dir(dir, path) {
+            return true;
+        }
+    } else if let Some(path) = probe_shell_path(shell, ShellProbeMode::Login, timeout, probe_env) {
+        // Fall back to a non-interactive login shell if interactive startup fails
+        // or times out.
+        if path_list_contains_dir(dir, &path) {
+            return true;
+        }
+    }
+
+    // Unlike zsh, bash skips ~/.bashrc in login shells unless ~/.bash_profile
+    // explicitly sources it, so also check a non-login interactive bash shell.
+    if is_bash_shell(shell) {
+        if let Some(path) = probe_shell_path(shell, ShellProbeMode::Interactive, timeout, probe_env)
+        {
+            return path_list_contains_dir(dir, &path);
+        }
+    }
+
+    false
+}
+
+fn shell_name(shell: &OsStr) -> Option<String> {
+    Path::new(shell)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(|name| name.to_ascii_lowercase())
+}
+
+fn is_fish_shell(shell: &OsStr) -> bool {
+    shell_name(shell).as_deref() == Some("fish")
+}
+
+fn is_bash_shell(shell: &OsStr) -> bool {
+    shell_name(shell).as_deref() == Some("bash")
+}
+
+fn shell_probe_script(shell: &OsStr) -> &'static str {
+    if is_fish_shell(shell) {
+        r#"printf "__LOCAL_BRAIN_PATH__%s__LOCAL_BRAIN_PATH__" (string join : $PATH)"#
+    } else {
+        r#"printf "__LOCAL_BRAIN_PATH__%s__LOCAL_BRAIN_PATH__" "$PATH""#
+    }
+}
+
+fn probe_shell_path(
+    shell: &OsStr,
+    mode: ShellProbeMode,
+    timeout: Duration,
+    probe_env: Option<&ShellProbeEnv<'_>>,
+) -> Option<OsString> {
+    let mut command = Command::new(shell);
+    command
+        .args(mode.flags())
+        .arg(shell_probe_script(shell))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+
+    if let Some(env_override) = probe_env {
+        command
+            .env_clear()
+            .env("HOME", env_override.home)
+            .env("PATH", env_override.path);
+    }
+    command.env("TERM", "dumb");
+
+    #[cfg(unix)]
+    {
+        extern "C" {
+            fn setsid() -> i32;
+        }
+        // SAFETY: `setsid` is POSIX async-signal-safe and runs in the forked
+        // child before `exec`. Creating a new session gives the probe its own
+        // process group (`pgid == pid`) for timeout cleanup while detaching
+        // from any controlling terminal so `zsh -i` never stops on SIGTTOU.
+        unsafe {
+            command.pre_exec(|| {
+                if setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+
+    let mut child = command.spawn().ok()?;
+    let pid = child.id();
+    let mut stdout = child.stdout.take()?;
+
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buffer = Vec::new();
+        let mut chunk = [0_u8; 4096];
+        loop {
+            match stdout.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(count) => {
+                    let remaining_cap = MAX_PROBE_STDOUT_BYTES.saturating_sub(buffer.len());
+                    let to_copy = count.min(remaining_cap);
+                    buffer.extend_from_slice(&chunk[..to_copy]);
+                    let text = String::from_utf8_lossy(&buffer);
+                    if let Some(extracted) = extract_sentinel_path(&text) {
+                        let _ = tx.send(Some(extracted));
+                        return;
+                    }
+                    if buffer.len() >= MAX_PROBE_STDOUT_BYTES {
+                        break;
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        let text = String::from_utf8_lossy(&buffer);
+        let _ = tx.send(extract_sentinel_path(&text));
+    });
+
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return None;
+                }
+                let wait = deadline
+                    .saturating_duration_since(Instant::now())
+                    .max(PROBE_STDOUT_DRAIN_MIN);
+                return rx.recv_timeout(wait).ok().flatten().map(OsString::from);
+            }
+            Ok(None) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    // Leader is still unreaped here, so its PID/PGID remains
+                    // reserved and signaling `-pgid` cleans up any rc helpers.
+                    terminate_process_group(pid);
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(remaining.min(PROBE_EXIT_POLL_INTERVAL));
+            }
+            Err(_) => {
+                terminate_process_group(pid);
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
+/// Extracts the `$PATH` payload bracketed by `PATH_SENTINEL` markers so
+/// interactive shell banners/MOTDs printed to stdout cannot corrupt parsing.
+fn extract_sentinel_path(stdout: &str) -> Option<String> {
+    let start = stdout.find(PATH_SENTINEL)? + PATH_SENTINEL.len();
+    let rest = &stdout[start..];
+    let end = rest.find(PATH_SENTINEL)?;
+    let extracted = rest[..end].trim();
+    if extracted.is_empty() {
+        None
+    } else {
+        Some(extracted.to_owned())
+    }
+}
+
+#[cfg(unix)]
+fn terminate_process_group(pid: u32) {
+    if pid == 0 {
+        return;
+    }
+    let pgid = format!("-{pid}");
+    let _ = Command::new("/bin/kill")
+        .args(["-KILL", "--", &pgid])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+#[cfg(not(unix))]
+fn terminate_process_group(_pid: u32) {}
+
+fn path_list_contains_dir(dir: &Path, path: &OsStr) -> bool {
     env::split_paths(path).any(|entry| same_path(&entry, dir))
 }
 
@@ -446,6 +686,178 @@ mod tests {
         let other_path = env::join_paths([temp.path().join("bin")]).unwrap();
 
         assert!(!path_list_contains_dir(&paths.install_dir, &other_path));
+    }
+
+    #[test]
+    fn extracts_path_between_sentinels_ignoring_shell_noise() {
+        let noisy = format!(
+            "Last login: Mon Dec 1\nWelcome!\n{PATH_SENTINEL}/Users/alex/.local/bin:/usr/bin{PATH_SENTINEL}\nbye\n"
+        );
+        assert_eq!(
+            extract_sentinel_path(&noisy).as_deref(),
+            Some("/Users/alex/.local/bin:/usr/bin")
+        );
+        assert_eq!(extract_sentinel_path("/usr/bin:/bin"), None);
+        assert_eq!(
+            extract_sentinel_path(&format!("{PATH_SENTINEL}/usr/bin")),
+            None
+        );
+        assert_eq!(
+            extract_sentinel_path(&format!("{PATH_SENTINEL}   {PATH_SENTINEL}")),
+            None
+        );
+    }
+
+    #[test]
+    fn selects_shell_specific_probe_scripts() {
+        assert!(shell_probe_script(OsStr::new("/bin/zsh")).contains(r#""$PATH""#));
+        assert!(shell_probe_script(OsStr::new("/bin/bash")).contains(r#""$PATH""#));
+        assert!(shell_probe_script(OsStr::new("/opt/homebrew/bin/fish"))
+            .contains("(string join : $PATH)"));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn detects_target_dir_exported_only_in_zshrc_from_minimal_path() {
+        let zsh = Path::new("/bin/zsh");
+        if !zsh.is_file() {
+            return;
+        }
+
+        let temp = TempDir::new().unwrap();
+        let home = temp.path().join("home");
+        let install_dir = home.join(".local").join("bin");
+        fs::create_dir_all(&install_dir).unwrap();
+        fs::write(
+            home.join(".zshrc"),
+            "echo 'noisy startup banner'\nexport PATH=\"$HOME/.local/bin:$PATH\"\n",
+        )
+        .unwrap();
+
+        let probe_env = ShellProbeEnv {
+            home: &home,
+            path: OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin"),
+        };
+
+        assert!(shell_path_contains_dir_for_shell(
+            &install_dir,
+            zsh.as_os_str(),
+            SHELL_PROBE_TIMEOUT,
+            Some(&probe_env),
+        ));
+        assert!(!shell_path_contains_dir_for_shell(
+            &home.join("not-on-path"),
+            zsh.as_os_str(),
+            SHELL_PROBE_TIMEOUT,
+            Some(&probe_env),
+        ));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn detects_target_dir_exported_only_in_bashrc_for_bash() {
+        let bash = Path::new("/bin/bash");
+        if !bash.is_file() {
+            return;
+        }
+
+        let temp = TempDir::new().unwrap();
+        let home = temp.path().join("home");
+        let install_dir = home.join(".local").join("bin");
+        fs::create_dir_all(&install_dir).unwrap();
+        fs::write(home.join(".bash_profile"), "# does not source .bashrc\n").unwrap();
+        fs::write(
+            home.join(".bashrc"),
+            "export PATH=\"$HOME/.local/bin:$PATH\"\n",
+        )
+        .unwrap();
+
+        let probe_env = ShellProbeEnv {
+            home: &home,
+            path: OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin"),
+        };
+
+        assert!(shell_path_contains_dir_for_shell(
+            &install_dir,
+            bash.as_os_str(),
+            SHELL_PROBE_TIMEOUT,
+            Some(&probe_env),
+        ));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn falls_back_to_login_shell_when_interactive_rc_fails() {
+        let zsh = Path::new("/bin/zsh");
+        if !zsh.is_file() {
+            return;
+        }
+
+        let temp = TempDir::new().unwrap();
+        let home = temp.path().join("home");
+        let install_dir = home.join(".local").join("bin");
+        fs::create_dir_all(&install_dir).unwrap();
+        fs::write(
+            home.join(".zprofile"),
+            "export PATH=\"$HOME/.local/bin:$PATH\"\n",
+        )
+        .unwrap();
+        fs::write(home.join(".zshrc"), "exit 1\n").unwrap();
+
+        let probe_env = ShellProbeEnv {
+            home: &home,
+            path: OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin"),
+        };
+
+        assert_eq!(
+            probe_shell_path(
+                zsh.as_os_str(),
+                ShellProbeMode::InteractiveLogin,
+                SHELL_PROBE_TIMEOUT,
+                Some(&probe_env),
+            ),
+            None
+        );
+        assert!(shell_path_contains_dir_for_shell(
+            &install_dir,
+            zsh.as_os_str(),
+            SHELL_PROBE_TIMEOUT,
+            Some(&probe_env),
+        ));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn times_out_when_interactive_shell_hangs() {
+        let zsh = Path::new("/bin/zsh");
+        if !zsh.is_file() {
+            return;
+        }
+
+        let temp = TempDir::new().unwrap();
+        let home = temp.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join(".zshrc"), "/bin/sleep 30\n").unwrap();
+
+        let probe_env = ShellProbeEnv {
+            home: &home,
+            path: OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin"),
+        };
+
+        let start = Instant::now();
+        let result = probe_shell_path(
+            zsh.as_os_str(),
+            ShellProbeMode::InteractiveLogin,
+            Duration::from_millis(200),
+            Some(&probe_env),
+        );
+
+        assert_eq!(result, None);
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "hanging shell probe should abort near timeout, took {:?}",
+            start.elapsed()
+        );
     }
 
     #[test]
