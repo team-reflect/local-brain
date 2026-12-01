@@ -1,0 +1,145 @@
+import type { Compilable } from 'kysely'
+import { db, dbForDatabase } from '../../db/client'
+import { batch } from '../../db/commands'
+import { newId } from '../../db/id'
+import {
+  activeDatabaseIdentity,
+  assertActiveDatabaseIdentity,
+  type DatabaseIdentity,
+} from '../../db/identity'
+import { nowIso } from '../../db/time'
+import { normalizeEmail, squish } from '../../text/normalize'
+import { requireText } from '../../validation'
+import { getSelf } from './getters'
+import { createPerson, updatePerson } from './setters'
+
+/** Input for creating or updating the brain's single `is_self = 1` profile. */
+export interface UpsertSelfProfileInput {
+  fullName: string
+  emails?: readonly string[] | undefined
+}
+
+/** Identifier of the created or updated self person record. */
+export type UpsertSelfProfileResult = string
+
+function normalizeUniqueEmails(emails?: readonly string[]): string[] {
+  if (!emails) return []
+  const seen = new Set<string>()
+  const normalized: string[] = []
+  for (const raw of emails) {
+    const email = normalizeEmail(raw)
+    if (!email || seen.has(email)) continue
+    seen.add(email)
+    normalized.push(email)
+  }
+  return normalized
+}
+
+/**
+ * Create or update the brain's single `is_self = 1` person profile and ensure
+ * all provided email handles exist in `person_emails`.
+ *
+ * Existing contact handles on the self profile are preserved; when emails are
+ * provided, the first unique normalized email becomes `people.primary_email`
+ * and the single `is_primary = 1` handle in `person_emails`.
+ */
+export async function upsertSelfProfile(
+  input: UpsertSelfProfileInput,
+  expectedIdentity?: DatabaseIdentity,
+): Promise<UpsertSelfProfileResult> {
+  const fullName = squish(requireText('full name', input.fullName))
+  const emails = normalizeUniqueEmails(input.emails)
+  const primaryEmail = emails[0] ?? null
+
+  const identity = expectedIdentity ?? (await activeDatabaseIdentity())
+  if (expectedIdentity) {
+    await assertActiveDatabaseIdentity(expectedIdentity)
+  }
+
+  const existing = await getSelf()
+  if (!existing) {
+    const personId = await createPerson(
+      {
+        fullName,
+        isSelf: 1,
+        primaryEmail,
+      },
+      identity,
+    )
+
+    if (emails.length > 0) {
+      const statements: Compilable[] = emails.map((email, index) =>
+        db.insertInto('personEmails').values({
+          id: newId(),
+          personId,
+          email,
+          normalizedEmail: email,
+          isPrimary: index === 0 ? 1 : 0,
+        }),
+      )
+      await batch(statements, identity)
+    }
+
+    return personId
+  }
+
+  const patch = primaryEmail !== null ? { fullName, primaryEmail } : { fullName }
+  await updatePerson(existing.id, patch, identity)
+
+  if (emails.length > 0 && primaryEmail !== null) {
+    const currentEmails = await dbForDatabase(identity)
+      .selectFrom('personEmails')
+      .select(['id', 'normalizedEmail', 'isPrimary'])
+      .where('personId', '=', existing.id)
+      .execute()
+
+    const byNormalized = new Map(currentEmails.map((row) => [row.normalizedEmail, row]))
+    const statements: Compilable[] = []
+    const updatedAt = nowIso()
+
+    const hasOtherPrimary = currentEmails.some(
+      (row) => row.isPrimary === 1 && row.normalizedEmail !== primaryEmail,
+    )
+    if (hasOtherPrimary) {
+      statements.push(
+        db
+          .updateTable('personEmails')
+          .set({ isPrimary: 0, updatedAt })
+          .where('personId', '=', existing.id)
+          .where('isPrimary', '=', 1)
+          .where('normalizedEmail', '!=', primaryEmail),
+      )
+    }
+
+    for (const email of emails) {
+      const shouldBePrimary = email === primaryEmail ? 1 : 0
+      const current = byNormalized.get(email)
+      if (current) {
+        if (shouldBePrimary === 1 && current.isPrimary !== 1) {
+          statements.push(
+            db
+              .updateTable('personEmails')
+              .set({ isPrimary: 1, updatedAt })
+              .where('id', '=', current.id),
+          )
+        }
+      } else {
+        statements.push(
+          db.insertInto('personEmails').values({
+            id: newId(),
+            personId: existing.id,
+            email,
+            normalizedEmail: email,
+            isPrimary: shouldBePrimary,
+          }),
+        )
+      }
+    }
+
+    if (statements.length > 0) {
+      await batch(statements, identity)
+    }
+  }
+
+  return existing.id
+}

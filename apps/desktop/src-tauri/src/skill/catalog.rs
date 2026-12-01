@@ -11,6 +11,8 @@ use crate::error::{AppError, AppResult};
 pub(super) const BRAIN_SKILL_SOURCE: &str = include_str!("../../../../../skills/brain/SKILL.md");
 pub(super) const BRAIN_BACKFILL_SKILL_SOURCE: &str =
     include_str!("../../../../../skills/brain-backfill/SKILL.md");
+pub(super) const BRAIN_SYNC_SKILL_SOURCE: &str =
+    include_str!("../../../../../skills/brain-sync/SKILL.md");
 pub(super) const TASK_REVIEW_SKILL_SOURCE: &str =
     include_str!("../../../../../skills/brain-task-review/SKILL.md");
 pub(super) const TASK_REVIEW_SCRIPT_SOURCE: &str =
@@ -44,6 +46,12 @@ pub(super) const MANAGED_SKILLS: &[ManagedSkill] = &[
     ManagedSkill {
         id: "brain-backfill",
         source: BRAIN_BACKFILL_SKILL_SOURCE,
+        sync_brain_manifest: false,
+        scripts: &[],
+    },
+    ManagedSkill {
+        id: "brain-sync",
+        source: BRAIN_SYNC_SKILL_SOURCE,
         sync_brain_manifest: false,
         scripts: &[],
     },

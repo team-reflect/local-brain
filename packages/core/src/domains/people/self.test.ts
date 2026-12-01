@@ -1,0 +1,162 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { db } from '../../db/client'
+import { isAppError } from '../../errors'
+import { ValidationError } from '../../validation'
+import { getPerson, getSelf, listPersonEmails } from './getters'
+import { createPerson } from './setters'
+import { upsertSelfProfile } from './self'
+
+interface SqliteDatabaseHandle {
+  close: () => void
+}
+
+interface SqliteHarnessModule {
+  freshDatabase: () => SqliteDatabaseHandle
+  installSqliteBridge: (database: SqliteDatabaseHandle) => void
+}
+
+async function loadSqliteHarness(): Promise<SqliteHarnessModule> {
+  const harnessPath: string = '../../db/sqlite-harness.mjs'
+  return (await import(/* @vite-ignore */ harnessPath)) as SqliteHarnessModule
+}
+
+describe('upsertSelfProfile (real SQLite)', () => {
+  let database: SqliteDatabaseHandle | undefined
+
+  beforeEach(async () => {
+    const { freshDatabase, installSqliteBridge } = await loadSqliteHarness()
+    database = freshDatabase()
+    installSqliteBridge(database)
+  })
+
+  afterEach(() => {
+    database?.close()
+    database = undefined
+  })
+
+  it('creates a self person with normalized deduped emails and profile chunks on a fresh DB', async () => {
+    const id = await upsertSelfProfile({
+      fullName: '  Maya   Chen  ',
+      emails: ['  Maya@Example.ORG ', 'maya@example.org', '  ', 'maya@work.example.com'],
+    })
+
+    const self = await getSelf()
+    expect(self?.id).toBe(id)
+    expect(self?.isSelf).toBe(1)
+    expect(self?.fullName).toBe('Maya Chen')
+    expect(self?.primaryEmail).toBe('maya@example.org')
+
+    const emails = await listPersonEmails(id)
+    expect(
+      emails.map((row) => ({
+        email: row.email,
+        normalizedEmail: row.normalizedEmail,
+        isPrimary: row.isPrimary,
+      })),
+    ).toEqual([
+      { email: 'maya@example.org', normalizedEmail: 'maya@example.org', isPrimary: 1 },
+      { email: 'maya@work.example.com', normalizedEmail: 'maya@work.example.com', isPrimary: 0 },
+    ])
+
+    const chunks = await db
+      .selectFrom('contentChunks')
+      .select(['recordType', 'recordId', 'text'])
+      .where('recordType', '=', 'person')
+      .where('recordId', '=', id)
+      .execute()
+    expect(chunks.length).toBeGreaterThan(0)
+    expect(chunks[0]?.text).toContain('Maya Chen')
+  })
+
+  it('creates a self person without emails when none are provided', async () => {
+    const id = await upsertSelfProfile({ fullName: 'Ada Lovelace' })
+
+    const self = await getSelf()
+    expect(self?.id).toBe(id)
+    expect(self?.isSelf).toBe(1)
+    expect(self?.fullName).toBe('Ada Lovelace')
+    expect(self?.primaryEmail).toBeNull()
+    expect(await listPersonEmails(id)).toEqual([])
+  })
+
+  it('updates existing self, adds secondary emails, switches primary, and preserves unrelated handles', async () => {
+    const originalId = await upsertSelfProfile({
+      fullName: 'Maya',
+      emails: ['personal@example.com', 'legacy@example.com'],
+    })
+
+    const updatedId = await upsertSelfProfile({
+      fullName: 'Maya Chen',
+      emails: ['Work@Example.COM', 'personal@example.com', 'work@example.com'],
+    })
+
+    expect(updatedId).toBe(originalId)
+
+    const self = await getPerson(originalId)
+    expect(self?.fullName).toBe('Maya Chen')
+    expect(self?.primaryEmail).toBe('work@example.com')
+
+    const emails = await listPersonEmails(originalId)
+    expect(
+      emails.map((row) => ({
+        email: row.normalizedEmail,
+        isPrimary: row.isPrimary,
+      })),
+    ).toEqual([
+      { email: 'work@example.com', isPrimary: 1 },
+      { email: 'legacy@example.com', isPrimary: 0 },
+      { email: 'personal@example.com', isPrimary: 0 },
+    ])
+
+    // Promoting an already-existing secondary email to primary leaves all rows intact.
+    await upsertSelfProfile({
+      fullName: 'Maya Chen',
+      emails: ['personal@example.com', 'work@example.com'],
+    })
+    const promoted = await listPersonEmails(originalId)
+    expect(promoted.filter((row) => row.isPrimary === 1).map((row) => row.normalizedEmail)).toEqual(
+      ['personal@example.com'],
+    )
+    expect(promoted).toHaveLength(3)
+  })
+
+  it('updates fullName without clearing existing primaryEmail or handles when emails are omitted', async () => {
+    const id = await createPerson({
+      fullName: 'Maya C',
+      isSelf: 1,
+      primaryEmail: 'existing@example.com',
+    })
+
+    const updatedId = await upsertSelfProfile({ fullName: 'Maya Chen' })
+    expect(updatedId).toBe(id)
+
+    const self = await getSelf()
+    expect(self?.fullName).toBe('Maya Chen')
+    expect(self?.primaryEmail).toBe('existing@example.com')
+  })
+
+  it('rejects a blank fullName with ValidationError before writing anything', async () => {
+    await expect(upsertSelfProfile({ fullName: '   ', emails: ['a@b.com'] })).rejects.toThrow(
+      ValidationError,
+    )
+    expect(await getSelf()).toBeUndefined()
+  })
+
+  it('rejects with a stale error when expectedIdentity no longer matches the active brain', async () => {
+    let caught: unknown
+    try {
+      await upsertSelfProfile(
+        { fullName: 'Maya Chen', emails: ['maya@example.org'] },
+        { databasePath: '/other/brain.sqlite', generation: 99 },
+      )
+    } catch (error) {
+      caught = error
+    }
+
+    expect(isAppError(caught)).toBe(true)
+    if (isAppError(caught)) {
+      expect(caught.kind).toBe('stale')
+    }
+    expect(await getSelf()).toBeUndefined()
+  })
+})

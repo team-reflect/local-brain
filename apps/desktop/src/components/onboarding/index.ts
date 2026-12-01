@@ -1,0 +1,6 @@
+export { McpSetupBox } from './mcp-setup-box'
+export { OnboardingDialog } from './onboarding-dialog'
+export { StepCliSkills } from './step-cli-skills'
+export { StepIdentity, type StepIdentityProps } from './step-identity'
+export { StepRunSync, type StepRunSyncProps } from './step-run-sync'
+export { StepSources, type StepSourcesProps } from './step-sources'

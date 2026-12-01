@@ -8,6 +8,7 @@ import { UpdateProvider } from '../providers/update-provider'
 import type { Route } from '../routing/route'
 import { AppShell } from './app-shell'
 import { useInspector } from './inspector-sheet'
+import { useOnboardingModal } from '../providers/onboarding-modal'
 
 const queryMocks = vi.hoisted(() => ({
   createProject: {
@@ -153,6 +154,14 @@ vi.mock('../lib/queries', () => ({
   }),
   useCreateProject: () => queryMocks.createProject,
   useCreateTask: () => queryMocks.createTask,
+  useFirstRun: () => ({
+    isLoading: false,
+    data: true,
+  }),
+  useCompleteFirstRun: () => ({
+    isPending: false,
+    mutate: vi.fn(),
+  }),
 }))
 
 vi.mock('./brain-switcher', () => ({
@@ -170,8 +179,18 @@ vi.mock('./first-run', () => ({
 vi.mock('./route-content', () => ({
   RouteContent: () => {
     const inspector = useInspector()
+    const onboarding = useOnboardingModal()
     return (
-      <div data-testid="route-content" data-inspector-ready={typeof inspector.openInspector === 'function'} />
+      <div
+        data-testid="route-content"
+        data-inspector-ready={typeof inspector.openInspector === 'function'}
+        data-onboarding-open={String(onboarding.open)}
+        data-onboarding-step={String(onboarding.step)}
+      >
+        <button type="button" onClick={() => onboarding.openOnboarding(3)}>
+          Open onboarding step 3
+        </button>
+      </div>
     )
   },
 }))
@@ -368,5 +387,17 @@ describe('AppShell', () => {
     fireEvent.keyDown(window, { key: '\\', metaKey: true })
     expect(screen.getByRole('complementary')).toBeDefined()
     expect(localStorage.getItem('layout.sidebarCollapsed')).toBe('false')
+  })
+
+  it('mounts OnboardingModalProvider so child surfaces can open onboarding at a specific step', () => {
+    renderShell()
+
+    const content = screen.getByTestId('route-content')
+    expect(content.getAttribute('data-onboarding-open')).toBe('false')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open onboarding step 3' }))
+
+    expect(content.getAttribute('data-onboarding-open')).toBe('true')
+    expect(content.getAttribute('data-onboarding-step')).toBe('3')
   })
 })

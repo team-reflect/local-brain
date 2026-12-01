@@ -1,4 +1,5 @@
 import type { Route } from '../../routing/route'
+import type { OnboardingStep } from '../onboarding'
 
 /** What a command can do to the app when it runs. */
 export interface CommandContext {
@@ -7,6 +8,7 @@ export interface CommandContext {
   forward: () => void
   openPalette: () => void
   openTaskCreate: () => void
+  openOnboarding?: (step?: OnboardingStep) => void
   toggleSidebar?: () => void
 }
 

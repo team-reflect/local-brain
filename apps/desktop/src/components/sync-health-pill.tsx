@@ -12,6 +12,7 @@ import {
 } from '../lib/brain-health'
 import { useBrainHealth } from '../lib/queries'
 import { cn } from '../lib/utils'
+import { useOnboardingModal } from '../providers/onboarding-modal'
 import { useRouter } from '../routing/router'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
 import { Progress } from './ui/progress'
@@ -32,6 +33,7 @@ export interface SyncHealthPillProps {
  */
 export function SyncHealthPill({ health: providedHealth, className }: SyncHealthPillProps): ReactNode {
   const { navigate } = useRouter()
+  const { openOnboarding } = useOnboardingModal()
   const healthQuery = useBrainHealth()
   const [open, setOpen] = useState(false)
 
@@ -42,6 +44,11 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
   const pillLabel = formatPillLabel(health, attention)
   const sortedSources = sortSourcesForDisplay(health.sources)
   const coveragePct = clampPct(health.embeddings.coveragePct)
+
+  function openSyncSetup(): void {
+    setOpen(false)
+    openOnboarding(3)
+  }
 
   function openSemanticSearch(): void {
     setOpen(false)
@@ -186,7 +193,17 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
             </div>
           </div>
 
-          <div className="border-t border-border/60 p-1.5">
+          <div className="flex flex-col gap-0.5 border-t border-border/60 p-1.5">
+            {sortedSources.length === 0 ? (
+              <button
+                type="button"
+                onClick={openSyncSetup}
+                className="flex w-full cursor-default select-none items-center justify-between rounded-md px-2 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-accent/70"
+              >
+                <span>Set up sync</span>
+                <ArrowUpRight aria-hidden className="size-3.5" />
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={openSemanticSearch}

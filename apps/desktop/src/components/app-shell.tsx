@@ -25,6 +25,7 @@ import { keycapClass } from '../lib/ui'
 import { hasMacosTitleBarOverlay } from '../lib/window-chrome'
 import { useAppShortcuts } from '../lib/commands/use-shortcuts'
 import type { CommandContext } from '../lib/commands/types'
+import { OnboardingModalProvider, useOnboardingModal } from '../providers/onboarding-modal'
 import { routesEqual, sectionForRoute, type Route } from '../routing/route'
 import { useRouter } from '../routing/router'
 import { BrainSwitcher } from './brain-switcher'
@@ -77,6 +78,14 @@ function writeSidebarCollapsed(collapsed: boolean): void {
 }
 
 export function AppShell(): ReactNode {
+  return (
+    <OnboardingModalProvider>
+      <AppShellInner />
+    </OnboardingModalProvider>
+  )
+}
+
+function AppShellInner(): ReactNode {
   const {
     route,
     navigate,
@@ -87,6 +96,7 @@ export function AppShell(): ReactNode {
     entryKey,
     navigationType,
   } = useRouter()
+  const { openOnboarding } = useOnboardingModal()
   const tasks = useTasks()
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [taskCreateOpen, setTaskCreateOpen] = useState(false)
@@ -121,8 +131,8 @@ export function AppShell(): ReactNode {
     })
   }, [])
   const context = useMemo<CommandContext>(
-    () => ({ navigate, back, forward, openPalette, openTaskCreate, toggleSidebar }),
-    [navigate, back, forward, openPalette, openTaskCreate, toggleSidebar],
+    () => ({ navigate, back, forward, openPalette, openTaskCreate, openOnboarding, toggleSidebar }),
+    [navigate, back, forward, openPalette, openTaskCreate, openOnboarding, toggleSidebar],
   )
   useAppShortcuts(context)
   const settingsActive = activeSection === 'settings'

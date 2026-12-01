@@ -8,6 +8,25 @@ The CLI is provider-neutral. Gmail, Granola, Reflect notes, Calendar, contacts,
 and other upstream systems are fetched by external tools or agent code, then
 translated into generic Local Brain commands.
 
+## Bundled Skills And Onboarding
+
+The desktop app's guided onboarding flow (and **Settings -> CLI & agents**)
+installs the `brain` CLI into `~/.local/bin/brain`, installs four managed agent
+skills into `~/.agents/skills`, and helps users configure recurring sync:
+
+- [`brain`](../skills/brain/SKILL.md): core CLI read, retrieval, staged import,
+  entity enrichment, citation, and repair playbook (plus auto-synced
+  `brains.json`).
+- [`brain-backfill`](../skills/brain-backfill/SKILL.md): source-led first-run
+  and historical import workflow with auditable pass ledgers and participant
+  normalization.
+- [`brain-sync`](../skills/brain-sync/SKILL.md): recurring two-stage daily sync
+  playbook covering incremental delta ingest, local embeddings, focused
+  synthesis, task reconciliation, brief persistence, and scheduler setup.
+- [`brain-task-review`](../skills/brain-task-review/SKILL.md): full-backlog
+  task reconciliation with evidence-backed closures and readback coverage
+  audits.
+
 ## Principles
 
 - Query before writing.
@@ -191,7 +210,7 @@ splits, and completion without explicit source evidence.
 
 ## Recurring Task Reconciliation
 
-Daily imports must review the full active backlog after storing fresh evidence,
+Daily imports (see [`brain-sync`](../skills/brain-sync/SKILL.md)) must review the full active backlog after storing fresh evidence,
 including undated and waiting tasks. Match new actions against existing active and
 terminal tasks by obligation and source context before creating records. Repeated
 alerts should refresh a canonical task; different invoices or periods stay distinct.

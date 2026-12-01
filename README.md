@@ -159,10 +159,11 @@ Available tools include `brain_retrieve`, `brain_get_records`, `brain_search`, `
 
 ### 3. Bundled agent skills
 
-Install the bundled skills into `~/.agents/skills` in one click from Settings:
+Install the bundled skills into `~/.agents/skills` in one click from the guided onboarding flow or **Settings**:
 
 - **`brain`**: core read, retrieval, staged import, entity enrichment, citation, and repair playbook.
 - **`brain-backfill`**: source-led historical import workflow with auditable pass ledgers and participant normalization.
+- **`brain-sync`**: recurring daily sync playbook covering delta ingest, local embeddings, focused synthesis, task reconciliation, brief generation, and scheduler setup.
 - **`brain-task-review`**: full-backlog task reconciliation with evidence-backed closure and readback coverage audits.
 
 ## Local-first and private
@@ -182,7 +183,7 @@ Download the latest signed and notarized build from [GitHub Releases](https://gi
 Once installed:
 
 1. Create or open a brain folder (for example, `~/PersonalBrain`).
-2. Open **Settings** to install the `brain` CLI, install the bundled agent skills, enable local semantic search, and confirm your detected Claude or Codex CLI for Ask and daily briefs.
+2. Follow the guided onboarding flow (or open **Settings** at any time) to install the `brain` CLI and bundled agent skills, set up recurring daily sync, enable local semantic search, and confirm your detected Claude or Codex CLI for Ask and daily briefs.
 
 *macOS is the initial target platform. You can also build from source below.*
 
@@ -231,7 +232,7 @@ local-brain/
 ├── crates/
 │   ├── brain-schema/       durable SQLite migrations + open/migrate helpers
 │   └── brain-embed/        shared local embedding runtime (llama.cpp / EmbeddingGemma)
-├── skills/                 bundled agent skills (`brain`, `brain-backfill`, `brain-task-review`)
+├── skills/                 bundled agent skills (`brain`, `brain-backfill`, `brain-sync`, `brain-task-review`)
 └── docs/                   product thesis, schema, design system, and plans
 ```
 
