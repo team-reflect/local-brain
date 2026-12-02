@@ -40,11 +40,11 @@ const CHECK_SPARKS: readonly CheckSparkSpec[] = [
     style: { '--lb-sx': '4.3px', '--lb-sy': '-13.3px' },
   },
   {
-    className: 'h-[3.5px] w-[1.5px] bg-indigo-400 dark:bg-indigo-300',
+    className: 'h-[3.5px] w-[1.5px] bg-primary/75',
     style: { '--lb-sx': '14.1px', '--lb-sy': '-3.5px', '--lb-rot': '76deg' },
   },
   {
-    className: 'h-[2px] w-[2px] bg-emerald-500/85 dark:bg-emerald-400/90',
+    className: 'h-[2px] w-[2px] bg-primary/60',
     style: { '--lb-sx': '9.4px', '--lb-sy': '9.0px' },
   },
   {
@@ -52,7 +52,7 @@ const CHECK_SPARKS: readonly CheckSparkSpec[] = [
     style: { '--lb-sx': '-4.3px', '--lb-sy': '13.3px', '--lb-rot': '18deg' },
   },
   {
-    className: 'h-[2.5px] w-[2.5px] bg-indigo-400 dark:bg-indigo-300',
+    className: 'h-[2.5px] w-[2.5px] bg-primary/75',
     style: { '--lb-sx': '-13.1px', '--lb-sy': '3.3px' },
   },
   {
@@ -176,7 +176,7 @@ export function TaskCompletionControl({
             if (nextCompleted) {
               triggerBurst()
               playTaskCompleteSound()
-              feedback?.markCompleting(id)
+              feedback?.markCompleting(id, status)
             } else {
               clearBurst()
               playTaskReopenSound()

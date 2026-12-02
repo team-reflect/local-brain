@@ -6,7 +6,7 @@ import { Loading } from '../../components/loading'
 import { QueryError } from '../../components/query-error'
 import { TaskCompletionControl } from '../../components/task-completion-control'
 import { ProjectDotSlot } from '../../components/tasks'
-import { formatRelativeDueDate } from '../../lib/task-utils'
+import { formatRelativeDueDate, isTerminalTaskStatus } from '../../lib/task-utils'
 import { sectionLabel } from '../../lib/ui'
 import { cn } from '../../lib/utils'
 import { DueDatePill } from './due-date-pill'
@@ -36,6 +36,8 @@ export function NeedsAttentionCard(props: NeedsAttentionCardProps): ReactNode {
   const hasAnyProject = props.tasks.some(
     (task) => resolveProjectName(task, props.projectNames) !== null,
   )
+  const displayedActiveCount = props.tasks.filter((task) => !isTerminalTaskStatus(task.status)).length
+  const hiddenActiveCount = props.totalCount - displayedActiveCount
 
   return (
     <section
@@ -141,14 +143,13 @@ export function NeedsAttentionCard(props: NeedsAttentionCardProps): ReactNode {
               All clear — remaining tasks are in Waiting.
             </p>
           )}
-          {props.totalCount > props.tasks.length ? (
+          {hiddenActiveCount > 0 ? (
             <button
               type="button"
               onClick={props.onViewAll}
               className="mt-0.5 cursor-default select-none self-start px-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
             >
-              +{props.totalCount - props.tasks.length} more active{' '}
-              {props.totalCount - props.tasks.length === 1 ? 'task' : 'tasks'}
+              +{hiddenActiveCount} more active {hiddenActiveCount === 1 ? 'task' : 'tasks'}
             </button>
           ) : null}
         </>

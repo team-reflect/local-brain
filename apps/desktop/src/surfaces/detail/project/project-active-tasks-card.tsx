@@ -9,24 +9,31 @@ import { ProjectSectionCard, ProjectUnlinkButton } from './project-section-card'
 
 const WAITING_STATUSES = new Set(['waiting', 'blocked'])
 
-function isWaitingTask(task: Pick<LinkedTask, 'status'>): boolean {
-  return WAITING_STATUSES.has(task.status.toLowerCase())
+function isWaitingStatus(status: string): boolean {
+  return WAITING_STATUSES.has(status.toLowerCase())
 }
 
 /** Sort project tasks: overdue first, then due soonest, then open, then waiting, with session-completed last. */
 export function sortActiveProjectTasks(
   tasks: readonly LinkedTask[],
   today: string,
-  completingIds?: ReadonlySet<string>,
+  completing?: ReadonlySet<string> | ReadonlyMap<string, string>,
 ): LinkedTask[] {
+  // Preserve pre-completion status (open/waiting/blocked) throughout the 460ms burst so rows stay in place.
+  const effectiveStatus = (task: LinkedTask): string => {
+    if (!completing?.has(task.id)) return task.status
+    if (completing instanceof Map) {
+      return completing.get(task.id) ?? 'open'
+    }
+    return 'open'
+  }
   const rank = (task: LinkedTask): number => {
     const due = task.dueAt?.slice(0, 10) ?? null
     if (due !== null && due < today) return 0
     if (due !== null) return 1
-    return isWaitingTask(task) ? 3 : 2
+    return isWaitingStatus(effectiveStatus(task)) ? 3 : 2
   }
-  const isEffectivelyDone = (task: LinkedTask): boolean =>
-    !isOpenTaskStatus(task.status) && !completingIds?.has(task.id)
+  const isEffectivelyDone = (task: LinkedTask): boolean => !isOpenTaskStatus(effectiveStatus(task))
   return [...tasks].sort((a, b) => {
     const doneDiff = Number(isEffectivelyDone(a)) - Number(isEffectivelyDone(b))
     if (doneDiff !== 0) return doneDiff
@@ -35,7 +42,8 @@ export function sortActiveProjectTasks(
     const aDue = a.dueAt?.slice(0, 10) ?? null
     const bDue = b.dueAt?.slice(0, 10) ?? null
     if (aDue && bDue && aDue !== bDue) return aDue.localeCompare(bDue)
-    const waitDiff = Number(isWaitingTask(a)) - Number(isWaitingTask(b))
+    const waitDiff =
+      Number(isWaitingStatus(effectiveStatus(a))) - Number(isWaitingStatus(effectiveStatus(b)))
     if (waitDiff !== 0) return waitDiff
     const aSched = a.scheduledFor?.slice(0, 10) ?? null
     const bSched = b.scheduledFor?.slice(0, 10) ?? null
