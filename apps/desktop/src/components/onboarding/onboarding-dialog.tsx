@@ -15,7 +15,7 @@ import { useRouter } from '../../routing/router'
 import { Button } from '../button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog'
 import { StepCliSkills } from './step-cli-skills'
-import { StepIdentity } from './step-identity'
+import { StepIdentity, type IdentityInvalidField } from './step-identity'
 import { StepRunSync } from './step-run-sync'
 import { StepSources } from './step-sources'
 
@@ -84,7 +84,10 @@ function OnboardingDialogContent({
   const [loadedEmails, setLoadedEmails] = useState<readonly string[]>([])
   const [nameDraft, setNameDraft] = useState<string | null>(null)
   const [emailsDraft, setEmailsDraft] = useState<string | null>(null)
-  const [identityValidationError, setIdentityValidationError] = useState<Error | null>(null)
+  const [identityValidation, setIdentityValidation] = useState<{
+    field: IdentityInvalidField
+    error: Error
+  } | null>(null)
 
   const [selectedSources, setSelectedSources] = useState<OnboardingSourceId[]>([...DEFAULT_SOURCES])
   const [lookback, setLookback] = useState<OnboardingLookback>('90d')
@@ -114,25 +117,31 @@ function OnboardingDialogContent({
 
     if (hasInvalidEmailInput) {
       upsertSelf.reset()
-      setIdentityValidationError(
-        new Error('Enter at least one valid email address, or clear the field to remove your emails.'),
-      )
+      setIdentityValidation({
+        field: 'emails',
+        error: new Error(
+          'Enter at least one valid email address, or clear the field to remove your emails.',
+        ),
+      })
       return false
     }
 
     if (!nameChanged && !emailsChanged) {
-      setIdentityValidationError(null)
+      setIdentityValidation(null)
       upsertSelf.reset()
       return true
     }
 
     if (trimmedName.length === 0) {
       upsertSelf.reset()
-      setIdentityValidationError(new Error('Enter your full name to save your identity details.'))
+      setIdentityValidation({
+        field: 'fullName',
+        error: new Error('Enter your full name to save your identity details.'),
+      })
       return false
     }
 
-    setIdentityValidationError(null)
+    setIdentityValidation(null)
     upsertSelf.reset()
     try {
       await upsertSelf.mutateAsync({
@@ -265,15 +274,16 @@ function OnboardingDialogContent({
               fullName={effectiveName}
               emails={effectiveEmailsText}
               onFullNameChange={(next) => {
-                setIdentityValidationError(null)
+                setIdentityValidation(null)
                 setNameDraft(next)
               }}
               onEmailsChange={(next) => {
-                setIdentityValidationError(null)
+                setIdentityValidation(null)
                 setEmailsDraft(next)
               }}
               saving={upsertSelf.isPending}
-              saveError={identityValidationError ?? upsertSelf.error}
+              invalidField={identityValidation?.field ?? null}
+              saveError={identityValidation?.error ?? upsertSelf.error}
               onSubmit={() => void handlePrimaryAction()}
             />
           ) : null}

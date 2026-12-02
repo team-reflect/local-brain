@@ -523,6 +523,10 @@ describe('FirstRun guided onboarding', () => {
         'Enter at least one valid email address, or clear the field to remove your emails.',
       ),
     ).toBeDefined()
+    const emailInput = screen.getByLabelText('Your email address(es)')
+    expect(emailInput.getAttribute('aria-invalid')).toBe('true')
+    expect(emailInput.getAttribute('aria-describedby')).toBe('onboarding-identity-error')
+    expect(screen.getByLabelText('Your full name').getAttribute('aria-invalid')).toBeNull()
     expect(screen.getByText('Who does this brain belong to?')).toBeDefined()
     expect(commands.filter((c) => c.command === 'db_batch')).toHaveLength(0)
   })

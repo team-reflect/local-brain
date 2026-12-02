@@ -12,15 +12,20 @@ import { Badge } from '../badge'
 import { BrainSwatch } from '../brain-swatch'
 import { Input } from '../ui/input'
 
+export type IdentityInvalidField = 'fullName' | 'emails'
+
 export interface StepIdentityProps {
   fullName: string
   emails: string
   onFullNameChange: (value: string) => void
   onEmailsChange: (value: string) => void
   saving?: boolean
+  invalidField?: IdentityInvalidField | null
   saveError?: unknown
   onSubmit?: () => void
 }
+
+const IDENTITY_ERROR_ID = 'onboarding-identity-error'
 
 /**
  * Onboarding Step 1: confirm the active local brain, capture the user's self
@@ -33,6 +38,7 @@ export function StepIdentity({
   onFullNameChange,
   onEmailsChange,
   saving = false,
+  invalidField = null,
   saveError,
   onSubmit,
 }: StepIdentityProps): ReactNode {
@@ -90,6 +96,10 @@ export function StepIdentity({
             id="onboarding-self-name"
             value={fullName}
             disabled={saving}
+            aria-invalid={saveError && invalidField === 'fullName' ? true : undefined}
+            aria-describedby={
+              saveError && invalidField === 'fullName' ? IDENTITY_ERROR_ID : undefined
+            }
             onChange={(event) => onFullNameChange(event.target.value)}
             placeholder="Your full name"
             autoComplete="name"
@@ -103,6 +113,10 @@ export function StepIdentity({
             id="onboarding-self-emails"
             value={emails}
             disabled={saving}
+            aria-invalid={saveError && invalidField === 'emails' ? true : undefined}
+            aria-describedby={
+              saveError && invalidField === 'emails' ? IDENTITY_ERROR_ID : undefined
+            }
             onChange={(event) => onEmailsChange(event.target.value)}
             placeholder="you@example.com, work@company.com"
             autoComplete="email"
@@ -111,7 +125,11 @@ export function StepIdentity({
         </label>
       </div>
 
-      {saveError ? <Alert variant="error">{errorMessage(saveError)}</Alert> : null}
+      {saveError ? (
+        <div id={IDENTITY_ERROR_ID}>
+          <Alert variant="error">{errorMessage(saveError)}</Alert>
+        </div>
+      ) : null}
 
       {!semanticUnsupported ? (
         <div className="space-y-2 rounded-lg border border-border bg-background/70 p-3">

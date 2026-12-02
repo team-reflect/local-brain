@@ -219,9 +219,7 @@ describe('upsertSelfProfile (real SQLite)', () => {
         emails: ['beta@example.org', 'extra-two@example.org'],
       })
 
-      for (let i = 0; i < 8; i += 1) {
-        await Promise.resolve()
-      }
+      await new Promise((resolve) => setTimeout(resolve, 15))
       expect(queriesWhileFirstPaused).toBe(0)
 
       gate.release?.()
