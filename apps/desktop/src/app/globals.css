@@ -211,6 +211,7 @@
 
   /* Native glass & hairline tokens (Solid Light defaults). */
   --lb-glass-border: 220 14% 12% / 0.08;
+  --lb-glass-divider: 220 14% 12% / 0.06;
   --lb-specular-top: 0 0% 100% / 0.78;
   --lb-popover-ring: 0 0% 100% / 0.65;
   --lb-window-rim: 220 14% 12% / 0.08;
@@ -219,6 +220,7 @@
 
   --lb-sidebar-surface-bg: hsl(var(--lb-sidebar));
   --lb-sidebar-surface-border: hsl(var(--border));
+  --lb-sidebar-divider: hsl(var(--border) / 0.55);
   --lb-canvas-surface-bg: hsl(var(--background));
   --lb-topbar-surface-bg: hsl(var(--background));
   --lb-topbar-surface-border: hsl(var(--border));
@@ -289,6 +291,7 @@
 
   /* Native glass & hairline tokens (Solid Dark defaults). */
   --lb-glass-border: 0 0% 100% / 0.09;
+  --lb-glass-divider: 0 0% 100% / 0.07;
   --lb-specular-top: 0 0% 100% / 0.07;
   --lb-popover-ring: 0 0% 100% / 0.1;
   --lb-window-rim: 0 0% 100% / 0.1;
@@ -316,6 +319,7 @@
 html[data-translucent='true'] {
   --lb-sidebar-surface-bg: hsl(var(--lb-sidebar) / 0.62);
   --lb-sidebar-surface-border: hsl(var(--lb-glass-border));
+  --lb-sidebar-divider: hsl(var(--lb-glass-divider));
   --lb-canvas-surface-bg: hsl(var(--background) / 0.84);
   --lb-topbar-surface-bg: hsl(var(--background) / 0.72);
   --lb-topbar-surface-border: hsl(var(--lb-glass-border));
@@ -350,6 +354,7 @@ html[data-translucent='true'] {
 html.dark[data-translucent='true'] {
   --lb-sidebar-surface-bg: hsl(var(--lb-sidebar) / 0.56);
   --lb-sidebar-surface-border: hsl(var(--lb-glass-border));
+  --lb-sidebar-divider: hsl(var(--lb-glass-divider));
   --lb-canvas-surface-bg: hsl(var(--background) / 0.78);
   --lb-topbar-surface-bg: hsl(var(--background) / 0.62);
   --lb-topbar-surface-border: hsl(var(--lb-glass-border));
@@ -398,6 +403,7 @@ html.dark[data-window-focused='false'] {
   html.dark[data-translucent='true'] {
     --lb-sidebar-surface-bg: hsl(var(--lb-sidebar));
     --lb-sidebar-surface-border: hsl(var(--border));
+    --lb-sidebar-divider: hsl(var(--border) / 0.55);
     --lb-canvas-surface-bg: hsl(var(--background));
     --lb-topbar-surface-bg: hsl(var(--background));
     --lb-topbar-surface-border: hsl(var(--border));
@@ -448,6 +454,7 @@ html.dark[data-window-focused='false'] {
   --color-destructive: hsl(var(--destructive));
   --color-destructive-foreground: hsl(var(--destructive-foreground));
   --color-border: hsl(var(--border));
+  --color-sidebar-divider: var(--lb-sidebar-divider);
   --color-input: hsl(var(--input));
   --color-ring: hsl(var(--ring));
 
