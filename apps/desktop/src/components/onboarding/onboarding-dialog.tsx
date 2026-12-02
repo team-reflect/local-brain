@@ -84,6 +84,7 @@ function OnboardingDialogContent({
   const [loadedEmails, setLoadedEmails] = useState<readonly string[]>([])
   const [nameDraft, setNameDraft] = useState<string | null>(null)
   const [emailsDraft, setEmailsDraft] = useState<string | null>(null)
+  const [identityValidationError, setIdentityValidationError] = useState<Error | null>(null)
 
   const [selectedSources, setSelectedSources] = useState<OnboardingSourceId[]>([...DEFAULT_SOURCES])
   const [lookback, setLookback] = useState<OnboardingLookback>('90d')
@@ -107,18 +108,22 @@ function OnboardingDialogContent({
 
   async function saveIdentityIfChanged(): Promise<boolean> {
     const trimmedName = effectiveName.trim()
-    if (trimmedName.length === 0) {
-      upsertSelf.reset()
-      return true
-    }
-
     const nameChanged = trimmedName !== persistedName.trim()
     const emailsChanged = !sameStringList(parsedEmails, persistedEmails)
+
     if (!nameChanged && !emailsChanged) {
+      setIdentityValidationError(null)
       upsertSelf.reset()
       return true
     }
 
+    if (trimmedName.length === 0) {
+      upsertSelf.reset()
+      setIdentityValidationError(new Error('Enter your full name to save your identity details.'))
+      return false
+    }
+
+    setIdentityValidationError(null)
     upsertSelf.reset()
     try {
       await upsertSelf.mutateAsync({
@@ -250,9 +255,15 @@ function OnboardingDialogContent({
             <StepIdentity
               fullName={effectiveName}
               emails={effectiveEmailsText}
-              onFullNameChange={setNameDraft}
-              onEmailsChange={setEmailsDraft}
-              saveError={upsertSelf.error}
+              onFullNameChange={(next) => {
+                setIdentityValidationError(null)
+                setNameDraft(next)
+              }}
+              onEmailsChange={(next) => {
+                setIdentityValidationError(null)
+                setEmailsDraft(next)
+              }}
+              saveError={identityValidationError ?? upsertSelf.error}
               onSubmit={() => void handlePrimaryAction()}
             />
           ) : null}

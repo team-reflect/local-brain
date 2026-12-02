@@ -52,12 +52,16 @@ function normalizeUniqueEmails(emails?: readonly string[]): string[] {
 }
 
 /**
- * Create or update the brain's single `is_self = 1` person profile and ensure
- * all provided email handles exist in `person_emails`.
+ * Create or update the brain's single `is_self = 1` person profile and sync
+ * provided email handles in `person_emails`.
  *
- * Existing contact handles on the self profile are preserved; when emails are
- * provided, the first unique normalized email becomes `people.primary_email`
- * and the single `is_primary = 1` handle in `person_emails`.
+ * - When `emails` is omitted (`undefined`), existing `primary_email` and
+ *   `person_emails` rows are left unchanged.
+ * - When `emails` is an explicit empty array (`[]`), `people.primary_email` is
+ *   cleared to `null` and stored `person_emails` rows for self are removed.
+ * - When `emails` is non-empty, existing handles are preserved while missing
+ *   handles are inserted and the first unique normalized email becomes
+ *   `people.primary_email` and the single `is_primary = 1` handle.
  */
 export function upsertSelfProfile(
   input: UpsertSelfProfileInput,
@@ -71,6 +75,7 @@ async function runUpsertSelfProfile(
   expectedIdentity?: DatabaseIdentity,
 ): Promise<UpsertSelfProfileResult> {
   const fullName = squish(requireText('full name', input.fullName))
+  const emailsProvided = input.emails !== undefined
   const emails = normalizeUniqueEmails(input.emails)
   const primaryEmail = emails[0] ?? null
 
@@ -106,7 +111,7 @@ async function runUpsertSelfProfile(
     return planned.id
   }
 
-  const patch = primaryEmail !== null ? { fullName, primaryEmail } : { fullName }
+  const patch = emailsProvided ? { fullName, primaryEmail } : { fullName }
   const plannedUpdate = await planPersonUpdate(existing.id, patch, identity)
   if (!plannedUpdate) {
     throw new Error(`Self profile ${existing.id} no longer exists`)
@@ -114,7 +119,9 @@ async function runUpsertSelfProfile(
 
   const statements: Compilable[] = [...plannedUpdate.statements]
 
-  if (emails.length > 0 && primaryEmail !== null) {
+  if (emailsProvided && emails.length === 0) {
+    statements.push(db.deleteFrom('personEmails').where('personId', '=', existing.id))
+  } else if (emails.length > 0 && primaryEmail !== null) {
     const currentEmails = await dbForDatabase(identity)
       .selectFrom('personEmails')
       .select(['id', 'normalizedEmail', 'isPrimary'])

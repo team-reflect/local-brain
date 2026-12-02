@@ -489,6 +489,22 @@ describe('FirstRun guided onboarding', () => {
     )
   })
 
+  it('blocks advancing from Step 1 with a validation error when emails are edited with a blank name', async () => {
+    installOnboardingBridge()
+    renderWithProviders(<FirstRun />)
+
+    await screen.findByText('Who does this brain belong to?')
+    fireEvent.change(screen.getByLabelText('Your email address(es)'), {
+      target: { value: 'maya@example.org' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+
+    expect(
+      await screen.findByText('Enter your full name to save your identity details.'),
+    ).toBeDefined()
+    expect(screen.getByText('Who does this brain belong to?')).toBeDefined()
+  })
+
   it('does not report First sync detected when only empty seeded sources (count 0) exist', async () => {
     installOnboardingBridge({
       cliState: 'current',

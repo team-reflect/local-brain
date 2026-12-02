@@ -21,7 +21,8 @@ Run against a clean brain root (e.g. `BRAIN_ROOT=$(mktemp -d)`).
 
 - [ ] First run shows the brain folder chooser before any database is opened.
 - [ ] Selecting a folder creates `brain.sqlite`, `assets/`, and `.local-brain/`.
-- [ ] Welcome appears after a brain opens; "Get started" dismisses it once.
+- [ ] "Set up Local Brain" guided onboarding appears after a brain opens; stepping
+      through with "Continue" / "Open Today" (or clicking "Skip for now") dismisses it once.
 - [ ] Import a document and an interaction (paste + file path).
 - [ ] Extraction: with a AI provider set, a meeting yields people/org/task/memory;
       without, capture still works (extraction no-ops).

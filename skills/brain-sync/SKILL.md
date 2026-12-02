@@ -147,15 +147,24 @@ note any remaining unembedded chunks in the run report.
 
 ## Stage 2: Focused Delta Synthesis, Hygiene, and Daily Brief
 
-### 1. Inspect Deltas and Today Context
+### 1. Inspect Deltas, Incomplete Imports, and Today Context
 
 Pull the exact records that changed since the previous sync watermark (or
-`RUN_START` for just-imported items) alongside current Today context:
+`RUN_START` for just-imported items), check for recent incomplete imports left
+unfinished by an interrupted earlier run, and load current Today context:
 
 ```bash
 brain --brain "$BRAIN_ROOT" --json changes --since <watermark> --limit 100
+brain --brain "$BRAIN_ROOT" --json import audit --limit 100
 brain --brain "$BRAIN_ROOT" --json today
 ```
+
+Include any incomplete records surfaced by `import audit` in your Stage 2
+synthesis and finalization pass. Note that `import-context` watermarks track
+the latest interaction timestamp (`occurred_at`/`created_at`) rather than
+import time, and `import audit --limit 100` is bounded to recent records and
+omits unfinalized records whose stage checks already pass — record any
+remaining coverage gaps in the run report.
 
 ### 2. Extract High-Signal Commitments and Durable Memories
 

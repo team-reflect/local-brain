@@ -160,28 +160,50 @@ describe('upsertSelfProfile (real SQLite)', () => {
     expect(await getSelf()).toBeUndefined()
   })
 
-  it('serializes overlapping saves so primaryEmail and person_emails stay consistent', async () => {
+  it('clears primaryEmail and stored person_emails when emails is explicitly empty', async () => {
     const id = await upsertSelfProfile({
       fullName: 'Maya Chen',
       emails: ['maya@example.org', 'maya@work.example.com'],
     })
 
+    await upsertSelfProfile({ fullName: 'Maya Chen', emails: [] })
+
+    const self = await getSelf()
+    expect(self?.id).toBe(id)
+    expect(self?.primaryEmail).toBeNull()
+    expect(await listPersonEmails(id)).toEqual([])
+  })
+
+  it('serializes overlapping saves with distinct primaries and new handles consistently', async () => {
+    const id = await upsertSelfProfile({
+      fullName: 'Maya Chen',
+      emails: ['initial@example.org'],
+    })
+
     await Promise.all([
       upsertSelfProfile({
         fullName: 'Maya Chen',
-        emails: ['maya@work.example.com', 'maya@example.org'],
+        emails: ['alpha@example.org', 'extra-one@example.org'],
       }),
       upsertSelfProfile({
         fullName: 'Maya Chen',
-        emails: ['maya@example.org', 'maya@work.example.com'],
+        emails: ['beta@example.org', 'extra-two@example.org'],
       }),
     ])
 
     const self = await getSelf()
     const emails = await listPersonEmails(id)
-    expect(self?.primaryEmail).toBe('maya@example.org')
-    expect(emails.filter((row) => row.isPrimary === 1).map((row) => row.normalizedEmail)).toEqual([
-      'maya@example.org',
+    const primaryRows = emails.filter((row) => row.isPrimary === 1)
+
+    expect(self?.primaryEmail).toBe('beta@example.org')
+    expect(primaryRows).toHaveLength(1)
+    expect(primaryRows[0]?.normalizedEmail).toBe(self?.primaryEmail)
+    expect(emails.map((row) => row.normalizedEmail).sort()).toEqual([
+      'alpha@example.org',
+      'beta@example.org',
+      'extra-one@example.org',
+      'extra-two@example.org',
+      'initial@example.org',
     ])
   })
 })
