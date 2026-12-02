@@ -2,32 +2,58 @@ import { useState, type ReactNode } from 'react'
 import { isOpenTaskStatus, type LinkedRecord, type LinkedTask } from '@local-brain/core'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { Section } from '../section'
+import {
+  TaskCompletionFeedback,
+  TaskCompletionFeedbackProvider,
+  useTaskCompletionFeedback,
+} from '../task-completion-feedback'
 import { TaskList } from '../tasks'
 
-/** Active-first linked tasks for Smart Dossiers with completed tasks collapsed by default. */
-export function DossierTasksSection({
-  title = 'Active tasks',
-  tasks,
-  onUnlink,
-  onOpenTask,
-}: {
+interface DossierTasksSectionProps {
   title?: string
   tasks: readonly LinkedTask[]
   onUnlink?: (record: LinkedRecord) => void
   onOpenTask?: (task: LinkedTask) => void
-}): ReactNode {
-  const [showCompleted, setShowCompleted] = useState(false)
-  if (tasks.length === 0) return null
+}
 
-  const activeTasks = tasks.filter((task) => isOpenTaskStatus(task.status))
-  const completedTasks = tasks.filter((task) => !isOpenTaskStatus(task.status))
+/** Active-first linked tasks for Smart Dossiers with completed tasks collapsed by default. */
+export function DossierTasksSection(props: DossierTasksSectionProps): ReactNode {
+  if (props.tasks.length === 0) return null
+
+  return (
+    <TaskCompletionFeedbackProvider>
+      <DossierTasksSectionContent {...props} />
+    </TaskCompletionFeedbackProvider>
+  )
+}
+
+function DossierTasksSectionContent({
+  title = 'Active tasks',
+  tasks,
+  onUnlink,
+  onOpenTask,
+}: DossierTasksSectionProps): ReactNode {
+  const [showCompleted, setShowCompleted] = useState(false)
+  const feedback = useTaskCompletionFeedback()
+  const completingIds = feedback?.completingIds
+
+  const activeTasks = tasks.filter(
+    (task) => isOpenTaskStatus(task.status) || Boolean(completingIds?.has(task.id)),
+  )
+  const completedTasks = tasks.filter(
+    (task) => !isOpenTaskStatus(task.status) && !completingIds?.has(task.id),
+  )
 
   return (
     <Section title={activeTasks.length > 0 ? title : 'Tasks'}>
       <div className="flex flex-col gap-2">
+        <TaskCompletionFeedback />
+
         {activeTasks.length > 0 ? (
           <TaskList
             tasks={activeTasks}
+            completingIds={completingIds}
+            exitOnComplete
             {...(onOpenTask ? { onOpen: onOpenTask } : {})}
             {...(onUnlink ? { onUnlink } : {})}
           />

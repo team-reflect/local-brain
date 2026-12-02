@@ -14,15 +14,21 @@ function isWaitingTask(task: Pick<LinkedTask, 'status'>): boolean {
 }
 
 /** Sort project tasks: overdue first, then due soonest, then open, then waiting, with session-completed last. */
-export function sortActiveProjectTasks(tasks: readonly LinkedTask[], today: string): LinkedTask[] {
+export function sortActiveProjectTasks(
+  tasks: readonly LinkedTask[],
+  today: string,
+  completingIds?: ReadonlySet<string>,
+): LinkedTask[] {
   const rank = (task: LinkedTask): number => {
     const due = task.dueAt?.slice(0, 10) ?? null
     if (due !== null && due < today) return 0
     if (due !== null) return 1
     return isWaitingTask(task) ? 3 : 2
   }
+  const isEffectivelyDone = (task: LinkedTask): boolean =>
+    !isOpenTaskStatus(task.status) && !completingIds?.has(task.id)
   return [...tasks].sort((a, b) => {
-    const doneDiff = Number(!isOpenTaskStatus(a.status)) - Number(!isOpenTaskStatus(b.status))
+    const doneDiff = Number(isEffectivelyDone(a)) - Number(isEffectivelyDone(b))
     if (doneDiff !== 0) return doneDiff
     const rankDiff = rank(a) - rank(b)
     if (rankDiff !== 0) return rankDiff
@@ -44,6 +50,7 @@ export function ProjectActiveTasksCard({
   tasks,
   today,
   referenceYear,
+  completingIds,
   onAddTask,
   onOpenTask,
   onUnlink,
@@ -51,6 +58,7 @@ export function ProjectActiveTasksCard({
   tasks: readonly LinkedTask[]
   today: string
   referenceYear: number
+  completingIds?: ReadonlySet<string> | undefined
   onAddTask: () => void
   onOpenTask: (id: string) => void
   onUnlink: (record: LinkedRecord) => void
@@ -79,14 +87,19 @@ export function ProjectActiveTasksCard({
       ) : (
         <ul className="divide-y divide-border/60 p-1.5">
           {tasks.map((task) => {
-            const completed = !isOpenTaskStatus(task.status)
+            const isCompleting = Boolean(completingIds?.has(task.id))
+            const completed = !isOpenTaskStatus(task.status) || isCompleting
             const dueDate = task.dueAt?.slice(0, 10) ?? null
             const scheduledDate = task.scheduledFor?.slice(0, 10) ?? null
             const overdue = dueDate !== null && dueDate < today && !completed
             return (
               <li
                 key={task.id}
-                className="group flex min-h-9 items-center gap-2 rounded-lg px-2.5 py-1 transition-colors hover:bg-secondary/60"
+                data-completing={isCompleting ? 'true' : undefined}
+                className={cn(
+                  'group flex min-h-9 items-center gap-2 rounded-lg px-2.5 py-1 transition-colors hover:bg-secondary/60',
+                  isCompleting && 'lb-row-completing-wash',
+                )}
               >
                 <TaskCompletionControl id={task.id} title={task.title} status={task.status} />
                 <button
@@ -95,14 +108,20 @@ export function ProjectActiveTasksCard({
                   className="flex min-w-0 flex-1 items-center justify-between gap-3 py-1 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                 >
                   <span
+                    data-completed={completed ? 'true' : 'false'}
                     className={cn(
-                      'truncate text-foreground',
-                      completed && 'text-muted-foreground line-through',
+                      'lb-task-title-strike inline-block max-w-full truncate align-bottom text-foreground',
+                      completed && 'text-muted-foreground',
                     )}
                   >
                     {task.title}
                   </span>
-                  <span className="flex shrink-0 items-center gap-2">
+                  <span
+                    className={cn(
+                      'flex shrink-0 items-center gap-2 transition-opacity duration-200',
+                      isCompleting && 'opacity-60',
+                    )}
+                  >
                     {dueDate ? (
                       <span
                         className={cn(

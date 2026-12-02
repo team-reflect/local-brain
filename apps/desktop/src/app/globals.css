@@ -156,6 +156,239 @@
   border: 1px solid hsl(var(--border) / 0.75);
 }
 
+/* ============================================================================
+ * Tactile Task Check-Off Motion (GPU-Composited Keyframes & Utilities)
+ * ============================================================================ */
+
+@keyframes lb-check-pop {
+  0% {
+    transform: scale(0.88);
+  }
+  40% {
+    transform: scale(1.14);
+  }
+  72% {
+    transform: scale(0.97);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes lb-check-draw {
+  0% {
+    stroke-dashoffset: 12;
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes lb-check-halo {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.65;
+  }
+  55% {
+    opacity: 0.28;
+  }
+  100% {
+    transform: scale(2.05);
+    opacity: 0;
+  }
+}
+
+@keyframes lb-check-spark {
+  0% {
+    transform: translate(-50%, -50%) translate3d(0, 0, 0) rotate(var(--lb-rot, 0deg)) scale(0.5);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.95;
+  }
+  65% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translate(-50%, -50%) translate3d(var(--lb-sx), var(--lb-sy), 0)
+      rotate(var(--lb-rot, 0deg)) scale(0.25);
+    opacity: 0;
+  }
+}
+
+@keyframes lb-row-complete-wash {
+  0% {
+    background-color: hsl(var(--primary) / 0.065);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes lb-row-complete-wash-dark {
+  0% {
+    background-color: hsl(var(--primary) / 0.095);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes lb-row-complete-exit {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -3px, 0);
+  }
+}
+
+@layer components {
+  .lb-task-checkbox {
+    border-color: hsl(var(--muted-foreground) / 0.35);
+    background-color: hsl(var(--card) / 0.8);
+    transition:
+      transform 140ms cubic-bezier(0.23, 1, 0.32, 1),
+      background-color 140ms cubic-bezier(0.23, 1, 0.32, 1),
+      border-color 140ms cubic-bezier(0.23, 1, 0.32, 1),
+      box-shadow 140ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .dark .lb-task-checkbox {
+    border-color: hsl(var(--muted-foreground) / 0.4);
+    background-color: hsl(var(--card) / 0.6);
+  }
+
+  .lb-task-checkbox:not(:disabled):active {
+    transform: scale(0.9);
+    transition-duration: 90ms;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .lb-task-checkbox:not(:disabled)[data-state='unchecked']:hover {
+      border-color: hsl(var(--primary) / 0.7);
+      background-color: hsl(var(--primary) / 0.06);
+      box-shadow: 0 0 0 3px hsl(var(--primary) / 0.1);
+    }
+
+    .dark .lb-task-checkbox:not(:disabled)[data-state='unchecked']:hover {
+      border-color: hsl(var(--primary) / 0.7);
+      background-color: hsl(var(--primary) / 0.11);
+    }
+
+    .lb-task-checkbox:not(:disabled)[data-state='checked']:hover {
+      filter: brightness(1.05);
+    }
+  }
+
+  .lb-task-checkbox[data-just-checked='true'] {
+    animation: lb-check-pop 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    will-change: transform;
+  }
+
+  .lb-check-path {
+    stroke-dasharray: none;
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+
+  .lb-task-checkbox[data-just-checked='true'] .lb-check-path {
+    stroke-dasharray: 12;
+    stroke-dashoffset: 12;
+    animation: lb-check-draw 200ms cubic-bezier(0.22, 1, 0.36, 1) 35ms forwards;
+  }
+
+  .lb-check-halo {
+    animation: lb-check-halo 360ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    will-change: transform, opacity;
+  }
+
+  .lb-check-spark {
+    animation: lb-check-spark 340ms cubic-bezier(0.16, 1, 0.3, 1) 20ms forwards;
+    will-change: transform, opacity;
+  }
+
+  .lb-row-completing-wash {
+    animation: lb-row-complete-wash 280ms cubic-bezier(0.23, 1, 0.32, 1) forwards;
+  }
+
+  .dark .lb-row-completing-wash {
+    animation-name: lb-row-complete-wash-dark;
+  }
+
+  .lb-row-completing-exit {
+    animation:
+      lb-row-complete-wash 280ms cubic-bezier(0.23, 1, 0.32, 1) both,
+      lb-row-complete-exit 180ms cubic-bezier(0.23, 1, 0.32, 1) 280ms forwards;
+    will-change: transform, opacity;
+  }
+
+  .dark .lb-row-completing-exit {
+    animation-name: lb-row-complete-wash-dark, lb-row-complete-exit;
+  }
+
+  .lb-task-title-strike {
+    position: relative;
+    transition:
+      color 220ms cubic-bezier(0.23, 1, 0.32, 1),
+      opacity 220ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .lb-task-title-strike::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 53%;
+    height: 1px;
+    background: currentColor;
+    opacity: 0.65;
+    transform-origin: left center;
+    transform: scaleX(0);
+    pointer-events: none;
+    transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1) 0ms;
+  }
+
+  .lb-task-title-strike[data-completed='true']::after {
+    transform: scaleX(1);
+    transition: transform 240ms cubic-bezier(0.23, 1, 0.32, 1) 40ms;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .lb-check-halo,
+    .lb-check-sparks {
+      display: none !important;
+    }
+
+    .lb-task-checkbox:not(:disabled):active {
+      transform: none !important;
+    }
+
+    .lb-task-checkbox[data-just-checked='true'] {
+      animation: none !important;
+    }
+
+    .lb-task-checkbox[data-just-checked='true'] .lb-check-path {
+      animation: none !important;
+      stroke-dasharray: none !important;
+      stroke-dashoffset: 0 !important;
+      opacity: 1 !important;
+    }
+
+    .lb-row-completing-wash,
+    .lb-row-completing-exit {
+      animation: none !important;
+    }
+  }
+}
+
 /*
  * Local Brain "Obsidian & Warm Paper" design-system tokens.
  *
@@ -626,8 +859,10 @@ html.dark[data-window-focused='false'] {
     *,
     *::before,
     *::after {
+      animation-delay: 0ms !important;
       animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;
+      transition-delay: 0ms !important;
       transition-duration: 0.01ms !important;
       scroll-behavior: auto !important;
     }

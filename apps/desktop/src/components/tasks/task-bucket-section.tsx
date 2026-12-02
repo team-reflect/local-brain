@@ -20,6 +20,11 @@ export function TaskBucketSection({
   onToggleExpanded?: () => void
   headerAction?: ReactNode
 }): ReactNode {
+  const badgeCount =
+    tableProps.exitOnComplete && tableProps.completingIds && tableProps.completingIds.size > 0
+      ? tableProps.tasks.filter((task) => !tableProps.completingIds?.has(task.id)).length
+      : tableProps.tasks.length
+
   return (
     <section
       aria-label={title}
@@ -62,7 +67,7 @@ export function TaskBucketSection({
           <div className="flex items-center gap-2">
             <h2 className="text-xs font-semibold tracking-tight text-foreground">{title}</h2>
             <span className="tabular-nums rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
-              {tableProps.tasks.length}
+              {badgeCount}
             </span>
           </div>
         )}
