@@ -122,6 +122,28 @@ describe('selectNeedsAttentionTasks & groupActiveTasks', () => {
     expect(buckets.noDueDate.map((item) => item.id)).toEqual(['undated'])
     expect(buckets.overdue.map((item) => item.id)).toEqual(['overdue-nov', 'overdue-aug'])
   })
+
+  it('preserves pre-completion list order when a completing undated task gets a newer updatedAt', () => {
+    const top = task('top', { updatedAt: '2026-11-28T10:00:00.000Z' })
+    const middle = task('middle', { updatedAt: '2026-11-27T10:00:00.000Z' })
+    const bottomCompleted = task('bottom', {
+      status: 'done',
+      updatedAt: '2026-12-02T18:00:00.000Z',
+    })
+    const snapshots = new Map([['bottom', { updatedAt: '2026-11-26T10:00:00.000Z' }]])
+
+    const buckets = groupActiveTasks([top, middle, bottomCompleted], '2026-11-29', snapshots)
+    expect(buckets.noDueDate.map((item) => item.id)).toEqual(['top', 'middle', 'bottom'])
+
+    const needsAttention = selectNeedsAttentionTasks(
+      [top, middle, bottomCompleted],
+      '2026-11-29',
+      8,
+      snapshots,
+    )
+    expect(needsAttention.totalCount).toBe(2)
+    expect(needsAttention.items.map((item) => item.id)).toEqual(['top', 'middle', 'bottom'])
+  })
 })
 
 describe('date, snooze, and greeting helpers', () => {

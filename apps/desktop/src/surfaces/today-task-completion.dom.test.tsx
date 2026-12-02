@@ -45,4 +45,56 @@ describe('TodaySurface task completion', () => {
     expect(alert.textContent).toContain('Could not complete Email the launch notes: Write failed')
     expect(await screen.findByRole('checkbox', { name: 'Complete Email the launch notes' })).not.toBeNull()
   })
+
+  it('keeps an undated Needs Attention row in place during the linger instead of reordering the card', async () => {
+    const writes = installMutableTaskBridge({
+      tasks: [
+        rawTaskRow({
+          id: 'n-top',
+          title: 'First undated task',
+          due_at: null,
+          updated_at: '2026-11-28T10:00:00.000Z',
+        }),
+        rawTaskRow({
+          id: 'n-mid',
+          title: 'Second undated task',
+          due_at: null,
+          updated_at: '2026-11-27T10:00:00.000Z',
+        }),
+        rawTaskRow({
+          id: 'n-bot',
+          title: 'Third undated task',
+          due_at: null,
+          updated_at: '2026-11-26T10:00:00.000Z',
+        }),
+      ],
+    })
+    renderWithProviders(<TodaySurface />)
+
+    const thirdCheckbox = await screen.findByRole('checkbox', {
+      name: 'Complete Third undated task',
+    })
+    const cardTitles = (): string[] =>
+      Array.from(
+        document.querySelectorAll('section[aria-label="Needs attention"] ul > li'),
+      ).map((li) => (li.querySelector('button:not([role="checkbox"])')?.textContent ?? '').trim())
+
+    expect(cardTitles()).toEqual([
+      'First undated task',
+      'Second undated task',
+      'Third undated task',
+    ])
+
+    fireEvent.click(thirdCheckbox)
+    await waitFor(() => expect(writes).toHaveLength(1))
+
+    // During the 460ms completion linger, order must stay identical until the row exits.
+    expect(cardTitles()).toEqual([
+      'First undated task',
+      'Second undated task',
+      'Third undated task',
+    ])
+
+    await waitFor(() => expect(cardTitles()).toEqual(['First undated task', 'Second undated task']))
+  })
 })

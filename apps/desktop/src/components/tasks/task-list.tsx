@@ -12,6 +12,7 @@ export interface TaskListItem {
   id: string
   title: string
   status: string
+  updatedAt?: string | null
   dueAt?: string | null
   scheduledFor?: string | null
   projectName?: string | null
@@ -125,7 +126,12 @@ export function TaskList<T extends TaskListItem>({
               isCompleting && (exitOnComplete ? 'lb-row-completing-exit' : 'lb-row-completing-wash'),
             )}
           >
-            <TaskCompletionControl id={task.id} title={task.title} status={task.status} />
+            <TaskCompletionControl
+              id={task.id}
+              title={task.title}
+              status={task.status}
+              updatedAt={task.updatedAt ?? undefined}
+            />
             <button
               type="button"
               onClick={() => {

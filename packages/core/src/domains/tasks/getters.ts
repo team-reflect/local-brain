@@ -47,7 +47,10 @@ export async function listTasks(options: ListTasksOptions = {}): Promise<TaskLis
   if (options.projectId !== undefined) {
     query = query.where('tasks.projectId', '=', options.projectId)
   }
-  query = query.orderBy(sql<boolean>`"tasks"."due_at" IS NULL`, 'asc').orderBy('tasks.dueAt', 'asc')
+  query = query
+    .orderBy(sql<boolean>`"tasks"."due_at" IS NULL`, 'asc')
+    .orderBy('tasks.dueAt', 'asc')
+    .orderBy('tasks.id', 'asc')
   if (options.limit !== undefined) {
     query = query.limit(options.limit)
   }

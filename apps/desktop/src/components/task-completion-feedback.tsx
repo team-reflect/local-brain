@@ -20,13 +20,19 @@ export interface TaskCompletionFailure {
   message: string
 }
 
+export interface CompletingTaskSnapshot {
+  status: string
+  updatedAt?: string | undefined
+}
+
 interface TaskCompletionFeedbackContextValue {
   failures: readonly TaskCompletionFailure[]
   reportFailure: (failure: TaskCompletionFailure) => void
   clearFailure: (taskId: string) => void
   completingIds: ReadonlySet<string>
   completingStatuses: ReadonlyMap<string, string>
-  markCompleting: (taskId: string, previousStatus?: string) => void
+  completingSnapshots: ReadonlyMap<string, CompletingTaskSnapshot>
+  markCompleting: (taskId: string, snapshot?: string | CompletingTaskSnapshot) => void
   clearCompleting: (taskId: string) => void
   clearAllCompleting: () => void
 }
@@ -37,18 +43,26 @@ function prefersReducedMotion(): boolean {
   return globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 }
 
-/** Keep completion failures and brief completing-linger ids scoped to a task surface. */
+/** Keep completion failures and brief completing-linger snapshots scoped to a task surface. */
 export function TaskCompletionFeedbackProvider({ children }: { children: ReactNode }): ReactNode {
   const [failures, setFailures] = useState<TaskCompletionFailure[]>([])
-  const [completingStatuses, setCompletingStatuses] = useState<ReadonlyMap<string, string>>(
-    () => new Map(),
-  )
+  const [completingSnapshots, setCompletingSnapshots] = useState<
+    ReadonlyMap<string, CompletingTaskSnapshot>
+  >(() => new Map())
   const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
 
   const completingIds = useMemo<ReadonlySet<string>>(
-    () => new Set(completingStatuses.keys()),
-    [completingStatuses],
+    () => new Set(completingSnapshots.keys()),
+    [completingSnapshots],
   )
+
+  const completingStatuses = useMemo<ReadonlyMap<string, string>>(() => {
+    const map = new Map<string, string>()
+    for (const [id, snapshot] of completingSnapshots) {
+      map.set(id, snapshot.status)
+    }
+    return map
+  }, [completingSnapshots])
 
   useEffect(() => {
     const timers = timersRef.current
@@ -75,7 +89,7 @@ export function TaskCompletionFeedbackProvider({ children }: { children: ReactNo
       clearTimeout(existing)
       timersRef.current.delete(taskId)
     }
-    setCompletingStatuses((current) => {
+    setCompletingSnapshots((current) => {
       if (!current.has(taskId)) return current
       const next = new Map(current)
       next.delete(taskId)
@@ -86,35 +100,52 @@ export function TaskCompletionFeedbackProvider({ children }: { children: ReactNo
   const clearAllCompleting = useCallback((): void => {
     for (const timer of timersRef.current.values()) clearTimeout(timer)
     timersRef.current.clear()
-    setCompletingStatuses((current) => (current.size === 0 ? current : new Map()))
+    setCompletingSnapshots((current) => (current.size === 0 ? current : new Map()))
   }, [])
 
-  const markCompleting = useCallback((taskId: string, previousStatus = 'open'): void => {
-    if (prefersReducedMotion()) return
+  const markCompleting = useCallback(
+    (taskId: string, snapshot?: string | CompletingTaskSnapshot): void => {
+      if (prefersReducedMotion()) return
 
-    const existing = timersRef.current.get(taskId)
-    if (existing !== undefined) {
-      clearTimeout(existing)
-    }
+      const normalized: CompletingTaskSnapshot =
+        typeof snapshot === 'string'
+          ? { status: snapshot }
+          : snapshot
+            ? { status: snapshot.status, updatedAt: snapshot.updatedAt }
+            : { status: 'open' }
 
-    setCompletingStatuses((current) => {
-      if (current.get(taskId) === previousStatus) return current
-      const next = new Map(current)
-      next.set(taskId, previousStatus)
-      return next
-    })
+      const existing = timersRef.current.get(taskId)
+      if (existing !== undefined) {
+        clearTimeout(existing)
+      }
 
-    const timer = setTimeout(() => {
-      timersRef.current.delete(taskId)
-      setCompletingStatuses((current) => {
-        if (!current.has(taskId)) return current
+      setCompletingSnapshots((current) => {
+        const prev = current.get(taskId)
+        if (
+          prev &&
+          prev.status === normalized.status &&
+          prev.updatedAt === normalized.updatedAt
+        ) {
+          return current
+        }
         const next = new Map(current)
-        next.delete(taskId)
+        next.set(taskId, normalized)
         return next
       })
-    }, COMPLETION_EXIT_LINGER_MS)
-    timersRef.current.set(taskId, timer)
-  }, [])
+
+      const timer = setTimeout(() => {
+        timersRef.current.delete(taskId)
+        setCompletingSnapshots((current) => {
+          if (!current.has(taskId)) return current
+          const next = new Map(current)
+          next.delete(taskId)
+          return next
+        })
+      }, COMPLETION_EXIT_LINGER_MS)
+      timersRef.current.set(taskId, timer)
+    },
+    [],
+  )
 
   const value = useMemo<TaskCompletionFeedbackContextValue>(
     () => ({
@@ -123,6 +154,7 @@ export function TaskCompletionFeedbackProvider({ children }: { children: ReactNo
       clearFailure,
       completingIds,
       completingStatuses,
+      completingSnapshots,
       markCompleting,
       clearCompleting,
       clearAllCompleting,
@@ -132,6 +164,7 @@ export function TaskCompletionFeedbackProvider({ children }: { children: ReactNo
       clearCompleting,
       clearFailure,
       completingIds,
+      completingSnapshots,
       completingStatuses,
       failures,
       markCompleting,

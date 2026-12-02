@@ -43,6 +43,13 @@ export interface FormattedDueDate {
   isOverdue: boolean
 }
 
+/** Pre-completion sort hint so lingering rows keep their exact list order while animating out. */
+export interface TaskCompletionSortHint {
+  updatedAt?: string | undefined
+}
+
+type CompletingTaskRetain = ReadonlySet<string> | ReadonlyMap<string, TaskCompletionSortHint>
+
 /** Return true when a task is completed or cancelled. */
 export function isTerminalTaskStatus(status: string): boolean {
   return status === 'done' || status === 'cancelled' || status === 'canceled'
@@ -69,23 +76,25 @@ export function groupTodayTasks(tasks: readonly Task[], today: string): TodayTas
     groups.open.push(task)
   }
 
-  groups.due.sort((a, b) => compareNullableDates(a.dueAt, b.dueAt))
-  groups.scheduled.sort((a, b) => compareNullableDates(a.scheduledFor, b.scheduledFor))
-  groups.waiting.sort((a, b) => compareNullableDates(a.dueAt, b.dueAt))
+  groups.due.sort((a, b) => compareNullableDatesThenId(a.dueAt, b.dueAt, a.id, b.id))
+  groups.scheduled.sort((a, b) =>
+    compareNullableDatesThenId(a.scheduledFor, b.scheduledFor, a.id, b.id),
+  )
+  groups.waiting.sort((a, b) => compareNullableDatesThenId(a.dueAt, b.dueAt, a.id, b.id))
   return groups
 }
 
 /**
  * Select high-signal active (non-waiting) tasks for Today's "Needs Attention" rail:
  * due today/soon (within 7 days) and overdue tasks first, then scheduled and open tasks.
- * Optionally retains freshly completing task ids in `items` while keeping `totalCount`
- * equal to the true open task count.
+ * Optionally retains freshly completing tasks in `items` at their pre-completion sort
+ * position while keeping `totalCount` equal to the true open task count.
  */
 export function selectNeedsAttentionTasks(
   tasks: readonly Task[],
   today: string,
   limit = 8,
-  retainIds?: ReadonlySet<string>,
+  retaining?: CompletingTaskRetain,
 ): { items: Task[]; totalCount: number } {
   const soonCutoff = addDaysToIsoDate(today, 7)
   const dueSoon: Task[] = []
@@ -96,7 +105,7 @@ export function selectNeedsAttentionTasks(
 
   for (const task of tasks) {
     const isTerminal = isTerminalTaskStatus(task.status)
-    const isRetained = isTerminal && Boolean(retainIds?.has(task.id))
+    const isRetained = isTerminal && Boolean(retaining?.has(task.id))
     if (isTerminal && !isRetained) continue
     if (task.status === 'waiting' || task.status === 'blocked') continue
     if (!isTerminal) openCount += 1
@@ -122,11 +131,11 @@ export function selectNeedsAttentionTasks(
     other.push(task)
   }
 
-  dueSoon.sort((a, b) => compareNullableDates(a.dueAt, b.dueAt))
+  dueSoon.sort((a, b) => compareNullableDatesThenId(a.dueAt, b.dueAt, a.id, b.id))
   // Most recent overdue first so yesterday's slip surfaces above ancient backlog.
-  overdue.sort((a, b) => compareNullableDates(b.dueAt, a.dueAt))
-  scheduled.sort((a, b) => compareNullableDates(a.scheduledFor, b.scheduledFor))
-  other.sort((a, b) => comparePriorityThenUpdated(a, b))
+  overdue.sort((a, b) => compareNullableDatesThenId(b.dueAt, a.dueAt, a.id, b.id))
+  scheduled.sort((a, b) => compareNullableDatesThenId(a.scheduledFor, b.scheduledFor, a.id, b.id))
+  other.sort((a, b) => comparePriorityThenUpdated(a, b, retaining))
 
   const ordered = [...dueSoon, ...overdue, ...scheduled, ...other]
   return {
@@ -138,8 +147,14 @@ export function selectNeedsAttentionTasks(
 /**
  * Bucket active tasks into Due Soon & This Week, Upcoming, No Due Date, and
  * a separate Overdue Backlog so imminent deadlines stay at the top.
+ * Optionally preserves pre-completion `updatedAt` timestamps for lingering tasks
+ * so checked-off rows stay in place while fading out.
  */
-export function groupActiveTasks(tasks: readonly Task[], today: string): ActiveTaskBuckets {
+export function groupActiveTasks(
+  tasks: readonly Task[],
+  today: string,
+  retaining?: CompletingTaskRetain,
+): ActiveTaskBuckets {
   const soonCutoff = addDaysToIsoDate(today, 7)
   const buckets: ActiveTaskBuckets = {
     dueSoon: [],
@@ -175,20 +190,24 @@ export function groupActiveTasks(tasks: readonly Task[], today: string): ActiveT
   }
 
   buckets.dueSoon.sort((a, b) =>
-    compareNullableDates(
+    compareNullableDatesThenId(
       isoDatePrefix(a.dueAt) ?? isoDatePrefix(a.scheduledFor),
       isoDatePrefix(b.dueAt) ?? isoDatePrefix(b.scheduledFor),
+      a.id,
+      b.id,
     ),
   )
   buckets.upcoming.sort((a, b) =>
-    compareNullableDates(
+    compareNullableDatesThenId(
       isoDatePrefix(a.dueAt) ?? isoDatePrefix(a.scheduledFor),
       isoDatePrefix(b.dueAt) ?? isoDatePrefix(b.scheduledFor),
+      a.id,
+      b.id,
     ),
   )
-  buckets.noDueDate.sort(comparePriorityThenUpdated)
+  buckets.noDueDate.sort((a, b) => comparePriorityThenUpdated(a, b, retaining))
   // Most recently overdue first so fresh misses are easiest to spot and snooze.
-  buckets.overdue.sort((a, b) => compareNullableDates(b.dueAt, a.dueAt))
+  buckets.overdue.sort((a, b) => compareNullableDatesThenId(b.dueAt, a.dueAt, a.id, b.id))
 
   return buckets
 }
@@ -256,9 +275,33 @@ function compareNullableDates(a: string | null, b: string | null): number {
   return a.localeCompare(b)
 }
 
-function comparePriorityThenUpdated(a: Task, b: Task): number {
+function compareNullableDatesThenId(
+  a: string | null,
+  b: string | null,
+  aId: string,
+  bId: string,
+): number {
+  const diff = compareNullableDates(a, b)
+  return diff !== 0 ? diff : aId.localeCompare(bId)
+}
+
+function effectiveUpdatedAt(task: Task, retaining?: CompletingTaskRetain): string {
+  if (retaining instanceof Map) {
+    return retaining.get(task.id)?.updatedAt ?? task.updatedAt
+  }
+  return task.updatedAt
+}
+
+function comparePriorityThenUpdated(
+  a: Task,
+  b: Task,
+  retaining?: CompletingTaskRetain,
+): number {
   const prioA = a.priority ?? Number.MAX_SAFE_INTEGER
   const prioB = b.priority ?? Number.MAX_SAFE_INTEGER
   if (prioA !== prioB) return prioA - prioB
-  return b.updatedAt.localeCompare(a.updatedAt)
+  const updatedDiff = effectiveUpdatedAt(b, retaining).localeCompare(
+    effectiveUpdatedAt(a, retaining),
+  )
+  return updatedDiff !== 0 ? updatedDiff : a.id.localeCompare(b.id)
 }

@@ -114,7 +114,7 @@ async function linkedTasks(
     inner join ${sql.id(joinTable)} on ${sql.id(joinTable, 'task_id')} = "tasks"."id"
     where ${sql.id(joinTable, filterColumn)} = ${recordId}
       and "tasks"."archived_at" is null
-    order by "tasks"."title" asc
+    order by "tasks"."title" asc, "tasks"."id" asc
   `.execute(db)
   return asTaskLinks(rows.rows)
 }
@@ -221,6 +221,7 @@ export async function getProjectLinks(projectId: string): Promise<ProjectLinks> 
       .where('tasks.archivedAt', 'is', null)
       .orderBy(sql`tasks.due_at IS NULL`)
       .orderBy('tasks.dueAt', 'asc')
+      .orderBy('tasks.id', 'asc')
       .select([
         'tasks.id',
         'tasks.title',

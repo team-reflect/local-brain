@@ -97,6 +97,7 @@ export function NeedsAttentionCard(props: NeedsAttentionCardProps): ReactNode {
                         id={task.id}
                         title={task.title}
                         status={task.status}
+                        updatedAt={task.updatedAt}
                       />
                     </span>
                     <button

@@ -65,6 +65,7 @@ function TasksSurfaceContent({ initialView }: { initialView?: TaskRouteView | un
   const { openInspector } = useInspector()
   const feedback = useTaskCompletionFeedback()
   const completingIds = feedback?.completingIds
+  const completingSnapshots = feedback?.completingSnapshots
   const clearAllCompleting = feedback?.clearAllCompleting
   const isExitingView = view === 'active' || view === 'waiting' || view === 'stale'
 
@@ -135,8 +136,8 @@ function TasksSurfaceContent({ initialView }: { initialView?: TaskRouteView | un
   )
 
   const activeBuckets = useMemo(
-    () => (view === 'active' ? groupActiveTasks(visibleTasks, today) : null),
-    [today, view, visibleTasks],
+    () => (view === 'active' ? groupActiveTasks(visibleTasks, today, completingSnapshots) : null),
+    [completingSnapshots, today, view, visibleTasks],
   )
 
   const overdueCount =

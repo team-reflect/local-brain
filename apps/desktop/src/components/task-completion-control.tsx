@@ -65,6 +65,7 @@ interface TaskCompletionControlProps {
   id: string
   title: string
   status: string
+  updatedAt?: string | undefined
   className?: string
   disabled?: boolean
   onPendingChange?: (pending: boolean) => void
@@ -75,6 +76,7 @@ export function TaskCompletionControl({
   id,
   title,
   status,
+  updatedAt,
   className,
   disabled = false,
   onPendingChange,
@@ -176,7 +178,7 @@ export function TaskCompletionControl({
             if (nextCompleted) {
               triggerBurst()
               playTaskCompleteSound()
-              feedback?.markCompleting(id, status)
+              feedback?.markCompleting(id, { status, updatedAt })
             } else {
               clearBurst()
               playTaskReopenSound()
