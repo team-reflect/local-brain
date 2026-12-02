@@ -112,7 +112,12 @@ export function TaskRowsTable({
                 className="w-10 py-2.5 pr-0 pl-3 align-middle"
                 onClick={(event) => event.stopPropagation()}
               >
-                <TaskCompletionControl id={task.id} title={task.title} status={task.status} />
+                <TaskCompletionControl
+                  id={task.id}
+                  title={task.title}
+                  status={task.status}
+                  updatedAt={task.updatedAt}
+                />
               </td>
 
               <td className="min-w-0 px-3 py-2.5 align-middle">

@@ -74,4 +74,50 @@ describe('TasksSurface completion', () => {
     )
     expect(await screen.findByRole('checkbox', { name: 'Complete Send the board update' })).not.toBeNull()
   })
+
+  it('keeps an undated completing row in place during the linger instead of jumping to the top', async () => {
+    const writes = installMutableTaskBridge({
+      tasks: [
+        rawTaskRow({
+          id: 't-top',
+          title: 'Top undated task',
+          due_at: null,
+          updated_at: '2026-11-28T10:00:00.000Z',
+        }),
+        rawTaskRow({
+          id: 't-mid',
+          title: 'Middle undated task',
+          due_at: null,
+          updated_at: '2026-11-27T10:00:00.000Z',
+        }),
+        rawTaskRow({
+          id: 't-bot',
+          title: 'Bottom undated task',
+          due_at: null,
+          updated_at: '2026-11-26T10:00:00.000Z',
+        }),
+      ],
+    })
+    renderWithProviders(<TasksSurface />)
+
+    const bottomCheckbox = await screen.findByRole('checkbox', {
+      name: 'Complete Bottom undated task',
+    })
+    const rowTitles = (): string[] =>
+      Array.from(document.querySelectorAll('tbody tr')).map((row) =>
+        (row.querySelector('[data-completed]')?.textContent ?? '').trim(),
+      )
+
+    expect(rowTitles()).toEqual(['Top undated task', 'Middle undated task', 'Bottom undated task'])
+
+    fireEvent.click(bottomCheckbox)
+    await waitFor(() => expect(writes).toHaveLength(1))
+
+    // Even after optimistic + persisted updatedAt jumps to now, the completing row stays at the bottom.
+    expect(rowTitles()).toEqual(['Top undated task', 'Middle undated task', 'Bottom undated task'])
+
+    await waitFor(() =>
+      expect(rowTitles()).toEqual(['Top undated task', 'Middle undated task']),
+    )
+  })
 })
