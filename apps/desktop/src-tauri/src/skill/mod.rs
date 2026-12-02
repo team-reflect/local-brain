@@ -87,7 +87,8 @@ mod tests {
         brain_manifest_target, classify_install, insert_marker, install_dir, install_target,
         managed_script_content, managed_skill_by_id, managed_skill_content, script_target,
         source_hash, status_for, ManagedSkill, SkillInstallState, SkillPaths,
-        BRAIN_BACKFILL_SKILL_SOURCE, BRAIN_SKILL_SOURCE, TASK_REVIEW_SCRIPT_SOURCE,
+        BRAIN_BACKFILL_SKILL_SOURCE, BRAIN_SKILL_SOURCE, BRAIN_SYNC_SKILL_SOURCE,
+        TASK_REVIEW_SCRIPT_SOURCE,
     };
     use super::install::{
         install_and_sync_locked, install_for, restore_file_snapshot, snapshot_install_files,
@@ -110,6 +111,10 @@ mod tests {
 
     fn backfill_skill() -> &'static ManagedSkill {
         managed_skill_by_id("brain-backfill").unwrap()
+    }
+
+    fn sync_skill() -> &'static ManagedSkill {
+        managed_skill_by_id("brain-sync").unwrap()
     }
 
     fn review_skill() -> &'static ManagedSkill {
@@ -240,6 +245,11 @@ mod tests {
         let status = install_for(&paths).unwrap();
 
         assert_eq!(status.install_state, SkillInstallState::Current);
+        let ids: Vec<&str> = status.skills.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec!["brain", "brain-backfill", "brain-sync", "brain-task-review"]
+        );
         assert_eq!(
             fs::read_to_string(install_target(&paths, brain_skill())).unwrap(),
             managed_skill_content(brain_skill())
@@ -247,6 +257,10 @@ mod tests {
         assert_eq!(
             fs::read_to_string(install_target(&paths, backfill_skill())).unwrap(),
             managed_skill_content(backfill_skill())
+        );
+        assert_eq!(
+            fs::read_to_string(install_target(&paths, sync_skill())).unwrap(),
+            managed_skill_content(sync_skill())
         );
         assert_eq!(
             fs::read_to_string(install_target(&paths, review_skill())).unwrap(),
@@ -476,6 +490,8 @@ mod tests {
 
         assert!(install_for(&paths).is_err());
         assert!(!install_target(&paths, backfill_skill()).exists());
+        assert!(!install_target(&paths, sync_skill()).exists());
+        assert!(!install_target(&paths, review_skill()).exists());
     }
 
     #[test]
@@ -512,6 +528,14 @@ mod tests {
             fs::read_to_string(install_target(&paths, backfill_skill())).unwrap(),
             managed_skill_content(backfill_skill())
         );
+        assert_eq!(
+            fs::read_to_string(install_target(&paths, sync_skill())).unwrap(),
+            managed_skill_content(sync_skill())
+        );
+        assert_eq!(
+            fs::read_to_string(install_target(&paths, review_skill())).unwrap(),
+            managed_skill_content(review_skill())
+        );
     }
 
     #[test]
@@ -531,6 +555,7 @@ mod tests {
         install_for(&paths).unwrap();
 
         assert!(install_target(&paths, backfill_skill()).exists());
+        assert!(install_target(&paths, sync_skill()).exists());
 
         restore_file_snapshot(&snapshot).unwrap();
 
@@ -539,6 +564,7 @@ mod tests {
             managed_skill_content(brain_skill())
         );
         assert!(!install_target(&paths, backfill_skill()).exists());
+        assert!(!install_target(&paths, sync_skill()).exists());
         assert_eq!(
             fs::read_to_string(brain_manifest_target(&paths, brain_skill())).unwrap(),
             manifest
@@ -561,6 +587,7 @@ mod tests {
         assert_eq!(status.install_state, SkillInstallState::Missing);
         assert!(!install_target(&paths, brain_skill()).exists());
         assert!(!install_target(&paths, backfill_skill()).exists());
+        assert!(!install_target(&paths, sync_skill()).exists());
         assert!(!brain_manifest_target(&paths, brain_skill()).exists());
         assert!(!install_target(&paths, review_skill()).exists());
         assert!(!review_script_target(&paths).exists());
@@ -589,7 +616,80 @@ mod tests {
         assert_eq!(status.install_state, SkillInstallState::Missing);
         assert!(!install_target(&paths, brain_skill()).exists());
         assert!(!install_target(&paths, backfill_skill()).exists());
+        assert!(!install_target(&paths, sync_skill()).exists());
         assert!(!brain_manifest_target(&paths, brain_skill()).exists());
+    }
+
+    #[test]
+    fn repairs_stale_sync_skill_and_restores_on_rollback() {
+        let temp = TempDir::new().unwrap();
+        let paths = paths_for(temp.path());
+        install_for(&paths).unwrap();
+
+        let target = install_target(&paths, sync_skill());
+        let stale = insert_marker("# old sync skill\n", &sha256_hex(b"# old sync skill\n"));
+        fs::write(&target, &stale).unwrap();
+
+        let status = status_for(&paths).unwrap();
+        assert_eq!(status.install_state, SkillInstallState::Stale);
+        let sync_status = status
+            .skills
+            .iter()
+            .find(|skill| skill.id == "brain-sync")
+            .unwrap();
+        assert_eq!(sync_status.install_state, SkillInstallState::Stale);
+
+        let snapshot = snapshot_install_files(&paths).unwrap();
+        let repaired = install_for(&paths).unwrap();
+        assert_eq!(repaired.install_state, SkillInstallState::Current);
+        assert_eq!(
+            fs::read_to_string(&target).unwrap(),
+            managed_skill_content(sync_skill())
+        );
+
+        restore_file_snapshot(&snapshot).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), stale);
+    }
+
+    #[test]
+    fn preserves_conflicting_sync_skill_during_install_and_uninstall() {
+        let temp = TempDir::new().unwrap();
+        let paths = paths_for(temp.path());
+        fs::create_dir_all(install_dir(&paths, brain_skill())).unwrap();
+        fs::write(
+            install_target(&paths, brain_skill()),
+            managed_skill_content(brain_skill()),
+        )
+        .unwrap();
+        fs::write(brain_manifest_target(&paths, brain_skill()), "{}").unwrap();
+
+        let sync_target = install_target(&paths, sync_skill());
+        fs::create_dir_all(install_dir(&paths, sync_skill())).unwrap();
+        fs::write(&sync_target, BRAIN_SYNC_SKILL_SOURCE).unwrap();
+
+        let status = status_for(&paths).unwrap();
+        assert_eq!(status.install_state, SkillInstallState::Conflict);
+        let sync_status = status
+            .skills
+            .iter()
+            .find(|skill| skill.id == "brain-sync")
+            .unwrap();
+        assert_eq!(sync_status.install_state, SkillInstallState::Conflict);
+
+        assert!(install_for(&paths).is_err());
+        assert_eq!(
+            fs::read_to_string(&sync_target).unwrap(),
+            BRAIN_SYNC_SKILL_SOURCE
+        );
+
+        let after_uninstall = uninstall_for(&paths).unwrap();
+        assert_eq!(after_uninstall.install_state, SkillInstallState::Conflict);
+        assert!(!install_target(&paths, brain_skill()).exists());
+        assert!(!brain_manifest_target(&paths, brain_skill()).exists());
+        assert_eq!(
+            fs::read_to_string(&sync_target).unwrap(),
+            BRAIN_SYNC_SKILL_SOURCE
+        );
     }
 
     #[test]

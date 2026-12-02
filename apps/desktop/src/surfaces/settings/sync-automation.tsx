@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { AlertTriangle, CheckCircle2, Cpu, Database, RefreshCw, Terminal } from 'lucide-react'
 import type { BrainHealthSource } from '@local-brain/core'
 import { Badge, type BadgeTone } from '../../components/badge'
+import { Button } from '../../components/button'
 import { QueryError } from '../../components/query-error'
 import { SettingsSection } from '../../components/settings/section'
 import { Progress } from '../../components/ui/progress'
@@ -17,6 +18,7 @@ import {
 import { formatRelativeTimestamp } from '../../lib/date-format'
 import { useBrainHealth, useCliStatus, useSkillStatus } from '../../lib/queries'
 import { cn } from '../../lib/utils'
+import { useOnboardingModal } from '../../providers/onboarding-modal'
 
 function sourceStatusBadge(state: SourceLaneState): { label: string; tone: BadgeTone } {
   switch (state) {
@@ -68,6 +70,7 @@ function cliReadiness(state: string | undefined): { label: string; tone: BadgeTo
  * alongside per-source sync freshness lanes.
  */
 export function SyncAutomationSettings(): ReactNode {
+  const { openOnboarding } = useOnboardingModal()
   const healthQuery = useBrainHealth()
   const cliStatus = useCliStatus()
   const skillStatus = useSkillStatus()
@@ -98,13 +101,18 @@ export function SyncAutomationSettings(): ReactNode {
               Readiness of your local CLI, MCP server, and semantic index powering automated syncs.
             </p>
           </div>
-          {health ? (
-            <Badge tone={health.staleSourceCount > 0 ? 'warning' : 'success'}>
-              {health.staleSourceCount > 0
-                ? `${health.staleSourceCount} stale ${health.staleSourceCount === 1 ? 'lane' : 'lanes'}`
-                : formatSyncFreshness(health)}
-            </Badge>
-          ) : null}
+          <div className="flex items-center gap-2">
+            {health ? (
+              <Badge tone={health.staleSourceCount > 0 ? 'warning' : 'success'}>
+                {health.staleSourceCount > 0
+                  ? `${health.staleSourceCount} stale ${health.staleSourceCount === 1 ? 'lane' : 'lanes'}`
+                  : formatSyncFreshness(health)}
+              </Badge>
+            ) : null}
+            <Button variant="outline" size="sm" onClick={() => openOnboarding(1)}>
+              Setup guide
+            </Button>
+          </div>
         </div>
 
         <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
@@ -190,16 +198,25 @@ export function SyncAutomationSettings(): ReactNode {
       </div>
 
       <div className="px-4 py-3.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <RefreshCw aria-hidden className="size-3.5 text-muted-foreground" />
-            <span className="text-sm font-medium text-foreground">Synced source lanes</span>
-          </div>
-          {health ? (
-            <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-              {sortedSources.length} {sortedSources.length === 1 ? 'source' : 'sources'}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1.5">
+              <RefreshCw aria-hidden className="size-3.5 text-muted-foreground" />
+              <span className="text-sm font-medium text-foreground">Synced source lanes</span>
             </span>
-          ) : null}
+            {health ? (
+              <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                {sortedSources.length} {sortedSources.length === 1 ? 'source' : 'sources'}
+              </span>
+            ) : null}
+          </div>
+          <Button
+            variant={sortedSources.length === 0 ? 'primary' : 'outline'}
+            size="sm"
+            onClick={() => openOnboarding(3)}
+          >
+            Set up sync…
+          </Button>
         </div>
 
         {healthQuery.isLoading && !health ? (
@@ -213,10 +230,16 @@ export function SyncAutomationSettings(): ReactNode {
             />
           </div>
         ) : sortedSources.length === 0 ? (
-          <p className="mt-2 text-xs text-muted-foreground">
-            No synced source lanes yet. Run an import through your agent or the{' '}
-            <code className="lb-inline-code">brain</code> CLI to populate source freshness.
-          </p>
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-border bg-background/50 p-3.5">
+            <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+              No synced source lanes yet. Pick your sources to generate a tailored backfill and
+              recurring sync prompt for your agent or the{' '}
+              <code className="lb-inline-code">brain</code> CLI.
+            </p>
+            <Button variant="outline" size="sm" onClick={() => openOnboarding(3)}>
+              Configure sync
+            </Button>
+          </div>
         ) : (
           <ul
             aria-label="Synced source lanes"

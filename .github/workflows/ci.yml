@@ -108,7 +108,7 @@ jobs:
                 Cargo.toml|Cargo.lock|.cargo/config.toml|crates/brain-calendar/*|\
                 crates/brain-schema/*|crates/brain-embed/*|apps/desktop/src-tauri/*|\
                 apps/desktop/scripts/build-sidecar.mjs|skills/brain/*|skills/brain-backfill/*|\
-                skills/brain-task-review/*)
+                skills/brain-sync/*|skills/brain-task-review/*)
                   rust_desktop=true
                   ;;
               esac

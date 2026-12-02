@@ -20,3 +20,8 @@ export {
   type NewPerson,
   type PersonPatch,
 } from './setters'
+export {
+  upsertSelfProfile,
+  type UpsertSelfProfileInput,
+  type UpsertSelfProfileResult,
+} from './self'

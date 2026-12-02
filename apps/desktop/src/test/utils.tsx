@@ -134,6 +134,13 @@ export function installFakeBridge(options: FakeBridgeOptions = {}): void {
                 installState: 'missing',
               },
               {
+                id: 'brain-sync',
+                installTargetDir: '/mock-home/.agents/skills/brain-sync',
+                bundledHash: '321fed321fed321fed',
+                installedHash: null,
+                installState: 'missing',
+              },
+              {
                 id: 'brain-task-review',
                 installTargetDir: '/mock-home/.agents/skills/brain-task-review',
                 bundledHash: '789abc789abc789abc',
@@ -163,6 +170,13 @@ export function installFakeBridge(options: FakeBridgeOptions = {}): void {
                 installState: 'current',
               },
               {
+                id: 'brain-sync',
+                installTargetDir: '/mock-home/.agents/skills/brain-sync',
+                bundledHash: '321fed321fed321fed',
+                installedHash: '321fed321fed321fed',
+                installState: 'current',
+              },
+              {
                 id: 'brain-task-review',
                 installTargetDir: '/mock-home/.agents/skills/brain-task-review',
                 bundledHash: '789abc789abc789abc',
@@ -188,6 +202,13 @@ export function installFakeBridge(options: FakeBridgeOptions = {}): void {
                 id: 'brain-backfill',
                 installTargetDir: '/mock-home/.agents/skills/brain-backfill',
                 bundledHash: 'def456def456def456',
+                installedHash: null,
+                installState: 'missing',
+              },
+              {
+                id: 'brain-sync',
+                installTargetDir: '/mock-home/.agents/skills/brain-sync',
+                bundledHash: '321fed321fed321fed',
                 installedHash: null,
                 installState: 'missing',
               },

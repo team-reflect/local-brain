@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { AlertTriangle, Check, Terminal } from 'lucide-react'
 import { isAppError } from '@local-brain/core'
 import { Button } from '../../components/button'
+import { McpSetupBox } from '../../components/onboarding/mcp-setup-box'
 import { SettingsSection } from '../../components/settings/section'
 import {
   useCliStatus,
@@ -11,10 +12,12 @@ import {
   useUninstallCli,
   useUninstallSkill,
 } from '../../lib/queries'
+import { useOnboardingModal } from '../../providers/onboarding-modal'
 
 const PATH_EXPORT = 'export PATH="$HOME/.local/bin:$PATH"'
 
 export function CliAgentsSettings(): ReactNode {
+  const { openOnboarding } = useOnboardingModal()
   const cliStatus = useCliStatus()
   const cliInstall = useInstallCli()
   const cliUninstall = useUninstallCli()
@@ -31,13 +34,22 @@ export function CliAgentsSettings(): ReactNode {
 
   return (
     <SettingsSection id="cli-agents">
-      <p className="px-4 py-3.5 text-sm text-muted-foreground">
-        The bundled brain CLI and agent skill are the supported local interface for agents and
-        terminal workflows.
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+        <p className="min-w-0 flex-1 text-sm text-muted-foreground">
+          The bundled brain CLI and agent skill are the supported local interface for agents and
+          terminal workflows.
+        </p>
+        <Button variant="ghost" size="sm" onClick={() => openOnboarding(2)}>
+          Open setup guide
+        </Button>
+      </div>
 
       <CliInstallCard status={cliStatus} install={cliInstall} uninstall={cliUninstall} />
       <SkillInstallCard status={skillStatus} install={skillInstall} uninstall={skillUninstall} />
+
+      <div className="px-4 py-3.5">
+        <McpSetupBox compact />
+      </div>
 
       {error ? (
         <div className="px-4 py-3.5">

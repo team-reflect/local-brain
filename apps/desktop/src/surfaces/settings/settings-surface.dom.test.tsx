@@ -407,7 +407,10 @@ describe('SettingsSurface (Plan 08)', () => {
     expect(await screen.findByText('Agent skills are not installed')).toBeDefined()
     expect(screen.getByText('/mock-home/.agents/skills/brain')).toBeDefined()
     expect(screen.getByText('/mock-home/.agents/skills/brain-backfill')).toBeDefined()
+    expect(screen.getByText('/mock-home/.agents/skills/brain-sync')).toBeDefined()
     expect(screen.getByText('/mock-home/.agents/skills/brain-task-review')).toBeDefined()
+    expect(screen.getByText('Connect MCP')).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Open setup guide' })).toBeDefined()
 
     fireEvent.click(screen.getByRole('button', { name: 'Install skills' }))
 
@@ -932,6 +935,16 @@ describe('SettingsSurface (Plan 08)', () => {
     expect(screen.getByText('96 / 100 chunks')).toBeDefined()
     expect(screen.getByText(/5d behind/)).toBeDefined()
     expect(screen.getByText(/4 stale open tasks/)).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Setup guide' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Set up sync…' })).toBeDefined()
+  })
+
+  it('offers Configure sync action in Sync & automation when no source lanes exist', async () => {
+    renderWithProviders(<SettingsSurface section="sync" />)
+
+    expect(await screen.findByRole('button', { name: 'Configure sync' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Setup guide' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Set up sync…' })).toBeDefined()
   })
 
   it('renders the Calendar section in the navigator and settings column', async () => {

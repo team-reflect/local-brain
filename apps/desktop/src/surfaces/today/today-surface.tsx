@@ -28,6 +28,7 @@ import { useRouter } from '../../routing/router'
 import { NeedsAttentionCard } from './needs-attention-card'
 import { QuickAskBar } from './quick-ask-bar'
 import { RecentActivityCard } from './recent-activity-card'
+import { SetupChecklistCard } from './setup-checklist-card'
 import { WaitingOnCard } from './waiting-on-card'
 
 const NEEDS_ATTENTION_LIMIT = 8
@@ -120,6 +121,8 @@ export function TodaySurface(): ReactNode {
             onAsk={(query) => navigate({ kind: 'chat', initialQuery: query })}
           />
         </header>
+
+        <SetupChecklistCard />
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.55fr)_minmax(300px,1fr)]">
           <div className="flex min-w-0 flex-col gap-6">

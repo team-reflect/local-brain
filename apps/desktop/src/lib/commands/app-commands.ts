@@ -35,6 +35,18 @@ export const APP_COMMANDS: readonly AppCommand[] = [
   { id: 'history.forward', title: 'Forward', keybinding: 'Mod-]', run: (c) => c.forward() },
   { id: 'report.daily', title: 'Run daily report', keybinding: 'Mod-Shift-R', run: (c) => c.navigate({ kind: 'today' }) },
   {
+    id: 'onboarding.open',
+    title: 'Open setup guide',
+    keywords: ['onboarding', 'install', 'skills', 'cli', 'welcome'],
+    run: (c) => c.openOnboarding?.(1),
+  },
+  {
+    id: 'onboarding.sync',
+    title: 'Set up sync sources',
+    keywords: ['sync', 'import', 'backfill', 'gmail', 'granola', 'calendar'],
+    run: (c) => c.openOnboarding?.(3),
+  },
+  {
     id: 'dev.toggleDevtools',
     title: 'Developer tools',
     keywords: ['devtools', 'inspector', 'debug', 'console', 'web inspector'],

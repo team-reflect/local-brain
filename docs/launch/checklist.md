@@ -21,7 +21,8 @@ Run against a clean brain root (e.g. `BRAIN_ROOT=$(mktemp -d)`).
 
 - [ ] First run shows the brain folder chooser before any database is opened.
 - [ ] Selecting a folder creates `brain.sqlite`, `assets/`, and `.local-brain/`.
-- [ ] Welcome appears after a brain opens; "Get started" dismisses it once.
+- [ ] "Set up Local Brain" guided onboarding appears after a brain opens; stepping
+      through with "Continue" / "Open Today" (or clicking "Skip for now") dismisses it once.
 - [ ] Import a document and an interaction (paste + file path).
 - [ ] Extraction: with a AI provider set, a meeting yields people/org/task/memory;
       without, capture still works (extraction no-ops).
@@ -29,9 +30,10 @@ Run against a clean brain root (e.g. `BRAIN_ROOT=$(mktemp -d)`).
 - [ ] Search (⌘K) finds records by name and full text.
 - [ ] Citations open the exact document/interaction.
 - [ ] Settings → CLI & agents installs `~/.local/bin/brain`, reports PATH
-      status clearly, and installs `~/.agents/skills/brain` and
-      `~/.agents/skills/brain-backfill`, `~/.agents/skills/brain-task-review`
-      (with `scripts/task_review.py`), and the brain skill’s `brains.json` manifest.
+      status clearly, and installs `~/.agents/skills/brain`,
+      `~/.agents/skills/brain-backfill`, `~/.agents/skills/brain-sync`,
+      `~/.agents/skills/brain-task-review` (with `scripts/task_review.py`),
+      and the brain skill’s `brains.json` manifest.
 - [ ] `brain` CLI works with the app closed: `add`, `search`, `today`,
       `report daily`, `tasks plan-day`, `graph`, `show`.
 - [ ] A local agent automation updates records and produces a report + todo list.

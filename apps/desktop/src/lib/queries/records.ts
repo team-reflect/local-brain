@@ -39,6 +39,7 @@ import {
   listUpcomingEvents,
   setTaskCompleted,
   updateTask,
+  upsertSelfProfile,
   type DatabaseIdentity,
   type ListInteractionsOptions,
   type ListPeopleOptions,
@@ -51,6 +52,7 @@ import {
   type RecordPreviewKind,
   type Task,
   type TaskPatch,
+  type UpsertSelfProfileInput,
 } from '@local-brain/core'
 import { queryKeys } from './keys'
 import {
@@ -76,6 +78,23 @@ export function useSelf() {
   return useQuery({
     queryKey: queryKeys.self(),
     queryFn: () => getSelf().then((p) => p ?? null),
+  })
+}
+
+/** Create or update the brain's self profile (`is_self = 1`) and email handles. */
+export function useUpsertSelfProfile() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: UpsertSelfProfileInput) => upsertSelfProfile(input),
+    onSuccess: async (personId) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.self() }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.people() }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.person(personId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.personEmails(personId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.graph() }),
+      ])
+    },
   })
 }
 

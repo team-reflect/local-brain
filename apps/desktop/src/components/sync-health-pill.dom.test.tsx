@@ -5,11 +5,22 @@ import type { BrainHealth } from '@local-brain/core'
 import { SyncHealthPill } from './sync-health-pill'
 
 const navigateMock = vi.hoisted(() => vi.fn())
+const openOnboardingMock = vi.hoisted(() => vi.fn())
 const healthDataMock = vi.hoisted(() => ({ current: undefined as BrainHealth | undefined }))
 
 vi.mock('../routing/router', () => ({
   useRouter: () => ({
     navigate: navigateMock,
+  }),
+}))
+
+vi.mock('../providers/onboarding-modal', () => ({
+  useOnboardingModal: () => ({
+    open: false,
+    step: 1,
+    openOnboarding: openOnboardingMock,
+    closeOnboarding: vi.fn(),
+    setStep: vi.fn(),
   }),
 }))
 
@@ -108,5 +119,22 @@ describe('SyncHealthPill', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '4 stale tasks' }))
     expect(navigateMock).toHaveBeenCalledWith({ kind: 'tasks', view: 'stale' })
+  })
+
+  it('offers Set up sync in the popover footer when no sources are synced yet', () => {
+    healthDataMock.current = makeHealth({
+      sources: [],
+      staleSourceCount: 0,
+      latestSyncAt: null,
+      daysSinceLastSync: null,
+      embeddings: { totalChunks: 0, embeddedChunks: 0, coveragePct: 100 },
+    })
+    render(<SyncHealthPill />)
+
+    fireEvent.click(screen.getByRole('button', { name: /Sync health:/ }))
+
+    expect(screen.getByText('No sources synced yet.')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Set up sync' }))
+    expect(openOnboardingMock).toHaveBeenCalledWith(3)
   })
 })

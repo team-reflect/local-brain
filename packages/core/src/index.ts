@@ -73,6 +73,7 @@ export * from './embeddings'
 export * from './ai'
 export * from './ai/chat'
 export * from './reports'
+export * from './onboarding'
 export * from './ingest'
 export * from './extraction'
 export {
