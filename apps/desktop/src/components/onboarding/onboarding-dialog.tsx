@@ -108,8 +108,17 @@ function OnboardingDialogContent({
 
   async function saveIdentityIfChanged(): Promise<boolean> {
     const trimmedName = effectiveName.trim()
+    const hasInvalidEmailInput = effectiveEmailsText.trim().length > 0 && parsedEmails.length === 0
     const nameChanged = trimmedName !== persistedName.trim()
     const emailsChanged = !sameStringList(parsedEmails, persistedEmails)
+
+    if (hasInvalidEmailInput) {
+      upsertSelf.reset()
+      setIdentityValidationError(
+        new Error('Enter at least one valid email address, or clear the field to remove your emails.'),
+      )
+      return false
+    }
 
     if (!nameChanged && !emailsChanged) {
       setIdentityValidationError(null)
@@ -263,6 +272,7 @@ function OnboardingDialogContent({
                 setIdentityValidationError(null)
                 setEmailsDraft(next)
               }}
+              saving={upsertSelf.isPending}
               saveError={identityValidationError ?? upsertSelf.error}
               onSubmit={() => void handlePrimaryAction()}
             />

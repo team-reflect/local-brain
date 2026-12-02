@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { db } from '../../db/client'
 import { isAppError } from '../../errors'
+import { getBridge, setBridge } from '../../ipc/bridge'
 import { ValidationError } from '../../validation'
 import { getPerson, getSelf, listPersonEmails } from './getters'
 import { createPerson } from './setters'
@@ -174,22 +175,60 @@ describe('upsertSelfProfile (real SQLite)', () => {
     expect(await listPersonEmails(id)).toEqual([])
   })
 
-  it('serializes overlapping saves with distinct primaries and new handles consistently', async () => {
+  it('serializes overlapping saves so a second save cannot read before the first commits', async () => {
     const id = await upsertSelfProfile({
       fullName: 'Maya Chen',
       emails: ['initial@example.org'],
     })
 
-    await Promise.all([
-      upsertSelfProfile({
+    const inner = getBridge()
+    let pausedFirstBatch = false
+    let firstBatchHandled = false
+    const gate: { release: (() => void) | null } = { release: null }
+    let queriesWhileFirstPaused = 0
+    const firstBatchReached = new Promise<void>((resolve) => {
+      setBridge({
+        invoke: async (command, args) => {
+          if (pausedFirstBatch && command === 'db_query') {
+            queriesWhileFirstPaused += 1
+          }
+          if (command === 'db_batch' && !firstBatchHandled) {
+            firstBatchHandled = true
+            pausedFirstBatch = true
+            resolve()
+            await new Promise<void>((release) => {
+              gate.release = release
+            })
+            pausedFirstBatch = false
+          }
+          return inner.invoke(command, args)
+        },
+      })
+    })
+
+    try {
+      const firstSave = upsertSelfProfile({
         fullName: 'Maya Chen',
         emails: ['alpha@example.org', 'extra-one@example.org'],
-      }),
-      upsertSelfProfile({
+      })
+
+      await firstBatchReached
+
+      const secondSave = upsertSelfProfile({
         fullName: 'Maya Chen',
         emails: ['beta@example.org', 'extra-two@example.org'],
-      }),
-    ])
+      })
+
+      for (let i = 0; i < 8; i += 1) {
+        await Promise.resolve()
+      }
+      expect(queriesWhileFirstPaused).toBe(0)
+
+      gate.release?.()
+      await Promise.all([firstSave, secondSave])
+    } finally {
+      setBridge(inner)
+    }
 
     const self = await getSelf()
     const emails = await listPersonEmails(id)

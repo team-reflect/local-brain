@@ -17,6 +17,7 @@ export interface StepIdentityProps {
   emails: string
   onFullNameChange: (value: string) => void
   onEmailsChange: (value: string) => void
+  saving?: boolean
   saveError?: unknown
   onSubmit?: () => void
 }
@@ -31,6 +32,7 @@ export function StepIdentity({
   emails,
   onFullNameChange,
   onEmailsChange,
+  saving = false,
   saveError,
   onSubmit,
 }: StepIdentityProps): ReactNode {
@@ -87,6 +89,7 @@ export function StepIdentity({
           <Input
             id="onboarding-self-name"
             value={fullName}
+            disabled={saving}
             onChange={(event) => onFullNameChange(event.target.value)}
             placeholder="Your full name"
             autoComplete="name"
@@ -99,6 +102,7 @@ export function StepIdentity({
           <Input
             id="onboarding-self-emails"
             value={emails}
+            disabled={saving}
             onChange={(event) => onEmailsChange(event.target.value)}
             placeholder="you@example.com, work@company.com"
             autoComplete="email"

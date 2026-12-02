@@ -159,12 +159,15 @@ brain --brain "$BRAIN_ROOT" --json import audit --limit 100
 brain --brain "$BRAIN_ROOT" --json today
 ```
 
-Include any incomplete records surfaced by `import audit` in your Stage 2
-synthesis and finalization pass. Note that `import-context` watermarks track
-the latest interaction timestamp (`occurred_at`/`created_at`) rather than
-import time, and `import audit --limit 100` is bounded to recent records and
-omits unfinalized records whose stage checks already pass — record any
-remaining coverage gaps in the run report.
+Recover only source-backed import records from `import audit` (those that
+already carry a `sourceIdentity` or appear in the previous run's import ledger).
+Skip ordinary manual/direct captures that report missing `sourceIdentity`, since
+`import finalize` cannot waive `sourceIdentity` and direct captures are not
+interrupted imports. Note that `import-context` watermarks track the latest
+interaction timestamp (`occurred_at`/`created_at`) rather than import time, and
+`import audit --limit 100` is bounded to recent records and omits unfinalized
+records whose stage checks already pass — record any remaining coverage gaps in
+the run report.
 
 ### 2. Extract High-Signal Commitments and Durable Memories
 

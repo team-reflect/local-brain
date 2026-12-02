@@ -505,6 +505,28 @@ describe('FirstRun guided onboarding', () => {
     expect(screen.getByText('Who does this brain belong to?')).toBeDefined()
   })
 
+  it('rejects non-empty invalid email text instead of clearing saved emails', async () => {
+    const { commands } = installOnboardingBridge()
+    renderWithProviders(<FirstRun />)
+
+    await screen.findByText('Who does this brain belong to?')
+    fireEvent.change(screen.getByLabelText('Your full name'), {
+      target: { value: 'Maya Chen' },
+    })
+    fireEvent.change(screen.getByLabelText('Your email address(es)'), {
+      target: { value: 'not-an-email' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+
+    expect(
+      await screen.findByText(
+        'Enter at least one valid email address, or clear the field to remove your emails.',
+      ),
+    ).toBeDefined()
+    expect(screen.getByText('Who does this brain belong to?')).toBeDefined()
+    expect(commands.filter((c) => c.command === 'db_batch')).toHaveLength(0)
+  })
+
   it('does not report First sync detected when only empty seeded sources (count 0) exist', async () => {
     installOnboardingBridge({
       cliState: 'current',
