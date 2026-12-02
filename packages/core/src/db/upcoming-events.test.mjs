@@ -379,4 +379,96 @@ describe('listUpcomingEvents (real SQLite)', () => {
       tomorrowId,
     ])
   })
+
+  it('bounds days: 1 with includeEarlierToday: true strictly to the current local calendar day', async () => {
+    // Construct local-time anchors so the test is deterministic in every timezone.
+    const refDate = new Date(2026, 11, 1, 13, 30, 0, 0) // Dec 1, 1:30 PM local
+    const yesterdayEnd = new Date(2026, 10, 30, 23, 59, 59, 999) // Nov 30, 11:59:59.999 PM local
+    const todayMorning = new Date(2026, 11, 1, 9, 0, 0, 0) // Dec 1, 9:00 AM local
+    const todayOngoing = new Date(2026, 11, 1, 13, 0, 0, 0) // Dec 1, 1:00 PM local
+    const todayOngoingEnd = new Date(2026, 11, 1, 14, 0, 0, 0) // Dec 1, 2:00 PM local
+    const todayAfternoon = new Date(2026, 11, 1, 16, 0, 0, 0) // Dec 1, 4:00 PM local
+    const todayEnd = new Date(2026, 11, 1, 23, 59, 59, 999) // Dec 1, 11:59:59.999 PM local
+    const tomorrowMidnight = new Date(2026, 11, 2, 0, 0, 0, 0) // Dec 2, 12:00:00.000 AM local
+    const tomorrowMorning = new Date(2026, 11, 2, 10, 0, 0, 0) // Dec 2, 10:00 AM local
+
+    await createInteraction({
+      kind: 'event',
+      title: 'Yesterday all-day',
+      occurredAt: '2026-11-30',
+    })
+    await createInteraction({
+      kind: 'event',
+      title: 'Yesterday last millisecond',
+      occurredAt: yesterdayEnd.toISOString(),
+    })
+    const todayAllDay = await createInteraction({
+      kind: 'event',
+      title: 'Board offsite',
+      occurredAt: '2026-12-01',
+    })
+    const morningId = await createInteraction({
+      kind: 'event',
+      title: 'Morning standup',
+      occurredAt: todayMorning.toISOString(),
+    })
+    const ongoingId = await createInteraction({
+      kind: 'meeting',
+      title: 'Design review',
+      occurredAt: todayOngoing.toISOString(),
+      endedAt: todayOngoingEnd.toISOString(),
+    })
+    const afternoonId = await createInteraction({
+      kind: 'event',
+      title: 'Dentist',
+      occurredAt: todayAfternoon.toISOString(),
+    })
+    const todayEndId = await createInteraction({
+      kind: 'event',
+      title: 'Late deadline',
+      occurredAt: todayEnd.toISOString(),
+    })
+    const tomorrowDateOnlyId = await createInteraction({
+      kind: 'event',
+      title: 'Tomorrow all-day',
+      occurredAt: '2026-12-02',
+    })
+    const tomorrowMidnightId = await createInteraction({
+      kind: 'event',
+      title: 'Tomorrow midnight release',
+      occurredAt: tomorrowMidnight.toISOString(),
+    })
+    const tomorrowMorningId = await createInteraction({
+      kind: 'event',
+      title: 'Tomorrow flight',
+      occurredAt: tomorrowMorning.toISOString(),
+    })
+
+    const todayOnly = await listUpcomingEvents({
+      days: 1,
+      asOf: refDate.toISOString(),
+      includeEarlierToday: true,
+    })
+    expect(todayOnly.map((e) => e.id)).toEqual([
+      todayAllDay,
+      morningId,
+      ongoingId,
+      afternoonId,
+      todayEndId,
+    ])
+
+    // Without includeEarlierToday, days: 1 preserves the rolling [asOf, asOf + 24h] window.
+    const rolling24h = await listUpcomingEvents({
+      days: 1,
+      asOf: refDate.toISOString(),
+    })
+    expect(rolling24h.map((e) => e.id)).toEqual([
+      todayAllDay,
+      afternoonId,
+      todayEndId,
+      tomorrowDateOnlyId,
+      tomorrowMidnightId,
+      tomorrowMorningId,
+    ])
+  })
 })

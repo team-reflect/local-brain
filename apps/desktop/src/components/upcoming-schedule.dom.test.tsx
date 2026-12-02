@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type {
   CalendarAuthorizationStatus,
   CalendarEvent,
@@ -22,8 +22,21 @@ function RouteProbe() {
   return <output data-testid="active-route">{JSON.stringify(route)}</output>
 }
 
+function localDayTime(dayOffset: number, hour: number, minute = 0): number {
+  const now = new Date()
+  return new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + dayOffset,
+    hour,
+    minute,
+    0,
+    0,
+  ).getTime()
+}
+
 function makeNativeEvent(overrides: Partial<CalendarEvent> = {}): CalendarEvent {
-  const start = new Date(Date.now() + 2 * 60 * 60 * 1000).getTime()
+  const start = localDayTime(0, 10, 0)
   return {
     id: 'evt-1',
     calendarId: 'cal-work',
@@ -81,6 +94,7 @@ function setupLiveScheduleBridge(options: {
     stored.set('calendar.v1', JSON.stringify(options.settings))
   }
   const commands: string[] = []
+  const eventQueries: Array<{ start: number; end: number; calendarIds: string[] }> = []
   const listeners = new Set<() => void>()
 
   installFakeBridge({
@@ -96,8 +110,13 @@ function setupLiveScheduleBridge(options: {
         }
         case 'calendar_list_calendars':
           return options.calendars ?? SAMPLE_CALENDARS
-        case 'calendar_list_events':
-          return events
+        case 'calendar_list_events': {
+          const start = Number(args['start'])
+          const end = Number(args['end'])
+          const calendarIds = (args['calendarIds'] as string[]) ?? []
+          eventQueries.push({ start, end, calendarIds })
+          return events.filter((event) => event.endsAt >= start && event.startsAt <= end)
+        }
         case 'calendar_open_system_settings':
           return null
         case 'db_execute': {
@@ -145,6 +164,7 @@ function setupLiveScheduleBridge(options: {
 
   return {
     commands,
+    eventQueries,
     setEvents: (next: CalendarEvent[]) => {
       events = next
     },
@@ -210,8 +230,194 @@ describe('live schedule helpers', () => {
 })
 
 describe('UpcomingSchedule (live EventKit)', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('defaults to Today with a 1-day EventKit query and switches to 7d and 14d', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.setSystemTime(new Date(2026, 11, 1, 10, 0, 0, 0))
+
+    const harness = setupLiveScheduleBridge({
+      status: 'fullAccess',
+      settings: { enabled: true, selectedCalendarIds: ['cal-work'] },
+      events: [
+        makeNativeEvent({
+          id: 'ev-today',
+          title: 'Today Standup',
+          startsAt: new Date(2026, 11, 1, 11, 0, 0, 0).getTime(),
+          endsAt: new Date(2026, 11, 1, 11, 30, 0, 0).getTime(),
+        }),
+        makeNativeEvent({
+          id: 'ev-tomorrow',
+          title: 'Tomorrow Sync',
+          startsAt: new Date(2026, 11, 2, 10, 0, 0, 0).getTime(),
+          endsAt: new Date(2026, 11, 2, 11, 0, 0, 0).getTime(),
+        }),
+        makeNativeEvent({
+          id: 'ev-day-10',
+          title: 'Next Week Planning',
+          startsAt: new Date(2026, 11, 11, 10, 0, 0, 0).getTime(),
+          endsAt: new Date(2026, 11, 11, 11, 0, 0, 0).getTime(),
+        }),
+      ],
+    })
+
+    renderWithProviders(
+      <InspectorSheetProvider>
+        <UpcomingSchedule />
+      </InspectorSheetProvider>,
+    )
+
+    expect(await screen.findByText('Today Standup')).toBeDefined()
+    expect(screen.queryByText('Tomorrow Sync')).toBeNull()
+    expect(screen.queryByText('Next Week Planning')).toBeNull()
+
+    const horizonGroup = screen.getByRole('group', { name: 'Schedule horizon' })
+    const todayBtn = within(horizonGroup).getByRole('button', { name: 'Today' })
+    const weekBtn = within(horizonGroup).getByRole('button', { name: '7d' })
+    const twoWeekBtn = within(horizonGroup).getByRole('button', { name: '14d' })
+
+    expect(todayBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(weekBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(twoWeekBtn.getAttribute('aria-pressed')).toBe('false')
+
+    expect(harness.eventQueries[0]).toEqual({
+      start: new Date(2026, 11, 1, 0, 0, 0, 0).getTime(),
+      end: new Date(2026, 11, 2, 0, 0, 0, 0).getTime() - 1,
+      calendarIds: ['cal-work'],
+    })
+
+    // Populated Today view offers a direct footer action to expand to 7 days.
+    fireEvent.click(screen.getByRole('button', { name: 'Show next 7 days' }))
+
+    expect(await screen.findByText('Tomorrow Sync')).toBeDefined()
+    expect(screen.queryByText('Next Week Planning')).toBeNull()
+    expect(todayBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(weekBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(harness.eventQueries.at(-1)).toEqual({
+      start: new Date(2026, 11, 1, 0, 0, 0, 0).getTime(),
+      end: new Date(2026, 11, 8, 0, 0, 0, 0).getTime() - 1,
+      calendarIds: ['cal-work'],
+    })
+
+    fireEvent.click(twoWeekBtn)
+    expect(await screen.findByText('Next Week Planning')).toBeDefined()
+    expect(twoWeekBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(harness.eventQueries.at(-1)).toEqual({
+      start: new Date(2026, 11, 1, 0, 0, 0, 0).getTime(),
+      end: new Date(2026, 11, 15, 0, 0, 0, 0).getTime() - 1,
+      calendarIds: ['cal-work'],
+    })
+  })
+
+  it('shows today empty state with Show next 7 days action and re-queries EventKit', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.setSystemTime(new Date(2026, 11, 1, 10, 0, 0, 0))
+
+    const harness = setupLiveScheduleBridge({
+      status: 'fullAccess',
+      settings: { enabled: true, selectedCalendarIds: ['cal-work'] },
+      events: [
+        makeNativeEvent({
+          id: 'ev-tomorrow',
+          title: 'Tomorrow Planning',
+          startsAt: new Date(2026, 11, 2, 10, 0, 0, 0).getTime(),
+          endsAt: new Date(2026, 11, 2, 11, 0, 0, 0).getTime(),
+        }),
+      ],
+    })
+
+    renderWithProviders(
+      <InspectorSheetProvider>
+        <UpcomingSchedule />
+      </InspectorSheetProvider>,
+    )
+
+    expect(await screen.findByText('No events scheduled for today.')).toBeDefined()
+    const showNext7Btn = screen.getByRole('button', { name: 'Show next 7 days' })
+    fireEvent.click(showNext7Btn)
+
+    expect(await screen.findByText('Tomorrow Planning')).toBeDefined()
+    expect(harness.eventQueries.at(-1)).toEqual({
+      start: new Date(2026, 11, 1, 0, 0, 0, 0).getTime(),
+      end: new Date(2026, 11, 8, 0, 0, 0, 0).getTime() - 1,
+      calendarIds: ['cal-work'],
+    })
+  })
+
+  it('shows multi-day empty copy when 7d has no events', async () => {
+    setupLiveScheduleBridge({
+      status: 'fullAccess',
+      settings: { enabled: true, selectedCalendarIds: ['cal-work'] },
+      events: [],
+    })
+
+    renderWithProviders(<UpcomingSchedule />)
+
+    expect(await screen.findByText('No events scheduled for today.')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Show next 7 days' }))
+
+    expect(await screen.findByText('No upcoming events in the next 7 days.')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Show next 7 days' })).toBeNull()
+  })
+
+  it('switches back to Today cleanly without leaving a stale Show fewer days button', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.setSystemTime(new Date(2026, 11, 1, 10, 0, 0, 0))
+
+    setupLiveScheduleBridge({
+      status: 'fullAccess',
+      settings: { enabled: true, selectedCalendarIds: ['cal-work'] },
+      events: [1, 2, 3, 4, 5].map((day) =>
+        makeNativeEvent({
+          id: `ev-day-${day}`,
+          title: `Day ${day} Event`,
+          startsAt: new Date(2026, 11, day, 11, 0, 0, 0).getTime(),
+          endsAt: new Date(2026, 11, day, 12, 0, 0, 0).getTime(),
+        }),
+      ),
+    })
+
+    renderWithProviders(
+      <InspectorSheetProvider>
+        <UpcomingSchedule />
+      </InspectorSheetProvider>,
+    )
+
+    expect(await screen.findByText('Day 1 Event')).toBeDefined()
+    expect(screen.queryByText('Day 2 Event')).toBeNull()
+
+    const horizonGroup = screen.getByRole('group', { name: 'Schedule horizon' })
+    const todayBtn = within(horizonGroup).getByRole('button', { name: 'Today' })
+    const weekBtn = within(horizonGroup).getByRole('button', { name: '7d' })
+
+    fireEvent.click(weekBtn)
+    expect(await screen.findByText('Day 3 Event')).toBeDefined()
+    expect(screen.queryByText('Day 4 Event')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show 2 more events across 2 days' }))
+    expect(screen.getByText('Day 4 Event')).toBeDefined()
+    expect(screen.getByText('Day 5 Event')).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Show fewer days' })).toBeDefined()
+
+    // Switching back to Today restores the 1-day view and clears expanded multi-day state.
+    fireEvent.click(todayBtn)
+    await waitFor(() => expect(screen.queryByText('Day 2 Event')).toBeNull())
+    expect(screen.getByText('Day 1 Event')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Show fewer days' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Show next 7 days' })).toBeDefined()
+
+    // Returning to 7d starts collapsed again rather than carrying over Show fewer days.
+    fireEvent.click(weekBtn)
+    expect(await screen.findByText('Day 3 Event')).toBeDefined()
+    expect(screen.queryByText('Day 4 Event')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Show fewer days' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Show 2 more events across 2 days' })).toBeDefined()
+  })
+
   it('renders live events with conflicts, opens Calendar Event inspector, and refreshes on calendar:changed', async () => {
-    const startA = new Date(Date.now() + 2 * 60 * 60 * 1000).getTime()
+    const startA = localDayTime(0, 10, 0)
     const harness = setupLiveScheduleBridge({
       status: 'fullAccess',
       settings: { enabled: true, selectedCalendarIds: ['cal-work'] },
@@ -269,11 +475,18 @@ describe('UpcomingSchedule (live EventKit)', () => {
   })
 
   it('shows Connect Apple Calendar prompt when notDetermined and connects directly from Today', async () => {
-    const start = new Date(Date.now() + 2 * 60 * 60 * 1000).getTime()
+    const start = localDayTime(0, 14, 0)
     const harness = setupLiveScheduleBridge({
       status: 'notDetermined',
       grantOnRequest: true,
-      events: [makeNativeEvent({ id: 'ev-live', title: 'Live Kickoff', startsAt: start })],
+      events: [
+        makeNativeEvent({
+          id: 'ev-live',
+          title: 'Live Kickoff',
+          startsAt: start,
+          endsAt: start + 45 * 60 * 1000,
+        }),
+      ],
     })
 
     renderWithProviders(
