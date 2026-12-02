@@ -19,17 +19,32 @@ export interface TaskListItem {
 
 interface TaskListProps<T extends TaskListItem> {
   tasks: readonly T[]
+  completingIds?: ReadonlySet<string> | undefined
+  exitOnComplete?: boolean | undefined
   onOpen?: (task: T) => void
   onUnlink?: (task: T) => void
 }
 
-function TaskMetadata({ task, today }: { task: TaskListItem; today: string }): ReactNode {
+function TaskMetadata({
+  task,
+  today,
+  dimmed = false,
+}: {
+  task: TaskListItem
+  today: string
+  dimmed?: boolean
+}): ReactNode {
   const completed = isTerminalTaskStatus(task.status)
   const due = formatRelativeDueDate(task.dueAt, today, completed)
   const scheduledDate = task.scheduledFor?.slice(0, 10) ?? null
 
   return (
-    <span className="flex shrink-0 items-center gap-2">
+    <span
+      className={cn(
+        'flex shrink-0 items-center gap-2 transition-opacity duration-200',
+        dimmed && 'opacity-60',
+      )}
+    >
       {due ? (
         <span
           className={cn(
@@ -86,6 +101,8 @@ export function ProjectDotSlot({
 /** Compact actionable task rows shared by Today and linked-record sections. */
 export function TaskList<T extends TaskListItem>({
   tasks,
+  completingIds,
+  exitOnComplete = false,
   onOpen,
   onUnlink,
 }: TaskListProps<T>): ReactNode {
@@ -96,12 +113,17 @@ export function TaskList<T extends TaskListItem>({
   return (
     <ul className="flex flex-col gap-0.5">
       {tasks.map((task) => {
-        const completed = isTerminalTaskStatus(task.status)
+        const isCompleting = Boolean(completingIds?.has(task.id))
+        const completed = isTerminalTaskStatus(task.status) || isCompleting
 
         return (
           <li
             key={task.id}
-            className="group flex min-h-8 items-center gap-2 rounded-md px-2.5 transition-colors hover:bg-secondary/60"
+            data-completing={isCompleting ? 'true' : undefined}
+            className={cn(
+              'group flex min-h-8 items-center gap-2 rounded-md px-2.5 transition-colors hover:bg-secondary/60',
+              isCompleting && (exitOnComplete ? 'lb-row-completing-exit' : 'lb-row-completing-wash'),
+            )}
           >
             <TaskCompletionControl id={task.id} title={task.title} status={task.status} />
             <button
@@ -118,15 +140,16 @@ export function TaskList<T extends TaskListItem>({
               <span className="flex min-w-0 items-center gap-2">
                 <ProjectDotSlot projectName={task.projectName} reserveSlot={hasAnyProject} />
                 <span
+                  data-completed={completed ? 'true' : 'false'}
                   className={cn(
-                    'truncate text-foreground',
-                    completed && 'text-muted-foreground line-through',
+                    'lb-task-title-strike inline-block max-w-full truncate align-bottom text-foreground',
+                    completed && 'text-muted-foreground',
                   )}
                 >
                   {task.title}
                 </span>
               </span>
-              <TaskMetadata task={task} today={today} />
+              <TaskMetadata task={task} today={today} dimmed={isCompleting} />
             </button>
             {onUnlink ? (
               <button

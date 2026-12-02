@@ -8,6 +8,7 @@ import { TaskCompletionControl } from '../../components/task-completion-control'
 import { ProjectDotSlot } from '../../components/tasks'
 import { formatRelativeDueDate } from '../../lib/task-utils'
 import { sectionLabel } from '../../lib/ui'
+import { cn } from '../../lib/utils'
 import { DueDatePill } from './due-date-pill'
 
 export interface NeedsAttentionCardProps {
@@ -16,6 +17,7 @@ export interface NeedsAttentionCardProps {
   hasAnyActiveTasks: boolean
   today: string
   projectNames: ReadonlyMap<string, string>
+  completingIds?: ReadonlySet<string> | undefined
   isPending: boolean
   isError: boolean
   hasData: boolean
@@ -75,12 +77,18 @@ export function NeedsAttentionCard(props: NeedsAttentionCardProps): ReactNode {
           {props.tasks.length > 0 ? (
             <ul className="flex flex-col gap-0.5">
               {props.tasks.map((task) => {
+                const isCompleting = Boolean(props.completingIds?.has(task.id))
+                const isCompleted = task.status === 'done' || isCompleting
                 const projectName = resolveProjectName(task, props.projectNames)
-                const due = formatRelativeDueDate(task.dueAt, props.today, task.status === 'done')
+                const due = formatRelativeDueDate(task.dueAt, props.today, isCompleted)
                 return (
                   <li
                     key={task.id}
-                    className="group flex min-h-8 items-start gap-2 rounded-lg px-1.5 py-1 transition-colors hover:bg-foreground/[0.045]"
+                    data-completing={isCompleting ? 'true' : undefined}
+                    className={cn(
+                      'group flex min-h-8 items-start gap-2 rounded-lg px-1.5 py-1 transition-colors hover:bg-foreground/[0.045]',
+                      isCompleting && 'lb-row-completing-exit',
+                    )}
                   >
                     <span className="pt-0.5">
                       <TaskCompletionControl
@@ -100,11 +108,27 @@ export function NeedsAttentionCard(props: NeedsAttentionCardProps): ReactNode {
                           reserveSlot={hasAnyProject}
                           className="mt-[6px]"
                         />
-                        <span className="line-clamp-2 text-[13px] leading-snug text-foreground">
+                        <span
+                          className={cn(
+                            'line-clamp-2 text-[13px] leading-snug line-through transition-[color,text-decoration-color,opacity] duration-[220ms] ease-[cubic-bezier(0.23,1,0.32,1)]',
+                            isCompleted
+                              ? 'text-muted-foreground decoration-current/70'
+                              : 'text-foreground decoration-transparent',
+                          )}
+                        >
                           {task.title}
                         </span>
                       </span>
-                      {due ? <DueDatePill label={due.label} tone={due.tone} /> : null}
+                      {due ? (
+                        <span
+                          className={cn(
+                            'shrink-0 transition-opacity duration-200',
+                            isCompleting && 'opacity-60',
+                          )}
+                        >
+                          <DueDatePill label={due.label} tone={due.tone} />
+                        </span>
+                      ) : null}
                     </button>
                   </li>
                 )

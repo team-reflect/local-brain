@@ -17,6 +17,7 @@ import { QueryError } from '../components/query-error'
 import {
   TaskCompletionFeedback,
   TaskCompletionFeedbackProvider,
+  useTaskCompletionFeedback,
 } from '../components/task-completion-feedback'
 import { TaskCreateDialog } from '../components/task-create-dialog'
 import { TaskBucketSection, TaskRowsTable } from '../components/tasks'
@@ -49,11 +50,23 @@ const SNOOZE_DAYS = 7
 
 /** The Tasks surface: high-signal triage, smart active bucketing, and slide-over inspection. */
 export function TasksSurface({ initialView }: { initialView?: TaskRouteView | undefined }): ReactNode {
+  return (
+    <TaskCompletionFeedbackProvider>
+      <TasksSurfaceContent initialView={initialView} />
+    </TaskCompletionFeedbackProvider>
+  )
+}
+
+function TasksSurfaceContent({ initialView }: { initialView?: TaskRouteView | undefined }): ReactNode {
   const [view, setView] = useState<TaskView>(initialView ?? 'active')
   const [projectFilter, setProjectFilter] = useState<string>(PROJECT_FILTER_ALL)
   const [createOpen, setCreateOpen] = useState(false)
   const [overdueExpanded, setOverdueExpanded] = useState(true)
   const { openInspector } = useInspector()
+  const feedback = useTaskCompletionFeedback()
+  const completingIds = feedback?.completingIds
+  const clearAllCompleting = feedback?.clearAllCompleting
+  const isExitingView = view === 'active' || view === 'waiting' || view === 'stale'
 
   const today = localDateString()
   const tasks = useTasks()
@@ -66,6 +79,10 @@ export function TasksSurface({ initialView }: { initialView?: TaskRouteView | un
   useEffect(() => {
     if (initialView) setView(initialView)
   }, [initialView])
+
+  useEffect(() => {
+    clearAllCompleting?.()
+  }, [clearAllCompleting, view])
 
   const allTasks = tasks.data ?? []
 
@@ -100,8 +117,21 @@ export function TasksSurface({ initialView }: { initialView?: TaskRouteView | un
   }, [projectFilteredTasks])
 
   const visibleTasks = useMemo(
-    () => projectFilteredTasks.filter((task) => taskMatchesView(task, view)),
-    [projectFilteredTasks, view],
+    () =>
+      projectFilteredTasks.filter(
+        (task) =>
+          taskMatchesView(task, view) ||
+          (isExitingView && Boolean(completingIds?.has(task.id))),
+      ),
+    [completingIds, isExitingView, projectFilteredTasks, view],
+  )
+
+  const visibleCount = useMemo(
+    () =>
+      isExitingView && completingIds && completingIds.size > 0
+        ? visibleTasks.filter((task) => !completingIds.has(task.id)).length
+        : visibleTasks.length,
+    [completingIds, isExitingView, visibleTasks],
   )
 
   const activeBuckets = useMemo(
@@ -109,14 +139,26 @@ export function TasksSurface({ initialView }: { initialView?: TaskRouteView | un
     [today, view, visibleTasks],
   )
 
+  const overdueCount =
+    activeBuckets && completingIds && completingIds.size > 0
+      ? activeBuckets.overdue.filter((task) => !completingIds.has(task.id)).length
+      : (activeBuckets?.overdue.length ?? 0)
+
   const tasksState: TasksSummaryState = tasks.data
     ? 'ready'
     : tasks.isError
       ? 'error'
       : 'loading'
 
+  const handleViewChange = (nextView: TaskView): void => {
+    clearAllCompleting?.()
+    setView(nextView)
+  }
+
   const handleConfirmCancelStale = (onSuccess: () => void): void => {
-    const taskIds = visibleTasks.map((task) => task.id)
+    const taskIds = visibleTasks
+      .filter((task) => taskMatchesView(task, view))
+      .map((task) => task.id)
     if (taskIds.length === 0) {
       onSuccess()
       return
@@ -127,6 +169,8 @@ export function TasksSurface({ initialView }: { initialView?: TaskRouteView | un
   const sharedTableProps = {
     today,
     projectNamesById,
+    completingIds,
+    exitOnComplete: isExitingView,
     actionPending: setStatus.isPending || snoozeTask.isPending,
     onOpenTask: (task: Task) => openInspector({ kind: 'task', id: task.id }),
     onSnooze: (task: Task) =>
@@ -136,123 +180,121 @@ export function TasksSurface({ initialView }: { initialView?: TaskRouteView | un
   }
 
   return (
-    <TaskCompletionFeedbackProvider>
-      <div className="mx-auto flex h-full min-h-0 max-w-5xl flex-col gap-4">
-        <PageHead
-          eyebrow="Workspace"
-          title="Tasks"
-          actions={(
-            <Button variant="primary" onClick={() => setCreateOpen(true)}>
-              <Plus aria-hidden className="size-3.5" />
-              New task
-            </Button>
-          )}
-        />
-
-        <TasksTriageBar
-          view={view}
-          onViewChange={setView}
-          projectFilter={projectFilter}
-          onProjectFilterChange={setProjectFilter}
-          projects={projectOptions}
-          viewCounts={viewCounts}
-          visibleCount={visibleTasks.length}
-          tasksState={tasksState}
-          bulkCancelPending={bulkCancelStale.isPending}
-          onConfirmCancelStale={handleConfirmCancelStale}
-        />
-
-        {archive.isError ? <Alert variant="error">Could not archive task: {errorMessage(archive.error)}</Alert> : null}
-        {setStatus.isError ? <Alert variant="error">Could not update task status: {errorMessage(setStatus.error)}</Alert> : null}
-        {snoozeTask.isError ? <Alert variant="error">Could not snooze task: {errorMessage(snoozeTask.error)}</Alert> : null}
-        {bulkCancelStale.isError ? (
-          <Alert variant="error">Could not cancel stale tasks: {errorMessage(bulkCancelStale.error)}</Alert>
-        ) : null}
-        <TaskCompletionFeedback />
-
-        {tasks.isLoading ? (
-          <Loading className="px-1 py-6" />
-        ) : tasks.isError && visibleTasks.length === 0 ? (
-          <QueryError title="Could not load tasks" error={tasks.error} onRetry={() => void tasks.refetch()} />
-        ) : visibleTasks.length === 0 ? (
-          <EmptyState
-            title={tasks.data?.length === 0 ? 'No tasks yet' : `No ${taskViewLabel(view).toLowerCase()} tasks`}
-            hint={
-              tasks.data?.length === 0
-                ? 'Create a task to start tracking the work.'
-                : projectFilter !== PROJECT_FILTER_ALL
-                  ? 'Try another view or project filter.'
-                  : 'Try another view.'
-            }
-            action={
-              tasks.data?.length === 0 ? (
-                <Button size="sm" variant="primary" onClick={() => setCreateOpen(true)}>
-                  <Plus aria-hidden className="size-3.5" />
-                  New task
-                </Button>
-              ) : undefined
-            }
-          />
-        ) : view === 'active' && activeBuckets ? (
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pb-4">
-            {tasks.isError ? (
-              <QueryError title="Could not refresh tasks" error={tasks.error} onRetry={() => void tasks.refetch()} />
-            ) : null}
-            {activeBuckets.dueSoon.length > 0 ? (
-              <TaskBucketSection title="Due Soon & This Week" tasks={activeBuckets.dueSoon} showStatusColumn={false} dateColumnMode="due" {...sharedTableProps} />
-            ) : null}
-            {activeBuckets.upcoming.length > 0 ? (
-              <TaskBucketSection title="Upcoming" tasks={activeBuckets.upcoming} showStatusColumn={false} dateColumnMode="due" {...sharedTableProps} />
-            ) : null}
-            {activeBuckets.noDueDate.length > 0 ? (
-              <TaskBucketSection title="No Due Date" tasks={activeBuckets.noDueDate} showStatusColumn={false} dateColumnMode="due" {...sharedTableProps} />
-            ) : null}
-            {activeBuckets.overdue.length > 0 ? (
-              <TaskBucketSection
-                title={`Overdue Backlog (${activeBuckets.overdue.length})`}
-                tone="danger"
-                collapsible
-                expanded={overdueExpanded}
-                onToggleExpanded={() => setOverdueExpanded((prev) => !prev)}
-                headerAction={(
-                  <button
-                    type="button"
-                    onClick={() => setView('stale')}
-                    className="rounded-md px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-                  >
-                    Triage stale
-                  </button>
-                )}
-                tasks={activeBuckets.overdue}
-                showStatusColumn={false}
-                dateColumnMode="due"
-                {...sharedTableProps}
-              />
-            ) : null}
-          </div>
-        ) : (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
-            {tasks.isError ? (
-              <QueryError title="Could not refresh tasks" error={tasks.error} onRetry={() => void tasks.refetch()} className="m-2 shrink-0" />
-            ) : null}
-            <div className="min-h-0 flex-1 overflow-auto overscroll-contain">
-              <TaskRowsTable
-                tasks={visibleTasks}
-                showStatusColumn={view === 'all'}
-                dateColumnMode={view === 'stale' ? 'updated' : 'due'}
-                {...sharedTableProps}
-              />
-            </div>
-          </div>
+    <div className="mx-auto flex h-full min-h-0 max-w-5xl flex-col gap-4">
+      <PageHead
+        eyebrow="Workspace"
+        title="Tasks"
+        actions={(
+          <Button variant="primary" onClick={() => setCreateOpen(true)}>
+            <Plus aria-hidden className="size-3.5" />
+            New task
+          </Button>
         )}
+      />
 
-        <TaskCreateDialog
-          open={createOpen}
-          onClose={() => setCreateOpen(false)}
-          onCreated={(id) => openInspector({ kind: 'task', id })}
+      <TasksTriageBar
+        view={view}
+        onViewChange={handleViewChange}
+        projectFilter={projectFilter}
+        onProjectFilterChange={setProjectFilter}
+        projects={projectOptions}
+        viewCounts={viewCounts}
+        visibleCount={visibleCount}
+        tasksState={tasksState}
+        bulkCancelPending={bulkCancelStale.isPending}
+        onConfirmCancelStale={handleConfirmCancelStale}
+      />
+
+      {archive.isError ? <Alert variant="error">Could not archive task: {errorMessage(archive.error)}</Alert> : null}
+      {setStatus.isError ? <Alert variant="error">Could not update task status: {errorMessage(setStatus.error)}</Alert> : null}
+      {snoozeTask.isError ? <Alert variant="error">Could not snooze task: {errorMessage(snoozeTask.error)}</Alert> : null}
+      {bulkCancelStale.isError ? (
+        <Alert variant="error">Could not cancel stale tasks: {errorMessage(bulkCancelStale.error)}</Alert>
+      ) : null}
+      <TaskCompletionFeedback />
+
+      {tasks.isLoading ? (
+        <Loading className="px-1 py-6" />
+      ) : tasks.isError && visibleTasks.length === 0 ? (
+        <QueryError title="Could not load tasks" error={tasks.error} onRetry={() => void tasks.refetch()} />
+      ) : visibleTasks.length === 0 ? (
+        <EmptyState
+          title={tasks.data?.length === 0 ? 'No tasks yet' : `No ${taskViewLabel(view).toLowerCase()} tasks`}
+          hint={
+            tasks.data?.length === 0
+              ? 'Create a task to start tracking the work.'
+              : projectFilter !== PROJECT_FILTER_ALL
+                ? 'Try another view or project filter.'
+                : 'Try another view.'
+          }
+          action={
+            tasks.data?.length === 0 ? (
+              <Button size="sm" variant="primary" onClick={() => setCreateOpen(true)}>
+                <Plus aria-hidden className="size-3.5" />
+                New task
+              </Button>
+            ) : undefined
+          }
         />
-      </div>
-    </TaskCompletionFeedbackProvider>
+      ) : view === 'active' && activeBuckets ? (
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pb-4">
+          {tasks.isError ? (
+            <QueryError title="Could not refresh tasks" error={tasks.error} onRetry={() => void tasks.refetch()} />
+          ) : null}
+          {activeBuckets.dueSoon.length > 0 ? (
+            <TaskBucketSection title="Due Soon & This Week" tasks={activeBuckets.dueSoon} showStatusColumn={false} dateColumnMode="due" {...sharedTableProps} />
+          ) : null}
+          {activeBuckets.upcoming.length > 0 ? (
+            <TaskBucketSection title="Upcoming" tasks={activeBuckets.upcoming} showStatusColumn={false} dateColumnMode="due" {...sharedTableProps} />
+          ) : null}
+          {activeBuckets.noDueDate.length > 0 ? (
+            <TaskBucketSection title="No Due Date" tasks={activeBuckets.noDueDate} showStatusColumn={false} dateColumnMode="due" {...sharedTableProps} />
+          ) : null}
+          {activeBuckets.overdue.length > 0 ? (
+            <TaskBucketSection
+              title={`Overdue Backlog (${overdueCount})`}
+              tone="danger"
+              collapsible
+              expanded={overdueExpanded}
+              onToggleExpanded={() => setOverdueExpanded((prev) => !prev)}
+              headerAction={(
+                <button
+                  type="button"
+                  onClick={() => handleViewChange('stale')}
+                  className="rounded-md px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                >
+                  Triage stale
+                </button>
+              )}
+              tasks={activeBuckets.overdue}
+              showStatusColumn={false}
+              dateColumnMode="due"
+              {...sharedTableProps}
+            />
+          ) : null}
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
+          {tasks.isError ? (
+            <QueryError title="Could not refresh tasks" error={tasks.error} onRetry={() => void tasks.refetch()} className="m-2 shrink-0" />
+          ) : null}
+          <div className="min-h-0 flex-1 overflow-auto overscroll-contain">
+            <TaskRowsTable
+              tasks={visibleTasks}
+              showStatusColumn={view === 'all'}
+              dateColumnMode={view === 'stale' ? 'updated' : 'due'}
+              {...sharedTableProps}
+            />
+          </div>
+        </div>
+      )}
+
+      <TaskCreateDialog
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        onCreated={(id) => openInspector({ kind: 'task', id })}
+      />
+    </div>
   )
 }
 

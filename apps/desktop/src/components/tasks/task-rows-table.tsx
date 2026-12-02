@@ -37,6 +37,8 @@ export interface TaskRowsTableProps {
   tasks: readonly Task[]
   today: string
   projectNamesById: ReadonlyMap<string, string>
+  completingIds?: ReadonlySet<string> | undefined
+  exitOnComplete?: boolean | undefined
   showStatusColumn: boolean
   dateColumnMode: 'due' | 'updated'
   actionPending: boolean
@@ -57,6 +59,8 @@ export function TaskRowsTable({
   tasks,
   today,
   projectNamesById,
+  completingIds,
+  exitOnComplete = false,
   showStatusColumn,
   dateColumnMode,
   actionPending,
@@ -83,7 +87,8 @@ export function TaskRowsTable({
       </thead>
       <tbody>
         {tasks.map((task) => {
-          const isTerminal = isTerminalTaskStatus(task.status)
+          const isCompleting = Boolean(completingIds?.has(task.id))
+          const isTerminal = isTerminalTaskStatus(task.status) || isCompleting
           const projectName =
             task.projectName ??
             (task.projectId ? (projectNamesById.get(task.projectId) ?? null) : null)
@@ -94,10 +99,14 @@ export function TaskRowsTable({
           return (
             <tr
               key={task.id}
+              data-completing={isCompleting ? 'true' : undefined}
               tabIndex={0}
               onClick={() => onOpenTask(task)}
               onKeyDown={(event) => activateRowFromKeyboard(event, () => onOpenTask(task))}
-              className="group cursor-pointer border-b border-border/60 transition-colors last:border-b-0 hover:bg-secondary/45 focus-visible:bg-secondary/45"
+              className={cn(
+                'group cursor-pointer border-b border-border/60 transition-colors last:border-b-0 hover:bg-secondary/45 focus-visible:bg-secondary/45',
+                isCompleting && (exitOnComplete ? 'lb-row-completing-exit' : 'lb-row-completing-wash'),
+              )}
             >
               <td
                 className="w-10 py-2.5 pr-0 pl-3 align-middle"
@@ -109,22 +118,33 @@ export function TaskRowsTable({
               <td className="min-w-0 px-3 py-2.5 align-middle">
                 <div className="flex min-w-0 flex-col">
                   <span
+                    data-completed={isTerminal ? 'true' : 'false'}
                     className={cn(
-                      'truncate font-medium text-foreground',
-                      isTerminal && 'font-normal text-muted-foreground line-through',
+                      'lb-task-title-strike self-start max-w-full truncate font-medium text-foreground',
+                      isTerminal && 'font-normal text-muted-foreground',
                     )}
                   >
                     {task.title}
                   </span>
                   {notePreview ? (
-                    <span className="mt-0.5 truncate text-xs text-muted-foreground">
+                    <span
+                      className={cn(
+                        'mt-0.5 truncate text-xs text-muted-foreground transition-opacity duration-200',
+                        isCompleting && 'opacity-60',
+                      )}
+                    >
                       {notePreview}
                     </span>
                   ) : null}
                 </div>
               </td>
 
-              <td className="w-36 px-3 py-2.5 align-middle">
+              <td
+                className={cn(
+                  'w-36 px-3 py-2.5 align-middle transition-opacity duration-200',
+                  isCompleting && 'opacity-60',
+                )}
+              >
                 {projectName && projectColor ? (
                   <span
                     className={cn(
@@ -144,12 +164,22 @@ export function TaskRowsTable({
               </td>
 
               {showStatusColumn ? (
-                <td className="w-28 px-3 py-2.5 align-middle">
+                <td
+                  className={cn(
+                    'w-28 px-3 py-2.5 align-middle transition-opacity duration-200',
+                    isCompleting && 'opacity-60',
+                  )}
+                >
                   <StatusBadge status={task.status} />
                 </td>
               ) : null}
 
-              <td className="w-32 px-3 py-2.5 align-middle">
+              <td
+                className={cn(
+                  'w-32 px-3 py-2.5 align-middle transition-opacity duration-200',
+                  isCompleting && 'opacity-60',
+                )}
+              >
                 {dateColumnMode === 'updated' ? (
                   <span className="tabular-nums font-mono text-[11px] text-muted-foreground">
                     {task.updatedAt.slice(0, 10)}

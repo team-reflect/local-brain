@@ -992,4 +992,135 @@ describe('SettingsSurface (Plan 08)', () => {
     expect(document.documentElement.dataset['translucent']).toBe('false')
     expect(localStorage.getItem('appearance.translucent')).toBe('false')
   })
+
+  it('lets the user toggle completion sound in Appearance settings and previews when enabled', () => {
+    localStorage.clear()
+
+    let previewOscillators = 0
+    class MockAudioParam {
+      value = 0
+      setValueAtTime(): this {
+        return this
+      }
+      linearRampToValueAtTime(): this {
+        return this
+      }
+      exponentialRampToValueAtTime(): this {
+        return this
+      }
+    }
+    class MockAudioNode {
+      connect(): this {
+        return this
+      }
+      disconnect(): void {}
+    }
+    class MockAudioContext {
+      state: AudioContextState = 'running'
+      currentTime = 0
+      sampleRate = 48000
+      destination = new MockAudioNode()
+      createGain(): MockAudioNode & { gain: MockAudioParam } {
+        return Object.assign(new MockAudioNode(), { gain: new MockAudioParam() })
+      }
+      createBiquadFilter(): MockAudioNode & {
+        type: BiquadFilterType
+        frequency: MockAudioParam
+        Q: MockAudioParam
+      } {
+        return Object.assign(new MockAudioNode(), {
+          type: 'lowpass' as BiquadFilterType,
+          frequency: new MockAudioParam(),
+          Q: new MockAudioParam(),
+        })
+      }
+      createDynamicsCompressor(): MockAudioNode & {
+        threshold: MockAudioParam
+        knee: MockAudioParam
+        ratio: MockAudioParam
+        attack: MockAudioParam
+        release: MockAudioParam
+      } {
+        return Object.assign(new MockAudioNode(), {
+          threshold: new MockAudioParam(),
+          knee: new MockAudioParam(),
+          ratio: new MockAudioParam(),
+          attack: new MockAudioParam(),
+          release: new MockAudioParam(),
+        })
+      }
+      createOscillator(): MockAudioNode & {
+        type: OscillatorType
+        frequency: MockAudioParam
+        onended: (() => void) | null
+        start: () => void
+        stop: () => void
+      } {
+        previewOscillators += 1
+        return Object.assign(new MockAudioNode(), {
+          type: 'sine' as OscillatorType,
+          frequency: new MockAudioParam(),
+          onended: null,
+          start: () => {},
+          stop: () => {},
+        })
+      }
+      createBuffer(_channels: number, length: number): { getChannelData: () => Float32Array } {
+        return { getChannelData: () => new Float32Array(length) }
+      }
+      createBufferSource(): MockAudioNode & {
+        buffer: unknown
+        start: () => void
+        stop: () => void
+      } {
+        return Object.assign(new MockAudioNode(), {
+          buffer: null,
+          start: () => {},
+          stop: () => {},
+        })
+      }
+      resume(): Promise<void> {
+        return Promise.resolve()
+      }
+      close(): Promise<void> {
+        return Promise.resolve()
+      }
+    }
+
+    const globalAudio = globalThis as { AudioContext?: unknown }
+    const previousAudioContext = globalAudio.AudioContext
+    globalAudio.AudioContext = MockAudioContext
+
+    try {
+      renderWithProviders(<SettingsSurface section="appearance" />)
+
+      expect(screen.getByText('Completion sound')).toBeDefined()
+
+      const onRadio = screen.getByRole<HTMLInputElement>('radio', { name: /^On\b/ })
+      const offRadio = screen.getByRole<HTMLInputElement>('radio', { name: /^Off\b/ })
+
+      expect(onRadio.checked).toBe(true)
+      expect(offRadio.checked).toBe(false)
+
+      fireEvent.click(offRadio)
+
+      expect(offRadio.checked).toBe(true)
+      expect(onRadio.checked).toBe(false)
+      expect(localStorage.getItem('appearance.completionSound')).toBe('false')
+      expect(previewOscillators).toBe(0)
+
+      fireEvent.click(onRadio)
+
+      expect(onRadio.checked).toBe(true)
+      expect(offRadio.checked).toBe(false)
+      expect(localStorage.getItem('appearance.completionSound')).toBe('true')
+      expect(previewOscillators).toBeGreaterThan(0)
+    } finally {
+      if (previousAudioContext === undefined) {
+        delete globalAudio.AudioContext
+      } else {
+        globalAudio.AudioContext = previousAudioContext
+      }
+    }
+  })
 })

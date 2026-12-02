@@ -78,21 +78,28 @@ export function groupTodayTasks(tasks: readonly Task[], today: string): TodayTas
 /**
  * Select high-signal active (non-waiting) tasks for Today's "Needs Attention" rail:
  * due today/soon (within 7 days) and overdue tasks first, then scheduled and open tasks.
+ * Optionally retains freshly completing task ids in `items` while keeping `totalCount`
+ * equal to the true open task count.
  */
 export function selectNeedsAttentionTasks(
   tasks: readonly Task[],
   today: string,
   limit = 8,
+  retainIds?: ReadonlySet<string>,
 ): { items: Task[]; totalCount: number } {
   const soonCutoff = addDaysToIsoDate(today, 7)
   const dueSoon: Task[] = []
   const overdue: Task[] = []
   const scheduled: Task[] = []
   const other: Task[] = []
+  let openCount = 0
 
   for (const task of tasks) {
-    if (isTerminalTaskStatus(task.status)) continue
+    const isTerminal = isTerminalTaskStatus(task.status)
+    const isRetained = isTerminal && Boolean(retainIds?.has(task.id))
+    if (isTerminal && !isRetained) continue
     if (task.status === 'waiting' || task.status === 'blocked') continue
+    if (!isTerminal) openCount += 1
 
     const dueDate = isoDatePrefix(task.dueAt)
     if (dueDate !== null) {
@@ -124,7 +131,7 @@ export function selectNeedsAttentionTasks(
   const ordered = [...dueSoon, ...overdue, ...scheduled, ...other]
   return {
     items: ordered.slice(0, limit),
-    totalCount: ordered.length,
+    totalCount: openCount,
   }
 }
 

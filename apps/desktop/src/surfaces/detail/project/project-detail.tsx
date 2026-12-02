@@ -8,6 +8,7 @@ import { MemoryList } from '../../../components/memory-list'
 import {
   TaskCompletionFeedback,
   TaskCompletionFeedbackProvider,
+  useTaskCompletionFeedback,
 } from '../../../components/task-completion-feedback'
 import { TaskCreateDialog } from '../../../components/task-create-dialog'
 import { formatShortDate } from '../../../lib/date-format'
@@ -27,11 +28,21 @@ import { ProjectLinkedRow, ProjectSectionCard } from './project-section-card'
 
 /** Action-first 2-column Project Detail workspace (adapts to single-column inside InspectorSheet). */
 export function ProjectDetail({ id }: { id: string }): ReactNode {
+  return (
+    <TaskCompletionFeedbackProvider>
+      <ProjectDetailContent id={id} />
+    </TaskCompletionFeedbackProvider>
+  )
+}
+
+function ProjectDetailContent({ id }: { id: string }): ReactNode {
   const project = useProject(id)
   const links = useProjectLinks(id)
   const memories = useMemoriesForRecord('project', id)
   const onUnlink = useUnlinkFrom({ kind: 'project', id })
   const { target: inspectorTarget, openInspector } = useInspector()
+  const feedback = useTaskCompletionFeedback()
+  const completingIds = feedback?.completingIds
   const [completedOpen, setCompletedOpen] = useState(false)
   const [taskCreateOpen, setTaskCreateOpen] = useState(false)
 
@@ -82,11 +93,11 @@ export function ProjectDetail({ id }: { id: string }): ReactNode {
       }
     }
     return {
-      activeTasks: sortActiveProjectTasks(active, today),
+      activeTasks: sortActiveProjectTasks(active, today, completingIds),
       completedTasks: completed,
       pastInteractions: filterPastLinkedInteractions(links.data?.interactions ?? [], new Date()),
     }
-  }, [links.data?.interactions, links.data?.tasks, sessionActiveIds, today])
+  }, [completingIds, links.data?.interactions, links.data?.tasks, sessionActiveIds, today])
 
   const people = links.data?.people ?? []
   const organizations = links.data?.organizations ?? []
@@ -96,159 +107,158 @@ export function ProjectDetail({ id }: { id: string }): ReactNode {
     people.length + organizations.length + documents.length + projectMemories.length > 0
 
   return (
-    <TaskCompletionFeedbackProvider>
-      <DetailPage
-        query={project}
-        notFoundTitle="Project not found"
-        errorTitle="Could not load this project"
-        className="@container mx-auto flex w-full max-w-5xl flex-col gap-6 pb-8"
-      >
-        {(p) => (
-          <>
-            <ProjectHeader project={p} onAddTask={() => setTaskCreateOpen(true)} />
-            <TaskCompletionFeedback />
-            <div
-              data-layout={inInspector ? 'inspector' : 'page'}
-              className={cn(
-                'grid grid-cols-1 gap-6',
-                !inInspector &&
-                  hasRightRail &&
-                  '@3xl:grid-cols-[minmax(0,1.55fr)_minmax(280px,1fr)] lg:grid-cols-[minmax(0,1.55fr)_minmax(280px,1fr)]',
-              )}
-            >
-              <div className="flex min-w-0 flex-col gap-6">
-                <ProjectActiveTasksCard
-                  tasks={activeTasks}
-                  today={today}
-                  referenceYear={referenceYear}
-                  onAddTask={() => setTaskCreateOpen(true)}
+    <DetailPage
+      query={project}
+      notFoundTitle="Project not found"
+      errorTitle="Could not load this project"
+      className="@container mx-auto flex w-full max-w-5xl flex-col gap-6 pb-8"
+    >
+      {(p) => (
+        <>
+          <ProjectHeader project={p} onAddTask={() => setTaskCreateOpen(true)} />
+          <TaskCompletionFeedback />
+          <div
+            data-layout={inInspector ? 'inspector' : 'page'}
+            className={cn(
+              'grid grid-cols-1 gap-6',
+              !inInspector &&
+                hasRightRail &&
+                '@3xl:grid-cols-[minmax(0,1.55fr)_minmax(280px,1fr)] lg:grid-cols-[minmax(0,1.55fr)_minmax(280px,1fr)]',
+            )}
+          >
+            <div className="flex min-w-0 flex-col gap-6">
+              <ProjectActiveTasksCard
+                tasks={activeTasks}
+                today={today}
+                referenceYear={referenceYear}
+                completingIds={completingIds}
+                onAddTask={() => setTaskCreateOpen(true)}
+                onOpenTask={(taskId) => openInspector({ kind: 'task', id: taskId })}
+                onUnlink={onUnlink}
+              />
+              {p.notes ? (
+                <section aria-label="Notes" className="lb-card-elevated rounded-xl p-4">
+                  <h2 className="text-xs font-semibold tracking-tight text-foreground">Notes</h2>
+                  <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-foreground">
+                    {p.notes}
+                  </p>
+                </section>
+              ) : null}
+              {pastInteractions.length > 0 ? (
+                <ProjectSectionCard
+                  ariaLabel="Recent activity"
+                  title="Recent activity"
+                  icon={<MessageSquare aria-hidden className="size-3.5 text-muted-foreground" />}
+                  count={pastInteractions.length}
+                >
+                  <ul className="divide-y divide-border/60 p-1.5">
+                    {pastInteractions.map((item) => (
+                      <ProjectLinkedRow
+                        key={item.id}
+                        record={item}
+                        onOpen={() => openInspector({ kind: 'interaction', id: item.id })}
+                        onUnlink={onUnlink}
+                        trailing={
+                          item.subtitle ? (
+                            <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+                              {formatShortDate(item.subtitle, referenceYear)}
+                            </span>
+                          ) : null
+                        }
+                      />
+                    ))}
+                  </ul>
+                </ProjectSectionCard>
+              ) : null}
+              {completedTasks.length > 0 ? (
+                <ProjectCompletedTasks
+                  tasks={completedTasks}
+                  open={completedOpen}
+                  onToggle={() => setCompletedOpen((current) => !current)}
                   onOpenTask={(taskId) => openInspector({ kind: 'task', id: taskId })}
                   onUnlink={onUnlink}
                 />
-                {p.notes ? (
-                  <section aria-label="Notes" className="lb-card-elevated rounded-xl p-4">
-                    <h2 className="text-xs font-semibold tracking-tight text-foreground">Notes</h2>
-                    <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-foreground">
-                      {p.notes}
-                    </p>
-                  </section>
-                ) : null}
-                {pastInteractions.length > 0 ? (
+              ) : null}
+            </div>
+
+            {hasRightRail ? (
+              <aside aria-label="Project context" className="flex min-w-0 flex-col gap-5">
+                {people.length > 0 || organizations.length > 0 ? (
                   <ProjectSectionCard
-                    ariaLabel="Recent activity"
-                    title="Recent activity"
-                    icon={<MessageSquare aria-hidden className="size-3.5 text-muted-foreground" />}
-                    count={pastInteractions.length}
+                    ariaLabel="Key people and organizations"
+                    title="Key people & organizations"
+                  >
+                    <div className="flex flex-col divide-y divide-border/60 p-1.5">
+                      {people.length > 0 ? (
+                        <ProjectEntityList
+                          label="People"
+                          kind="person"
+                          records={people}
+                          onOpen={(recordId) => openInspector({ kind: 'person', id: recordId })}
+                          onUnlink={onUnlink}
+                        />
+                      ) : null}
+                      {organizations.length > 0 ? (
+                        <ProjectEntityList
+                          label="Organizations"
+                          kind="organization"
+                          records={organizations}
+                          onOpen={(recordId) =>
+                            openInspector({ kind: 'organization', id: recordId })
+                          }
+                          onUnlink={onUnlink}
+                        />
+                      ) : null}
+                    </div>
+                  </ProjectSectionCard>
+                ) : null}
+                {documents.length > 0 ? (
+                  <ProjectSectionCard
+                    ariaLabel="Documents"
+                    title="Documents"
+                    icon={<FileText aria-hidden className="size-3.5 text-muted-foreground" />}
+                    count={documents.length}
                   >
                     <ul className="divide-y divide-border/60 p-1.5">
-                      {pastInteractions.map((item) => (
+                      {documents.map((doc) => (
                         <ProjectLinkedRow
-                          key={item.id}
-                          record={item}
-                          onOpen={() => openInspector({ kind: 'interaction', id: item.id })}
+                          key={doc.id}
+                          record={doc}
+                          onOpen={() => openInspector({ kind: 'document', id: doc.id })}
                           onUnlink={onUnlink}
-                          trailing={
-                            item.subtitle ? (
-                              <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
-                                {formatShortDate(item.subtitle, referenceYear)}
-                              </span>
-                            ) : null
-                          }
+                          trailing={doc.subtitle ? <Badge>{doc.subtitle}</Badge> : null}
                         />
                       ))}
                     </ul>
                   </ProjectSectionCard>
                 ) : null}
-                {completedTasks.length > 0 ? (
-                  <ProjectCompletedTasks
-                    tasks={completedTasks}
-                    open={completedOpen}
-                    onToggle={() => setCompletedOpen((current) => !current)}
-                    onOpenTask={(taskId) => openInspector({ kind: 'task', id: taskId })}
-                    onUnlink={onUnlink}
-                  />
+                {projectMemories.length > 0 ? (
+                  <ProjectSectionCard
+                    ariaLabel="Remembered facts and decisions"
+                    title="Remembered facts & decisions"
+                    icon={<Sparkles aria-hidden className="size-3.5 text-muted-foreground" />}
+                    count={projectMemories.length}
+                  >
+                    <MemoryList
+                      records={projectMemories}
+                      recordType="project"
+                      recordId={id}
+                      variant="card"
+                    />
+                  </ProjectSectionCard>
                 ) : null}
-              </div>
+              </aside>
+            ) : null}
+          </div>
 
-              {hasRightRail ? (
-                <aside aria-label="Project context" className="flex min-w-0 flex-col gap-5">
-                  {people.length > 0 || organizations.length > 0 ? (
-                    <ProjectSectionCard
-                      ariaLabel="Key people and organizations"
-                      title="Key people & organizations"
-                    >
-                      <div className="flex flex-col divide-y divide-border/60 p-1.5">
-                        {people.length > 0 ? (
-                          <ProjectEntityList
-                            label="People"
-                            kind="person"
-                            records={people}
-                            onOpen={(recordId) => openInspector({ kind: 'person', id: recordId })}
-                            onUnlink={onUnlink}
-                          />
-                        ) : null}
-                        {organizations.length > 0 ? (
-                          <ProjectEntityList
-                            label="Organizations"
-                            kind="organization"
-                            records={organizations}
-                            onOpen={(recordId) =>
-                              openInspector({ kind: 'organization', id: recordId })
-                            }
-                            onUnlink={onUnlink}
-                          />
-                        ) : null}
-                      </div>
-                    </ProjectSectionCard>
-                  ) : null}
-                  {documents.length > 0 ? (
-                    <ProjectSectionCard
-                      ariaLabel="Documents"
-                      title="Documents"
-                      icon={<FileText aria-hidden className="size-3.5 text-muted-foreground" />}
-                      count={documents.length}
-                    >
-                      <ul className="divide-y divide-border/60 p-1.5">
-                        {documents.map((doc) => (
-                          <ProjectLinkedRow
-                            key={doc.id}
-                            record={doc}
-                            onOpen={() => openInspector({ kind: 'document', id: doc.id })}
-                            onUnlink={onUnlink}
-                            trailing={doc.subtitle ? <Badge>{doc.subtitle}</Badge> : null}
-                          />
-                        ))}
-                      </ul>
-                    </ProjectSectionCard>
-                  ) : null}
-                  {projectMemories.length > 0 ? (
-                    <ProjectSectionCard
-                      ariaLabel="Remembered facts and decisions"
-                      title="Remembered facts & decisions"
-                      icon={<Sparkles aria-hidden className="size-3.5 text-muted-foreground" />}
-                      count={projectMemories.length}
-                    >
-                      <MemoryList
-                        records={projectMemories}
-                        recordType="project"
-                        recordId={id}
-                        variant="card"
-                      />
-                    </ProjectSectionCard>
-                  ) : null}
-                </aside>
-              ) : null}
-            </div>
-
-            <TaskCreateDialog
-              open={taskCreateOpen}
-              onClose={() => setTaskCreateOpen(false)}
-              defaultProjectId={id}
-              onCreated={(taskId) => openInspector({ kind: 'task', id: taskId })}
-            />
-          </>
-        )}
-      </DetailPage>
-    </TaskCompletionFeedbackProvider>
+          <TaskCreateDialog
+            open={taskCreateOpen}
+            onClose={() => setTaskCreateOpen(false)}
+            defaultProjectId={id}
+            onCreated={(taskId) => openInspector({ kind: 'task', id: taskId })}
+          />
+        </>
+      )}
+    </DetailPage>
   )
 }

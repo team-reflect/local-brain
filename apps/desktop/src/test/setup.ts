@@ -1,11 +1,13 @@
 import { afterEach } from 'vitest'
 import { resetBlockingModalsState } from '../lib/commands/modal-guard'
+import { resetCompletionSoundState } from '../lib/completion-sound'
 
 // Reset module-level singletons after each test. Modules that import
 // `@local-brain/core` are loaded dynamically inside `afterEach` so test files
 // can hoist `vi.mock('@local-brain/core', ...)` before those modules evaluate.
 afterEach(async () => {
   resetBlockingModalsState()
+  resetCompletionSoundState()
   const [embeddings, approval, persistence] = await Promise.all([
     import('../lib/embeddings-sync-controller'),
     import('../lib/ai/chat-approval'),

@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { localDateString } from '@local-brain/core'
 import { AlertCircle, Loader2 } from 'lucide-react'
 import { InlineEditableTextarea } from '../../components/inline-edit-textarea'
 import { TaskCompletionControl } from '../../components/task-completion-control'
+import { COMPLETION_EXIT_LINGER_MS } from '../../components/task-completion-feedback'
 import { Input } from '../../components/ui/input'
 import { useProjects, type TaskWithIdentity } from '../../lib/queries'
 import { isTerminalTaskStatus } from '../../lib/task-utils'
@@ -35,7 +36,25 @@ export function TaskInlineEditor({ task }: { task: TaskWithIdentity }): ReactNod
   const { form, error, saveState, patchForm, flush } = useTaskDraft(task)
   const [activeField, setActiveField] = useState<EditableTaskField | null>(null)
   const [completionPending, setCompletionPending] = useState(false)
+  const [completingWash, setCompletingWash] = useState(false)
+  const prevStatusRef = useRef(form.status)
   const today = localDateString()
+
+  useEffect(() => {
+    const previous = prevStatusRef.current
+    prevStatusRef.current = form.status
+    const reducedMotion =
+      globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    if (previous !== 'done' && form.status === 'done' && !reducedMotion) {
+      setCompletingWash(true)
+      const timer = setTimeout(() => setCompletingWash(false), COMPLETION_EXIT_LINGER_MS)
+      return () => clearTimeout(timer)
+    }
+    if (form.status !== 'done') {
+      setCompletingWash(false)
+    }
+    return undefined
+  }, [form.status])
 
   function patchStatus(status: string): void {
     patchForm({
@@ -76,7 +95,10 @@ export function TaskInlineEditor({ task }: { task: TaskWithIdentity }): ReactNod
         disabled={completionPending}
         className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0 disabled:opacity-60"
       >
-        <div className="min-w-0">
+        <div
+          data-completing={completingWash ? 'true' : undefined}
+          className={cn('min-w-0 rounded-lg', completingWash && 'lb-row-completing-wash')}
+        >
           {activeField === 'title' ? (
             <Input
               // eslint-disable-next-line jsx-a11y/no-autofocus
@@ -96,8 +118,10 @@ export function TaskInlineEditor({ task }: { task: TaskWithIdentity }): ReactNod
           ) : (
             <h1
               className={cn(
-                'text-xl font-semibold tracking-tight text-balance text-foreground [overflow-wrap:anywhere]',
-                isTerminal && 'text-muted-foreground line-through',
+                'text-xl font-semibold tracking-tight text-balance line-through [overflow-wrap:anywhere] transition-[color,text-decoration-color,opacity] duration-[220ms] ease-[cubic-bezier(0.23,1,0.32,1)]',
+                isTerminal
+                  ? 'text-muted-foreground decoration-current/70'
+                  : 'text-foreground decoration-transparent',
               )}
             >
               <button
