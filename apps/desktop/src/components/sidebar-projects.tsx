@@ -87,7 +87,7 @@ export function SidebarProjects({
       </div>
 
       {open ? (
-        <div className="ml-3 flex flex-col gap-0.5 border-l border-border/60 pl-2">
+        <div className="ml-3 flex flex-col gap-0.5 border-l border-sidebar-divider pl-2">
           {projects.isLoading ? (
             <div className="px-2 py-1.5 text-xs text-muted-foreground">Loading projects</div>
           ) : null}

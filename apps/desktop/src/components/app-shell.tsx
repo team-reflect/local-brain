@@ -209,7 +209,7 @@ export function AppShell(): ReactNode {
                     </button>
                   )
                 })}
-                <div className="mt-2 border-t border-border/50 pt-2">
+                <div className="mt-2 border-t border-sidebar-divider pt-2">
                   <SidebarProjects
                     activeSection={activeSection}
                     route={route}
@@ -223,7 +223,7 @@ export function AppShell(): ReactNode {
             <div className="shrink-0 pt-1">
               <UpdateNotice />
               <SyncHealthPill />
-              <div className="flex items-start gap-1 border-t border-border/50 px-2.5 py-2">
+              <div className="flex items-start gap-1 border-t border-sidebar-divider px-2.5 py-2">
                 <BrainSwitcher />
                 <button
                   type="button"

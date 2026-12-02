@@ -350,6 +350,22 @@ describe('AppShell', () => {
     expect(screen.queryByRole('button', { name: /House/ })).toBeNull()
   })
 
+  it('uses translucency-aware sidebar divider hairlines instead of opaque dark border tokens', () => {
+    renderShell()
+
+    const projectsSection = screen.getByRole('region', { name: 'Projects' })
+    const projectsWrapper = projectsSection.parentElement
+    const houseButton = screen.getByRole('button', { name: /House/ })
+    const projectsTree = houseButton.parentElement
+    const footerRow = screen.getByTestId('brain-switcher').parentElement
+
+    for (const element of [projectsWrapper, projectsTree, footerRow]) {
+      expect(element).toBeTruthy()
+      expect(element?.className).toContain('border-sidebar-divider')
+      expect(element?.className).not.toMatch(/\bborder-border\b/)
+    }
+  })
+
   it('toggles the sidebar with the ⌘\\ keyboard shortcut and restores persisted state', () => {
     registerAppCommands()
     renderShell()
