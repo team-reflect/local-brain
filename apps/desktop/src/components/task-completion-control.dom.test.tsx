@@ -5,6 +5,7 @@ import { act, fireEvent, screen } from '@testing-library/react'
 import type { LinkedTask, Task } from '@local-brain/core'
 import { selectNeedsAttentionTasks } from '../lib/task-utils'
 import { sortActiveProjectTasks } from '../surfaces/detail/project/project-active-tasks-card'
+import { NeedsAttentionCard } from '../surfaces/today/needs-attention-card'
 import {
   deferredCompletionWrite,
   installMutableTaskBridge,
@@ -353,5 +354,51 @@ describe('TaskCompletionControl motion, spinner, rollback, and sound', () => {
     expect(
       sortActiveProjectTasks([linkedDone, linkedOpen], '2026-11-29').map((item) => item.id),
     ).toEqual(['t-open', 't-done'])
+
+    // A waiting task completing keeps its pre-completion waiting rank instead of jumping above open tasks.
+    const linkedWaitingDone: LinkedTask = {
+      ...linkedDone,
+      id: 't-wait',
+      title: 'Alpha waiting',
+      status: 'done',
+      dueAt: null,
+    }
+    const linkedUndatedOpen: LinkedTask = {
+      ...linkedDone,
+      id: 't-open-b',
+      title: 'Beta open',
+      status: 'open',
+      dueAt: null,
+    }
+    expect(
+      sortActiveProjectTasks(
+        [linkedWaitingDone, linkedUndatedOpen],
+        '2026-11-29',
+        new Map([['t-wait', 'waiting']]),
+      ).map((item) => item.id),
+    ).toEqual(['t-open-b', 't-wait'])
+
+    // NeedsAttentionCard counts only displayed nonterminal tasks when computing overflow "+N more".
+    installFakeBridge()
+    renderWithProviders(
+      <TaskCompletionFeedbackProvider>
+        <NeedsAttentionCard
+          tasks={[doneTask, openTask]}
+          totalCount={2}
+          hasAnyActiveTasks={true}
+          today="2026-11-29"
+          projectNames={new Map()}
+          completingIds={new Set(['t-done'])}
+          isPending={false}
+          isError={false}
+          hasData={true}
+          error={null}
+          onRetry={vi.fn()}
+          onOpenTask={vi.fn()}
+          onViewAll={vi.fn()}
+        />
+      </TaskCompletionFeedbackProvider>,
+    )
+    expect(screen.getByRole('button', { name: '+1 more active task' })).toBeDefined()
   })
 })

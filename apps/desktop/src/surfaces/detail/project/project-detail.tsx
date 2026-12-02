@@ -43,6 +43,7 @@ function ProjectDetailContent({ id }: { id: string }): ReactNode {
   const { target: inspectorTarget, openInspector } = useInspector()
   const feedback = useTaskCompletionFeedback()
   const completingIds = feedback?.completingIds
+  const completingStatuses = feedback?.completingStatuses
   const [completedOpen, setCompletedOpen] = useState(false)
   const [taskCreateOpen, setTaskCreateOpen] = useState(false)
 
@@ -93,11 +94,11 @@ function ProjectDetailContent({ id }: { id: string }): ReactNode {
       }
     }
     return {
-      activeTasks: sortActiveProjectTasks(active, today, completingIds),
+      activeTasks: sortActiveProjectTasks(active, today, completingStatuses),
       completedTasks: completed,
       pastInteractions: filterPastLinkedInteractions(links.data?.interactions ?? [], new Date()),
     }
-  }, [completingIds, links.data?.interactions, links.data?.tasks, sessionActiveIds, today])
+  }, [completingStatuses, links.data?.interactions, links.data?.tasks, sessionActiveIds, today])
 
   const people = links.data?.people ?? []
   const organizations = links.data?.organizations ?? []
