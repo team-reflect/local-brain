@@ -91,8 +91,9 @@ export interface ListUpcomingEventsOptions {
   /** Reference ISO 8601 timestamp (defaults to {@link nowIso}). */
   asOf?: string
   /**
-   * Include events from earlier on the same local calendar day as `asOf`
-   * (starting at local midnight). Defaults to `false`.
+   * When `true`, query a `days`-day local calendar window starting at local
+   * midnight of `asOf` through `23:59:59.999` on the final local day (including
+   * events from earlier today). When `false` (default), query `[asOf, asOf + days * 24h]`.
    */
   includeEarlierToday?: boolean
 }
@@ -143,10 +144,11 @@ export function listRecentInteractions(
 }
 
 /**
- * Upcoming calendar/event/meeting interactions in `[asOf, asOf + days]`,
- * deduplicated across overlapping calendar imports and ordered soonest first by
- * true start timestamp, enriched with linked projects and participants in two
- * batched queries.
+ * Upcoming calendar/event/meeting interactions in `[asOf, asOf + days]` (or the
+ * `days`-day local calendar window starting at local midnight of `asOf` when
+ * `includeEarlierToday` is `true`), deduplicated across overlapping calendar
+ * imports and ordered soonest first by true start timestamp, enriched with
+ * linked projects and participants in two batched queries.
  */
 export async function listUpcomingEvents(
   options: ListUpcomingEventsOptions = {},
@@ -155,15 +157,25 @@ export async function listUpcomingEvents(
   const parsedRefMs = Date.parse(startIso)
   const refMs = Number.isNaN(parsedRefMs) ? Date.now() : parsedRefMs
   const refDate = new Date(refMs)
-  const startMs = options.includeEarlierToday
-    ? new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate(), 0, 0, 0, 0).getTime()
-    : refMs
   const rawDays = options.days ?? DEFAULT_UPCOMING_DAYS
   const days = Math.max(
     MIN_UPCOMING_DAYS,
     Math.min(MAX_UPCOMING_DAYS, Number.isFinite(rawDays) ? Math.floor(rawDays) : DEFAULT_UPCOMING_DAYS),
   )
-  const endMs = refMs + days * DAY_MS
+  const startMs = options.includeEarlierToday
+    ? new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate(), 0, 0, 0, 0).getTime()
+    : refMs
+  const endMs = options.includeEarlierToday
+    ? new Date(
+        refDate.getFullYear(),
+        refDate.getMonth(),
+        refDate.getDate() + days,
+        0,
+        0,
+        0,
+        0,
+      ).getTime() - 1
+    : refMs + days * DAY_MS
   const startLocalDate = localDateString(new Date(startMs))
   const endLocalDate = localDateString(new Date(endMs))
 

@@ -61,7 +61,7 @@ function isAccessBlocked(status: CalendarAuthorizationStatus | undefined): boole
  * to persisted SQLite upcoming events on unsupported platforms.
  */
 export function UpcomingSchedule(): ReactNode {
-  const [days, setDays] = useState<ScheduleWindow>(7)
+  const [days, setDays] = useState<ScheduleWindow>(1)
   const nowMs = useCurrentTimeMs()
   const today = localDateString(new Date(nowMs))
   const { navigate } = useRouter()
@@ -299,6 +299,7 @@ function LiveUpcomingSchedule(props: {
     body = (
       <ScheduleListBody
         days={props.days}
+        onDaysChange={props.onDaysChange}
         today={today}
         nowMs={nowMs}
         groups={rowGroups}
@@ -380,6 +381,7 @@ function LegacyUpcomingSchedule(props: {
     >
       <ScheduleListBody
         days={props.days}
+        onDaysChange={props.onDaysChange}
         today={today}
         nowMs={nowMs}
         groups={rowGroups}

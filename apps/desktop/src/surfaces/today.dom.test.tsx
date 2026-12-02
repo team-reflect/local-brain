@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { CliAiDetection } from '@local-brain/core'
 import { InspectorSheetProvider } from '../components/inspector-sheet'
 import { TodaySurface } from './today'
@@ -317,11 +317,44 @@ describe('TodaySurface command center layout & interactions', () => {
     expect(window.location.search).toBe('?q=What%20is%20on%20my%20schedule%3F')
   })
 
-  it('renders upcoming schedule conflicts, 7d/14d toggle, waiting rail, and recent activity inspector', async () => {
-    const startA = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString()
-    const endA = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString()
-    const startB = new Date(Date.now() + 2.5 * 60 * 60 * 1000).toISOString()
-    const endB = new Date(Date.now() + 3.5 * 60 * 60 * 1000).toISOString()
+  it('renders upcoming schedule conflicts, Today/7d/14d toggle, waiting rail, and recent activity inspector', async () => {
+    const now = new Date()
+    const startA = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+      10,
+      0,
+      0,
+      0,
+    ).toISOString()
+    const endA = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+      11,
+      0,
+      0,
+      0,
+    ).toISOString()
+    const startB = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+      10,
+      30,
+      0,
+      0,
+    ).toISOString()
+    const endB = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+      11,
+      30,
+      0,
+      0,
+    ).toISOString()
     const pastIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString()
 
     installFakeBridge({
@@ -438,9 +471,27 @@ describe('TodaySurface command center layout & interactions', () => {
     expect(screen.getByText('Dentist Appointment')).not.toBeNull()
     expect(screen.getAllByText('Conflict')).toHaveLength(2)
 
-    const toggle14d = screen.getByRole('button', { name: '14d' })
+    const horizonGroup = screen.getByRole('group', { name: 'Schedule horizon' })
+    const toggleToday = within(horizonGroup).getByRole('button', { name: 'Today' })
+    const toggle7d = within(horizonGroup).getByRole('button', { name: '7d' })
+    const toggle14d = within(horizonGroup).getByRole('button', { name: '14d' })
+
+    expect(toggleToday.getAttribute('aria-pressed')).toBe('true')
+    expect(toggle7d.getAttribute('aria-pressed')).toBe('false')
+    expect(toggle14d.getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByRole('button', { name: 'Show next 7 days' })).not.toBeNull()
+
+    fireEvent.click(toggle7d)
+    expect(toggle7d.getAttribute('aria-pressed')).toBe('true')
+    expect(toggleToday.getAttribute('aria-pressed')).toBe('false')
+
     fireEvent.click(toggle14d)
     expect(toggle14d.getAttribute('aria-pressed')).toBe('true')
+    expect(toggle7d.getAttribute('aria-pressed')).toBe('false')
+
+    fireEvent.click(toggleToday)
+    expect(toggleToday.getAttribute('aria-pressed')).toBe('true')
+    expect(toggle14d.getAttribute('aria-pressed')).toBe('false')
 
     fireEvent.click(await screen.findByText('Architect Walkthrough'))
     expect(await screen.findByTestId('inspector-interaction')).not.toBeNull()

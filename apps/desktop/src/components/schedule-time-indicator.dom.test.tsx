@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, screen } from '@testing-library/react'
+import { act, fireEvent, screen } from '@testing-library/react'
 import type { CalendarEvent } from '@local-brain/core'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
 import { InspectorSheetProvider } from './inspector-sheet'
@@ -144,12 +144,15 @@ describe('UpcomingSchedule current-time indicator', () => {
     ]
 
     installFakeBridge({
-      respond: (command) => {
+      respond: (command, args) => {
         switch (command) {
           case 'calendar_authorization_status':
             return 'fullAccess'
-          case 'calendar_list_events':
-            return events
+          case 'calendar_list_events': {
+            const start = Number(args['start'])
+            const end = Number(args['end'])
+            return events.filter((event) => event.endsAt >= start && event.startsAt <= end)
+          }
           default:
             return undefined
         }
@@ -169,8 +172,9 @@ describe('UpcomingSchedule current-time indicator', () => {
     )
 
     expect(await screen.findByText('Dentist Visit')).toBeDefined()
+    expect(screen.queryByText('Flight to NYC')).toBeNull()
 
-    // Exactly one indicator appears — only inside Today, never inside Tomorrow.
+    // On the default Today view, exactly one indicator appears inside Today.
     const indicators = screen.getAllByTestId('current-time-indicator')
     expect(indicators).toHaveLength(1)
     const indicator = indicators[0]!
@@ -200,9 +204,6 @@ describe('UpcomingSchedule current-time indicator', () => {
     expect(
       screen.getByText('Dentist Visit').closest('button')?.getAttribute('data-temporal-state'),
     ).toBe('upcoming')
-    expect(
-      screen.getByText('Flight to NYC').closest('button')?.getAttribute('data-temporal-state'),
-    ).toBeNull()
 
     // Advance 3 hours (to 2:40 PM): Dentist Visit becomes ongoing and indicator moves to bottom.
     await act(async () => {
@@ -222,24 +223,36 @@ describe('UpcomingSchedule current-time indicator', () => {
     expect(
       screen.getByText('Dentist Visit').closest('button')?.getAttribute('data-temporal-state'),
     ).toBe('ongoing')
+
+    // Expanding to 7d brings in Tomorrow, which never receives a current-time indicator or temporal state.
+    fireEvent.click(screen.getByRole('button', { name: '7d' }))
+    expect(await screen.findByText('Flight to NYC')).toBeDefined()
+    expect(screen.getAllByTestId('current-time-indicator')).toHaveLength(1)
+    expect(
+      screen.getByText('Flight to NYC').closest('button')?.getAttribute('data-temporal-state'),
+    ).toBeNull()
   })
 
   it('omits the current-time indicator when only future days have events', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     vi.setSystemTime(new Date(2026, 11, 1, 11, 40, 0, 0))
 
+    const futureEvents = [
+      makeNativeEvent({
+        id: 'ev-tomorrow',
+        title: 'Tomorrow Kickoff',
+        startsAt: new Date(2026, 11, 2, 10, 0, 0, 0).getTime(),
+        endsAt: new Date(2026, 11, 2, 11, 0, 0, 0).getTime(),
+      }),
+    ]
+
     installFakeBridge({
-      respond: (command) => {
+      respond: (command, args) => {
         if (command === 'calendar_authorization_status') return 'fullAccess'
         if (command === 'calendar_list_events') {
-          return [
-            makeNativeEvent({
-              id: 'ev-tomorrow',
-              title: 'Tomorrow Kickoff',
-              startsAt: new Date(2026, 11, 2, 10, 0, 0, 0).getTime(),
-              endsAt: new Date(2026, 11, 2, 11, 0, 0, 0).getTime(),
-            }),
-          ]
+          const start = Number(args['start'])
+          const end = Number(args['end'])
+          return futureEvents.filter((event) => event.endsAt >= start && event.startsAt <= end)
         }
         return undefined
       },
@@ -257,6 +270,10 @@ describe('UpcomingSchedule current-time indicator', () => {
       </InspectorSheetProvider>,
     )
 
+    expect(await screen.findByText('No events scheduled for today.')).toBeDefined()
+    expect(screen.queryByTestId('current-time-indicator')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '7d' }))
     expect(await screen.findByText('Tomorrow Kickoff')).toBeDefined()
     expect(screen.queryByTestId('current-time-indicator')).toBeNull()
   })

@@ -11,7 +11,13 @@ import {
   type ScheduleTimedItem,
 } from './upcoming-schedule-helpers'
 
-export type ScheduleWindow = 7 | 14
+export type ScheduleWindow = 1 | 7 | 14
+
+const SCHEDULE_WINDOWS: readonly { value: ScheduleWindow; label: string }[] = [
+  { value: 1, label: 'Today' },
+  { value: 7, label: '7d' },
+  { value: 14, label: '14d' },
+]
 
 const INITIAL_VISIBLE_DAYS = 3
 
@@ -68,20 +74,20 @@ export function ScheduleFrame({
             aria-label="Schedule horizon"
             className="inline-flex items-center rounded-md border border-border bg-secondary/50 p-0.5"
           >
-            {([7, 14] as const).map((option) => (
+            {SCHEDULE_WINDOWS.map((option) => (
               <button
-                key={option}
+                key={option.value}
                 type="button"
-                aria-pressed={days === option}
-                onClick={() => onDaysChange(option)}
+                aria-pressed={days === option.value}
+                onClick={() => onDaysChange(option.value)}
                 className={cn(
                   'lb-tabular rounded px-2 py-0.5 font-mono text-[11px] font-medium transition-colors',
-                  days === option
+                  days === option.value
                     ? 'bg-card text-foreground shadow-2xs'
                     : 'text-muted-foreground hover:text-foreground',
                 )}
               >
-                {option}d
+                {option.label}
               </button>
             ))}
           </div>
@@ -92,17 +98,9 @@ export function ScheduleFrame({
   )
 }
 
-export function ScheduleListBody({
-  days,
-  today,
-  nowMs,
-  groups,
-  isPending,
-  isError,
-  error,
-  onRetry,
-}: {
+export interface ScheduleListBodyProps {
   days: ScheduleWindow
+  onDaysChange: (days: ScheduleWindow) => void
   today: string
   nowMs: number
   groups: readonly EventDayGroup<ScheduleRowItem>[]
@@ -110,9 +108,28 @@ export function ScheduleListBody({
   isError: boolean
   error: unknown
   onRetry: () => void
-}): ReactNode {
+}
+
+export function ScheduleListBody(props: ScheduleListBodyProps): ReactNode {
+  return <ScheduleListBodyContent key={props.days} {...props} />
+}
+
+function ScheduleListBodyContent({
+  days,
+  onDaysChange,
+  today,
+  nowMs,
+  groups,
+  isPending,
+  isError,
+  error,
+  onRetry,
+}: ScheduleListBodyProps): ReactNode {
   const [showAllDays, setShowAllDays] = useState(false)
-  const visibleGroups = showAllDays ? groups : groups.slice(0, INITIAL_VISIBLE_DAYS)
+  const hasOverflowDays = days > 1 && groups.length > INITIAL_VISIBLE_DAYS
+  const isExpanded = hasOverflowDays && showAllDays
+  const visibleGroups =
+    days === 1 || isExpanded ? groups : groups.slice(0, INITIAL_VISIBLE_DAYS)
   const hiddenDayCount = Math.max(0, groups.length - visibleGroups.length)
   const hiddenEventCount = useMemo(
     () => groups.slice(INITIAL_VISIBLE_DAYS).reduce((sum, g) => sum + g.events.length, 0),
@@ -130,6 +147,20 @@ export function ScheduleListBody({
     return <div className="px-4 py-3 text-xs text-muted-foreground">Loading schedule…</div>
   }
   if (groups.length === 0) {
+    if (days === 1) {
+      return (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <p className="text-xs text-muted-foreground">No events scheduled for today.</p>
+          <button
+            type="button"
+            onClick={() => onDaysChange(7)}
+            className="rounded text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          >
+            Show next 7 days
+          </button>
+        </div>
+      )
+    }
     return (
       <p className="px-4 py-3 text-xs text-muted-foreground">
         No upcoming events in the next {days} days.
@@ -276,14 +307,24 @@ export function ScheduleListBody({
           )
         })}
       </div>
-      {hiddenDayCount > 0 || showAllDays ? (
+      {days === 1 ? (
+        <div className="border-t border-border/70 px-3.5 py-1.5">
+          <button
+            type="button"
+            onClick={() => onDaysChange(7)}
+            className="rounded text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          >
+            Show next 7 days
+          </button>
+        </div>
+      ) : hasOverflowDays ? (
         <div className="border-t border-border/70 px-3.5 py-1.5">
           <button
             type="button"
             onClick={() => setShowAllDays((prev) => !prev)}
-            className="text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+            className="rounded text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
           >
-            {showAllDays
+            {isExpanded
               ? 'Show fewer days'
               : `Show ${hiddenEventCount} more ${hiddenEventCount === 1 ? 'event' : 'events'} across ${hiddenDayCount} ${hiddenDayCount === 1 ? 'day' : 'days'}`}
           </button>
