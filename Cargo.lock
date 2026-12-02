@@ -2352,7 +2352,7 @@ dependencies = [
 
 [[package]]
 name = "local-brain-desktop"
-version = "0.1.38"
+version = "0.1.39"
 dependencies = [
  "brain-calendar",
  "brain-embed",
