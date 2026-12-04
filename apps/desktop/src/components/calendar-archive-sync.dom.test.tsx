@@ -189,6 +189,7 @@ describe('CalendarArchiveSync', () => {
     expect(mocks.archiveCompletedCalendarEvents).toHaveBeenCalledWith({
       expectedIdentity: { databasePath: '/test/brain.sqlite', generation: 1 },
       onEventArchived: expect.any(Function),
+      onRelationshipsRecomputed: expect.any(Function),
     })
 
     const invalidatedKeys = invalidateSpy.mock.calls.map(([arg]) => arg?.queryKey)
@@ -412,5 +413,67 @@ describe('CalendarArchiveSync', () => {
       await vi.advanceTimersByTimeAsync(CALENDAR_ARCHIVE_INTERVAL_MS * 2)
     })
     expect(mocks.archiveCompletedCalendarEvents).toHaveBeenCalledTimes(1)
+  })
+
+  it('invalidates queries when retry-only pass recomputes relationships or when paused mid-pass after archiving', async () => {
+    mocks.archiveCompletedCalendarEvents.mockImplementationOnce(async (opts?: {
+      onEventArchived?: (id: string) => void
+      onRelationshipsRecomputed?: (count: number) => void
+    }) => {
+      opts?.onRelationshipsRecomputed?.(2)
+      return makeResult({ archived: 0 })
+    })
+    const client = createTestQueryClient()
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries')
+
+    const view = render(
+      <QueryClientProvider client={client}>
+        <CalendarArchiveSync />
+      </QueryClientProvider>,
+    )
+
+    await flushMicrotasks()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CALENDAR_ARCHIVE_INITIAL_DELAY_MS)
+    })
+    await flushMicrotasks()
+
+    expect(invalidateSpy).toHaveBeenCalled()
+    invalidateSpy.mockClear()
+
+    // Now test pausing archival mid-pass on the same brain after archiving an event.
+    let resolvePass: ((value: ArchiveCompletedCalendarEventsResult) => void) | null = null
+    mocks.archiveCompletedCalendarEvents.mockImplementationOnce((opts?: {
+      onEventArchived?: (id: string) => void
+    }) => {
+      opts?.onEventArchived?.('int-mid-pass')
+      return new Promise<ArchiveCompletedCalendarEventsResult>((resolve) => {
+        resolvePass = resolve
+      })
+    })
+
+    const emitChanged = (): void => {
+      for (const listener of mocks.changeListeners) listener()
+    }
+    act(() => emitChanged())
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CALENDAR_ARCHIVE_CHANGE_DEBOUNCE_MS)
+    })
+    await flushMicrotasks()
+
+    // Disable archival while pass is in flight on the same brain.
+    mocks.settings = { ...mocks.settings, archivePastEvents: false }
+    client.setQueryData(queryKeys.calendarSettings(), mocks.settings)
+    await flushMicrotasks()
+
+    await act(async () => {
+      resolvePass?.(makeResult({ archived: 1, archivedIds: ['int-mid-pass'] }))
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(invalidateSpy).toHaveBeenCalled()
+    view.unmount()
   })
 })

@@ -161,22 +161,29 @@ export function createCalendarArchiveSyncController(
         return
       }
 
-      let committedCount = 0
+      let needsRefresh = false
       try {
         const result = await runExclusiveCalendarArchive(async () => {
           if (isStale()) return null
           return archiveCompletedCalendarEvents({
             expectedIdentity: identity,
             onEventArchived: () => {
-              committedCount += 1
+              needsRefresh = true
+            },
+            onRelationshipsRecomputed: (count) => {
+              if (count > 0) needsRefresh = true
             },
           })
         })
-        if (result && result.archived > committedCount) {
-          committedCount = result.archived
+        if (result && result.archived > 0) {
+          needsRefresh = true
         }
       } finally {
-        if (committedCount > 0 && !isStale() && (await isSameActiveBrainIdentity(identity))) {
+        if (
+          needsRefresh &&
+          !disposed &&
+          (await isSameActiveBrainIdentity(identity))
+        ) {
           await invalidateCalendarArchiveQueries(queryClient)
         }
       }

@@ -72,17 +72,22 @@ function parseCalendarMetadata(raw: string | null): {
   }
 }
 
+const OFFSET_FREE_ISO_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/
+
+function parseUtcTimestampMinute(raw: string): string {
+  const trimmed = raw.trim()
+  if (DATE_ONLY_RE.test(trimmed)) return trimmed
+  const normalized = OFFSET_FREE_ISO_RE.test(trimmed)
+    ? `${trimmed.replace(' ', 'T')}Z`
+    : trimmed
+  const parsedMs = Date.parse(normalized)
+  return Number.isNaN(parsedMs)
+    ? trimmed.slice(0, 16)
+    : new Date(parsedMs).toISOString().slice(0, 16)
+}
+
 function normalizedDatabaseDedupeKey(occurredAt: string, title: string | null): string | null {
-  const trimmedTime = occurredAt.trim()
-  let timeKey: string
-  if (DATE_ONLY_RE.test(trimmedTime)) {
-    timeKey = trimmedTime
-  } else {
-    const parsedMs = Date.parse(trimmedTime)
-    timeKey = Number.isNaN(parsedMs)
-      ? trimmedTime.slice(0, 16)
-      : new Date(parsedMs).toISOString().slice(0, 16)
-  }
+  const timeKey = parseUtcTimestampMinute(occurredAt)
   const rawTitle = (title ?? '').trim().toLowerCase()
   const stripped = rawTitle.startsWith('calendar:')
     ? rawTitle.slice('calendar:'.length).trim()
@@ -120,11 +125,7 @@ function collectParticipantTokens(event: ChatCalendarEvent): Set<string> {
 function normalizedEndMinute(endsAt: string | null): string | null {
   const trimmed = trimToNull(endsAt)
   if (!trimmed) return null
-  if (DATE_ONLY_RE.test(trimmed)) return trimmed
-  const parsedMs = Date.parse(trimmed)
-  return Number.isNaN(parsedMs)
-    ? trimmed.slice(0, 16)
-    : new Date(parsedMs).toISOString().slice(0, 16)
+  return parseUtcTimestampMinute(trimmed)
 }
 
 function areDatabaseEventsDuplicate(
@@ -180,8 +181,22 @@ export async function readDatabaseCalendarEvents(
     sql`interactions.kind IN ('event', 'meeting')`,
     sql`interactions.occurred_at IS NOT NULL`,
     sql`(
-      (length(interactions.occurred_at) = 10 AND interactions.occurred_at >= ${afterDate} AND interactions.occurred_at <= ${beforeDate})
-      OR (length(interactions.occurred_at) > 10 AND julianday(interactions.occurred_at) >= julianday(${startIso}) AND julianday(interactions.occurred_at) <= julianday(${endIso}))
+      (
+        length(interactions.occurred_at) = 10
+        AND interactions.occurred_at <= ${beforeDate}
+        AND COALESCE(
+          CASE WHEN length(interactions.ended_at) = 10 THEN interactions.ended_at END,
+          interactions.occurred_at
+        ) >= ${afterDate}
+      )
+      OR (
+        length(interactions.occurred_at) > 10
+        AND julianday(interactions.occurred_at) <= julianday(${endIso})
+        AND COALESCE(
+          CASE WHEN length(interactions.ended_at) > 10 THEN julianday(interactions.ended_at) END,
+          julianday(interactions.occurred_at)
+        ) >= julianday(${startIso})
+      )
     )`,
   ]
 

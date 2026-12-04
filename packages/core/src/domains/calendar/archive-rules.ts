@@ -42,6 +42,7 @@ export interface ExistingInteractionCandidate {
   id: string
   occurredAtMs: number | null
   endedAtMs: number | null
+  isAllDay: boolean
   calendarDay: string | null
   normalizedTitle: string
   nonSelfEmails: Set<string>
@@ -296,11 +297,12 @@ export function matchesExistingCandidate(
   candidate: ExistingInteractionCandidate,
 ): boolean {
   if (event.allDay) {
+    if (!candidate.isAllDay) return false
     const sameDay =
       candidate.calendarDay !== null && calendarDayKeyFromMs(event.startsAt) === candidate.calendarDay
     if (!sameDay) return false
-    // All-day events span the whole day, so match only by normalized title to
-    // avoid collapsing a distinct all-day event into a same-day 1:1 meeting.
+    // All-day events span the whole day, so match only by normalized title against
+    // other all-day/date-only records to avoid collapsing into a same-day timed meeting.
     return normalizedEventTitle.length > 0 && normalizedEventTitle === candidate.normalizedTitle
   }
 

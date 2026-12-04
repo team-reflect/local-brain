@@ -38,6 +38,27 @@ export async function loadExistingOccurrenceKeys(
   return existing
 }
 
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/
+
+function isAllDayInteractionRow(
+  occurredAt: string,
+  metadataJson: string | null,
+): boolean {
+  if (DATE_ONLY_RE.test(occurredAt.trim())) return true
+  if (!metadataJson) return false
+  try {
+    const parsed: unknown = JSON.parse(metadataJson)
+    return (
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      'allDay' in parsed &&
+      (parsed as { allDay?: unknown }).allDay === true
+    )
+  } catch {
+    return false
+  }
+}
+
 export async function loadExistingInteractionCandidates(
   identity: DatabaseIdentity,
   events: readonly CalendarEvent[],
@@ -58,7 +79,7 @@ export async function loadExistingInteractionCandidates(
 
   let query = readDb
     .selectFrom('interactions')
-    .select(['id', 'title', 'occurredAt', 'endedAt'])
+    .select(['id', 'title', 'occurredAt', 'endedAt', 'metadataJson'])
     .where('archivedAt', 'is', null)
     .where('kind', 'in', ['meeting', 'event'])
     .where('occurredAt', 'is not', null)
@@ -93,6 +114,7 @@ export async function loadExistingInteractionCandidates(
       id: row.id,
       occurredAtMs: Number.isNaN(parsedMs) ? null : parsedMs,
       endedAtMs: Number.isNaN(parsedEndMs) ? null : parsedEndMs,
+      isAllDay: isAllDayInteractionRow(row.occurredAt, row.metadataJson),
       calendarDay: calendarDayKeyFromIso(row.occurredAt),
       normalizedTitle: normalizeTitleForCrossSourceMatch(row.title),
       nonSelfEmails: new Set<string>(),

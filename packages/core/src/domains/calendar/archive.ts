@@ -66,6 +66,8 @@ export interface ArchiveCompletedCalendarEventsOptions {
   calendarIds?: readonly string[]
   /** Optional callback invoked immediately after each event commits to SQLite. */
   onEventArchived?: (interactionId: string) => void
+  /** Optional callback invoked when relationship intelligence recomputes succeed. */
+  onRelationshipsRecomputed?: (count: number) => void
 }
 
 export type ArchiveCompletedCalendarEventsStatus =
@@ -174,12 +176,13 @@ export async function archiveCompletedCalendarEvents(
 
   if (eligible.length === 0) {
     if (hadPersistedPending) {
-      await drainPendingRelationshipRecomputes(
+      const recomputed = await drainPendingRelationshipRecomputes(
         new Set(persistedPendingIds),
         true,
         identity,
         nowIsoStr,
       )
+      if (recomputed > 0) options.onRelationshipsRecomputed?.(recomputed)
     }
     return emptyResult('archived', completed.length, skippedNoise, 0)
   }
@@ -246,12 +249,13 @@ export async function archiveCompletedCalendarEvents(
 
   if (toArchive.length === 0) {
     if (hadPersistedPending) {
-      await drainPendingRelationshipRecomputes(
+      const recomputed = await drainPendingRelationshipRecomputes(
         new Set(persistedPendingIds),
         true,
         identity,
         nowIsoStr,
       )
+      if (recomputed > 0) options.onRelationshipsRecomputed?.(recomputed)
     }
     return emptyResult('archived', completed.length, skippedNoise, skippedDuplicate)
   }
@@ -265,7 +269,8 @@ export async function archiveCompletedCalendarEvents(
     ))
   const archivedIds: string[] = []
   const touchedPersonIds = new Set<string>(persistedPendingIds)
-  let loopError: unknown = null
+  let hasLoopError = false
+  let loopError: unknown
 
   try {
     for (const event of toArchive) {
@@ -367,30 +372,31 @@ export async function archiveCompletedCalendarEvents(
         throw error
       }
       archivedIds.push(interactionId)
-      options.onEventArchived?.(interactionId)
-
       for (const row of participantRows) {
         if (row.personId !== undefined) touchedPersonIds.add(row.personId)
       }
+      options.onEventArchived?.(interactionId)
     }
   } catch (error) {
+    hasLoopError = true
     loopError = error
   }
 
-  const isStaleLoopError = isAppError(loopError) && loopError.kind === 'stale'
+  const isStaleLoopError = hasLoopError && isAppError(loopError) && loopError.kind === 'stale'
   if (!isStaleLoopError && (touchedPersonIds.size > 0 || hadPersistedPending)) {
     try {
-      await drainPendingRelationshipRecomputes(
+      const recomputed = await drainPendingRelationshipRecomputes(
         touchedPersonIds,
         hadPersistedPending,
         identity,
         nowIsoStr,
       )
+      if (recomputed > 0) options.onRelationshipsRecomputed?.(recomputed)
     } catch (recomputeError) {
-      if (loopError === null) throw recomputeError
+      if (!hasLoopError) throw recomputeError
     }
   }
-  if (loopError !== null) {
+  if (hasLoopError) {
     throw loopError
   }
 

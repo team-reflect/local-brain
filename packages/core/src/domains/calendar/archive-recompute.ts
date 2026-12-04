@@ -60,19 +60,23 @@ export async function drainPendingRelationshipRecomputes(
   hadPersistedPending: boolean,
   identity: DatabaseIdentity,
   asOf: string,
-): Promise<void> {
+): Promise<number> {
   const remaining = new Set(personIds)
-  let firstError: unknown = null
+  let recomputedCount = 0
+  let hasError = false
+  let firstError: unknown
 
   for (const personId of personIds) {
     try {
       await recomputeRelationshipIntelligence(personId, { databaseIdentity: identity, asOf })
       remaining.delete(personId)
+      recomputedCount += 1
     } catch (error) {
       if (isAppError(error) && error.kind === 'stale') {
         throw error
       }
-      if (firstError === null) {
+      if (!hasError) {
+        hasError = true
         firstError = error
       }
     }
@@ -88,7 +92,8 @@ export async function drainPendingRelationshipRecomputes(
     await writePendingRecomputePersonIds([], identity)
   }
 
-  if (firstError !== null) {
+  if (hasError) {
     throw firstError
   }
+  return recomputedCount
 }

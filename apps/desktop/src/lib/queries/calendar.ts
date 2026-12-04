@@ -216,24 +216,28 @@ export function useArchiveCompletedCalendarEvents() {
   >({
     mutationFn: async (options) => {
       const identity = await activeDatabaseIdentity()
-      let committedCount = 0
+      let needsRefresh = false
       try {
         const result = await runExclusiveCalendarArchive(() =>
           archiveCompletedCalendarEvents({
             ...(options ?? {}),
             expectedIdentity: identity,
             onEventArchived: (interactionId) => {
-              committedCount += 1
+              needsRefresh = true
               options?.onEventArchived?.(interactionId)
+            },
+            onRelationshipsRecomputed: (count) => {
+              if (count > 0) needsRefresh = true
+              options?.onRelationshipsRecomputed?.(count)
             },
           }),
         )
-        if (result.archived > committedCount) {
-          committedCount = result.archived
+        if (result.archived > 0) {
+          needsRefresh = true
         }
         return result
       } finally {
-        if (committedCount > 0 && (await isSameActiveBrain(identity))) {
+        if (needsRefresh && (await isSameActiveBrain(identity))) {
           await invalidateCalendarArchiveQueries(queryClient)
         }
       }
