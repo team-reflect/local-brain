@@ -1,10 +1,12 @@
-import type {
-  KeyboardEvent,
-  MouseEvent as ReactMouseEvent,
-  PointerEvent as ReactPointerEvent,
-  ReactNode,
-  RefObject,
+import {
+  useMemo,
+  type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type RefObject,
 } from 'react'
+import { formatRelationshipKindLabel } from '@local-brain/core'
 import type { GraphViewport } from './graph-geometry'
 import type { GraphLayout, PositionedNode } from './graph-layout'
 import {
@@ -14,16 +16,28 @@ import {
   interactionEdgeWidth,
   maxVisibleLabelsForScale,
   nodeAccentColor,
+  relationshipEdgeWidth,
   selectLabelForNode,
 } from './graph-nodes'
 
 const MIN_NODE_HIT_RADIUS = 16
 const DIMMED_OPACITY = 0.14
 
+export interface IntroPathHighlightEdge {
+  sourceId: string
+  targetId: string
+  isPrimary: boolean
+}
+
 function handleActivationKey(event: KeyboardEvent<SVGGElement>, activate: () => void): void {
   if (event.key !== 'Enter' && event.key !== ' ') return
   event.preventDefault()
   activate()
+}
+
+function relationshipEdgeOpacity(strength: number | undefined): number {
+  const clamped = Math.max(1, Math.min(5, strength ?? 3))
+  return 0.36 + (clamped / 5) * 0.46
 }
 
 export interface GraphCanvasProps {
@@ -33,6 +47,8 @@ export interface GraphCanvasProps {
   selectedNodeId: string | null
   hoveredNodeId: string | null
   spotlightNodes: ReadonlySet<string> | null
+  introPathNodeIds?: ReadonlySet<string> | null
+  introPathEdges?: readonly IntroPathHighlightEdge[]
   onHoverNode: (nodeId: string | null) => void
   onNodeClick: (event: ReactMouseEvent, node: PositionedNode) => void
   onNodeActivate: (node: PositionedNode) => void
@@ -52,6 +68,8 @@ export function GraphCanvas({
   selectedNodeId,
   hoveredNodeId,
   spotlightNodes,
+  introPathNodeIds = null,
+  introPathEdges = [],
   onHoverNode,
   onNodeClick,
   onNodeActivate,
@@ -69,6 +87,13 @@ export function GraphCanvas({
   const labelFontSize =
     Math.max(10, Math.min(13, 12 / Math.pow(viewport.scale, 0.35))) * viewBoxScale
 
+  const nodeById = useMemo(
+    () => new Map(layout.nodes.map((node) => [node.id, node])),
+    [layout.nodes],
+  )
+  const introModeActive = introPathNodeIds !== null && introPathNodeIds.size > 0
+  const dimBackgroundEdges = hoveredNodeId !== null || introModeActive
+
   return (
     <svg
       ref={svgRef}
@@ -83,6 +108,20 @@ export function GraphCanvas({
       onPointerUp={onPointerEnd}
       onPointerCancel={onPointerEnd}
     >
+      <defs>
+        <marker
+          id="graph-rel-arrow"
+          viewBox="0 0 8 8"
+          refX="7"
+          refY="4"
+          markerWidth="5"
+          markerHeight="5"
+          orient="auto-start-reverse"
+        >
+          <path d="M 0 1 L 7 4 L 0 7 z" fill={KIND_COLOR.relationship} fillOpacity={0.85} />
+        </marker>
+      </defs>
+
       <g
         data-testid="graph-viewport"
         transform={`translate(${viewport.offsetX} ${viewport.offsetY}) scale(${viewport.scale})`}
@@ -90,12 +129,12 @@ export function GraphCanvas({
         {/* Structural edges */}
         <g stroke="hsl(var(--border))" strokeWidth={1}>
           {layout.edges
-            .filter((edge) => edge.kind !== 'interaction')
+            .filter((edge) => edge.kind !== 'interaction' && edge.kind !== 'relationship')
             .map((edge, index) => {
               const incidentToHover =
                 hoveredNodeId !== null &&
                 (edge.source.id === hoveredNodeId || edge.target.id === hoveredNodeId)
-              const dimmed = hoveredNodeId !== null && !incidentToHover
+              const dimmed = dimBackgroundEdges && !incidentToHover
               return (
                 <line
                   key={`${edge.source.id}-${edge.target.id}-${index}`}
@@ -111,6 +150,87 @@ export function GraphCanvas({
               )
             })}
         </g>
+
+        {/* Explicit person-to-person relationship edges */}
+        <g data-testid="graph-relationship-edge-layer">
+          {layout.edges
+            .filter((edge) => edge.kind === 'relationship')
+            .map((edge, index) => {
+              const incidentToHover =
+                hoveredNodeId !== null &&
+                (edge.source.id === hoveredNodeId || edge.target.id === hoveredNodeId)
+              const inIntroPath =
+                introModeActive &&
+                hoveredNodeId === null &&
+                introPathNodeIds.has(edge.source.id) &&
+                introPathNodeIds.has(edge.target.id)
+              const dimmed = dimBackgroundEdges && !incidentToHover && !inIntroPath
+              const kindLabel = edge.relationshipKind
+                ? formatRelationshipKindLabel(edge.relationshipKind)
+                : 'Connection'
+              const tooltip = edge.strength ? `${kindLabel} · ${edge.strength}/5` : kindLabel
+              return (
+                <line
+                  key={`rel-${edge.relationshipId ?? `${edge.source.id}-${edge.target.id}`}-${index}`}
+                  x1={edge.source.x}
+                  y1={edge.source.y}
+                  x2={edge.target.x}
+                  y2={edge.target.y}
+                  stroke={KIND_COLOR.relationship}
+                  strokeWidth={relationshipEdgeWidth(edge.strength)}
+                  strokeOpacity={
+                    dimmed
+                      ? DIMMED_OPACITY
+                      : incidentToHover || inIntroPath
+                        ? 0.95
+                        : relationshipEdgeOpacity(edge.strength)
+                  }
+                  strokeLinecap="round"
+                  markerEnd={edge.direction === 'directed' ? 'url(#graph-rel-arrow)' : undefined}
+                  data-edge-kind="relationship"
+                  data-relationship-strength={edge.strength ?? undefined}
+                  style={{ transition: 'stroke-opacity 150ms ease' }}
+                >
+                  <title>{tooltip}</title>
+                </line>
+              )
+            })}
+        </g>
+
+        {/* Active warm-intro path highlight overlay */}
+        {introPathEdges.length > 0 ? (
+          <g data-testid="graph-intro-path-layer" pointerEvents="none">
+            {introPathEdges.map((edge) => {
+              const source = nodeById.get(edge.sourceId)
+              const target = nodeById.get(edge.targetId)
+              if (!source || !target) return null
+              return (
+                <g key={`intro-${edge.sourceId}-${edge.targetId}`} data-intro-edge="true">
+                  <line
+                    x1={source.x}
+                    y1={source.y}
+                    x2={target.x}
+                    y2={target.y}
+                    stroke="hsl(var(--primary))"
+                    strokeWidth={edge.isPrimary ? 7 : 4.5}
+                    strokeOpacity={edge.isPrimary ? 0.18 : 0.08}
+                    strokeLinecap="round"
+                  />
+                  <line
+                    x1={source.x}
+                    y1={source.y}
+                    x2={target.x}
+                    y2={target.y}
+                    stroke="hsl(var(--primary))"
+                    strokeWidth={edge.isPrimary ? 2.75 : 1.75}
+                    strokeOpacity={edge.isPrimary ? 0.95 : 0.5}
+                    strokeLinecap="round"
+                  />
+                </g>
+              )
+            })}
+          </g>
+        ) : null}
 
         {/* Enlarged transparent node hit targets (below interaction links) */}
         <g data-testid="graph-node-hit-layer">
@@ -142,7 +262,7 @@ export function GraphCanvas({
               const incidentToHover =
                 hoveredNodeId !== null &&
                 (edge.source.id === hoveredNodeId || edge.target.id === hoveredNodeId)
-              const dimmed = hoveredNodeId !== null && !incidentToHover
+              const dimmed = dimBackgroundEdges && !incidentToHover
               return (
                 <g
                   key={`interaction-${edge.source.id}-${edge.target.id}-${index}`}
@@ -194,6 +314,7 @@ export function GraphCanvas({
             const interactive = inspectorTargetForNode(node) !== null
             const isSelected = node.id === selectedNodeId
             const isHovered = node.id === hoveredNodeId
+            const inIntroPath = introPathNodeIds !== null && introPathNodeIds.has(node.id)
             const inSpotlight = spotlightNodes === null || spotlightNodes.has(node.id)
             const dimmed = !inSpotlight
             const accent = nodeAccentColor(node)
@@ -202,6 +323,7 @@ export function GraphCanvas({
               node.kind === 'self' ||
               isSelected ||
               isHovered ||
+              inIntroPath ||
               (spotlightNodes !== null && spotlightNodes.has(node.id)) ||
               rank < labelBudget
 
@@ -211,6 +333,7 @@ export function GraphCanvas({
                 transform={`translate(${node.x} ${node.y})`}
                 opacity={dimmed ? DIMMED_OPACITY : 1}
                 data-dimmed={dimmed ? 'true' : 'false'}
+                data-intro-path={inIntroPath ? 'true' : 'false'}
                 data-node-id={node.id}
                 style={{ transition: 'opacity 150ms ease' }}
                 className={interactive ? 'cursor-pointer' : undefined}
@@ -232,6 +355,18 @@ export function GraphCanvas({
                     r={node.radius + 7}
                     fill={accent}
                     fillOpacity={0.12}
+                    pointerEvents="none"
+                  />
+                ) : null}
+
+                {inIntroPath && node.kind !== 'self' ? (
+                  <circle
+                    r={node.radius + 5.5}
+                    fill="hsl(var(--primary))"
+                    fillOpacity={0.14}
+                    stroke="hsl(var(--primary))"
+                    strokeOpacity={0.75}
+                    strokeWidth={1.75}
                     pointerEvents="none"
                   />
                 ) : null}
@@ -262,7 +397,7 @@ export function GraphCanvas({
                   r={node.radius}
                   fill={accent}
                   stroke="hsl(var(--background))"
-                  strokeWidth={isSelected || node.kind === 'self' ? 2 : 1.25}
+                  strokeWidth={isSelected || node.kind === 'self' || inIntroPath ? 2 : 1.25}
                 />
 
                 {showLabel ? (
@@ -273,7 +408,9 @@ export function GraphCanvas({
                     className="pointer-events-none fill-foreground"
                     fontSize={labelFontSize}
                     fontWeight={
-                      node.kind === 'self' || isSelected || isHovered || rank < 8 ? 600 : 500
+                      node.kind === 'self' || isSelected || isHovered || inIntroPath || rank < 8
+                        ? 600
+                        : 500
                     }
                     paintOrder="stroke"
                     stroke="hsl(var(--background))"

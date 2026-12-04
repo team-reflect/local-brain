@@ -7,9 +7,11 @@ import {
   DossierTasksSection,
   ImportantDatesSection,
   PersonAffiliationsSection,
+  PersonConnectionsSection,
   PersonContactSection,
   SourceTrailSection,
   StrengthMeter,
+  WarmIntroPathsSection,
 } from '../../components/detail'
 import { CopyChip, DetailFields, InitialsAvatar } from '../../components/detail-fields'
 import { DetailPage } from '../../components/detail-page'
@@ -152,6 +154,20 @@ export function PersonDetail({ id }: { id: string }): ReactNode {
                 />
               </>
             ) : null}
+
+            {!p.isSelf ? (
+              <WarmIntroPathsSection
+                target={{ kind: 'person', id }}
+                limit={4}
+                onOpenPerson={(personId) => openInspector({ kind: 'person', id: personId })}
+              />
+            ) : null}
+
+            <PersonConnectionsSection
+              personId={id}
+              personName={p.fullName}
+              onOpenPerson={(personId) => openInspector({ kind: 'person', id: personId })}
+            />
 
             {memories.data ? (
               <MemoryList records={memories.data} recordType="person" recordId={id} />

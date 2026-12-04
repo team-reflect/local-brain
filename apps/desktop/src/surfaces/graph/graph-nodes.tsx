@@ -2,14 +2,26 @@ import type { ReactNode } from 'react'
 import type { Graph, GraphNodeKind } from '@local-brain/core'
 import { X } from 'lucide-react'
 import { Button } from '../../components/button'
+import { StrengthMeter } from '../../components/detail/strength-meter'
 import type { InspectorTarget } from '../../components/inspector-sheet'
 import { getProjectColor } from '../../lib/project-colors'
 import type { Route } from '../../routing/route'
 import type { GraphLayout, PositionedNode } from './graph-layout'
 
-export type GraphFilterKind = GraphNodeKind | 'interaction'
+export type GraphFilterKind = GraphNodeKind | 'interaction' | 'relationship'
 export type VisibleGraphNodeKind = Exclude<GraphNodeKind, 'memory'>
-export type VisibleGraphFilterKind = VisibleGraphNodeKind | 'interaction'
+export type VisibleGraphFilterKind = VisibleGraphNodeKind | 'interaction' | 'relationship'
+export type MinStrengthFilter = 0 | 3 | 4
+
+export const STRENGTH_FILTER_OPTIONS: ReadonlyArray<{
+  value: MinStrengthFilter
+  label: string
+  ariaLabel: string
+}> = [
+  { value: 0, label: 'All', ariaLabel: 'All strengths' },
+  { value: 3, label: '3+', ariaLabel: 'Strength 3 or higher' },
+  { value: 4, label: '4+', ariaLabel: 'Strength 4 or higher' },
+]
 
 /** Curated Obsidian & Warm Paper palette per graph entity kind. */
 export const KIND_COLOR: Record<GraphFilterKind, string> = {
@@ -20,6 +32,7 @@ export const KIND_COLOR: Record<GraphFilterKind, string> = {
   task: '#06b6d4',
   document: '#64748b',
   interaction: '#ec4899',
+  relationship: '#6366f1',
   memory: '#f59e0b',
 }
 
@@ -28,6 +41,7 @@ export const KIND_LABEL: Record<VisibleGraphFilterKind, string> = {
   person: 'People',
   organization: 'Organizations',
   project: 'Projects',
+  relationship: 'Connections',
   task: 'Tasks',
   document: 'Documents',
   interaction: 'Interactions',
@@ -39,6 +53,7 @@ export const DOCK_KIND_LABEL: Record<VisibleGraphFilterKind, string> = {
   person: 'People',
   organization: 'Orgs',
   project: 'Projects',
+  relationship: 'Connections',
   task: '+ Tasks',
   document: '+ Docs',
   interaction: '+ Interactions',
@@ -57,11 +72,12 @@ const KIND_SINGULAR: Record<VisibleGraphNodeKind, string> = {
 export const ALL_KINDS = Object.keys(KIND_LABEL) as VisibleGraphFilterKind[]
 export const HIDDEN_NODE_KINDS = new Set<GraphNodeKind>(['memory'])
 
-/** Primary node types enabled by default for a clean, legible constellation. */
+/** Primary node and edge types enabled by default for a clean, legible constellation. */
 export const DEFAULT_VISIBLE_KINDS: readonly VisibleGraphFilterKind[] = [
   'person',
   'organization',
   'project',
+  'relationship',
 ]
 
 /** Primary toggle kinds shown first in the floating dock. */
@@ -69,6 +85,7 @@ export const PRIMARY_DOCK_KINDS: readonly VisibleGraphFilterKind[] = [
   'person',
   'organization',
   'project',
+  'relationship',
 ]
 
 /** Secondary opt-in kinds shown after a subtle divider in the floating dock. */
@@ -108,22 +125,38 @@ export interface FilteredGraphView {
   unlinkedCount: number
 }
 
+export interface FilterGraphOptions {
+  /** Minimum relationship strength (0 = all, 3 = 3+, 4 = 4+) applied to non-self person nodes. */
+  minStrength?: MinStrengthFilter
+  /** Node IDs that must remain visible regardless of kind/strength/unlinked filters (e.g. active intro path). */
+  preservedNodeIds?: ReadonlySet<string> | null
+}
+
 /**
- * Filter the full knowledge graph according to active kinds and orphan visibility.
+ * Filter the full knowledge graph according to active kinds, minimum person
+ * relationship strength, active intro-path preservation, and orphan visibility.
  *
  * - Always excludes `memory` nodes.
  * - Includes `self` automatically whenever at least one non-self node kind is
- *   enabled (or if `self` is explicitly toggled on), so the constellation stays
- *   centered on the user.
- * - Computes connectivity across non-memory edges (respecting the `interaction`
- *   toggle) and hides 0-edge non-self orphan nodes unless `showUnlinked` is true.
+ *   enabled (or if `self` is explicitly toggled on, or an intro path is active),
+ *   so the constellation stays centered on the user.
+ * - Filters non-self `person` nodes by `(node.relationshipStrength ?? 0) >= minStrength`
+ *   when `minStrength > 0`, always preserving `self` and `preservedNodeIds`.
+ * - Computes connectivity across non-memory edges (respecting `interaction` and
+ *   `relationship` toggles) and hides 0-edge non-self orphan nodes unless
+ *   `showUnlinked` is true or the node is in `preservedNodeIds`.
  */
 export function filterGraphForView(
   graph: Graph,
   visibleKinds: ReadonlySet<VisibleGraphFilterKind>,
   showUnlinked: boolean,
+  options: FilterGraphOptions = {},
 ): FilteredGraphView {
   const showInteractions = visibleKinds.has('interaction')
+  const showRelationships = visibleKinds.has('relationship')
+  const minStrength = options.minStrength ?? 0
+  const preservedNodeIds = options.preservedNodeIds ?? null
+  const hasPreservedNodes = preservedNodeIds !== null && preservedNodeIds.size > 0
   const hasAnyNodeKind =
     visibleKinds.has('person') ||
     visibleKinds.has('organization') ||
@@ -139,22 +172,30 @@ export function filterGraphForView(
   const connectedNodeIds = new Set<string>()
   for (const edge of graph.edges) {
     if (!showInteractions && edge.kind === 'interaction') continue
+    if (!showRelationships && edge.kind === 'relationship') continue
     if (!nonMemoryNodeIds.has(edge.source) || !nonMemoryNodeIds.has(edge.target)) continue
     connectedNodeIds.add(edge.source)
     connectedNodeIds.add(edge.target)
   }
 
-  const kindMatchedNodes = hasAnyNodeKind
-    ? graph.nodes.filter((node) => {
-        if (HIDDEN_NODE_KINDS.has(node.kind)) return false
-        if (node.kind === 'self') return true
-        return visibleKinds.has(node.kind as VisibleGraphNodeKind)
-      })
-    : []
+  const kindMatchedNodes =
+    hasAnyNodeKind || hasPreservedNodes
+      ? graph.nodes.filter((node) => {
+          if (HIDDEN_NODE_KINDS.has(node.kind)) return false
+          if (node.kind === 'self') return true
+          if (preservedNodeIds?.has(node.id)) return true
+          if (!visibleKinds.has(node.kind as VisibleGraphNodeKind)) return false
+          if (node.kind === 'person' && minStrength > 0) {
+            return (node.relationshipStrength ?? 0) >= minStrength
+          }
+          return true
+        })
+      : []
 
   let unlinkedCount = 0
   const nodes = kindMatchedNodes.filter((node) => {
     if (node.kind === 'self') return true
+    if (preservedNodeIds?.has(node.id)) return true
     const connected = connectedNodeIds.has(node.id)
     if (!connected) {
       unlinkedCount += 1
@@ -167,6 +208,7 @@ export function filterGraphForView(
   const edges = graph.edges.filter(
     (edge) =>
       (showInteractions || edge.kind !== 'interaction') &&
+      (showRelationships || edge.kind !== 'relationship') &&
       nodeIds.has(edge.source) &&
       nodeIds.has(edge.target),
   )
@@ -239,6 +281,12 @@ export function interactionEdgeWidth(weight: number | undefined): number {
   return Math.min(5.5, 1.25 + Math.log2((weight ?? 1) + 1) * 1.05)
 }
 
+/** Thicken an explicit relationship edge proportionally to its 1–5 closeness strength. */
+export function relationshipEdgeWidth(strength: number | undefined): number {
+  const clamped = Math.max(1, Math.min(5, strength ?? 3))
+  return 1.1 + clamped * 0.45
+}
+
 /** Distinct neighbours of a node among the edges currently drawn. */
 export function countConnections(layout: GraphLayout, nodeId: string): number {
   const neighbours = new Set<string>()
@@ -287,6 +335,9 @@ export function NodeDetailsPanel({
         </button>
       </div>
       <p className="break-words text-sm font-medium leading-snug text-foreground">{node.label}</p>
+      {node.kind === 'person' && node.relationshipStrength ? (
+        <StrengthMeter strength={node.relationshipStrength} showLabel />
+      ) : null}
       <p className="text-xs text-muted-foreground">
         {connectionCount} {connectionCount === 1 ? 'connection' : 'connections'}
       </p>

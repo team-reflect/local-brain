@@ -1,6 +1,8 @@
 import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import type { GraphNode, IntroTarget } from '@local-brain/core'
 import { Maximize2, Minus, Plus, Search, X } from 'lucide-react'
 import { cn } from '../../lib/utils'
+import { GraphIntroPicker } from './graph-intro-picker'
 import type { PositionedNode } from './graph-layout'
 import {
   DOCK_KIND_LABEL,
@@ -8,8 +10,10 @@ import {
   KIND_LABEL,
   OPT_IN_DOCK_KINDS,
   PRIMARY_DOCK_KINDS,
+  STRENGTH_FILTER_OPTIONS,
   nodeAccentColor,
   singularKindLabel,
+  type MinStrengthFilter,
   type VisibleGraphFilterKind,
 } from './graph-nodes'
 
@@ -17,11 +21,17 @@ export interface GraphControlDockProps {
   presentKinds: readonly VisibleGraphFilterKind[]
   visibleKinds: ReadonlySet<VisibleGraphFilterKind>
   onToggleKind: (kind: VisibleGraphFilterKind) => void
+  minStrength: MinStrengthFilter
+  onChangeMinStrength: (value: MinStrengthFilter) => void
   showUnlinked: boolean
   unlinkedCount: number
   onToggleUnlinked: () => void
   searchableNodes: readonly PositionedNode[]
   onFocusNode: (node: PositionedNode) => void
+  introCandidates: readonly GraphNode[]
+  introTarget: IntroTarget | null
+  onSelectIntroTarget: (target: IntroTarget) => void
+  onClearIntroTarget: () => void
   onZoomIn: () => void
   onZoomOut: () => void
   onFit: () => void
@@ -39,11 +49,17 @@ export function GraphControlDock({
   presentKinds,
   visibleKinds,
   onToggleKind,
+  minStrength,
+  onChangeMinStrength,
   showUnlinked,
   unlinkedCount,
   onToggleUnlinked,
   searchableNodes,
   onFocusNode,
+  introCandidates,
+  introTarget,
+  onSelectIntroTarget,
+  onClearIntroTarget,
   onZoomIn,
   onZoomOut,
   onFit,
@@ -129,7 +145,7 @@ export function GraphControlDock({
       className="pointer-events-none absolute inset-x-3 bottom-4 z-20 flex justify-center"
       data-testid="graph-control-dock"
     >
-      <div className="lb-glass-popover pointer-events-auto flex max-w-full flex-wrap items-center gap-1 rounded-2xl px-2 py-1.5 xl:flex-nowrap">
+      <div className="lb-glass-popover pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1 rounded-2xl px-2 py-1.5">
         {/* Quick Focus Search */}
         <div className="relative flex w-44 shrink-0 items-center">
           <Search
@@ -232,6 +248,7 @@ export function GraphControlDock({
                   label={DOCK_KIND_LABEL[kind]}
                   ariaLabel={KIND_LABEL[kind]}
                   color={KIND_COLOR[kind]}
+                  isEdge={kind === 'relationship'}
                   active={active}
                   onClick={() => onToggleKind(kind)}
                 />
@@ -277,6 +294,42 @@ export function GraphControlDock({
             ) : null}
           </div>
         ) : null}
+
+        {/* Minimum person relationship strength filter */}
+        {presentSet.has('person') ? (
+          <div
+            className="lb-segmented-track inline-flex items-center gap-0.5 rounded-full p-0.5"
+            role="group"
+            aria-label="Minimum relationship strength"
+          >
+            {STRENGTH_FILTER_OPTIONS.map((option) => {
+              const active = minStrength === option.value
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={active}
+                  aria-label={option.ariaLabel}
+                  onClick={() => onChangeMinStrength(option.value)}
+                  className={cn(
+                    'lb-segmented-item h-6 rounded-full px-2 font-mono text-[10px] font-medium',
+                    active && 'lb-segmented-item-active text-foreground',
+                  )}
+                >
+                  {option.label}
+                </button>
+              )
+            })}
+          </div>
+        ) : null}
+
+        {/* Warm intro pathfinder trigger */}
+        <GraphIntroPicker
+          candidates={introCandidates}
+          activeTarget={introTarget}
+          onSelectTarget={onSelectIntroTarget}
+          onClearTarget={onClearIntroTarget}
+        />
 
         {/* Zoom controls */}
         <div

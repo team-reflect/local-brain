@@ -1,4 +1,4 @@
-import type { Graph, GraphNodeKind } from '@local-brain/core'
+import type { Graph, GraphNodeKind, RelationshipDirection } from '@local-brain/core'
 import {
   forceCollide,
   forceLink,
@@ -8,6 +8,7 @@ import {
   type SimulationLinkDatum,
   type SimulationNodeDatum,
 } from 'd3-force'
+import { normalizeStrengthLevel } from '../../lib/record-format'
 
 /**
  * A force-directed layout for the user-centered graph, run to convergence and
@@ -35,6 +36,8 @@ export interface PositionedNode {
   x: number
   y: number
   radius: number
+  /** For person nodes: 1–5 relationship strength score, or null if unscored. */
+  relationshipStrength?: number | null
   /** Number of distinct connections in this layout. */
   degree?: number
   /** 0-indexed importance rank (0 = highest priority for label display). */
@@ -49,6 +52,16 @@ export interface PositionedEdge {
   weight?: number
   /** For interaction edges: the interaction to open when the edge is clicked. */
   interactionId?: string
+  /** For relationship edges: durable `person_relationships.id`. */
+  relationshipId?: string
+  /** For relationship edges: normalized kind (e.g. `close_friend`). */
+  relationshipKind?: string
+  /** For relationship edges: `undirected` or `directed`. */
+  direction?: RelationshipDirection
+  /** For relationship edges: effective 1–5 closeness strength. */
+  strength?: number
+  /** For relationship edges: optional notes. */
+  notes?: string | null
 }
 
 export interface GraphLayout {
@@ -88,8 +101,10 @@ const CHARGE = -260 // node repulsion (Barnes-Hut)
 const COLLIDE_PADDING = 22 // breathing room around each node's radius
 const LINK_DIST_STRUCTURE = 120 // resting length of knows/owns/member/... springs
 const LINK_DIST_INTERACTION = 80 // base resting length of interaction springs
+const LINK_DIST_RELATIONSHIP = 95 // base resting length of explicit relationship springs
 const STRUCTURE_PULL = 0.045 // weak: structure only scaffolds
 const INTERACTION_PULL = 0.25 // per-interaction clustering pull, capped at 1
+const RELATIONSHIP_PULL = 0.16 // per-strength-point clustering pull, capped at 1
 const RADIAL_PULL = 0.048 // faint band bias to stay legible
 const DEFAULT_ITERATIONS = 300
 
@@ -97,6 +112,7 @@ interface SimNode extends SimulationNodeDatum {
   id: string
   kind: GraphNodeKind
   label: string
+  relationshipStrength?: number | null
   band: number
   radius: number
   degree: number
@@ -107,9 +123,23 @@ interface SimLink extends SimulationLinkDatum<SimNode> {
   kind: string
   weight?: number
   interactionId?: string
+  relationshipId?: string
+  relationshipKind?: string
+  direction?: RelationshipDirection
+  strength?: number
+  notes?: string | null
 }
 
-function nodeRadiusFor(kind: GraphNodeKind, weightedDegree: number): number {
+function clampRelationshipStrength(strength: number | undefined): number {
+  if (strength === undefined || !Number.isFinite(strength)) return 3
+  return Math.max(1, Math.min(5, strength))
+}
+
+function nodeRadiusFor(
+  kind: GraphNodeKind,
+  weightedDegree: number,
+  relationshipStrength?: number | null,
+): number {
   const boost = Math.log2(1 + weightedDegree)
   switch (kind) {
     case 'self':
@@ -118,8 +148,11 @@ function nodeRadiusFor(kind: GraphNodeKind, weightedDegree: number): number {
       return Math.min(13.5, 8 + boost * 1.45)
     case 'organization':
       return Math.min(13, 7 + boost * 1.5)
-    case 'person':
-      return Math.min(12.5, 6 + boost * 1.75)
+    case 'person': {
+      const level = normalizeStrengthLevel(relationshipStrength)
+      const strengthBoost = level > 0 ? (level - 1) * 0.65 : 0
+      return Math.min(13.5, 6 + boost * 1.65 + strengthBoost)
+    }
     case 'task':
     case 'document':
     case 'memory':
@@ -130,7 +163,13 @@ function nodeRadiusFor(kind: GraphNodeKind, weightedDegree: number): number {
 function importanceScoreFor(node: SimNode): number {
   if (node.kind === 'self') return Number.POSITIVE_INFINITY
   const kindBonus =
-    node.kind === 'project' ? 1.6 : node.kind === 'organization' ? 1.1 : node.kind === 'person' ? 0.4 : 0
+    node.kind === 'project'
+      ? 1.6
+      : node.kind === 'organization'
+        ? 1.1
+        : node.kind === 'person'
+          ? 0.4 + normalizeStrengthLevel(node.relationshipStrength) * 0.45
+          : 0
   return node.weightedDegree + kindBonus
 }
 
@@ -171,6 +210,11 @@ export function layoutGraph(graph: Graph, options: LayoutOptions = {}): GraphLay
     const link: SimLink = { source: edge.source, target: edge.target, kind: edge.kind }
     if (edge.weight !== undefined) link.weight = edge.weight
     if (edge.interactionId !== undefined) link.interactionId = edge.interactionId
+    if (edge.relationshipId !== undefined) link.relationshipId = edge.relationshipId
+    if (edge.relationshipKind !== undefined) link.relationshipKind = edge.relationshipKind
+    if (edge.direction !== undefined) link.direction = edge.direction
+    if (edge.strength !== undefined) link.strength = edge.strength
+    if (edge.notes !== undefined) link.notes = edge.notes
     simLinks.push(link)
 
     const sourceNeighbors = neighbors.get(edge.source) ?? new Set<string>()
@@ -182,7 +226,11 @@ export function layoutGraph(graph: Graph, options: LayoutOptions = {}): GraphLay
     neighbors.set(edge.target, targetNeighbors)
 
     const edgeWeight =
-      edge.kind === 'interaction' ? 1.5 + Math.log2(1 + (edge.weight ?? 1)) : 1
+      edge.kind === 'interaction'
+        ? 1.5 + Math.log2(1 + (edge.weight ?? 1))
+        : edge.kind === 'relationship'
+          ? 1.25 + clampRelationshipStrength(edge.strength) * 0.55
+          : 1
     weightedDegrees.set(edge.source, (weightedDegrees.get(edge.source) ?? 0) + edgeWeight)
     weightedDegrees.set(edge.target, (weightedDegrees.get(edge.target) ?? 0) + edgeWeight)
   }
@@ -190,15 +238,19 @@ export function layoutGraph(graph: Graph, options: LayoutOptions = {}): GraphLay
   const simNodes: SimNode[] = graph.nodes.map((node) => {
     const degree = neighbors.get(node.id)?.size ?? 0
     const weightedDegree = weightedDegrees.get(node.id) ?? 0
-    return {
+    const simNode: SimNode = {
       id: node.id,
       kind: node.kind,
       label: node.label,
       band: BAND_FOR_KIND[node.kind],
-      radius: nodeRadiusFor(node.kind, weightedDegree),
+      radius: nodeRadiusFor(node.kind, weightedDegree, node.relationshipStrength),
       degree,
       weightedDegree,
     }
+    if (node.relationshipStrength !== undefined) {
+      simNode.relationshipStrength = node.relationshipStrength
+    }
+    return simNode
   })
 
   // Pin the self row at the origin so it stays the visual center.
@@ -216,16 +268,25 @@ export function layoutGraph(graph: Graph, options: LayoutOptions = {}): GraphLay
       'link',
       forceLink<SimNode, SimLink>(simLinks)
         .id((node) => node.id)
-        .distance((link) =>
-          link.kind === 'interaction'
-            ? LINK_DIST_INTERACTION / (1 + (link.weight ?? 1))
-            : LINK_DIST_STRUCTURE,
-        )
-        .strength((link) =>
-          link.kind === 'interaction'
-            ? Math.min(1, INTERACTION_PULL * (link.weight ?? 1))
-            : STRUCTURE_PULL,
-        ),
+        .distance((link) => {
+          if (link.kind === 'interaction') {
+            return LINK_DIST_INTERACTION / (1 + (link.weight ?? 1))
+          }
+          if (link.kind === 'relationship') {
+            const strength = clampRelationshipStrength(link.strength)
+            return LINK_DIST_RELATIONSHIP / (0.65 + (strength / 5) * 1.1)
+          }
+          return LINK_DIST_STRUCTURE
+        })
+        .strength((link) => {
+          if (link.kind === 'interaction') {
+            return Math.min(1, INTERACTION_PULL * (link.weight ?? 1))
+          }
+          if (link.kind === 'relationship') {
+            return Math.min(1, RELATIONSHIP_PULL * clampRelationshipStrength(link.strength))
+          }
+          return STRUCTURE_PULL
+        }),
     )
     .force('charge', forceManyBody().strength(CHARGE))
     .force(
@@ -268,7 +329,7 @@ export function layoutGraph(graph: Graph, options: LayoutOptions = {}): GraphLay
 
   const positioned = new Map<string, PositionedNode>()
   for (const node of simNodes) {
-    positioned.set(node.id, {
+    const positionedNode: PositionedNode = {
       id: node.id,
       kind: node.kind,
       label: node.label,
@@ -277,7 +338,11 @@ export function layoutGraph(graph: Graph, options: LayoutOptions = {}): GraphLay
       radius: node.radius,
       degree: node.degree,
       importanceRank: rankById.get(node.id) ?? simNodes.length,
-    })
+    }
+    if (node.relationshipStrength !== undefined) {
+      positionedNode.relationshipStrength = node.relationshipStrength
+    }
+    positioned.set(node.id, positionedNode)
   }
 
   // After ticking, forceLink has replaced each link's source/target with the
@@ -290,6 +355,11 @@ export function layoutGraph(graph: Graph, options: LayoutOptions = {}): GraphLay
     const positionedEdge: PositionedEdge = { source, target, kind: link.kind }
     if (link.weight !== undefined) positionedEdge.weight = link.weight
     if (link.interactionId !== undefined) positionedEdge.interactionId = link.interactionId
+    if (link.relationshipId !== undefined) positionedEdge.relationshipId = link.relationshipId
+    if (link.relationshipKind !== undefined) positionedEdge.relationshipKind = link.relationshipKind
+    if (link.direction !== undefined) positionedEdge.direction = link.direction
+    if (link.strength !== undefined) positionedEdge.strength = link.strength
+    if (link.notes !== undefined) positionedEdge.notes = link.notes
     edges.push(positionedEdge)
   }
 
