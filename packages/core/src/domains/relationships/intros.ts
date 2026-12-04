@@ -357,7 +357,8 @@ export async function findIntroPaths(
   const limit = Math.max(1, rawLimit)
   const asOf = options.asOf ?? nowIso()
 
-  const graph = await buildFriendGraph(asOf)
+  const focusPersonIds = target.kind === 'person' ? new Set([target.id]) : undefined
+  const graph = await buildFriendGraph(asOf, focusPersonIds)
 
   if (target.kind === 'person') {
     const person = graph.peopleById.get(target.id)
@@ -443,7 +444,7 @@ export async function getPersonConnections(
   const includeSelf = options.includeSelf ?? false
   const excludeExplicit = options.excludeExplicit ?? false
 
-  const graph = await buildFriendGraph(asOf)
+  const graph = await buildFriendGraph(asOf, new Set([personId]))
   if (!graph.peopleById.has(personId)) return []
 
   const neighbors = graph.adjacency.get(personId) ?? []

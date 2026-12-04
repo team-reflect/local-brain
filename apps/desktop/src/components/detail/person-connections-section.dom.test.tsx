@@ -34,6 +34,7 @@ vi.mock('../../lib/queries', () => ({
     isLoading: false,
     isError: false,
     error: null,
+    refetch: vi.fn(),
   }),
   useUpsertPersonRelationship: () => ({
     mutateAsync: upsertMutateAsync,

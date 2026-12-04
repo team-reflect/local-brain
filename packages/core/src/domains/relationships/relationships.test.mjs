@@ -401,4 +401,34 @@ describe('warm-intro pathfinding & person connections (real SQLite)', () => {
       endedOn: null,
     })
   })
+
+  it('preserves intro paths and connections in >100-member orgs without O(N^2) expansion', async () => {
+    await insertPerson('self', 'Alex', { isSelf: 1 })
+    await insertPerson('connector', 'Maya Lin')
+    await insertPerson('target', 'Sarah Chen')
+    await insertOrg('big-org', 'MegaCorp')
+
+    await upsertPersonRelationship({
+      fromPersonId: 'self',
+      toPersonId: 'connector',
+      kind: 'friend',
+      strength: 4,
+    })
+    await insertAffiliation('connector', 'big-org')
+    await insertAffiliation('target', 'big-org')
+    for (let i = 0; i < 103; i += 1) {
+      const id = `emp-${i}`
+      await insertPerson(id, `Employee ${i}`)
+      await insertAffiliation(id, 'big-org')
+    }
+
+    const intro = await findIntroPaths({ kind: 'person', id: 'target' }, { asOf: AS_OF, maxHops: 2 })
+    expect(intro.paths).toHaveLength(1)
+    expect(intro.paths[0].nodeIds).toEqual(['self', 'connector', 'target'])
+    expect(intro.paths[0].hops[1].sharedOrganizations).toEqual(['MegaCorp'])
+
+    const conns = await getPersonConnections('target', { asOf: AS_OF, limit: 5 })
+    expect(conns.length).toBeGreaterThan(0)
+    expect(conns[0].sharedOrganizations).toEqual(['MegaCorp'])
+  })
 })

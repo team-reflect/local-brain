@@ -88,7 +88,7 @@ export async function upsertPersonRelationship(
 
   const updateExistingRow = async (
     existing: Awaited<ReturnType<typeof findExisting>> & object,
-  ): Promise<PersonRelationship> => {
+  ): Promise<PersonRelationship | null> => {
     const updateValues: Updateable<PersonRelationships> = {
       updatedAt: nowIso(),
     }
@@ -112,10 +112,15 @@ export async function upsertPersonRelationship(
     if (input.evidenceRefId !== undefined) updateValues.evidenceRefId = validated.evidenceRefId
     if (input.sourceId !== undefined) updateValues.sourceId = validated.sourceId
 
-    await execute(
-      db.updateTable('personRelationships').set(updateValues).where('id', '=', existing.id),
+    const affected = await execute(
+      db
+        .updateTable('personRelationships')
+        .set(updateValues)
+        .where('id', '=', existing.id)
+        .where('kind', '=', validated.kind),
       identity,
     )
+    if (affected === 0) return null
 
     const updated = await getPersonRelationship(existing.id, identity)
     if (!updated) {
@@ -126,7 +131,8 @@ export async function upsertPersonRelationship(
 
   const existing = await findExisting()
   if (existing) {
-    return updateExistingRow(existing)
+    const updated = await updateExistingRow(existing)
+    if (updated) return updated
   }
 
   const now = nowIso()
@@ -155,7 +161,8 @@ export async function upsertPersonRelationship(
     // Handle concurrent insert races on the unique key by re-reading and updating.
     const raced = await findExisting()
     if (raced) {
-      return updateExistingRow(raced)
+      const updated = await updateExistingRow(raced)
+      if (updated) return updated
     }
     throw error
   }

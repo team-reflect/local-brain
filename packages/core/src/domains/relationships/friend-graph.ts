@@ -1,12 +1,12 @@
 import { db } from '../../db/client'
 import { nowIso } from '../../db/time'
+import { expandSharedGroups } from './friend-graph-groups'
 import {
   daysBetween,
   MAX_TIE_INTERACTION_PARTICIPANTS,
   pairwiseTieStrength,
   type PairwiseExplicitRelationshipSignal,
   type PairwiseSharedInteractionSignal,
-  type PairwiseSharedOrganizationRelation,
   type PairwiseSharedOrganizationSignal,
   type PairwiseSharedProjectSignal,
 } from './strength'
@@ -113,42 +113,6 @@ function getOrCreatePair(map: Map<string, PairAccumulator>, a: string, b: string
   return acc
 }
 
-function classifyTenurePair(
-  a: PersonOrgTenure,
-  b: PersonOrgTenure,
-): PairwiseSharedOrganizationRelation {
-  if (a.isCurrent && b.isCurrent) return 'both_current'
-  const aEnd = a.isCurrent ? '9999-12-31' : a.endedOn
-  const bEnd = b.isCurrent ? '9999-12-31' : b.endedOn
-  const disjoint =
-    (aEnd !== null && b.startedOn !== null && aEnd < b.startedOn) ||
-    (bEnd !== null && a.startedOn !== null && bEnd < a.startedOn)
-  return disjoint ? 'alumni' : 'overlapping'
-}
-
-const ORG_RELATION_RANK: Record<PairwiseSharedOrganizationRelation, number> = {
-  both_current: 3,
-  overlapping: 2,
-  alumni: 1,
-}
-
-function bestOrgRelation(
-  tenuresA: readonly PersonOrgTenure[],
-  tenuresB: readonly PersonOrgTenure[],
-): PairwiseSharedOrganizationRelation {
-  let best: PairwiseSharedOrganizationRelation = 'alumni'
-  for (const a of tenuresA) {
-    for (const b of tenuresB) {
-      const relation = classifyTenurePair(a, b)
-      if (ORG_RELATION_RANK[relation] > ORG_RELATION_RANK[best]) {
-        best = relation
-        if (best === 'both_current') return best
-      }
-    }
-  }
-  return best
-}
-
 function parseTimestampMs(value: string | null): number | null {
   if (value === null) return null
   const ms = Date.parse(value)
@@ -232,7 +196,10 @@ function loadRawFriendGraphRows() {
  * and active projects, then build the weighted undirected person-to-person
  * friend graph using {@link pairwiseTieStrength}.
  */
-export async function buildFriendGraph(asOf = nowIso()): Promise<FriendGraph> {
+export async function buildFriendGraph(
+  asOf = nowIso(),
+  focusPersonIds?: ReadonlySet<string>,
+): Promise<FriendGraph> {
   const [
     peopleRows,
     strengthRows,
@@ -394,23 +361,6 @@ export async function buildFriendGraph(asOf = nowIso()): Promise<FriendGraph> {
     })
   }
 
-  // Cap quadratic coworker/project clique expansion (>100 members) while keeping all org affiliates indexed.
-  const MAX_SHARED_GROUP_CLIQUE_SIZE = 100
-  for (const [orgId, byPerson] of affiliationsByOrg) {
-    const org = organizationsById.get(orgId)
-    if (!org || byPerson.size > MAX_SHARED_GROUP_CLIQUE_SIZE) continue
-    const entries = [...byPerson.entries()]
-    for (let i = 0; i < entries.length; i += 1) {
-      for (let j = i + 1; j < entries.length; j += 1) {
-        const [personA, tenuresA] = entries[i]!
-        const [personB, tenuresB] = entries[j]!
-        const acc = getOrCreatePair(pairs, personA, personB)
-        acc.sharedOrganizations.push({ name: org.name, relation: bestOrgRelation(tenuresA, tenuresB) })
-        acc.sharedOrganizationNames.push(org.name)
-      }
-    }
-  }
-
   const membersByProject = new Map<string, Set<string>>()
   for (const row of projectPeopleRows) {
     if (!projectsById.has(row.projectId) || !peopleById.has(row.personId)) continue
@@ -419,18 +369,25 @@ export async function buildFriendGraph(asOf = nowIso()): Promise<FriendGraph> {
     membersByProject.set(row.projectId, set)
   }
 
-  for (const [projectId, memberSet] of membersByProject) {
-    const project = projectsById.get(projectId)
-    if (!project || memberSet.size > MAX_SHARED_GROUP_CLIQUE_SIZE) continue
-    const members = [...memberSet]
-    for (let i = 0; i < members.length; i += 1) {
-      for (let j = i + 1; j < members.length; j += 1) {
-        const acc = getOrCreatePair(pairs, members[i]!, members[j]!)
-        acc.sharedProjects.push({ name: project.name })
-        acc.sharedProjectNames.push(project.name)
-      }
-    }
-  }
+  expandSharedGroups({
+    affiliationsByOrg,
+    organizationsById,
+    membersByProject,
+    projectsById,
+    selfId,
+    focusPersonIds,
+    existingPairs: () => pairs.values(),
+    onOrgPair: (personA, personB, orgName, relation) => {
+      const acc = getOrCreatePair(pairs, personA, personB)
+      acc.sharedOrganizations.push({ name: orgName, relation })
+      acc.sharedOrganizationNames.push(orgName)
+    },
+    onProjectPair: (personA, personB, projectName) => {
+      const acc = getOrCreatePair(pairs, personA, personB)
+      acc.sharedProjects.push({ name: projectName })
+      acc.sharedProjectNames.push(projectName)
+    },
+  })
 
   const edgesByPair = new Map<string, PairwiseEdge>()
   const adjacency = new Map<string, NeighborEdge[]>()

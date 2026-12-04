@@ -265,11 +265,22 @@ export function PersonConnectionsSection({
           </div>
 
           {peopleQuery.isError ? (
-            <p role="alert" className="text-xs text-destructive">
-              {peopleQuery.error instanceof Error
-                ? peopleQuery.error.message
-                : 'Could not load people list.'}
-            </p>
+            <div role="alert" className="flex items-center justify-between gap-2 text-xs text-destructive">
+              <span>
+                {peopleQuery.error instanceof Error
+                  ? peopleQuery.error.message
+                  : 'Could not load people list.'}
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => void peopleQuery.refetch()}
+                className="h-6 px-2 text-xs"
+              >
+                Retry
+              </Button>
+            </div>
           ) : null}
 
           {upsert.isError ? (

@@ -507,7 +507,36 @@ fn resolve_target(
     Ok((kind, id, name))
 }
 
-fn load_tie_graph(conn: &Connection, as_of: &str) -> Result<TieGraph, CliError> {
+fn record_org_into_entry(
+    entry: &mut PairSignals,
+    org_id: &str,
+    affs_a: &[AffiliationRecord],
+    affs_b: &[AffiliationRecord],
+) {
+    let mut best_pts = 0i64;
+    let mut best_both_current = false;
+    let org_name = affs_a[0].organization_name.clone();
+    for a in affs_a {
+        for b in affs_b {
+            let (pts, both_current) = affiliations_overlap_score(a, b);
+            if pts > best_pts || (pts == best_pts && both_current && !best_both_current) {
+                best_pts = pts;
+                best_both_current = both_current;
+            }
+        }
+    }
+    if best_pts > 0 {
+        entry
+            .org_points_by_org
+            .insert(org_id.to_string(), (best_pts, org_name, best_both_current));
+    }
+}
+
+fn load_tie_graph(
+    conn: &Connection,
+    as_of: &str,
+    focus_person_id: Option<&str>,
+) -> Result<TieGraph, CliError> {
     // 1. Load active people.
     let mut people: HashMap<String, PersonNode> = HashMap::new();
     let mut self_id: Option<String> = None;
@@ -763,6 +792,18 @@ fn load_tie_graph(conn: &Connection, as_of: &str) -> Result<TieGraph, CliError> 
         }
     }
 
+    // Ensure every active person with open tasks and a positive
+    // `relationship_strength` has an edge with `self_id` before shared-group
+    // expansion so direct self neighbors from open tasks are included in the
+    // large-group seed set.
+    if let Some(sid) = self_id.as_deref() {
+        for (pid, &(strength, open_tasks)) in &self_strengths {
+            if pid != sid && strength > 0 && open_tasks > 0 {
+                signals_by_pair.entry(ordered_pair(sid, pid)).or_default();
+            }
+        }
+    }
+
     // 5. Shared organizations (`affiliations` + `people.current_organization_id`
     // fallback joined with active `organizations`).
     let mut active_org_names: HashMap<String, String> = HashMap::new();
@@ -841,39 +882,6 @@ fn load_tie_graph(conn: &Connection, as_of: &str) -> Result<TieGraph, CliError> 
         }
     }
 
-    for (org_id, by_person) in &affiliations_by_org {
-        if by_person.len() > MAX_SHARED_GROUP_CLIQUE_SIZE {
-            continue;
-        }
-        let pids: Vec<&String> = by_person.keys().collect();
-        for i in 0..pids.len() {
-            for j in (i + 1)..pids.len() {
-                let affs_a = &by_person[pids[i]];
-                let affs_b = &by_person[pids[j]];
-                let mut best_pts = 0i64;
-                let mut best_both_current = false;
-                let org_name = affs_a[0].organization_name.clone();
-                for a in affs_a {
-                    for b in affs_b {
-                        let (pts, both_current) = affiliations_overlap_score(a, b);
-                        if pts > best_pts || (pts == best_pts && both_current && !best_both_current)
-                        {
-                            best_pts = pts;
-                            best_both_current = both_current;
-                        }
-                    }
-                }
-                if best_pts > 0 {
-                    let pair = ordered_pair(pids[i], pids[j]);
-                    let entry = signals_by_pair.entry(pair).or_default();
-                    entry
-                        .org_points_by_org
-                        .insert(org_id.clone(), (best_pts, org_name, best_both_current));
-                }
-            }
-        }
-    }
-
     // 6. Shared active projects (`project_people`).
     let mut people_by_project: HashMap<String, (String, HashSet<String>)> = HashMap::new();
     {
@@ -903,15 +911,38 @@ fn load_tie_graph(conn: &Connection, as_of: &str) -> Result<TieGraph, CliError> 
         }
     }
 
+    // Expand small groups (<= 100 members) with a full pairwise clique first so
+    // direct self neighbors from small orgs/projects join the seed set before
+    // expanding larger groups in O(|seeds| * |group| + |existingPairs|).
+    let mut large_orgs: Vec<(&String, &HashMap<String, Vec<AffiliationRecord>>)> = Vec::new();
+    for (org_id, by_person) in &affiliations_by_org {
+        if by_person.len() > MAX_SHARED_GROUP_CLIQUE_SIZE {
+            large_orgs.push((org_id, by_person));
+            continue;
+        }
+        let pids: Vec<&String> = by_person.keys().collect();
+        for i in 0..pids.len() {
+            for j in (i + 1)..pids.len() {
+                let entry = signals_by_pair
+                    .entry(ordered_pair(pids[i], pids[j]))
+                    .or_default();
+                record_org_into_entry(entry, org_id, &by_person[pids[i]], &by_person[pids[j]]);
+            }
+        }
+    }
+
+    let mut large_projects: Vec<(&String, &String, &HashSet<String>)> = Vec::new();
     for (project_id, (project_name, members)) in &people_by_project {
         if members.len() > MAX_SHARED_GROUP_CLIQUE_SIZE {
+            large_projects.push((project_id, project_name, members));
             continue;
         }
         let pids: Vec<&String> = members.iter().collect();
         for i in 0..pids.len() {
             for j in (i + 1)..pids.len() {
-                let pair = ordered_pair(pids[i], pids[j]);
-                let entry = signals_by_pair.entry(pair).or_default();
+                let entry = signals_by_pair
+                    .entry(ordered_pair(pids[i], pids[j]))
+                    .or_default();
                 entry
                     .shared_projects
                     .insert(project_id.clone(), project_name.clone());
@@ -919,14 +950,82 @@ fn load_tie_graph(conn: &Connection, as_of: &str) -> Result<TieGraph, CliError> 
         }
     }
 
-    // Ensure every active person with open tasks and a positive
-    // `relationship_strength` has an edge with `self_id` (broadcast-only
-    // people with no explicit link, qualifying <=20 interaction, or open task
-    // do not get a fake 1-hop edge).
-    if let Some(sid) = self_id.as_deref() {
-        for (pid, &(strength, open_tasks)) in &self_strengths {
-            if pid != sid && strength > 0 && open_tasks > 0 {
-                signals_by_pair.entry(ordered_pair(sid, pid)).or_default();
+    if !large_orgs.is_empty() || !large_projects.is_empty() {
+        let mut relevant_seeds: HashSet<String> = HashSet::new();
+        if let Some(sid) = self_id.as_deref() {
+            relevant_seeds.insert(sid.to_string());
+            for (a, b) in signals_by_pair.keys() {
+                if a == sid {
+                    relevant_seeds.insert(b.clone());
+                } else if b == sid {
+                    relevant_seeds.insert(a.clone());
+                }
+            }
+        }
+        if let Some(focus) = focus_person_id {
+            relevant_seeds.insert(focus.to_string());
+        }
+
+        for (org_id, by_person) in large_orgs {
+            let seeds_in_group: HashSet<&str> = relevant_seeds
+                .iter()
+                .map(String::as_str)
+                .filter(|seed| by_person.contains_key(*seed))
+                .collect();
+            for &seed in &seeds_in_group {
+                let affs_seed = &by_person[seed];
+                for (other, affs_other) in by_person {
+                    let other_str = other.as_str();
+                    if other_str == seed || (seeds_in_group.contains(other_str) && other_str < seed)
+                    {
+                        continue;
+                    }
+                    let entry = signals_by_pair
+                        .entry(ordered_pair(seed, other_str))
+                        .or_default();
+                    record_org_into_entry(entry, org_id, affs_seed, affs_other);
+                }
+            }
+            for ((a, b), entry) in &mut signals_by_pair {
+                if seeds_in_group.contains(a.as_str()) || seeds_in_group.contains(b.as_str()) {
+                    continue;
+                }
+                if let (Some(affs_a), Some(affs_b)) = (by_person.get(a), by_person.get(b)) {
+                    record_org_into_entry(entry, org_id, affs_a, affs_b);
+                }
+            }
+        }
+
+        for (project_id, project_name, members) in large_projects {
+            let seeds_in_group: HashSet<&str> = relevant_seeds
+                .iter()
+                .map(String::as_str)
+                .filter(|seed| members.contains(*seed))
+                .collect();
+            for &seed in &seeds_in_group {
+                for other in members {
+                    let other_str = other.as_str();
+                    if other_str == seed || (seeds_in_group.contains(other_str) && other_str < seed)
+                    {
+                        continue;
+                    }
+                    let entry = signals_by_pair
+                        .entry(ordered_pair(seed, other_str))
+                        .or_default();
+                    entry
+                        .shared_projects
+                        .insert(project_id.clone(), project_name.clone());
+                }
+            }
+            for ((a, b), entry) in &mut signals_by_pair {
+                if seeds_in_group.contains(a.as_str()) || seeds_in_group.contains(b.as_str()) {
+                    continue;
+                }
+                if members.contains(a) && members.contains(b) {
+                    entry
+                        .shared_projects
+                        .insert(project_id.clone(), project_name.clone());
+                }
             }
         }
     }
@@ -1061,11 +1160,12 @@ fn intro_paths_as_of(
     let limit = args.limit.clamp(1, MAX_LIMIT);
 
     let (target_kind, target_id, target_name) = resolve_target(conn, args.target, args.kind)?;
+    let focus_person_id = (target_kind == "person").then_some(target_id.as_str());
     let TieGraph {
         self_id,
         people,
         edges,
-    } = load_tie_graph(conn, as_of)?;
+    } = load_tie_graph(conn, as_of, focus_person_id)?;
 
     let Some(sid) = self_id.clone() else {
         return Ok(json!({
@@ -1494,7 +1594,7 @@ mod tests {
         )
         .unwrap();
 
-        let TieGraph { edges, .. } = load_tie_graph(&conn, "2026-06-20T00:00:00Z").unwrap();
+        let TieGraph { edges, .. } = load_tie_graph(&conn, "2026-06-20T00:00:00Z", None).unwrap();
         let self_maya = &edges[&ordered_pair("p-self", "p-maya")];
         assert_eq!(self_maya.score, 95);
         assert_eq!(self_maya.strength, 5);
@@ -1705,5 +1805,58 @@ mod tests {
         // Fractional 30.5 days ago floors to 30 whole days -> 1.0 recency multiplier.
         assert_eq!(interaction_recency_multiplier(Some(30.5)), 1.0);
         assert_eq!(interaction_recency_multiplier(Some(31.0)), 0.8);
+    }
+
+    #[test]
+    fn large_org_over_100_members_preserves_intro_paths_and_existing_edges() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        seed_basic_people(&conn);
+
+        conn.execute_batch(
+            "INSERT INTO organizations (id, name) VALUES ('org-mega', 'MegaCorp');
+             INSERT INTO person_relationships (id, from_person_id, to_person_id, kind, direction, strength)
+               VALUES ('r-maya', 'p-maya', 'p-self', 'friend', 'undirected', 4);
+             INSERT INTO affiliations (id, person_id, organization_id, is_current)
+               VALUES ('aff-maya', 'p-maya', 'org-mega', 1),
+                      ('aff-sarah', 'p-sarah', 'org-mega', 1);",
+        )
+        .unwrap();
+
+        for i in 0..103 {
+            let pid = format!("p-emp-{i}");
+            let aid = format!("aff-emp-{i}");
+            let name = format!("Employee {i}");
+            conn.execute(
+                "INSERT INTO people (id, full_name, is_self) VALUES (?1, ?2, 0)",
+                params![&pid, &name],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO affiliations (id, person_id, organization_id, is_current)
+                 VALUES (?1, ?2, 'org-mega', 1)",
+                params![&aid, &pid],
+            )
+            .unwrap();
+        }
+
+        let res = intro_paths_as_of(
+            &conn,
+            IntroArgs {
+                target: "p-sarah",
+                kind: Some("person"),
+                max_hops: 2,
+                limit: 5,
+            },
+            "2026-06-20T00:00:00Z",
+        )
+        .unwrap();
+        let paths = res["paths"].as_array().unwrap();
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths[0]["hopCount"], 2);
+        assert_eq!(paths[0]["connectors"][0]["id"], "p-maya");
+        assert_eq!(
+            paths[0]["hops"][1]["sharedOrganizations"],
+            json!(["MegaCorp"])
+        );
     }
 }
