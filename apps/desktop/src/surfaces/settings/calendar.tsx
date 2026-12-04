@@ -195,7 +195,9 @@ export function CalendarSettings(): ReactNode {
       : null
 
   function handleToggleEnabled(nextChecked: boolean): void {
-    archiveEvents.reset()
+    if (!archiveEvents.isPending) {
+      archiveEvents.reset()
+    }
     if (nextChecked) {
       connectCalendar.mutate()
       return
@@ -204,7 +206,9 @@ export function CalendarSettings(): ReactNode {
   }
 
   function handleToggleArchivePastEvents(nextChecked: boolean): void {
-    archiveEvents.reset()
+    if (!archiveEvents.isPending) {
+      archiveEvents.reset()
+    }
     setCalendarSettings.mutate({ archivePastEvents: nextChecked })
   }
 

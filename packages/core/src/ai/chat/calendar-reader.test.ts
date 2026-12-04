@@ -370,4 +370,91 @@ describe('readChatCalendarEvents', () => {
     )
     expect(interactionsQuery?.params).toContain(90) // DEFAULT_CHAT_CALENDAR_LIMIT (30) * 3
   })
+
+  it('keeps distinct stored meetings sharing a start minute and title when participants or end times differ, and includes calendarTitle in query filter + instant ordering', async () => {
+    const sqlQueries: string[] = []
+    setBridge({
+      invoke: (command, args) => {
+        if (command === 'db_query') {
+          const sqlText = String(args['sql'] ?? '')
+          sqlQueries.push(sqlText)
+          if (sqlText.includes('settings')) {
+            return Promise.resolve([
+              { value_json: JSON.stringify({ enabled: false, selectedCalendarIds: null }) },
+            ])
+          }
+          if (sqlText.includes('FROM interactions')) {
+            return Promise.resolve([
+              {
+                id: 'int-standup-a',
+                title: 'Standup',
+                occurredAt: '2026-12-04T15:00:00.000Z',
+                endedAt: '2026-12-04T15:15:00.000Z',
+                location: null,
+                originalUrl: null,
+                summary: null,
+                bodyText: null,
+                metadataJson: JSON.stringify({ calendarTitle: 'Work' }),
+                updatedAt: '2026-12-04T00:00:00.000Z',
+                isAllDay: 0,
+                venueName: null,
+                address: null,
+              },
+              {
+                id: 'int-standup-b',
+                title: 'Standup',
+                occurredAt: '2026-12-04T15:00:00.000Z',
+                endedAt: '2026-12-04T15:30:00.000Z',
+                location: null,
+                originalUrl: null,
+                summary: null,
+                bodyText: null,
+                metadataJson: JSON.stringify({ calendarTitle: 'Work' }),
+                updatedAt: '2026-12-04T00:00:00.000Z',
+                isAllDay: 0,
+                venueName: null,
+                address: null,
+              },
+            ])
+          }
+          if (sqlText.includes('FROM interaction_participants')) {
+            return Promise.resolve([
+              {
+                interactionId: 'int-standup-a',
+                role: 'attendee',
+                handle: 'alice@example.com',
+                displayName: 'Alice',
+                personId: 'p-alice',
+                personName: 'Alice',
+                isSelf: 0,
+              },
+              {
+                interactionId: 'int-standup-b',
+                role: 'attendee',
+                handle: 'bob@example.com',
+                displayName: 'Bob',
+                personId: 'p-bob',
+                personName: 'Bob',
+                isSelf: 0,
+              },
+            ])
+          }
+        }
+        return Promise.resolve([])
+      },
+    })
+
+    const result = await readChatCalendarEvents({
+      after: '2026-12-04',
+      before: '2026-12-04',
+      query: 'Work',
+    })
+
+    expect(result.count).toBe(2)
+    expect(result.events.map((e) => e.recordId)).toEqual(['int-standup-a', 'int-standup-b'])
+    const interactionsSql = sqlQueries.find((q) => q.includes('FROM interactions')) ?? ''
+    expect(interactionsSql).toContain("json_extract(interactions.metadata_json, '$.calendarTitle')")
+    expect(interactionsSql).toContain('ORDER BY')
+    expect(interactionsSql).toContain('julianday(interactions.occurred_at)')
+  })
 })

@@ -188,6 +188,7 @@ describe('CalendarArchiveSync', () => {
     expect(mocks.archiveCompletedCalendarEvents).toHaveBeenCalledTimes(1)
     expect(mocks.archiveCompletedCalendarEvents).toHaveBeenCalledWith({
       expectedIdentity: { databasePath: '/test/brain.sqlite', generation: 1 },
+      onEventArchived: expect.any(Function),
     })
 
     const invalidatedKeys = invalidateSpy.mock.calls.map(([arg]) => arg?.queryKey)

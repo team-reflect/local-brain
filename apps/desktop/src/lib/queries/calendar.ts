@@ -212,26 +212,31 @@ export function useArchiveCompletedCalendarEvents() {
   return useMutation<
     ArchiveCompletedCalendarEventsResult,
     Error,
-    ArchiveCompletedCalendarEventsMutationOptions | void,
-    { identity: DatabaseIdentity | null }
+    ArchiveCompletedCalendarEventsMutationOptions | void
   >({
     mutationFn: async (options) => {
       const identity = await activeDatabaseIdentity()
-      return runExclusiveCalendarArchive(() =>
-        archiveCompletedCalendarEvents({
-          ...(options ?? {}),
-          expectedIdentity: identity,
-        }),
-      )
-    },
-    onMutate: async () => {
-      const identity = await activeDatabaseIdentity().catch(() => null)
-      return { identity }
-    },
-    onSuccess: async (result, _variables, context) => {
-      if (result.archived <= 0) return
-      if (context?.identity && !(await isSameActiveBrain(context.identity))) return
-      await invalidateCalendarArchiveQueries(queryClient)
+      let committedCount = 0
+      try {
+        const result = await runExclusiveCalendarArchive(() =>
+          archiveCompletedCalendarEvents({
+            ...(options ?? {}),
+            expectedIdentity: identity,
+            onEventArchived: (interactionId) => {
+              committedCount += 1
+              options?.onEventArchived?.(interactionId)
+            },
+          }),
+        )
+        if (result.archived > committedCount) {
+          committedCount = result.archived
+        }
+        return result
+      } finally {
+        if (committedCount > 0 && (await isSameActiveBrain(identity))) {
+          await invalidateCalendarArchiveQueries(queryClient)
+        }
+      }
     },
     meta: { affectsChunks: true },
   })

@@ -157,17 +157,29 @@ export function createCalendarArchiveSyncController(
     const executePass = async (): Promise<void> => {
       const identity = await activeDatabaseIdentity()
       if (isStale()) return
+      if (expectedDatabasePath !== undefined && identity.databasePath !== expectedDatabasePath) {
+        return
+      }
 
-      const result = await runExclusiveCalendarArchive(async () => {
-        if (isStale()) return null
-        return archiveCompletedCalendarEvents({ expectedIdentity: identity })
-      })
-
-      if (!result || result.archived <= 0) return
-      if (isStale()) return
-      if (!(await isSameActiveBrainIdentity(identity))) return
-
-      await invalidateCalendarArchiveQueries(queryClient)
+      let committedCount = 0
+      try {
+        const result = await runExclusiveCalendarArchive(async () => {
+          if (isStale()) return null
+          return archiveCompletedCalendarEvents({
+            expectedIdentity: identity,
+            onEventArchived: () => {
+              committedCount += 1
+            },
+          })
+        })
+        if (result && result.archived > committedCount) {
+          committedCount = result.archived
+        }
+      } finally {
+        if (committedCount > 0 && !isStale() && (await isSameActiveBrainIdentity(identity))) {
+          await invalidateCalendarArchiveQueries(queryClient)
+        }
+      }
     }
 
     void executePass()

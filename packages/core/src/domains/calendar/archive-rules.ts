@@ -41,6 +41,7 @@ const UTC_MIDNIGHT_RE = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.0+)?Z$/
 export interface ExistingInteractionCandidate {
   id: string
   occurredAtMs: number | null
+  endedAtMs: number | null
   calendarDay: string | null
   normalizedTitle: string
   nonSelfEmails: Set<string>
@@ -294,18 +295,34 @@ export function matchesExistingCandidate(
   eventNonSelfPersonIds: ReadonlySet<string>,
   candidate: ExistingInteractionCandidate,
 ): boolean {
-  const inTimeWindow = event.allDay
-    ? candidate.calendarDay !== null && calendarDayKeyFromMs(event.startsAt) === candidate.calendarDay
-    : candidate.occurredAtMs !== null &&
-      Math.abs(candidate.occurredAtMs - event.startsAt) <= CROSS_SOURCE_MATCH_WINDOW_MS
+  if (event.allDay) {
+    const sameDay =
+      candidate.calendarDay !== null && calendarDayKeyFromMs(event.startsAt) === candidate.calendarDay
+    if (!sameDay) return false
+    // All-day events span the whole day, so match only by normalized title to
+    // avoid collapsing a distinct all-day event into a same-day 1:1 meeting.
+    return normalizedEventTitle.length > 0 && normalizedEventTitle === candidate.normalizedTitle
+  }
 
-  if (!inTimeWindow) return false
+  if (candidate.occurredAtMs === null) return false
+  const startDiff = Math.abs(candidate.occurredAtMs - event.startsAt)
+  if (startDiff > CROSS_SOURCE_MATCH_WINDOW_MS) return false
+
+  // When both timed events have known end timestamps, disjoint back-to-back
+  // events (e.g. 10:00–10:05 and 10:10–10:40) cannot be the same meeting.
+  const eventEndMs = effectiveEventEndMs(event)
+  if (
+    candidate.endedAtMs !== null &&
+    candidate.endedAtMs > candidate.occurredAtMs &&
+    eventEndMs > event.startsAt
+  ) {
+    const overlaps = candidate.endedAtMs > event.startsAt && eventEndMs > candidate.occurredAtMs
+    if (!overlaps) return false
+  }
+
   if (normalizedEventTitle.length > 0 && normalizedEventTitle === candidate.normalizedTitle) {
     return true
   }
-  // All-day events span the whole day, so matching by attendee alone would falsely
-  // collapse a distinct all-day event (e.g. an offsite) into a same-day 1:1 meeting.
-  if (event.allDay) return false
   for (const email of eventNonSelfEmails) {
     if (candidate.nonSelfEmails.has(email)) return true
   }

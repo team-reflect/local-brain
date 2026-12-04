@@ -421,6 +421,44 @@ describe('archiveCompletedCalendarEvents (real SQLite)', () => {
     expect(result).toMatchObject({ status: 'archived', scanned: 0, archived: 0 })
   })
 
+  it('keeps disjoint back-to-back meetings with shared attendee and distinct EventKit occurrences with same title', async () => {
+    const mayaId = await createPerson({ fullName: 'Maya Chen', primaryEmail: 'maya@example.com' })
+    await createInteraction(
+      {
+        kind: 'meeting',
+        title: 'Quick Check-in',
+        occurredAt: '2026-11-28T10:00:00.000Z',
+        endedAt: '2026-11-28T10:05:00.000Z',
+      },
+      [{ personId: mayaId, role: 'attendee' }],
+    )
+
+    bridgeState.events = [
+      makeEvent({
+        id: 'evt-back-to-back',
+        title: 'Interview with Maya',
+        startsAt: Date.parse('2026-11-28T10:10:00.000Z'),
+        endsAt: Date.parse('2026-11-28T10:40:00.000Z'),
+        attendees: [makeAttendee('Maya Chen', 'maya@example.com')],
+      }),
+      makeEvent({ id: 'evt-same-title-1', title: 'Customer Demo', startsAt: Date.parse('2026-11-28T14:00:00.000Z'), endsAt: Date.parse('2026-11-28T14:10:00.000Z'), location: 'Austin HQ' }),
+      makeEvent({ id: 'evt-same-title-2', title: 'Customer Demo', startsAt: Date.parse('2026-11-28T14:10:00.000Z'), endsAt: Date.parse('2026-11-28T14:25:00.000Z'), location: 'Austin HQ' }),
+      makeEvent({ id: 'evt-allday-nil-end', title: 'Flight to NYC', startsAt: new Date(2026, 10, 26, 0, 0, 0, 0).getTime(), endsAt: new Date(2026, 10, 26, 0, 0, 0, 0).getTime(), allDay: true, location: 'AUS -> JFK' }),
+    ]
+
+    const first = await archiveCompletedCalendarEvents({ now: NOW })
+    expect(first).toMatchObject({ status: 'archived', scanned: 4, archived: 4, skippedDuplicate: 0 })
+
+    const flightRow = sqlite.prepare("SELECT duration_seconds FROM interactions WHERE title = 'Flight to NYC'").get()
+    expect(flightRow.duration_seconds).toBeGreaterThan(80_000)
+
+    bridgeState.events.push(
+      makeEvent({ id: 'evt-same-title-3', title: 'Customer Demo', startsAt: Date.parse('2026-11-28T14:20:00.000Z'), endsAt: Date.parse('2026-11-28T14:35:00.000Z'), location: 'Austin HQ' }),
+    )
+    const second = await archiveCompletedCalendarEvents({ now: NOW })
+    expect(second).toMatchObject({ status: 'archived', scanned: 5, archived: 1, skippedDuplicate: 4 })
+  })
+
   it('rejects stale brain writes when expectedIdentity no longer matches the active brain', async () => {
     bridgeState.events = [
       makeEvent({ id: 'evt-stale-brain', title: 'Dinner at Suerte', location: '1800 E 6th St, Austin TX' }),
