@@ -237,11 +237,6 @@ function renderSourceRow(source: BrainHealthSource): ReactNode {
         >
           {source.name}
         </span>
-        {source.supersededBy ? (
-          <span className="shrink-0 rounded bg-foreground/[0.06] px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
-            legacy
-          </span>
-        ) : null}
       </div>
       <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
         {formatSourceDate(source)}

@@ -281,7 +281,7 @@ describe('archiveCompletedCalendarEvents (real SQLite)', () => {
     const health = await getBrainHealth(db, { now: NOW })
     expect(health.staleSourceCount).toBe(0)
     const appleSource = health.sources.find((s) => s.slug === 'apple_calendar')
-    expect(appleSource).toMatchObject({ isRecurring: false, supersededBy: null, count: 2 })
+    expect(appleSource).toMatchObject({ isRecurring: false, count: 2 })
   })
 
   it('is strictly idempotent on repeated runs and does not resurrect user-archived interactions', async () => {
@@ -379,6 +379,46 @@ describe('archiveCompletedCalendarEvents (real SQLite)', () => {
       .all()
       .map((row) => row.title)
     expect(archivedTitles).toEqual(['Lab Partner Debrief', 'Intro with Maya'])
+  })
+
+  it('does not drop a distinct all-day event when a same-day timed meeting shares an attendee', async () => {
+    const alanaId = await createPerson({ fullName: 'Alana Podrx', primaryEmail: 'alana@picardo.health' })
+    await createInteraction(
+      { kind: 'meeting', title: '1:1 with Alana', occurredAt: '2026-11-28T16:00:00.000Z' },
+      [{ personId: alanaId, role: 'attendee' }],
+    )
+
+    bridgeState.events = [
+      makeEvent({
+        id: 'evt-nyc-offsite',
+        title: 'NYC Offsite',
+        startsAt: new Date(2026, 10, 28, 0, 0, 0, 0).getTime(),
+        endsAt: new Date(2026, 10, 28, 23, 59, 59, 999).getTime(),
+        allDay: true,
+        attendees: [makeAttendee('Alana Podrx', 'alana@picardo.health')],
+      }),
+    ]
+
+    const result = await archiveCompletedCalendarEvents({ now: NOW })
+    expect(result).toMatchObject({ status: 'archived', scanned: 1, archived: 1, skippedDuplicate: 0 })
+  })
+
+  it('does not archive an in-progress all-day event whose EventKit endDate fell back to startsAt', async () => {
+    const localMorning = new Date(2026, 10, 30, 8, 0, 0, 0)
+    const todayMidnight = new Date(2026, 10, 30, 0, 0, 0, 0).getTime()
+    bridgeState.events = [
+      makeEvent({
+        id: 'evt-allday-today',
+        title: 'Austin Offsite',
+        startsAt: todayMidnight,
+        endsAt: todayMidnight,
+        allDay: true,
+        location: 'Austin TX',
+      }),
+    ]
+
+    const result = await archiveCompletedCalendarEvents({ now: localMorning })
+    expect(result).toMatchObject({ status: 'archived', scanned: 0, archived: 0 })
   })
 
   it('rejects stale brain writes when expectedIdentity no longer matches the active brain', async () => {

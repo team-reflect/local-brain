@@ -24,7 +24,9 @@ import {
   calendarDayKeyFromMs,
   collectNonSelfEventIdentities,
   currentUserEmails,
+  effectiveEventEndMs,
   hasOtherHumanParticipant,
+  isExternalIdentityUniqueConflict,
   matchesExistingCandidate,
   normalizeCalendarIdList,
   normalizeTitleForCrossSourceMatch,
@@ -89,14 +91,7 @@ function emptyResult(
   skippedNoise = 0,
   skippedDuplicate = 0,
 ): ArchiveCompletedCalendarEventsResult {
-  return {
-    status,
-    scanned,
-    archived: 0,
-    skippedNoise,
-    skippedDuplicate,
-    archivedIds: [],
-  }
+  return { status, scanned, archived: 0, skippedNoise, skippedDuplicate, archivedIds: [] }
 }
 
 async function loadExistingOccurrenceKeys(
@@ -290,7 +285,7 @@ export async function archiveCompletedCalendarEvents(
     calendarIds,
   )
   const completed = filterDisplayableCalendarEvents(rawEvents).filter(
-    (event) => event.endsAt <= cutoffMs,
+    (event) => effectiveEventEndMs(event) <= cutoffMs,
   )
 
   const eligible: CalendarEvent[] = []
@@ -332,7 +327,7 @@ export async function archiveCompletedCalendarEvents(
   }
 
   const [peopleByEmail, existingCandidates] = await Promise.all([
-    resolveCalendarPeopleByEmail(allHumanEmails),
+    resolveCalendarPeopleByEmail(allHumanEmails, identity),
     loadExistingInteractionCandidates(identity, eligible),
   ])
 
@@ -421,58 +416,67 @@ export async function archiveCompletedCalendarEvents(
       readExisting: false,
     })
 
-    await batch(
-      [
-        db.insertInto('interactions').values({
-          id: interactionId,
-          kind,
-          title,
-          bodyText,
-          occurredAt: new Date(event.startsAt).toISOString(),
-          endedAt: new Date(event.endsAt).toISOString(),
-          durationSeconds,
-          location: displayLocation,
-          externalId: occurrenceKey,
-          originalUrl,
-          metadataJson,
-        }),
-        ...projection.statements,
-        ...participantRows.map((row) => db.insertInto('interactionParticipants').values(row)),
-        db.insertInto('externalIdentities').values({
-          id: externalIdentityId,
-          entityType: 'interaction',
-          entityId: interactionId,
-          sourceId: appleCalendarSourceId,
-          kind: 'event',
-          externalId: occurrenceKey,
-          url: originalUrl,
-          metadataJson: JSON.stringify({
-            calendarId: event.calendarId,
-            calendarTitle: event.calendarTitle,
-            eventId: event.id,
-            startsAt: event.startsAt,
-            endsAt: event.endsAt,
+    const rawEndedAt = effectiveEventEndMs(event)
+    try {
+      await batch(
+        [
+          db.insertInto('interactions').values({
+            id: interactionId,
+            kind,
+            title,
+            bodyText,
+            occurredAt: new Date(event.startsAt).toISOString(),
+            endedAt: new Date(rawEndedAt).toISOString(),
+            durationSeconds,
+            location: displayLocation,
+            externalId: occurrenceKey,
+            originalUrl,
+            metadataJson,
           }),
-        }),
-        db.insertInto('recordProvenance').values({
-          id: newId(),
-          recordType: 'interaction',
-          recordId: interactionId,
-          provenanceKind: 'imported',
-          sourceId: appleCalendarSourceId,
-          externalIdentityId,
-          originalUrl,
-          importedAt: nowIsoStr,
-          metadataJson: JSON.stringify({
-            provider: APPLE_CALENDAR_SOURCE_SLUG,
-            calendarId: event.calendarId,
-            calendarTitle: event.calendarTitle,
-            occurrenceKey,
+          ...projection.statements,
+          ...participantRows.map((row) => db.insertInto('interactionParticipants').values(row)),
+          db.insertInto('externalIdentities').values({
+            id: externalIdentityId,
+            entityType: 'interaction',
+            entityId: interactionId,
+            sourceId: appleCalendarSourceId,
+            kind: 'event',
+            externalId: occurrenceKey,
+            url: originalUrl,
+            metadataJson: JSON.stringify({
+              calendarId: event.calendarId,
+              calendarTitle: event.calendarTitle,
+              eventId: event.id,
+              startsAt: event.startsAt,
+              endsAt: rawEndedAt,
+            }),
           }),
-        }),
-      ],
-      identity,
-    )
+          db.insertInto('recordProvenance').values({
+            id: newId(),
+            recordType: 'interaction',
+            recordId: interactionId,
+            provenanceKind: 'imported',
+            sourceId: appleCalendarSourceId,
+            externalIdentityId,
+            originalUrl,
+            importedAt: nowIsoStr,
+            metadataJson: JSON.stringify({
+              provider: APPLE_CALENDAR_SOURCE_SLUG,
+              calendarId: event.calendarId,
+              calendarTitle: event.calendarTitle,
+              occurrenceKey,
+            }),
+          }),
+        ],
+        identity,
+      )
+    } catch (error) {
+      if (isExternalIdentityUniqueConflict(error)) {
+        skippedDuplicate += 1
+        continue
+      }
+      throw error
+    }
     archivedIds.push(interactionId)
 
     for (const row of participantRows) {
@@ -481,10 +485,7 @@ export async function archiveCompletedCalendarEvents(
   }
 
   for (const personId of touchedPersonIds) {
-    await recomputeRelationshipIntelligence(personId, {
-      databaseIdentity: identity,
-      asOf: nowIsoStr,
-    })
+    await recomputeRelationshipIntelligence(personId, { databaseIdentity: identity, asOf: nowIsoStr })
   }
 
   return {

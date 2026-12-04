@@ -61,8 +61,10 @@ export const calendarSettingsSchema = z
   .catch(defaultCalendarSettings)
 
 /** Load persisted calendar settings from SQLite, falling back safely if absent or corrupt. */
-export async function getCalendarSettings(): Promise<CalendarSettings> {
-  const raw = await getSettingRaw(CALENDAR_SETTINGS_KEY)
+export async function getCalendarSettings(
+  identity?: DatabaseIdentity,
+): Promise<CalendarSettings> {
+  const raw = await getSettingRaw(CALENDAR_SETTINGS_KEY, identity)
   return calendarSettingsSchema.parse(raw)
 }
 
@@ -80,7 +82,7 @@ export function setCalendarSettings(
   const run = calendarSettingsUpdateQueue
     .catch(() => undefined)
     .then(async () => {
-      const current = await getCalendarSettings()
+      const current = await getCalendarSettings(identity)
       const next = calendarSettingsSchema.parse({
         enabled: patch.enabled !== undefined ? patch.enabled : current.enabled,
         selectedCalendarIds:

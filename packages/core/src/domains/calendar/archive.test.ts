@@ -413,4 +413,84 @@ describe('archiveCompletedCalendarEvents gating & windowing', () => {
       calendarIds: ['cal-personal'],
     })
   })
+
+  it('pins person resolution reads to expectedIdentity and skips per-event external_identities UNIQUE conflicts', async () => {
+    const now = new Date('2026-11-30T12:00:00.000Z')
+    const expectedIdentity = { databasePath: '/brain/a/brain.sqlite', generation: 7 }
+    const calls: Array<{ command: string; args: Record<string, unknown> }> = []
+    let batchCount = 0
+
+    setBridge({
+      invoke: (command, args) => {
+        calls.push({ command, args })
+        if (command === 'db_query') {
+          const sql = String(args['sql'] ?? '')
+          if (sql.includes('from "settings"')) {
+            return Promise.resolve([
+              { value_json: JSON.stringify({ enabled: true, selectedCalendarIds: ['cal-personal'] }) },
+            ])
+          }
+          if (sql.includes('from "sources"')) {
+            return Promise.resolve([{ id: 'src-apple' }])
+          }
+          return Promise.resolve([])
+        }
+        if (command === 'calendar_authorization_status') return Promise.resolve('fullAccess')
+        if (command === 'calendar_list_events') {
+          return Promise.resolve([
+            makeEvent({
+              id: 'evt-race-1',
+              calendarId: 'cal-personal',
+              title: 'Coffee with Sarah',
+              startsAt: utcMs('2026-11-29T10:00:00.000Z'),
+              endsAt: utcMs('2026-11-29T10:30:00.000Z'),
+              attendees: [
+                {
+                  name: 'Sarah',
+                  email: 'sarah@example.com',
+                  isCurrentUser: false,
+                  isPerson: true,
+                  status: 'accepted',
+                },
+              ],
+            }),
+            makeEvent({
+              id: 'evt-ok-2',
+              calendarId: 'cal-personal',
+              title: 'Dinner at Uchi',
+              startsAt: utcMs('2026-11-29T19:00:00.000Z'),
+              endsAt: utcMs('2026-11-29T20:30:00.000Z'),
+              location: '801 S Lamar Blvd, Austin',
+            }),
+          ])
+        }
+        if (command === 'db_batch') {
+          batchCount += 1
+          if (batchCount === 1) {
+            return Promise.reject(
+              new Error(
+                'UNIQUE constraint failed: external_identities.source_id, external_identities.kind, external_identities.external_id',
+              ),
+            )
+          }
+          return Promise.resolve([1])
+        }
+        return Promise.resolve(1)
+      },
+    })
+
+    const result = await archiveCompletedCalendarEvents({ now, expectedIdentity })
+    expect(result).toMatchObject({
+      status: 'archived',
+      scanned: 2,
+      archived: 1,
+      skippedDuplicate: 1,
+    })
+
+    const personQuery = calls.find(
+      (c) => c.command === 'db_query' && String(c.args['sql'] ?? '').includes('person_emails'),
+    )
+    expect(personQuery?.args['expectedDatabasePath']).toBe(expectedIdentity.databasePath)
+    expect(personQuery?.args['expectedGeneration']).toBe(expectedIdentity.generation)
+  })
 })

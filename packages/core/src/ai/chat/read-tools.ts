@@ -379,6 +379,7 @@ function createChatReadTools(options: BuildChatReadToolsOptions) {
             ...(beforeValue ? { before: beforeValue } : {}),
             ...(queryValue ? { query: queryValue } : {}),
             ...(limit !== undefined ? { limit } : {}),
+            ...(identity ? { databaseIdentity: identity } : {}),
           }),
         )
       },

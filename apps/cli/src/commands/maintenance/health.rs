@@ -1,7 +1,6 @@
 //! Database health metrics, source freshness classification, and compact
 //! today-brief health summaries (`brain maintenance health`).
 
-use std::collections::HashMap;
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension};
@@ -12,16 +11,8 @@ use crate::commands::report::read_calendar_settings;
 use crate::error::CliError;
 use crate::output::print_json;
 
-/// Replacement lane identifier when live macOS Apple Calendar
-/// (`settings['calendar.v1'].enabled == true`) supersedes legacy batch-imported
-/// calendar sources.
-const LIVE_CALENDAR_SUPERSEDED_BY: &str = "apple_calendar";
-
 /// Policy table: non-recurring / internal source slugs that should never
 /// trigger `staleSources` alerts even when no new records have arrived recently.
-/// Isolated here behind [`is_non_recurring_source_slug`] to preserve existing
-/// daily automation contracts while keeping provider-specific slugs out of the
-/// health query itself.
 const NON_RECURRING_SOURCE_SLUGS: &[&str] = &[
     "manual",
     "agent",
@@ -34,33 +25,8 @@ const NON_RECURRING_SOURCE_SLUGS: &[&str] = &[
     "apple_calendar",
 ];
 
-/// Policy table: retired/legacy source slugs and their active successor lanes.
-/// Isolated here behind [`superseded_successors_for_slug`] so existing
-/// automations do not raise false `staleSources` alarms during connector
-/// migrations.
-const SUPERSEDED_SOURCE_SLUGS: &[(&str, &[&str])] = &[
-    ("gmail", &["gmail_gws"]),
-    ("gmail_plugin", &["gmail_picardo"]),
-    ("reflect_notes", &["reflect"]),
-];
-
 fn is_non_recurring_source_slug(slug: &str) -> bool {
     NON_RECURRING_SOURCE_SLUGS.contains(&slug)
-}
-
-fn is_legacy_calendar_source_slug(slug: &str) -> bool {
-    let normalized = slug.trim().to_ascii_lowercase();
-    normalized == "google_calendar"
-        || normalized.starts_with("google_calendar_")
-        || normalized == "gcal"
-        || normalized.starts_with("gcal_")
-}
-
-fn superseded_successors_for_slug(slug: &str) -> Option<&'static [&'static str]> {
-    SUPERSEDED_SOURCE_SLUGS
-        .iter()
-        .find(|(legacy, _)| *legacy == slug)
-        .map(|(_, successors)| *successors)
 }
 
 struct RawSourceRow {
@@ -70,10 +36,7 @@ struct RawSourceRow {
     days_stale: Option<f64>,
 }
 
-fn load_source_health(
-    conn: &Connection,
-    live_calendar_enabled: bool,
-) -> Result<Vec<Value>, CliError> {
+fn load_source_health(conn: &Connection) -> Result<Vec<Value>, CliError> {
     let raw_sources: Vec<RawSourceRow> = {
         let mut stmt = conn.prepare(
             "WITH source_latest AS (
@@ -111,51 +74,19 @@ fn load_source_health(
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
 
-    let by_slug: HashMap<&str, (&Option<String>, Option<f64>)> = raw_sources
-        .iter()
-        .map(|row| (row.slug.as_str(), (&row.latest_at, row.days_stale)))
-        .collect();
-
     Ok(raw_sources
         .iter()
         .map(|row| {
-            let superseded_by = resolve_superseded_by(row, &by_slug, live_calendar_enabled);
-            let active = !is_non_recurring_source_slug(&row.slug) && superseded_by.is_none();
+            let active = !is_non_recurring_source_slug(&row.slug);
             json!({
                 "slug": row.slug,
                 "count": row.count,
                 "latestAt": row.latest_at,
                 "daysStale": row.days_stale,
                 "active": active,
-                "supersededBy": superseded_by,
             })
         })
         .collect())
-}
-
-fn resolve_superseded_by(
-    row: &RawSourceRow,
-    by_slug: &HashMap<&str, (&Option<String>, Option<f64>)>,
-    live_calendar_enabled: bool,
-) -> Option<String> {
-    if live_calendar_enabled && is_legacy_calendar_source_slug(&row.slug) {
-        return Some(LIVE_CALENDAR_SUPERSEDED_BY.to_string());
-    }
-    superseded_successors_for_slug(&row.slug).and_then(|successors| {
-        successors.iter().find_map(|&succ| {
-            let (succ_latest, succ_days) = by_slug.get(succ)?;
-            let is_fresher = match (*succ_days, row.days_stale) {
-                (Some(sd), Some(od)) => sd < od,
-                (Some(_), None) => true,
-                _ => succ_latest.as_deref() > row.latest_at.as_deref(),
-            };
-            if is_fresher || succ_latest.as_deref() > row.latest_at.as_deref() {
-                Some(succ.to_string())
-            } else {
-                None
-            }
-        })
-    })
 }
 
 /// Filter active sources whose freshness lag exceeds two days.
@@ -198,7 +129,7 @@ pub fn health_value(conn: &Connection, db_path: Option<&Path>) -> Result<Value, 
     });
 
     let live_calendar_enabled = read_calendar_settings(conn).enabled;
-    let sources = load_source_health(conn, live_calendar_enabled)?;
+    let sources = load_source_health(conn)?;
 
     let total_chunks = total_chunks_i64.max(0) as u64;
     let embedded_chunks = count(

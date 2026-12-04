@@ -319,6 +319,7 @@ describe('buildChatTools', () => {
     expect(coreMocks.readChatCalendarEvents).toHaveBeenCalledWith({
       after: '2026-06-19',
       query: 'Sarah',
+      databaseIdentity: { databasePath: '/brain-a/brain.sqlite', generation: 3 },
     })
 
     // Both search/browse discovery calls remain available in the same turn.

@@ -11,7 +11,6 @@ import {
   classifySourceLane,
   EMBEDDING_COVERAGE_ATTENTION_THRESHOLD,
   formatIndexCoverage,
-  formatSupersededReplacement,
   formatSyncFreshness,
   sortSourcesForDisplay,
   type SourceLaneState,
@@ -27,8 +26,6 @@ function sourceStatusBadge(state: SourceLaneState): { label: string; tone: Badge
       return { label: 'Fresh', tone: 'success' }
     case 'stale':
       return { label: 'Stale', tone: 'warning' }
-    case 'superseded':
-      return { label: 'Superseded', tone: 'neutral' }
     case 'idle':
       return { label: 'Idle', tone: 'neutral' }
   }
@@ -36,9 +33,6 @@ function sourceStatusBadge(state: SourceLaneState): { label: string; tone: Badge
 
 function sourceDetailLine(source: BrainHealthSource, state: SourceLaneState): string {
   const itemText = `${source.count.toLocaleString()} ${source.count === 1 ? 'item' : 'items'}`
-  if (state === 'superseded' && source.supersededBy) {
-    return `${itemText} · Replaced by ${formatSupersededReplacement(source.supersededBy)}`
-  }
   if (state === 'stale' && source.daysStale !== null) {
     const days = Math.max(1, Math.round(source.daysStale))
     return `${itemText} · ${days}d behind — refresh via daily import`

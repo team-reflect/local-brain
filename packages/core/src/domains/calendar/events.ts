@@ -1,5 +1,6 @@
 import { sql } from 'kysely'
-import { db } from '../../db/client'
+import { db, dbForDatabase } from '../../db/client'
+import type { DatabaseIdentity } from '../../db/identity'
 import { localDateString } from '../../db/time'
 import {
   listNativeCalendarEvents,
@@ -63,6 +64,8 @@ export interface ListLiveCalendarEventsInRangeOptions extends CalendarDateRangeI
   query?: string
   /** Max events to return (clamped to 1..200; defaults to 50). */
   limit?: number
+  /** Optional pinned database identity for CRM person resolution. */
+  databaseIdentity?: DatabaseIdentity
 }
 
 export interface ResolvedCalendarPerson {
@@ -185,6 +188,7 @@ export function filterDisplayableCalendarEvents(events: readonly CalendarEvent[]
  */
 export async function resolveCalendarPeopleByEmail(
   emails: readonly string[],
+  databaseIdentity?: DatabaseIdentity,
 ): Promise<Map<string, ResolvedCalendarPerson>> {
   const uniqueEmails: string[] = []
   const seen = new Set<string>()
@@ -201,9 +205,11 @@ export async function resolveCalendarPeopleByEmail(
     return resolved
   }
 
+  const readDb = databaseIdentity ? dbForDatabase(databaseIdentity) : db
+
   for (let offset = 0; offset < uniqueEmails.length; offset += EMAIL_QUERY_BATCH_SIZE) {
     const batch = uniqueEmails.slice(offset, offset + EMAIL_QUERY_BATCH_SIZE)
-    const rows = await db
+    const rows = await readDb
       .selectFrom('personEmails')
       .innerJoin('people', 'people.id', 'personEmails.personId')
       .select([
@@ -226,7 +232,7 @@ export async function resolveCalendarPeopleByEmail(
 
     const unmatched = batch.filter((email) => !resolved.has(email))
     if (unmatched.length > 0) {
-      const primaryRows = await db
+      const primaryRows = await readDb
         .selectFrom('people')
         .select(['people.id as id', 'people.fullName as fullName', 'people.primaryEmail as primaryEmail'])
         .where('people.archivedAt', 'is', null)
@@ -290,6 +296,7 @@ function liveEventMatchesQuery(event: LiveCalendarEvent, queryLower: string): bo
 
 async function enrichDisplayableCalendarEvents(
   rawEvents: readonly CalendarEvent[],
+  databaseIdentity?: DatabaseIdentity,
 ): Promise<LiveCalendarEvent[]> {
   const displayable = filterDisplayableCalendarEvents(rawEvents)
 
@@ -305,7 +312,7 @@ async function enrichDisplayableCalendarEvents(
     }
   }
 
-  const peopleByEmail = await resolveCalendarPeopleByEmail(emails)
+  const peopleByEmail = await resolveCalendarPeopleByEmail(emails, databaseIdentity)
 
   return displayable.map((event) => {
     const meetingUrl = extractMeetingUrl(event)
@@ -366,7 +373,7 @@ export async function listLiveCalendarEventsInRange(
     { start: range.startMs, end: range.endMs },
     options.calendarIds,
   )
-  const enriched = await enrichDisplayableCalendarEvents(rawEvents)
+  const enriched = await enrichDisplayableCalendarEvents(rawEvents, options.databaseIdentity)
 
   const normalizedQuery = trimToNull(options.query)?.toLowerCase() ?? null
   const matched = normalizedQuery
@@ -374,7 +381,7 @@ export async function listLiveCalendarEventsInRange(
     : enriched
 
   const clampedLimit =
-    options.limit === undefined
+    options.limit === undefined || !Number.isFinite(options.limit)
       ? DEFAULT_RANGE_LIMIT
       : Math.max(1, Math.min(MAX_RANGE_LIMIT, Math.floor(options.limit)))
   return matched.slice(0, clampedLimit)

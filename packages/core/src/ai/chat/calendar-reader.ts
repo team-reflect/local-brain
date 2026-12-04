@@ -1,6 +1,8 @@
 import { sql, type RawBuilder } from 'kysely'
 import { z } from 'zod'
-import { db } from '../../db/client'
+import { db, dbForDatabase } from '../../db/client'
+import type { DatabaseIdentity } from '../../db/identity'
+import { localDateString } from '../../db/time'
 import {
   cleanCalendarNotes,
   extractMeetingUrl,
@@ -18,7 +20,6 @@ import {
 import { isAppError } from '../../errors'
 import { getCalendarAuthorizationStatus, listNativeCalendars } from '../../ipc/calendar'
 import { toLikePattern } from '../../retrieval/match-query'
-import { inclusiveUpperBound } from '../../retrieval/types'
 import { trimToNull } from '../../text/normalize'
 import { ValidationError } from '../../validation'
 
@@ -43,6 +44,8 @@ export interface ChatCalendarReadOptions {
   limit?: number
   /** Reference timestamp for computing date defaults (defaults to `new Date()`). */
   now?: Date
+  /** Optional pinned database identity for SQLite reads. */
+  databaseIdentity?: DatabaseIdentity
 }
 
 /** Concise attendee/organizer shape returned to Chat. */
@@ -217,18 +220,22 @@ async function readDatabaseCalendarEvents(
   endMs: number,
   query: string | undefined,
   limit: number,
+  databaseIdentity?: DatabaseIdentity,
 ): Promise<ChatCalendarEvent[]> {
-  const afterBound = DATE_ONLY_RE.test(after) ? after : new Date(startMs).toISOString()
-  const beforeBound = DATE_ONLY_RE.test(before)
-    ? inclusiveUpperBound(before)
-    : new Date(endMs).toISOString()
+  const readDb = databaseIdentity ? dbForDatabase(databaseIdentity) : db
+  const startIso = new Date(startMs).toISOString()
+  const endIso = new Date(endMs).toISOString()
+  const afterDate = DATE_ONLY_RE.test(after) ? after : localDateString(new Date(startMs))
+  const beforeDate = DATE_ONLY_RE.test(before) ? before : localDateString(new Date(endMs))
 
   const clauses: RawBuilder<unknown>[] = [
     sql`interactions.archived_at IS NULL`,
     sql`interactions.kind IN ('event', 'meeting')`,
     sql`interactions.occurred_at IS NOT NULL`,
-    sql`interactions.occurred_at >= ${afterBound}`,
-    sql`interactions.occurred_at <= ${beforeBound}`,
+    sql`(
+      (length(interactions.occurred_at) = 10 AND interactions.occurred_at >= ${afterDate} AND interactions.occurred_at <= ${beforeDate})
+      OR (length(interactions.occurred_at) > 10 AND julianday(interactions.occurred_at) >= julianday(${startIso}) AND julianday(interactions.occurred_at) <= julianday(${endIso}))
+    )`,
   ]
 
   const likePattern = query ? toLikePattern(query.toLowerCase()) : null
@@ -276,7 +283,7 @@ async function readDatabaseCalendarEvents(
       WHERE ${sql.join(clauses, sql` AND `)}
       ORDER BY interactions.occurred_at ASC, interactions.id ASC
       LIMIT ${fetchLimit}
-    `.execute(db)
+    `.execute(readDb)
   ).rows
 
   if (rows.length === 0) {
@@ -298,7 +305,7 @@ async function readDatabaseCalendarEvents(
       LEFT JOIN people p ON p.id = ip.person_id AND p.archived_at IS NULL
       WHERE ip.interaction_id IN (${sql.join(interactionIds.map((id) => sql`${id}`))})
       ORDER BY ip.id ASC
-    `.execute(db)
+    `.execute(readDb)
   ).rows
 
   const participantsByInteraction = new Map<string, DatabaseParticipantRow[]>()
@@ -410,13 +417,13 @@ export async function readChatCalendarEvents(
   })
   const query = trimToNull(options.query) ?? undefined
   const limit =
-    options.limit === undefined
+    options.limit === undefined || !Number.isFinite(options.limit)
       ? DEFAULT_CHAT_CALENDAR_LIMIT
       : Math.max(1, Math.min(MAX_CHAT_CALENDAR_LIMIT, Math.floor(options.limit)))
 
   let settings = DEFAULT_CALENDAR_SETTINGS
   try {
-    settings = await getCalendarSettings()
+    settings = await getCalendarSettings(options.databaseIdentity)
   } catch (error) {
     if (isAppError(error) && error.kind === 'stale') {
       throw error
@@ -450,6 +457,9 @@ export async function readChatCalendarEvents(
           ...(query ? { query } : {}),
           limit,
           ...(options.now !== undefined ? { now: options.now } : {}),
+          ...(options.databaseIdentity !== undefined
+            ? { databaseIdentity: options.databaseIdentity }
+            : {}),
         })
         const events = liveEvents.map(mapLiveEvent)
         return {
@@ -476,6 +486,7 @@ export async function readChatCalendarEvents(
     range.endMs,
     query,
     limit,
+    options.databaseIdentity,
   )
   return {
     calendarSource: 'database',

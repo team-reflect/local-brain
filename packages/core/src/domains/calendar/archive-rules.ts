@@ -3,6 +3,7 @@ import { localDateString } from '../../db/time'
 import { normalizeText } from '../../ingest/chunk'
 import type { CalendarAttendee, CalendarEvent } from '../../ipc/calendar'
 import { normalizeEmail, normalizeName, trimToNull } from '../../text/normalize'
+import { addLocalDays, startOfLocalDay } from './date-range'
 import { isDeclinedByCurrentUser, type ResolvedCalendarPerson } from './events'
 import { cleanCalendarNotes, extractMeetingUrl, resolveDisplayLocation } from './notes'
 
@@ -302,6 +303,9 @@ export function matchesExistingCandidate(
   if (normalizedEventTitle.length > 0 && normalizedEventTitle === candidate.normalizedTitle) {
     return true
   }
+  // All-day events span the whole day, so matching by attendee alone would falsely
+  // collapse a distinct all-day event (e.g. an offsite) into a same-day 1:1 meeting.
+  if (event.allDay) return false
   for (const email of eventNonSelfEmails) {
     if (candidate.nonSelfEmails.has(email)) return true
   }
@@ -309,4 +313,30 @@ export function matchesExistingCandidate(
     if (candidate.nonSelfPersonIds.has(personId)) return true
   }
   return false
+}
+
+export function effectiveEventEndMs(event: CalendarEvent): number {
+  // Defensive guard: if EventKit returned a nil `endDate` for an all-day event,
+  // `endsAt` falls back to `startsAt` (00:00 local). Treat it as ending at the
+  // end of that local day so an in-progress all-day event is never archived early.
+  if (event.allDay && event.endsAt <= event.startsAt) {
+    return addLocalDays(startOfLocalDay(new Date(event.startsAt)), 1).getTime() - 1
+  }
+  return event.endsAt
+}
+
+export function isExternalIdentityUniqueConflict(error: unknown): boolean {
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'object' &&
+          error !== null &&
+          'message' in error &&
+          typeof (error as { message?: unknown }).message === 'string'
+        ? String((error as { message: string }).message)
+        : typeof error === 'string'
+          ? error
+          : ''
+  const lower = message.toLowerCase()
+  return lower.includes('unique constraint failed') && lower.includes('external_identities')
 }

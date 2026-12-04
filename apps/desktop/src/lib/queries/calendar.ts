@@ -61,7 +61,7 @@ export function useCalendarAuthorization() {
 export function useCalendarSettings() {
   return useQuery<CalendarSettings>({
     queryKey: CALENDAR_SETTINGS_KEY,
-    queryFn: getCalendarSettings,
+    queryFn: () => getCalendarSettings(),
   })
 }
 

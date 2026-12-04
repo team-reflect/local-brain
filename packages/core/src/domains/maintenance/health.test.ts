@@ -129,7 +129,6 @@ describe('getBrainHealth', () => {
       latestAt: '2026-11-27T00:00:00.000Z',
       daysStale: 3.5,
       isRecurring: true,
-      supersededBy: null,
     })
     expect(health.sources.map((source) => source.slug)).toEqual([
       'gmail',
@@ -188,59 +187,8 @@ describe('getBrainHealth', () => {
     ]) {
       const entry = health.sources.find((s) => s.slug === slug)
       expect(entry?.isRecurring).toBe(false)
-      expect(entry?.supersededBy).toBeNull()
     }
     expect(health.sources.find((s) => s.slug === 'gmail_gws')?.isRecurring).toBe(true)
-  })
-
-  it('excludes superseded legacy sources when a newer replacement lane exists', async () => {
-    installHealthBridge({
-      sources: [
-        { id: 's-gmail', slug: 'gmail', name: 'Gmail (Legacy)' },
-        { id: 's-gmail-gws', slug: 'gmail_gws', name: 'Gmail (GWS)' },
-        { id: 's-gmail-plugin', slug: 'gmail_plugin', name: 'Gmail Plugin' },
-        { id: 's-gmail-picardo', slug: 'gmail_picardo', name: 'Gmail Picardo' },
-        { id: 's-reflect-notes', slug: 'reflect_notes', name: 'Reflect Notes' },
-        { id: 's-reflect', slug: 'reflect', name: 'Reflect' },
-      ],
-      interactions: [
-        { source_id: 's-gmail', count: 100, latest_at: '2026-11-10T12:00:00.000Z' },
-        { source_id: 's-gmail-gws', count: 40, latest_at: '2026-11-30T06:00:00.000Z' },
-        { source_id: 's-gmail-plugin', count: 80, latest_at: '2026-11-12T12:00:00.000Z' },
-        { source_id: 's-gmail-picardo', count: 25, latest_at: '2026-11-29T18:00:00.000Z' },
-      ],
-      documents: [
-        { source_id: 's-reflect-notes', count: 60, latest_at: '2026-11-15T12:00:00.000Z' },
-        { source_id: 's-reflect', count: 30, latest_at: '2026-11-29T12:00:00.000Z' },
-      ],
-    })
-
-    const health = await getBrainHealth(db, { now: NOW })
-    expect(health.staleSourceCount).toBe(0)
-    expect(health.latestSyncAt).toBe('2026-11-30T06:00:00.000Z')
-    expect(health.sources).toHaveLength(6)
-
-    expect(health.sources.find((s) => s.slug === 'gmail')?.supersededBy).toBe('gmail_gws')
-    expect(health.sources.find((s) => s.slug === 'gmail_plugin')?.supersededBy).toBe('gmail_picardo')
-    expect(health.sources.find((s) => s.slug === 'reflect_notes')?.supersededBy).toBe('reflect')
-    expect(health.sources.find((s) => s.slug === 'gmail_gws')?.supersededBy).toBeNull()
-  })
-
-  it('keeps legacy sources active when replacement lane has no newer timestamp', async () => {
-    installHealthBridge({
-      sources: [
-        { id: 's-gmail', slug: 'gmail', name: 'Gmail (Legacy)' },
-        { id: 's-gmail-gws', slug: 'gmail_gws', name: 'Gmail (GWS)' },
-      ],
-      interactions: [
-        { source_id: 's-gmail', count: 50, latest_at: '2026-11-25T12:00:00.000Z' },
-        { source_id: 's-gmail-gws', count: 10, latest_at: '2026-11-20T12:00:00.000Z' },
-      ],
-    })
-
-    const health = await getBrainHealth(db, { now: NOW })
-    expect(health.sources.find((s) => s.slug === 'gmail')?.supersededBy).toBeNull()
-    expect(health.staleSourceCount).toBe(2)
   })
 
   it('flags sync staleness past the 48-hour threshold', async () => {
@@ -254,19 +202,15 @@ describe('getBrainHealth', () => {
     expect(health.staleSourceCount).toBe(1)
   })
 
-  it('marks legacy Google Calendar lanes superseded by apple_calendar when live Apple Calendar is enabled', async () => {
+  it('reports liveCalendarEnabled from settings[calendar.v1]', async () => {
     installHealthBridge({
       sources: [
         { id: 's-gmail-gws', slug: 'gmail_gws', name: 'Gmail (gws)' },
-        { id: 's-gcal', slug: 'google_calendar', name: 'Google Calendar' },
-        { id: 's-gcal-picardo', slug: 'google_calendar_picardo', name: 'Google Calendar (Picardo)' },
-        { id: 's-gcal-short', slug: 'gcal', name: 'GCal' },
+        { id: 's-apple-cal', slug: 'apple_calendar', name: 'Apple Calendar' },
       ],
       interactions: [
         { source_id: 's-gmail-gws', count: 100, latest_at: '2026-11-30T08:00:00.000Z' },
-        { source_id: 's-gcal', count: 831, latest_at: '2026-11-25T19:00:00.000Z' },
-        { source_id: 's-gcal-picardo', count: 12, latest_at: '2026-11-24T15:00:00.000Z' },
-        { source_id: 's-gcal-short', count: 5, latest_at: '2026-11-24T12:00:00.000Z' },
+        { source_id: 's-apple-cal', count: 14, latest_at: '2026-11-25T19:00:00.000Z' },
       ],
       calendarSettingsJson: JSON.stringify({
         enabled: true,
@@ -278,37 +222,7 @@ describe('getBrainHealth', () => {
     expect(health.liveCalendarEnabled).toBe(true)
     expect(health.staleSourceCount).toBe(0)
     expect(health.latestSyncAt).toBe('2026-11-30T08:00:00.000Z')
-    expect(health.sources.find((s) => s.slug === 'google_calendar')?.supersededBy).toBe(
-      'apple_calendar',
-    )
-    expect(health.sources.find((s) => s.slug === 'google_calendar_picardo')?.supersededBy).toBe(
-      'apple_calendar',
-    )
-    expect(health.sources.find((s) => s.slug === 'gcal')?.supersededBy).toBe('apple_calendar')
-    expect(health.sources.find((s) => s.slug === 'gmail_gws')?.supersededBy).toBeNull()
-  })
-
-  it('keeps Google Calendar lanes active when live Apple Calendar is disabled', async () => {
-    installHealthBridge({
-      sources: [
-        { id: 's-gcal', slug: 'google_calendar', name: 'Google Calendar' },
-        { id: 's-gcal-picardo', slug: 'google_calendar_picardo', name: 'Google Calendar (Picardo)' },
-      ],
-      interactions: [
-        { source_id: 's-gcal', count: 831, latest_at: '2026-11-25T19:00:00.000Z' },
-        { source_id: 's-gcal-picardo', count: 12, latest_at: '2026-11-24T15:00:00.000Z' },
-      ],
-      calendarSettingsJson: JSON.stringify({
-        enabled: false,
-        selectedCalendarIds: null,
-      }),
-    })
-
-    const health = await getBrainHealth(db, { now: NOW })
-    expect(health.liveCalendarEnabled).toBe(false)
-    expect(health.staleSourceCount).toBe(2)
-    expect(health.sources.find((s) => s.slug === 'google_calendar')?.supersededBy).toBeNull()
-    expect(health.sources.find((s) => s.slug === 'google_calendar_picardo')?.supersededBy).toBeNull()
+    expect(health.sources.find((s) => s.slug === 'apple_calendar')?.isRecurring).toBe(false)
   })
 })
 

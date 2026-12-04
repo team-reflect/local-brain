@@ -138,54 +138,6 @@ describe('SyncHealthPill', () => {
     expect(openOnboardingMock).toHaveBeenCalledWith(3)
   })
 
-  it('shows Apple Calendar as Live and renders superseded Google Calendar lanes as legacy', () => {
-    healthDataMock.current = makeHealth({
-      liveCalendarEnabled: true,
-      staleSourceCount: 0,
-      sources: [
-        {
-          slug: 'gmail_gws',
-          name: 'Gmail (gws)',
-          count: 120,
-          latestAt: '2026-12-04T09:15:00.000Z',
-          daysStale: 0.1,
-          isRecurring: true,
-          supersededBy: null,
-        },
-        {
-          slug: 'google_calendar',
-          name: 'Google Calendar',
-          count: 831,
-          latestAt: '2026-11-30T19:00:00.000Z',
-          daysStale: 3.6,
-          isRecurring: true,
-          supersededBy: 'apple_calendar',
-        },
-        {
-          slug: 'google_calendar_picardo',
-          name: 'Google Calendar (Picardo)',
-          count: 12,
-          latestAt: '2026-11-29T15:00:00.000Z',
-          daysStale: 4.7,
-          isRecurring: true,
-          supersededBy: 'apple_calendar',
-        },
-      ],
-    })
-    render(<SyncHealthPill />)
-
-    const trigger = screen.getByRole('button', { name: 'Sync health: Synced today' })
-    expect(trigger.getAttribute('data-health-state')).toBe('healthy')
-
-    fireEvent.click(trigger)
-
-    expect(screen.getByText('Apple Calendar')).toBeDefined()
-    expect(screen.getByText('Live')).toBeDefined()
-    expect(screen.getByText('Google Calendar')).toBeDefined()
-    expect(screen.getByText('Google Calendar (Picardo)')).toBeDefined()
-    expect(screen.getAllByText('legacy')).toHaveLength(2)
-  })
-
   it('merges SQLite apple_calendar into the single Live Apple Calendar row when live calendar is enabled', () => {
     healthDataMock.current = makeHealth({
       liveCalendarEnabled: true,
@@ -198,7 +150,6 @@ describe('SyncHealthPill', () => {
           latestAt: '2026-12-04T09:15:00.000Z',
           daysStale: 0.1,
           isRecurring: true,
-          supersededBy: null,
         },
         {
           slug: 'apple_calendar',
@@ -207,7 +158,6 @@ describe('SyncHealthPill', () => {
           latestAt: '2026-12-04T08:00:00.000Z',
           daysStale: 0.2,
           isRecurring: false,
-          supersededBy: null,
         },
       ],
     })
@@ -233,7 +183,6 @@ describe('SyncHealthPill', () => {
           latestAt: '2026-12-03T18:00:00.000Z',
           daysStale: 0.8,
           isRecurring: false,
-          supersededBy: null,
         },
       ],
     })

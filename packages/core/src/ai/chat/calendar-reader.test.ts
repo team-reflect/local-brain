@@ -335,4 +335,39 @@ describe('readChatCalendarEvents', () => {
       displayLocation: 'Uchi, Austin TX',
     })
   })
+
+  it('uses resolved local-day UTC ISO bounds for SQLite fallback and guards non-finite limit', async () => {
+    const sqlQueries: Array<{ sql: string; params: unknown[] }> = []
+    setBridge({
+      invoke: (command, args) => {
+        if (command === 'db_query') {
+          const sqlText = String(args['sql'] ?? '')
+          sqlQueries.push({ sql: sqlText, params: (args['params'] as unknown[]) ?? [] })
+          if (sqlText.includes('settings')) {
+            return Promise.resolve([
+              { value_json: JSON.stringify({ enabled: false, selectedCalendarIds: null }) },
+            ])
+          }
+          return Promise.resolve([])
+        }
+        return Promise.resolve([])
+      },
+    })
+
+    const result = await readChatCalendarEvents({
+      after: '2026-04-20',
+      before: '2026-04-20',
+      limit: Number.NaN,
+      databaseIdentity: { databasePath: '/brain/test/brain.sqlite', generation: 3 },
+    })
+
+    expect(result.calendarSource).toBe('database')
+    const interactionsQuery = sqlQueries.find((q) => q.sql.includes('FROM interactions'))
+    expect(interactionsQuery?.sql).toContain('julianday(interactions.occurred_at)')
+    expect(interactionsQuery?.params).toContain(new Date(2026, 3, 20, 0, 0, 0, 0).toISOString())
+    expect(interactionsQuery?.params).toContain(
+      new Date(2026, 3, 20, 23, 59, 59, 999).toISOString(),
+    )
+    expect(interactionsQuery?.params).toContain(90) // DEFAULT_CHAT_CALENDAR_LIMIT (30) * 3
+  })
 })

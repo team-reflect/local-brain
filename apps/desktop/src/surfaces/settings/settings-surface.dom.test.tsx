@@ -947,25 +947,16 @@ describe('SettingsSurface (Plan 08)', () => {
     expect(screen.getByRole('button', { name: 'Set up sync…' })).toBeDefined()
   })
 
-  it('shows Apple Calendar live lane and superseded Google Calendar rows when live calendar is enabled', async () => {
+  it('shows Apple Calendar live lane when live calendar is enabled', async () => {
     const recentIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString()
-    const staleIso = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString()
 
     installFakeBridge({
       query: (sql) => {
         if (sql.includes('from "sources"')) {
-          return [
-            { id: 's-gmail', slug: 'gmail_gws', name: 'Gmail (gws)' },
-            { id: 's-gcal', slug: 'google_calendar', name: 'Google Calendar' },
-            { id: 's-gcal-pic', slug: 'google_calendar_picardo', name: 'Google Calendar (Picardo)' },
-          ]
+          return [{ id: 's-gmail', slug: 'gmail_gws', name: 'Gmail (gws)' }]
         }
         if (sql.includes('from "external_identities"') && sql.includes('inner join "interactions"')) {
-          return [
-            { source_id: 's-gmail', count: 120, latest_at: recentIso },
-            { source_id: 's-gcal', count: 831, latest_at: staleIso },
-            { source_id: 's-gcal-pic', count: 12, latest_at: staleIso },
-          ]
+          return [{ source_id: 's-gmail', count: 120, latest_at: recentIso }]
         }
         if (sql.includes('from "settings"')) {
           return [{ value_json: JSON.stringify({ enabled: true, selectedCalendarIds: ['cal-1'] }) }]
@@ -991,16 +982,11 @@ describe('SettingsSurface (Plan 08)', () => {
     const sourceList = await screen.findByRole('list', { name: 'Synced source lanes' })
     expect(within(sourceList).getByText('Apple Calendar')).toBeDefined()
     expect(within(sourceList).getByText('Read live via macOS EventKit')).toBeDefined()
-    expect(within(sourceList).getByText('Google Calendar')).toBeDefined()
-    expect(within(sourceList).getByText('Google Calendar (Picardo)')).toBeDefined()
-    expect(within(sourceList).getAllByText('Superseded')).toHaveLength(2)
-    expect(within(sourceList).getAllByText(/Replaced by Apple Calendar \(live\)/)).toHaveLength(2)
     expect(within(sourceList).queryByText('Stale')).toBeNull()
   })
 
   it('merges SQLite apple_calendar archived counts into the single live Apple Calendar lane', async () => {
     const recentIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString()
-    const staleIso = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString()
 
     installFakeBridge({
       query: (sql) => {
@@ -1008,14 +994,12 @@ describe('SettingsSurface (Plan 08)', () => {
           return [
             { id: 's-gmail', slug: 'gmail_gws', name: 'Gmail (gws)' },
             { id: 's-acal', slug: 'apple_calendar', name: 'Apple Calendar' },
-            { id: 's-gcal', slug: 'google_calendar', name: 'Google Calendar' },
           ]
         }
         if (sql.includes('from "external_identities"') && sql.includes('inner join "interactions"')) {
           return [
             { source_id: 's-gmail', count: 120, latest_at: recentIso },
             { source_id: 's-acal', count: 14, latest_at: recentIso },
-            { source_id: 's-gcal', count: 831, latest_at: staleIso },
           ]
         }
         if (sql.includes('from "settings"')) {
@@ -1052,7 +1036,7 @@ describe('SettingsSurface (Plan 08)', () => {
     expect(
       within(sourceList).getByText('Read live via macOS EventKit · 14 past events archived'),
     ).toBeDefined()
-    expect(screen.getByText('3 sources')).toBeDefined()
+    expect(screen.getByText('2 sources')).toBeDefined()
   })
 
   it('uses singular archived event copy on the live Apple Calendar lane when 1 event is archived', async () => {
