@@ -31,6 +31,7 @@ const NON_RECURRING_SOURCE_SLUGS: &[&str] = &[
     "daily_review",
     "daily_import_review",
     "google_drive",
+    "apple_calendar",
 ];
 
 /// Policy table: retired/legacy source slugs and their active successor lanes.

@@ -787,7 +787,12 @@ fn stale_sources_supersedes_legacy_google_calendar_when_live_apple_calendar_enab
         )
         .unwrap();
 
-    for slug in ["gmail_gws", "google_calendar", "google_calendar_picardo"] {
+    for slug in [
+        "gmail_gws",
+        "google_calendar",
+        "google_calendar_picardo",
+        "apple_calendar",
+    ] {
         conn.execute(
             "INSERT OR IGNORE INTO sources (id, slug, name) VALUES (?1, ?2, ?2)",
             params![format!("src-{slug}"), slug],
@@ -799,6 +804,7 @@ fn stale_sources_supersedes_legacy_google_calendar_when_live_apple_calendar_enab
         ("gmail_gws", fresh_ts.as_str()),
         ("google_calendar", stale_ts.as_str()),
         ("google_calendar_picardo", stale_ts.as_str()),
+        ("apple_calendar", stale_ts.as_str()),
     ] {
         let iid = format!("int-{slug}");
         conn.execute(
@@ -857,6 +863,8 @@ fn stale_sources_supersedes_legacy_google_calendar_when_live_apple_calendar_enab
         find_src("google_calendar_picardo")["supersededBy"],
         "apple_calendar"
     );
+    assert_eq!(find_src("apple_calendar")["active"], false);
+    assert!(find_src("apple_calendar")["supersededBy"].is_null());
     assert_eq!(find_src("gmail_gws")["active"], true);
 
     let after_today = run_json(&root, &["today"]);

@@ -27,6 +27,7 @@ export const NON_RECURRING_SOURCE_SLUGS: ReadonlySet<string> = new Set([
   'daily_review',
   'daily_import_review',
   'google_drive',
+  'apple_calendar',
 ])
 
 /**

@@ -151,7 +151,8 @@ describe('brain health and task triage (real SQLite)', () => {
       .prepare(
         `INSERT INTO sources (id, slug, name) VALUES
           ('src-gmail-gws', 'gmail_gws', 'Gmail (gws)'),
-          ('src-gcal-picardo', 'google_calendar_picardo', 'Google Calendar (Picardo)')`,
+          ('src-gcal-picardo', 'google_calendar_picardo', 'Google Calendar (Picardo)'),
+          ('src-apple-cal', 'apple_calendar', 'Apple Calendar')`,
       )
       .run()
     sqlite
@@ -159,7 +160,8 @@ describe('brain health and task triage (real SQLite)', () => {
         `INSERT INTO interactions (id, kind, title, occurred_at, created_at, updated_at) VALUES
           ('i-gmail', 'email', 'Fresh email', '2026-11-30T08:00:00.000Z', '2026-11-30T08:00:00.000Z', '2026-11-30T08:00:00.000Z'),
           ('i-gcal', 'event', 'Legacy personal event', '2026-11-24T19:00:00.000Z', '2026-11-24T19:00:00.000Z', '2026-11-24T19:00:00.000Z'),
-          ('i-gcal-pic', 'meeting', 'Legacy picardo meeting', '2026-11-23T15:00:00.000Z', '2026-11-23T15:00:00.000Z', '2026-11-23T15:00:00.000Z')`,
+          ('i-gcal-pic', 'meeting', 'Legacy picardo meeting', '2026-11-23T15:00:00.000Z', '2026-11-23T15:00:00.000Z', '2026-11-23T15:00:00.000Z'),
+          ('i-apple-cal', 'meeting', 'Archived Apple Calendar meeting', '2026-11-24T14:00:00.000Z', '2026-11-24T14:00:00.000Z', '2026-11-24T14:00:00.000Z')`,
       )
       .run()
     sqlite
@@ -167,13 +169,16 @@ describe('brain health and task triage (real SQLite)', () => {
         `INSERT INTO external_identities (id, entity_type, entity_id, source_id, external_id) VALUES
           ('ei-1', 'interaction', 'i-gmail', 'src-gmail-gws', 'm1'),
           ('ei-2', 'interaction', 'i-gcal', 'source_google_calendar', 'e1'),
-          ('ei-3', 'interaction', 'i-gcal-pic', 'src-gcal-picardo', 'e2')`,
+          ('ei-3', 'interaction', 'i-gcal-pic', 'src-gcal-picardo', 'e2'),
+          ('ei-4', 'interaction', 'i-apple-cal', 'src-apple-cal', 'e3')`,
       )
       .run()
 
     const beforeEnable = await getBrainHealth(db, { now })
     expect(beforeEnable.liveCalendarEnabled).toBe(false)
     expect(beforeEnable.staleSourceCount).toBe(2)
+    expect(beforeEnable.sources.find((s) => s.slug === 'apple_calendar')?.isRecurring).toBe(false)
+    expect(beforeEnable.sources.find((s) => s.slug === 'apple_calendar')?.supersededBy).toBeNull()
 
     sqlite
       .prepare(
@@ -190,6 +195,8 @@ describe('brain health and task triage (real SQLite)', () => {
     expect(afterEnable.sources.find((s) => s.slug === 'google_calendar_picardo')?.supersededBy).toBe(
       'apple_calendar',
     )
+    expect(afterEnable.sources.find((s) => s.slug === 'apple_calendar')?.isRecurring).toBe(false)
+    expect(afterEnable.sources.find((s) => s.slug === 'apple_calendar')?.supersededBy).toBeNull()
   })
 
   it('cancels stale tasks in bulk with provenance note and updates status inline', async () => {

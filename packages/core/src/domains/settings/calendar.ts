@@ -20,10 +20,15 @@ export interface CalendarSettings {
    * a selection yet (`[]` means explicitly zero calendars selected).
    */
   selectedCalendarIds: string[] | null
+  /**
+   * Whether completed events from selected calendars are selectively archived
+   * into SQLite `interactions` for timelines, search, and Chat.
+   */
+  archivePastEvents: boolean
 }
 
 function defaultCalendarSettings(): CalendarSettings {
-  return { enabled: false, selectedCalendarIds: null }
+  return { enabled: false, selectedCalendarIds: null, archivePastEvents: true }
 }
 
 /** Default calendar settings when no persisted value exists or stored JSON is invalid. */
@@ -51,6 +56,7 @@ export const calendarSettingsSchema = z
   .object({
     enabled: z.boolean().catch(false),
     selectedCalendarIds: selectedCalendarIdsSchema.default(null),
+    archivePastEvents: z.boolean().catch(true).default(true),
   })
   .catch(defaultCalendarSettings)
 
@@ -81,6 +87,10 @@ export function setCalendarSettings(
           patch.selectedCalendarIds !== undefined
             ? patch.selectedCalendarIds
             : current.selectedCalendarIds,
+        archivePastEvents:
+          patch.archivePastEvents !== undefined
+            ? patch.archivePastEvents
+            : current.archivePastEvents,
       })
       await setSetting(CALENDAR_SETTINGS_KEY, next, identity)
       return next

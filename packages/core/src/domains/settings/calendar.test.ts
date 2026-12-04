@@ -4,6 +4,7 @@ import type { CalendarInfo } from '../../ipc/calendar'
 import { captureDbBridge } from '../../test/bridge'
 import {
   CALENDAR_SETTINGS_KEY,
+  DEFAULT_CALENDAR_SETTINGS,
   calendarSettingsSchema,
   defaultSelectedCalendarIds,
   getCalendarSettings,
@@ -47,15 +48,25 @@ function makeCalendar(overrides: Partial<CalendarInfo>): CalendarInfo {
 }
 
 describe('calendarSettingsSchema', () => {
+  it('exposes expected defaults including archivePastEvents: true', () => {
+    expect(DEFAULT_CALENDAR_SETTINGS).toEqual({
+      enabled: false,
+      selectedCalendarIds: null,
+      archivePastEvents: true,
+    })
+  })
+
   it('parses valid settings and deduplicates/trims calendar IDs', () => {
     expect(
       calendarSettingsSchema.parse({
         enabled: true,
         selectedCalendarIds: [' cal-1 ', 'cal-2', 'cal-1', '   '],
+        archivePastEvents: false,
       }),
     ).toEqual({
       enabled: true,
       selectedCalendarIds: ['cal-1', 'cal-2'],
+      archivePastEvents: false,
     })
 
     expect(
@@ -66,11 +77,13 @@ describe('calendarSettingsSchema', () => {
     ).toEqual({
       enabled: true,
       selectedCalendarIds: [],
+      archivePastEvents: true,
     })
 
     expect(calendarSettingsSchema.parse({ enabled: true })).toEqual({
       enabled: true,
       selectedCalendarIds: null,
+      archivePastEvents: true,
     })
   })
 
@@ -78,20 +91,28 @@ describe('calendarSettingsSchema', () => {
     expect(calendarSettingsSchema.parse(undefined)).toEqual({
       enabled: false,
       selectedCalendarIds: null,
+      archivePastEvents: true,
     })
     expect(calendarSettingsSchema.parse(null)).toEqual({
       enabled: false,
       selectedCalendarIds: null,
+      archivePastEvents: true,
     })
     expect(calendarSettingsSchema.parse('bad')).toEqual({
       enabled: false,
       selectedCalendarIds: null,
+      archivePastEvents: true,
     })
     expect(
-      calendarSettingsSchema.parse({ enabled: 'yes', selectedCalendarIds: [123] }),
+      calendarSettingsSchema.parse({
+        enabled: 'yes',
+        selectedCalendarIds: [123],
+        archivePastEvents: 'nope',
+      }),
     ).toEqual({
       enabled: false,
       selectedCalendarIds: null,
+      archivePastEvents: true,
     })
   })
 })
@@ -102,6 +123,22 @@ describe('calendar settings persistence', () => {
     await expect(getCalendarSettings()).resolves.toEqual({
       enabled: false,
       selectedCalendarIds: null,
+      archivePastEvents: true,
+    })
+  })
+
+  it('defaults archivePastEvents to true for legacy calendar.v1 JSON without the field', async () => {
+    installSettingsBridge({
+      [CALENDAR_SETTINGS_KEY]: JSON.stringify({
+        enabled: true,
+        selectedCalendarIds: ['cal-legacy'],
+      }),
+    })
+
+    await expect(getCalendarSettings()).resolves.toEqual({
+      enabled: true,
+      selectedCalendarIds: ['cal-legacy'],
+      archivePastEvents: true,
     })
   })
 
@@ -110,20 +147,54 @@ describe('calendar settings persistence', () => {
     installSettingsBridge(store)
 
     const enabled = await setCalendarSettings({ enabled: true })
-    expect(enabled).toEqual({ enabled: true, selectedCalendarIds: null })
+    expect(enabled).toEqual({
+      enabled: true,
+      selectedCalendarIds: null,
+      archivePastEvents: true,
+    })
 
     const picked = await setCalendarSettings({ selectedCalendarIds: ['cal-a', 'cal-b'] })
-    expect(picked).toEqual({ enabled: true, selectedCalendarIds: ['cal-a', 'cal-b'] })
+    expect(picked).toEqual({
+      enabled: true,
+      selectedCalendarIds: ['cal-a', 'cal-b'],
+      archivePastEvents: true,
+    })
 
     expect(store[CALENDAR_SETTINGS_KEY]).toBe(
-      JSON.stringify({ enabled: true, selectedCalendarIds: ['cal-a', 'cal-b'] }),
+      JSON.stringify({
+        enabled: true,
+        selectedCalendarIds: ['cal-a', 'cal-b'],
+        archivePastEvents: true,
+      }),
     )
 
+    const archiveDisabled = await setCalendarSettings({ archivePastEvents: false })
+    expect(archiveDisabled).toEqual({
+      enabled: true,
+      selectedCalendarIds: ['cal-a', 'cal-b'],
+      archivePastEvents: false,
+    })
+
     const disabled = await setCalendarSettings({ enabled: false })
-    expect(disabled).toEqual({ enabled: false, selectedCalendarIds: ['cal-a', 'cal-b'] })
+    expect(disabled).toEqual({
+      enabled: false,
+      selectedCalendarIds: ['cal-a', 'cal-b'],
+      archivePastEvents: false,
+    })
 
     const cleared = await setCalendarSettings({ selectedCalendarIds: [] })
-    expect(cleared).toEqual({ enabled: false, selectedCalendarIds: [] })
+    expect(cleared).toEqual({
+      enabled: false,
+      selectedCalendarIds: [],
+      archivePastEvents: false,
+    })
+
+    const archiveReenabled = await setCalendarSettings({ archivePastEvents: true })
+    expect(archiveReenabled).toEqual({
+      enabled: false,
+      selectedCalendarIds: [],
+      archivePastEvents: true,
+    })
   })
 
   it('degrades corrupt stored JSON to safe defaults', async () => {
@@ -134,6 +205,7 @@ describe('calendar settings persistence', () => {
     await expect(getCalendarSettings()).resolves.toEqual({
       enabled: false,
       selectedCalendarIds: null,
+      archivePastEvents: true,
     })
   })
 

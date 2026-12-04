@@ -152,6 +152,7 @@ describe('getBrainHealth', () => {
         { id: 's-dr', slug: 'daily_review', name: 'Daily Review' },
         { id: 's-dir', slug: 'daily_import_review', name: 'Daily Import Review' },
         { id: 's-gdrive', slug: 'google_drive', name: 'Google Drive' },
+        { id: 's-apple-cal', slug: 'apple_calendar', name: 'Apple Calendar' },
       ],
       interactions: [
         { source_id: 's-gws', count: 50, latest_at: '2026-11-29T12:00:00.000Z' },
@@ -163,6 +164,7 @@ describe('getBrainHealth', () => {
         { source_id: 's-dr', count: 6, latest_at: '2026-11-24T12:00:00.000Z' },
         { source_id: 's-dir', count: 7, latest_at: '2026-11-25T12:00:00.000Z' },
         { source_id: 's-gdrive', count: 9, latest_at: '2026-11-26T12:00:00.000Z' },
+        { source_id: 's-apple-cal', count: 14, latest_at: '2026-11-24T18:00:00.000Z' },
       ],
     })
 
@@ -171,7 +173,7 @@ describe('getBrainHealth', () => {
     // Agent is newer than gmail_gws, but non-recurring slugs are ignored for latestSyncAt.
     expect(health.latestSyncAt).toBe('2026-11-29T12:00:00.000Z')
     expect(health.daysSinceLastSync).toBe(1)
-    expect(health.sources).toHaveLength(9)
+    expect(health.sources).toHaveLength(10)
 
     for (const slug of [
       'manual',
@@ -182,6 +184,7 @@ describe('getBrainHealth', () => {
       'daily_review',
       'daily_import_review',
       'google_drive',
+      'apple_calendar',
     ]) {
       const entry = health.sources.find((s) => s.slug === slug)
       expect(entry?.isRecurring).toBe(false)
