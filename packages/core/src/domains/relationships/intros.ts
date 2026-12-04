@@ -8,6 +8,30 @@ import {
   type PersonOrgTenure,
 } from './friend-graph'
 import { tieStrengthTier } from './strength'
+import type {
+  IntroPath,
+  IntroPathHop,
+  IntroPathOptions,
+  IntroPathResult,
+  IntroPersonRef,
+  IntroTarget,
+  IntroTargetAffiliation,
+  PersonConnectionSummary,
+  PersonConnectionsOptions,
+} from './intro-types'
+
+export type {
+  IntroPath,
+  IntroPathHop,
+  IntroPathOptions,
+  IntroPathResult,
+  IntroPathTargetInfo,
+  IntroPersonRef,
+  IntroTarget,
+  IntroTargetAffiliation,
+  PersonConnectionSummary,
+  PersonConnectionsOptions,
+} from './intro-types'
 
 const DEFAULT_INTRO_MAX_HOPS = 2
 const DEFAULT_INTRO_LIMIT = 10
@@ -15,108 +39,6 @@ const DEFAULT_CONNECTIONS_LIMIT = 20
 const MAX_THREE_HOP_NEIGHBORS = 30
 const CURRENT_AFFILIATION_WEIGHT = 1.0
 const PAST_AFFILIATION_WEIGHT = 0.6
-
-export interface IntroTarget {
-  kind: 'person' | 'organization'
-  id: string
-}
-
-export interface IntroPathOptions {
-  /** Maximum hops from `self` (`1` = direct, `2` = mutual connector, `3` = extended). Default `2`. */
-  maxHops?: 1 | 2 | 3
-  /** Maximum ranked paths to return. Default `10`. */
-  limit?: number
-  /** Reference ISO timestamp for interaction recency and past-event cutoff. */
-  asOf?: string
-}
-
-export interface IntroPersonRef {
-  id: string
-  name: string
-  headline: string | null
-  relationshipStrength: number | null
-}
-
-export interface IntroTargetAffiliation {
-  organizationId: string
-  organizationName: string
-  title: string | null
-  role: string | null
-  isCurrent: boolean
-  weight: number
-}
-
-export interface IntroPathHop {
-  fromPersonId: string
-  toPersonId: string
-  fromName: string
-  toName: string
-  score: number
-  strength: number
-  summary: string
-  explicitKinds: string[]
-  sharedInteractionCount: number
-  smallGroupInteractionCount: number
-  latestInteractionId: string | null
-  latestInteractionTitle: string | null
-  sharedOrganizations: string[]
-  sharedProjects: string[]
-}
-
-export interface IntroPath {
-  hops: IntroPathHop[]
-  nodeIds: string[]
-  connectors: IntroPersonRef[]
-  targetPerson: IntroPersonRef
-  targetAffiliation: IntroTargetAffiliation | null
-  hopCount: 1 | 2 | 3
-  overallScore: number
-  strength: number
-  isDirect: boolean
-  summary: string
-}
-
-export interface IntroPathTargetInfo {
-  kind: 'person' | 'organization'
-  id: string
-  name: string | null
-  found: boolean
-}
-
-export interface IntroPathResult {
-  selfId: string | null
-  target: IntroPathTargetInfo
-  paths: IntroPath[]
-}
-
-export interface PersonConnectionsOptions {
-  /** Maximum connections to return. Default `20`. */
-  limit?: number
-  /** Reference ISO timestamp for interaction recency and past-event cutoff. */
-  asOf?: string
-  /** Include the user's own `self` row as a connection (default `false`). */
-  includeSelf?: boolean
-}
-
-export interface PersonConnectionSummary {
-  personId: string
-  name: string
-  headline: string | null
-  relationshipStrength: number | null
-  score: number
-  strength: number
-  summary: string
-  explicitKinds: string[]
-  sharedInteractionCount: number
-  smallGroupInteractionCount: number
-  latestInteractionId: string | null
-  latestInteractionTitle: string | null
-  sharedOrganizations: string[]
-  sharedProjects: string[]
-  isSelf: boolean
-  isMutualWithSelf: boolean
-  selfTieScore: number | null
-}
 
 function toPersonRef(person: GraphPersonRecord): IntroPersonRef {
   return {
@@ -153,7 +75,11 @@ function buildHop(
   }
 }
 
-/** Deterministic path score for 1-, 2-, or 3-hop paths with bottleneck attenuation. */
+/**
+ * Deterministic path score for 1-, 2-, or 3-hop paths with monotonic bottleneck
+ * attenuation: every hop increase is nondecreasing in the final score while a
+ * weak link still drags down the overall route.
+ */
 export function scoreIntroPath(
   hopScores: readonly number[],
   targetWeight = 1.0,
@@ -163,17 +89,17 @@ export function scoreIntroPath(
   }
   if (hopScores.length === 2) {
     const [h1, h2] = [hopScores[0]!, hopScores[1]!]
-    const maxScore = Math.max(h1, h2)
-    if (maxScore <= 0) return 0
-    const balance = 0.5 + 0.5 * (Math.min(h1, h2) / maxScore)
-    return Math.round(0.85 * Math.sqrt(h1 * h2) * balance * targetWeight)
+    const minScore = Math.min(h1, h2)
+    if (minScore <= 0) return 0
+    const blended = 0.65 * Math.sqrt(h1 * h2) + 0.35 * minScore
+    return Math.round(0.85 * blended * targetWeight)
   }
   if (hopScores.length === 3) {
     const [h1, h2, h3] = [hopScores[0]!, hopScores[1]!, hopScores[2]!]
-    const maxScore = Math.max(h1, h2, h3)
-    if (maxScore <= 0) return 0
-    const balance = 0.5 + 0.5 * (Math.min(h1, h2, h3) / maxScore)
-    return Math.round(0.65 * Math.cbrt(h1 * h2 * h3) * balance * targetWeight)
+    const minScore = Math.min(h1, h2, h3)
+    if (minScore <= 0) return 0
+    const blended = 0.65 * Math.cbrt(h1 * h2 * h3) + 0.35 * minScore
+    return Math.round(0.65 * blended * targetWeight)
   }
   return 0
 }
@@ -222,55 +148,123 @@ function pickBestTargetAffiliation(tenures: readonly PersonOrgTenure[]): IntroTa
   }
 }
 
+interface RankedIntroCandidate {
+  nodeIds: string[]
+  nodeKey: string
+  edges: PairwiseEdge[]
+  targetPerson: GraphPersonRecord
+  targetAffiliation: IntroTargetAffiliation | null
+  hopCount: 1 | 2 | 3
+  overallScore: number
+}
+
+function compareCandidates(a: RankedIntroCandidate, b: RankedIntroCandidate): number {
+  return (
+    b.overallScore - a.overallScore ||
+    a.hopCount - b.hopCount ||
+    a.nodeKey.localeCompare(b.nodeKey)
+  )
+}
+
+class BoundedCandidateCollector {
+  private readonly items: RankedIntroCandidate[] = []
+  private readonly limit: number
+
+  constructor(limit: number) {
+    this.limit = limit
+  }
+
+  consider(
+    nodeIds: string[],
+    edges: PairwiseEdge[],
+    targetPerson: GraphPersonRecord,
+    targetAffiliation: IntroTargetAffiliation | null,
+    overallScore: number,
+  ): void {
+    if (overallScore <= 0) return
+    const hopCount = edges.length as 1 | 2 | 3
+    if (this.items.length >= this.limit) {
+      const worst = this.items[this.items.length - 1]!
+      if (
+        overallScore < worst.overallScore ||
+        (overallScore === worst.overallScore && hopCount > worst.hopCount)
+      ) {
+        return
+      }
+    }
+    const candidate: RankedIntroCandidate = {
+      nodeIds,
+      nodeKey: nodeIds.join('\u0000'),
+      edges,
+      targetPerson,
+      targetAffiliation,
+      hopCount,
+      overallScore,
+    }
+    if (this.items.length >= this.limit && compareCandidates(candidate, this.items[this.items.length - 1]!) >= 0) {
+      return
+    }
+    // Insert into sorted position and trim to `limit`.
+    let idx = this.items.length
+    while (idx > 0 && compareCandidates(candidate, this.items[idx - 1]!) < 0) {
+      idx -= 1
+    }
+    this.items.splice(idx, 0, candidate)
+    if (this.items.length > this.limit) {
+      this.items.pop()
+    }
+  }
+
+  materialize(graph: FriendGraph): IntroPath[] {
+    return this.items.map((candidate) => {
+      const targetRef = toPersonRef(candidate.targetPerson)
+      const hops = candidate.edges.map((edge, index) =>
+        buildHop(graph, candidate.nodeIds[index]!, candidate.nodeIds[index + 1]!, edge),
+      )
+      const connectors = candidate.nodeIds
+        .slice(1, -1)
+        .map((id) => graph.peopleById.get(id))
+        .filter((person): person is GraphPersonRecord => person !== undefined)
+        .map(toPersonRef)
+      return {
+        hops,
+        nodeIds: candidate.nodeIds,
+        connectors,
+        targetPerson: targetRef,
+        targetAffiliation: candidate.targetAffiliation,
+        hopCount: candidate.hopCount,
+        overallScore: candidate.overallScore,
+        strength: Math.max(1, tieStrengthTier(candidate.overallScore)),
+        isDirect: candidate.hopCount === 1,
+        summary: summarizePath(hops, targetRef, candidate.targetAffiliation),
+      }
+    })
+  }
+}
+
 function collectPathsToTargetPerson(
   graph: FriendGraph,
   selfId: string,
   targetPerson: GraphPersonRecord,
   targetAffiliation: IntroTargetAffiliation | null,
   maxHops: 1 | 2 | 3,
-): IntroPath[] {
+  collector: BoundedCandidateCollector,
+): void {
   const targetId = targetPerson.id
-  if (targetId === selfId) return []
+  if (targetId === selfId) return
 
   const targetWeight = targetAffiliation?.weight ?? 1.0
-  const targetRef = toPersonRef(targetPerson)
-  const paths: IntroPath[] = []
-
-  const emitPath = (nodeIds: string[], edges: PairwiseEdge[]): void => {
-    const overallScore = scoreIntroPath(
-      edges.map((edge) => edge.score),
-      targetWeight,
-    )
-    if (overallScore <= 0) return
-
-    const hops = edges.map((edge, index) =>
-      buildHop(graph, nodeIds[index]!, nodeIds[index + 1]!, edge),
-    )
-    const connectors = nodeIds
-      .slice(1, -1)
-      .map((id) => graph.peopleById.get(id))
-      .filter((person): person is GraphPersonRecord => person !== undefined)
-      .map(toPersonRef)
-
-    const hopCount = hops.length as 1 | 2 | 3
-    paths.push({
-      hops,
-      nodeIds,
-      connectors,
-      targetPerson: targetRef,
-      targetAffiliation,
-      hopCount,
-      overallScore,
-      strength: Math.max(1, tieStrengthTier(overallScore)),
-      isDirect: hopCount === 1,
-      summary: summarizePath(hops, targetRef, targetAffiliation),
-    })
-  }
 
   // 1-hop direct tie
   const directEdge = graph.edgesByPair.get(pairKey(selfId, targetId))
   if (directEdge) {
-    emitPath([selfId, targetId], [directEdge])
+    collector.consider(
+      [selfId, targetId],
+      [directEdge],
+      targetPerson,
+      targetAffiliation,
+      scoreIntroPath([directEdge.score], targetWeight),
+    )
   }
 
   const selfNeighbors = graph.adjacency.get(selfId) ?? []
@@ -282,28 +276,52 @@ function collectPathsToTargetPerson(
       if (m1 === targetId) continue
       const secondEdge = graph.edgesByPair.get(pairKey(m1, targetId))
       if (!secondEdge) continue
-      emitPath([selfId, m1, targetId], [first.edge, secondEdge])
+      collector.consider(
+        [selfId, m1, targetId],
+        [first.edge, secondEdge],
+        targetPerson,
+        targetAffiliation,
+        scoreIntroPath([first.edge.score, secondEdge.score], targetWeight),
+      )
     }
   }
 
-  // 3-hop extended intros (pruned to top 30 neighbors at each expansion)
+  // 3-hop extended intros: filter out invalid/visited endpoints before capping
+  // to top 30 neighbors, and intersect with target neighbors when available.
   if (maxHops >= 3) {
-    const firstCandidates = selfNeighbors.slice(0, MAX_THREE_HOP_NEIGHBORS)
-    for (const first of firstCandidates) {
-      const m1 = first.otherPersonId
-      if (m1 === targetId) continue
-      const secondCandidates = (graph.adjacency.get(m1) ?? []).slice(0, MAX_THREE_HOP_NEIGHBORS)
-      for (const second of secondCandidates) {
-        const m2 = second.otherPersonId
-        if (m2 === selfId || m2 === m1 || m2 === targetId) continue
-        const thirdEdge = graph.edgesByPair.get(pairKey(m2, targetId))
-        if (!thirdEdge) continue
-        emitPath([selfId, m1, m2, targetId], [first.edge, second.edge, thirdEdge])
+    const targetNeighborEdges = graph.adjacency.get(targetId) ?? []
+    const targetNeighborMap = new Map<string, PairwiseEdge>()
+    for (const neighbor of targetNeighborEdges) {
+      if (neighbor.otherPersonId !== selfId) {
+        targetNeighborMap.set(neighbor.otherPersonId, neighbor.edge)
+      }
+    }
+    if (targetNeighborMap.size > 0) {
+      const firstCandidates = selfNeighbors
+        .filter((n) => n.otherPersonId !== targetId)
+        .slice(0, MAX_THREE_HOP_NEIGHBORS)
+      for (const first of firstCandidates) {
+        const m1 = first.otherPersonId
+        const m1Neighbors = graph.adjacency.get(m1) ?? []
+        let examined = 0
+        for (const second of m1Neighbors) {
+          const m2 = second.otherPersonId
+          if (m2 === selfId || m2 === m1 || m2 === targetId) continue
+          const thirdEdge = targetNeighborMap.get(m2)
+          if (!thirdEdge) continue
+          collector.consider(
+            [selfId, m1, m2, targetId],
+            [first.edge, second.edge, thirdEdge],
+            targetPerson,
+            targetAffiliation,
+            scoreIntroPath([first.edge.score, second.edge.score, thirdEdge.score], targetWeight),
+          )
+          examined += 1
+          if (examined >= MAX_THREE_HOP_NEIGHBORS) break
+        }
       }
     }
   }
-
-  return paths
 }
 
 /**
@@ -341,17 +359,12 @@ export async function findIntroPaths(
       }
     }
 
-    const paths = collectPathsToTargetPerson(graph, graph.selfId, person, null, maxHops)
-    paths.sort(
-      (a, b) =>
-        b.overallScore - a.overallScore ||
-        a.hopCount - b.hopCount ||
-        a.nodeIds.join('\u0000').localeCompare(b.nodeIds.join('\u0000')),
-    )
+    const collector = new BoundedCandidateCollector(limit)
+    collectPathsToTargetPerson(graph, graph.selfId, person, null, maxHops, collector)
     return {
       selfId: graph.selfId,
       target: { kind: 'person', id: person.id, name: person.fullName, found: true },
-      paths: paths.slice(0, limit),
+      paths: collector.materialize(graph),
     }
   }
 
@@ -380,28 +393,19 @@ export async function findIntroPaths(
     }
   }
 
-  const allPaths: IntroPath[] = []
+  const collector = new BoundedCandidateCollector(limit)
   for (const [personId, tenures] of affiliatedPeople) {
     if (personId === graph.selfId) continue
     const person = graph.peopleById.get(personId)
     if (!person) continue
     const affiliation = pickBestTargetAffiliation(tenures)
-    allPaths.push(
-      ...collectPathsToTargetPerson(graph, graph.selfId, person, affiliation, maxHops),
-    )
+    collectPathsToTargetPerson(graph, graph.selfId, person, affiliation, maxHops, collector)
   }
-
-  allPaths.sort(
-    (a, b) =>
-      b.overallScore - a.overallScore ||
-      a.hopCount - b.hopCount ||
-      a.nodeIds.join('\u0000').localeCompare(b.nodeIds.join('\u0000')),
-  )
 
   return {
     selfId: graph.selfId,
     target: { kind: 'organization', id: org.id, name: org.name, found: true },
-    paths: allPaths.slice(0, limit),
+    paths: collector.materialize(graph),
   }
 }
 
@@ -416,6 +420,7 @@ export async function getPersonConnections(
   const limit = Math.max(1, Math.trunc(options.limit ?? DEFAULT_CONNECTIONS_LIMIT))
   const asOf = options.asOf ?? nowIso()
   const includeSelf = options.includeSelf ?? false
+  const excludeExplicit = options.excludeExplicit ?? false
 
   const graph = await buildFriendGraph(asOf)
   if (!graph.peopleById.has(personId)) return []
@@ -424,6 +429,7 @@ export async function getPersonConnections(
   const summaries: PersonConnectionSummary[] = []
 
   for (const neighbor of neighbors) {
+    if (excludeExplicit && neighbor.edge.explicitKinds.length > 0) continue
     const other = graph.peopleById.get(neighbor.otherPersonId)
     if (!other) continue
     if (!includeSelf && other.isSelf) continue

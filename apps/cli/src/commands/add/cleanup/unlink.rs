@@ -288,18 +288,42 @@ fn unlink_asset(
     )?)
 }
 
-/// Remove explicit person-to-person relationship rows between two people in
-/// either direction.
+/// Remove an explicit person-to-person relationship row between two people.
+/// If multiple relationship rows exist between the pair (e.g. both `cofounder`
+/// and `friend`), fail safely instead of deleting every kind at once.
 fn unlink_person_relationship(
     conn: &Connection,
     left_id: &str,
     right_id: &str,
 ) -> Result<usize, CliError> {
-    Ok(conn.execute(
-        "DELETE FROM person_relationships
+    let mut stmt = conn.prepare(
+        "SELECT id, kind, direction
+         FROM person_relationships
          WHERE (from_person_id = ?1 AND to_person_id = ?2)
-            OR (from_person_id = ?2 AND to_person_id = ?1)",
-        params![left_id, right_id],
+            OR (from_person_id = ?2 AND to_person_id = ?1)
+         ORDER BY kind ASC, id ASC",
+    )?;
+    let matches: Vec<(String, String, String)> = stmt
+        .query_map(params![left_id, right_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    if matches.len() > 1 {
+        let summary = matches
+            .iter()
+            .map(|(id, kind, dir)| format!("{kind} ({dir}, id={id})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(CliError::Runtime(format!(
+            "multiple relationships exist between person:{left_id} and person:{right_id} ({summary}); disambiguate before removing"
+        )));
+    }
+    let Some((id, _, _)) = matches.first() else {
+        return Ok(0);
+    };
+    Ok(conn.execute(
+        "DELETE FROM person_relationships WHERE id = ?1",
+        params![id],
     )?)
 }
 

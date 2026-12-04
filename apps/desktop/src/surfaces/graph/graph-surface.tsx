@@ -7,7 +7,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react'
-import type { IntroTarget } from '@local-brain/core'
+import type { IntroPath, IntroTarget } from '@local-brain/core'
 import { Button } from '../../components/button'
 import { StrengthMeter } from '../../components/detail/strength-meter'
 import { EmptyState } from '../../components/empty-state'
@@ -40,6 +40,7 @@ import { useAsyncGraphLayout } from './use-async-graph-layout'
 import { useGraphViewport } from './use-graph-viewport'
 
 const GRAPH_INTRO_OPTIONS = { maxHops: 2, limit: 5 } as const
+const EMPTY_INTRO_PATHS: readonly IntroPath[] = []
 
 export function GraphSurface({
   showHeader = true,
@@ -99,7 +100,7 @@ export function GraphSurface({
     )
   }, [activeIntroTarget, graph.data])
 
-  const activeIntroPaths = introPathsQuery.data?.paths ?? []
+  const activeIntroPaths = introPathsQuery.data?.paths ?? EMPTY_INTRO_PATHS
   const clampedPathIndex =
     activeIntroPaths.length === 0 ? 0 : Math.min(selectedPathIndex, activeIntroPaths.length - 1)
 

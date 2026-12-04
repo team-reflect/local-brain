@@ -39,23 +39,23 @@ export type RelationshipRole = 'outgoing' | 'incoming' | 'mutual'
 
 const DIRECTED_KIND_SET: ReadonlySet<string> = new Set(DIRECTED_RELATIONSHIP_KINDS)
 
-const DEFAULT_STRENGTH_BY_KIND: Readonly<Record<string, number>> = {
-  spouse: 5,
-  partner: 5,
-  family: 5,
-  close_friend: 5,
-  cofounder: 4,
-  friend: 4,
-  colleague: 3,
-  classmate: 3,
-  neighbor: 3,
-  advisor: 3,
-  investor: 3,
-  mentor: 3,
-  reports_to: 3,
-  introduced_by: 3,
-  knows: 2,
-}
+const DEFAULT_STRENGTH_BY_KIND: ReadonlyMap<string, number> = new Map([
+  ['spouse', 5],
+  ['partner', 5],
+  ['family', 5],
+  ['close_friend', 5],
+  ['cofounder', 4],
+  ['friend', 4],
+  ['colleague', 3],
+  ['classmate', 3],
+  ['neighbor', 3],
+  ['advisor', 3],
+  ['investor', 3],
+  ['mentor', 3],
+  ['reports_to', 3],
+  ['introduced_by', 3],
+  ['knows', 2],
+])
 
 const DEFAULT_FALLBACK_STRENGTH = 3
 
@@ -88,7 +88,7 @@ export function defaultDirectionForKind(kind: string): RelationshipDirection {
 /** Default 1–5 closeness strength implied by a relationship kind when no explicit strength is stored. */
 export function defaultStrengthForKind(kind: string): number {
   const normalized = toSnakeCase(kind)
-  return DEFAULT_STRENGTH_BY_KIND[normalized] ?? DEFAULT_FALLBACK_STRENGTH
+  return DEFAULT_STRENGTH_BY_KIND.get(normalized) ?? DEFAULT_FALLBACK_STRENGTH
 }
 
 /** Resolve explicit strength (1–5) or fall back to the kind's default strength. */

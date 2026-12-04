@@ -62,6 +62,8 @@ export interface PositionedEdge {
   strength?: number
   /** For relationship edges: optional notes. */
   notes?: string | null
+  /** For relationship edges: optional end date when the relationship ended. */
+  endedOn?: string | null
 }
 
 export interface GraphLayout {
@@ -128,6 +130,7 @@ interface SimLink extends SimulationLinkDatum<SimNode> {
   direction?: RelationshipDirection
   strength?: number
   notes?: string | null
+  endedOn?: string | null
 }
 
 function clampRelationshipStrength(strength: number | undefined): number {
@@ -215,6 +218,7 @@ export function layoutGraph(graph: Graph, options: LayoutOptions = {}): GraphLay
     if (edge.direction !== undefined) link.direction = edge.direction
     if (edge.strength !== undefined) link.strength = edge.strength
     if (edge.notes !== undefined) link.notes = edge.notes
+    if (edge.endedOn !== undefined) link.endedOn = edge.endedOn
     simLinks.push(link)
 
     const sourceNeighbors = neighbors.get(edge.source) ?? new Set<string>()
@@ -360,6 +364,7 @@ export function layoutGraph(graph: Graph, options: LayoutOptions = {}): GraphLay
     if (link.direction !== undefined) positionedEdge.direction = link.direction
     if (link.strength !== undefined) positionedEdge.strength = link.strength
     if (link.notes !== undefined) positionedEdge.notes = link.notes
+    if (link.endedOn !== undefined) positionedEdge.endedOn = link.endedOn
     edges.push(positionedEdge)
   }
 

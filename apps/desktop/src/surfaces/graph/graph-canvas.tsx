@@ -91,6 +91,17 @@ export function GraphCanvas({
     () => new Map(layout.nodes.map((node) => [node.id, node])),
     [layout.nodes],
   )
+  const introEdgeKeys = useMemo(() => {
+    const keys = new Set<string>()
+    for (const edge of introPathEdges) {
+      const [a, b] =
+        edge.sourceId < edge.targetId
+          ? [edge.sourceId, edge.targetId]
+          : [edge.targetId, edge.sourceId]
+      keys.add(`${a}\u0000${b}`)
+    }
+    return keys
+  }, [introPathEdges])
   const introModeActive = introPathNodeIds !== null && introPathNodeIds.size > 0
   const dimBackgroundEdges = hoveredNodeId !== null || introModeActive
 
@@ -159,31 +170,53 @@ export function GraphCanvas({
               const incidentToHover =
                 hoveredNodeId !== null &&
                 (edge.source.id === hoveredNodeId || edge.target.id === hoveredNodeId)
+              const [pairA, pairB] =
+                edge.source.id < edge.target.id
+                  ? [edge.source.id, edge.target.id]
+                  : [edge.target.id, edge.source.id]
               const inIntroPath =
                 introModeActive &&
                 hoveredNodeId === null &&
-                introPathNodeIds.has(edge.source.id) &&
-                introPathNodeIds.has(edge.target.id)
+                introEdgeKeys.has(`${pairA}\u0000${pairB}`)
               const dimmed = dimBackgroundEdges && !incidentToHover && !inIntroPath
               const kindLabel = edge.relationshipKind
                 ? formatRelationshipKindLabel(edge.relationshipKind)
                 : 'Connection'
-              const tooltip = edge.strength ? `${kindLabel} · ${edge.strength}/5` : kindLabel
+              const endedSuffix = edge.endedOn ? ` · ended ${edge.endedOn.slice(0, 10)}` : ''
+              const tooltip = edge.strength
+                ? `${kindLabel} · ${edge.strength}/5${endedSuffix}`
+                : `${kindLabel}${endedSuffix}`
+
+              // Shorten directed lines along the unit vector so the arrowhead tip
+              // meets the target circle's outer edge instead of hiding beneath it.
+              let x2 = edge.target.x
+              let y2 = edge.target.y
+              if (edge.direction === 'directed') {
+                const dx = edge.target.x - edge.source.x
+                const dy = edge.target.y - edge.source.y
+                const dist = Math.hypot(dx, dy)
+                const trim = edge.target.radius + 1.5
+                if (dist > trim) {
+                  x2 = edge.target.x - (dx / dist) * trim
+                  y2 = edge.target.y - (dy / dist) * trim
+                }
+              }
               return (
                 <line
                   key={`rel-${edge.relationshipId ?? `${edge.source.id}-${edge.target.id}`}-${index}`}
                   x1={edge.source.x}
                   y1={edge.source.y}
-                  x2={edge.target.x}
-                  y2={edge.target.y}
+                  x2={x2}
+                  y2={y2}
                   stroke={KIND_COLOR.relationship}
                   strokeWidth={relationshipEdgeWidth(edge.strength)}
+                  strokeDasharray={edge.endedOn ? '4 3' : undefined}
                   strokeOpacity={
                     dimmed
                       ? DIMMED_OPACITY
                       : incidentToHover || inIntroPath
                         ? 0.95
-                        : relationshipEdgeOpacity(edge.strength)
+                        : relationshipEdgeOpacity(edge.strength) * (edge.endedOn ? 0.7 : 1)
                   }
                   strokeLinecap="round"
                   markerEnd={edge.direction === 'directed' ? 'url(#graph-rel-arrow)' : undefined}

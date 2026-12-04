@@ -386,6 +386,54 @@ fn person_relationships_constraints_and_cascades_hold() {
         "invalid direction must violate CHECK constraint"
     );
 
+    // NULL id must be rejected.
+    let null_id = conn.execute(
+        "INSERT INTO person_relationships (id, from_person_id, to_person_id, kind)
+         VALUES (NULL, 'p_alice', 'p_bob', 'friend')",
+        [],
+    );
+    assert!(null_id.is_err(), "NULL id must be rejected");
+
+    // Fractional strength (REAL) must be rejected by typeof(strength) = 'integer'.
+    let frac_strength = conn.execute(
+        "INSERT INTO person_relationships (id, from_person_id, to_person_id, kind, strength)
+         VALUES ('pr_frac', 'p_alice', 'p_bob', 'friend', 2.5)",
+        [],
+    );
+    assert!(
+        frac_strength.is_err(),
+        "fractional strength 2.5 must violate integer CHECK constraint"
+    );
+
+    // Reversed undirected duplicate must be rejected, while reciprocal directed rows succeed.
+    conn.execute(
+        "INSERT INTO person_relationships (id, from_person_id, to_person_id, kind, direction)
+         VALUES ('pr_undir_1', 'p_alice', 'p_bob', 'friend', 'undirected')",
+        [],
+    )
+    .unwrap();
+    let rev_undir = conn.execute(
+        "INSERT INTO person_relationships (id, from_person_id, to_person_id, kind, direction)
+         VALUES ('pr_undir_rev', 'p_bob', 'p_alice', 'friend', 'undirected')",
+        [],
+    );
+    assert!(
+        rev_undir.is_err(),
+        "reversed undirected duplicate (B, A) must violate partial unique index"
+    );
+    conn.execute(
+        "INSERT INTO person_relationships (id, from_person_id, to_person_id, kind, direction)
+         VALUES ('pr_dir_1', 'p_alice', 'p_bob', 'mentor', 'directed')",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO person_relationships (id, from_person_id, to_person_id, kind, direction)
+         VALUES ('pr_dir_2', 'p_bob', 'p_alice', 'mentor', 'directed')",
+        [],
+    )
+    .unwrap();
+
     // ON DELETE CASCADE when either endpoint person is deleted.
     conn.execute(
         "INSERT INTO person_relationships (id, from_person_id, to_person_id, kind)

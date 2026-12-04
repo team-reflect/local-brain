@@ -5,7 +5,7 @@
 //! shared with TypeScript `packages/core` so CLI, MCP, and desktop UI rank warm
 //! intro paths identically.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -58,7 +58,8 @@ struct TieGraph {
 struct PairSignals {
     active_explicit_max: Option<i64>,
     ended_explicit_max: Option<i64>,
-    explicit_kinds: BTreeSet<String>,
+    /// kind -> (is_active, best_effective_strength)
+    explicit_kinds: BTreeMap<String, (bool, i64)>,
     weighted_interactions: f64,
     shared_interaction_count: usize,
     small_group_interaction_count: usize,
@@ -222,7 +223,18 @@ fn finalize_tie_edge(signals: &PairSignals, self_strength_floor: Option<i64>) ->
         .min(100);
     let strength = score_to_strength(total);
 
-    let explicit_kinds: Vec<String> = signals.explicit_kinds.iter().cloned().collect();
+    let mut explicit_kind_entries: Vec<(&String, &(bool, i64))> =
+        signals.explicit_kinds.iter().collect();
+    explicit_kind_entries.sort_by(|(ka, (active_a, eff_a)), (kb, (active_b, eff_b))| {
+        active_b
+            .cmp(active_a)
+            .then_with(|| eff_b.cmp(eff_a))
+            .then_with(|| ka.cmp(kb))
+    });
+    let explicit_kinds: Vec<String> = explicit_kind_entries
+        .iter()
+        .map(|(k, _)| (*k).clone())
+        .collect();
     let mut shared_organizations: Vec<String> = signals
         .org_points_by_org
         .values()
@@ -236,9 +248,9 @@ fn finalize_tie_edge(signals: &PairSignals, self_strength_floor: Option<i64>) ->
     shared_projects.dedup();
 
     let mut reasons: Vec<String> = Vec::new();
-    if let Some(primary_kind) = explicit_kinds.first() {
+    if let Some((primary_kind, (is_active, _))) = explicit_kind_entries.first() {
         let label = humanize_kind(primary_kind);
-        if signals.active_explicit_max.is_some() {
+        if *is_active {
             reasons.push(label);
         } else {
             reasons.push(format!("{label} (past)"));
@@ -297,20 +309,20 @@ fn score_1_hop(h1: f64, target_weight: f64) -> i64 {
 
 fn score_2_hop(h1: f64, h2: f64, target_weight: f64) -> i64 {
     let min_h = h1.min(h2);
-    let max_h = h1.max(h2);
-    if max_h <= 0.0 {
+    if min_h <= 0.0 {
         return 0;
     }
-    (0.85 * (h1 * h2).sqrt() * (0.5 + 0.5 * (min_h / max_h)) * target_weight).round() as i64
+    let blended = 0.65 * (h1 * h2).sqrt() + 0.35 * min_h;
+    (0.85 * blended * target_weight).round() as i64
 }
 
 fn score_3_hop(h1: f64, h2: f64, h3: f64, target_weight: f64) -> i64 {
     let min_h = h1.min(h2).min(h3);
-    let max_h = h1.max(h2).max(h3);
-    if max_h <= 0.0 {
+    if min_h <= 0.0 {
         return 0;
     }
-    (0.65 * (h1 * h2 * h3).cbrt() * (0.5 + 0.5 * (min_h / max_h)) * target_weight).round() as i64
+    let blended = 0.65 * (h1 * h2 * h3).cbrt() + 0.35 * min_h;
+    (0.65 * blended * target_weight).round() as i64
 }
 
 fn resolve_active_org_id(conn: &Connection, raw: &str) -> Result<String, CliError> {
@@ -432,30 +444,48 @@ fn resolve_target(
                 .optional()?;
             if let Some(oid) = exact_org {
                 ("organization".to_string(), oid)
-            } else if let Some(pid) = resolve_person_id_for_show(conn, trimmed)?.filter(|id| {
-                conn.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM people WHERE id = ?1 AND archived_at IS NULL)",
-                    params![id],
-                    |row| row.get::<_, bool>(0),
-                )
-                .unwrap_or(false)
-            }) {
-                ("person".to_string(), pid)
-            } else if let Some(oid) =
-                resolve_organization_id_for_show(conn, trimmed)?.filter(|id| {
-                    conn.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM organizations WHERE id = ?1 AND archived_at IS NULL)",
-                        params![id],
-                        |row| row.get::<_, bool>(0),
-                    )
-                    .unwrap_or(false)
-                })
-            {
-                ("organization".to_string(), oid)
             } else {
-                return Err(CliError::NotFound(format!(
-                    "could not find a person or organization matching '{trimmed}'"
-                )));
+                let active_person = match resolve_person_id_for_show(conn, trimmed)? {
+                    Some(id) => {
+                        let active: bool = conn.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM people WHERE id = ?1 AND archived_at IS NULL)",
+                            params![&id],
+                            |row| row.get(0),
+                        )?;
+                        if active {
+                            Some(id)
+                        } else {
+                            None
+                        }
+                    }
+                    None => None,
+                };
+                if let Some(pid) = active_person {
+                    ("person".to_string(), pid)
+                } else {
+                    let active_org = match resolve_organization_id_for_show(conn, trimmed)? {
+                        Some(id) => {
+                            let active: bool = conn.query_row(
+                                "SELECT EXISTS(SELECT 1 FROM organizations WHERE id = ?1 AND archived_at IS NULL)",
+                                params![&id],
+                                |row| row.get(0),
+                            )?;
+                            if active {
+                                Some(id)
+                            } else {
+                                None
+                            }
+                        }
+                        None => None,
+                    };
+                    if let Some(oid) = active_org {
+                        ("organization".to_string(), oid)
+                    } else {
+                        return Err(CliError::NotFound(format!(
+                            "could not find a person or organization matching '{trimmed}'"
+                        )));
+                    }
+                }
             }
         }
     };
@@ -560,7 +590,19 @@ fn load_tie_graph(conn: &Connection, as_of: &str) -> Result<TieGraph, CliError> 
                 .is_some_and(|s| !s.is_empty());
             let pair = ordered_pair(&from_id, &to_id);
             let entry = signals_by_pair.entry(pair).or_default();
-            entry.explicit_kinds.insert(kind);
+            let is_active = !is_ended;
+            entry
+                .explicit_kinds
+                .entry(kind)
+                .and_modify(|(prev_active, prev_eff)| {
+                    if (is_active && !*prev_active)
+                        || (is_active == *prev_active && effective > *prev_eff)
+                    {
+                        *prev_active = is_active;
+                        *prev_eff = effective;
+                    }
+                })
+                .or_insert((is_active, effective));
             if is_ended {
                 entry.ended_explicit_max = Some(
                     entry
@@ -595,7 +637,7 @@ fn load_tie_graph(conn: &Connection, as_of: &str) -> Result<TieGraph, CliError> 
              FROM interactions
              WHERE archived_at IS NULL
                AND (occurred_at IS NULL OR julianday(occurred_at) <= julianday(?1))
-             ORDER BY COALESCE(occurred_at, created_at) DESC, id DESC",
+             ORDER BY julianday(COALESCE(occurred_at, created_at)) DESC, id DESC",
         )?;
         let rows = stmt.query_map(params![as_of], |row| {
             Ok((
@@ -617,35 +659,60 @@ fn load_tie_graph(conn: &Connection, as_of: &str) -> Result<TieGraph, CliError> 
         }
     }
 
-    let mut participants_by_interaction: HashMap<String, HashSet<String>> = HashMap::new();
+    // Count ALL distinct participant rows (including unlinked and archived
+    // attendees) before applying the >20 broadcast cutoff, size weighting, and
+    // single-participant implicit-self rule.
+    let mut total_participants_by_interaction: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut active_participants_by_interaction: HashMap<String, HashSet<String>> = HashMap::new();
     {
         let mut stmt = conn.prepare(
-            "SELECT interaction_id, person_id
-             FROM interaction_participants
-             WHERE person_id IS NOT NULL",
+            "SELECT id, interaction_id, person_id
+             FROM interaction_participants",
         )?;
         let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
         })?;
         for row in rows {
-            let (iid, pid) = row?;
-            if interactions.contains_key(&iid) && people.contains_key(&pid) {
-                participants_by_interaction
-                    .entry(iid)
-                    .or_default()
-                    .insert(pid);
+            let (row_id, iid, pid_opt) = row?;
+            if !interactions.contains_key(&iid) {
+                continue;
+            }
+            let total_key = match &pid_opt {
+                Some(pid) => format!("p:{pid}"),
+                None => format!("u:{row_id}"),
+            };
+            total_participants_by_interaction
+                .entry(iid.clone())
+                .or_default()
+                .insert(total_key);
+            if let Some(pid) = pid_opt {
+                if people.contains_key(&pid) {
+                    active_participants_by_interaction
+                        .entry(iid)
+                        .or_default()
+                        .insert(pid);
+                }
             }
         }
     }
 
-    for (iid, participants) in &participants_by_interaction {
+    for (iid, total_participants) in &total_participants_by_interaction {
         let Some(meta) = interactions.get(iid) else {
             continue;
         };
+        let total_n = total_participants.len();
+        let active_participants = active_participants_by_interaction.get(iid);
         let recency = interaction_recency_multiplier(meta.days_ago);
 
-        if participants.len() == 1 {
-            if let (Some(sid), Some(only_pid)) = (self_id.as_deref(), participants.iter().next()) {
+        if total_n == 1 {
+            if let (Some(sid), Some(only_pid)) = (
+                self_id.as_deref(),
+                active_participants.and_then(|set| set.iter().next()),
+            ) {
                 if only_pid != sid {
                     let pair = ordered_pair(sid, only_pid);
                     let entry = signals_by_pair.entry(pair).or_default();
@@ -664,13 +731,18 @@ fn load_tie_graph(conn: &Connection, as_of: &str) -> Result<TieGraph, CliError> 
             continue;
         }
 
-        let n = participants.len();
-        if n > MAX_GROUP_INTERACTION_PARTICIPANTS {
+        if total_n > MAX_GROUP_INTERACTION_PARTICIPANTS {
             continue;
         }
-        let weight = interaction_size_weight(n) * recency;
-        let is_small_group = n <= 4;
-        let pids: Vec<&String> = participants.iter().collect();
+        let Some(active_set) = active_participants else {
+            continue;
+        };
+        if active_set.len() < 2 {
+            continue;
+        }
+        let weight = interaction_size_weight(total_n) * recency;
+        let is_small_group = total_n <= 4;
+        let pids: Vec<&String> = active_set.iter().collect();
         for i in 0..pids.len() {
             for j in (i + 1)..pids.len() {
                 let pair = ordered_pair(pids[i], pids[j]);
@@ -1034,7 +1106,59 @@ fn intro_paths_as_of(
     let edge_score =
         |a: &str, b: &str| -> Option<i64> { edges.get(&ordered_pair(a, b)).map(|e| e.score) };
 
-    let mut ranked: Vec<RankedPath> = Vec::new();
+    // Maintain only the best `limit` candidates during traversal, cloning
+    // `node_ids` and `target_affiliation` only when a candidate beats the
+    // current worst retained entry.
+    let mut ranked: Vec<RankedPath> = Vec::with_capacity(limit + 1);
+    let mut consider_candidate =
+        |overall: i64, hops: &[&str], affiliation: &Option<TargetAffiliation>| {
+            if overall <= 0 {
+                return;
+            }
+            let hop_count = hops.len() - 1;
+            if ranked.len() >= limit {
+                let worst = &ranked[ranked.len() - 1];
+                match overall.cmp(&worst.overall_score) {
+                    std::cmp::Ordering::Less => return,
+                    std::cmp::Ordering::Equal => match hop_count.cmp(&worst.hop_count) {
+                        std::cmp::Ordering::Greater => return,
+                        std::cmp::Ordering::Equal => {
+                            let cmp_nodes = hops
+                                .iter()
+                                .copied()
+                                .cmp(worst.node_ids.iter().map(String::as_str));
+                            if cmp_nodes != std::cmp::Ordering::Less {
+                                return;
+                            }
+                        }
+                        std::cmp::Ordering::Less => {}
+                    },
+                    std::cmp::Ordering::Greater => {}
+                }
+            }
+            let candidate = RankedPath {
+                node_ids: hops.iter().map(|s| (*s).to_string()).collect(),
+                hop_count,
+                overall_score: overall,
+                strength: score_to_strength(overall),
+                target_affiliation: affiliation.clone(),
+            };
+            let pos = ranked
+                .binary_search_by(|existing| {
+                    existing
+                        .overall_score
+                        .cmp(&candidate.overall_score)
+                        .reverse()
+                        .then_with(|| existing.hop_count.cmp(&candidate.hop_count))
+                        .then_with(|| existing.node_ids.cmp(&candidate.node_ids))
+                })
+                .unwrap_or_else(|idx| idx);
+            ranked.insert(pos, candidate);
+            if ranked.len() > limit {
+                ranked.pop();
+            }
+        };
+
     let self_neighbors = adj.get(sid.as_str()).map(Vec::as_slice).unwrap_or(&[]);
 
     for target_entry in &targets {
@@ -1044,15 +1168,7 @@ fn intro_paths_as_of(
         // 1-hop (direct).
         if let Some(h1) = edge_score(&sid, tid) {
             let overall = score_1_hop(h1 as f64, w);
-            if overall > 0 {
-                ranked.push(RankedPath {
-                    node_ids: vec![sid.clone(), tid.to_string()],
-                    hop_count: 1,
-                    overall_score: overall,
-                    strength: score_to_strength(overall),
-                    target_affiliation: target_entry.affiliation.clone(),
-                });
-            }
+            consider_candidate(overall, &[sid.as_str(), tid], &target_entry.affiliation);
         }
 
         // 2-hop (one connector).
@@ -1063,59 +1179,57 @@ fn intro_paths_as_of(
                 }
                 if let Some(h2) = edge_score(mid, tid) {
                     let overall = score_2_hop(h1 as f64, h2 as f64, w);
-                    if overall > 0 {
-                        ranked.push(RankedPath {
-                            node_ids: vec![sid.clone(), mid.to_string(), tid.to_string()],
-                            hop_count: 2,
-                            overall_score: overall,
-                            strength: score_to_strength(overall),
-                            target_affiliation: target_entry.affiliation.clone(),
-                        });
-                    }
+                    consider_candidate(
+                        overall,
+                        &[sid.as_str(), mid, tid],
+                        &target_entry.affiliation,
+                    );
                 }
             }
         }
 
-        // 3-hop (two connectors, top-30 neighbor pruning per hop).
+        // 3-hop (two connectors): filter visited/target nodes BEFORE applying
+        // the top-30 cap and check target reachability directly.
         if args.max_hops >= 3 {
-            for &(m1, h1) in self_neighbors.iter().take(THREE_HOP_NEIGHBOR_CAP) {
-                if m1 == tid {
-                    continue;
-                }
-                let m1_neighbors = adj.get(m1).map(Vec::as_slice).unwrap_or(&[]);
-                for &(m2, h2) in m1_neighbors.iter().take(THREE_HOP_NEIGHBOR_CAP) {
-                    if m2 == sid || m2 == m1 || m2 == tid {
-                        continue;
-                    }
-                    if let Some(h3) = edge_score(m2, tid) {
+            let target_neighbors: HashMap<&str, i64> = adj
+                .get(tid)
+                .map(|list| {
+                    list.iter()
+                        .copied()
+                        .filter(|&(n, _)| n != sid.as_str())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !target_neighbors.is_empty() {
+                for &(m1, h1) in self_neighbors
+                    .iter()
+                    .filter(|&&(n, _)| n != tid)
+                    .take(THREE_HOP_NEIGHBOR_CAP)
+                {
+                    let m1_neighbors = adj.get(m1).map(Vec::as_slice).unwrap_or(&[]);
+                    let mut examined = 0usize;
+                    for &(m2, h2) in m1_neighbors {
+                        if m2 == sid || m2 == m1 || m2 == tid {
+                            continue;
+                        }
+                        let Some(&h3) = target_neighbors.get(m2) else {
+                            continue;
+                        };
                         let overall = score_3_hop(h1 as f64, h2 as f64, h3 as f64, w);
-                        if overall > 0 {
-                            ranked.push(RankedPath {
-                                node_ids: vec![
-                                    sid.clone(),
-                                    m1.to_string(),
-                                    m2.to_string(),
-                                    tid.to_string(),
-                                ],
-                                hop_count: 3,
-                                overall_score: overall,
-                                strength: score_to_strength(overall),
-                                target_affiliation: target_entry.affiliation.clone(),
-                            });
+                        consider_candidate(
+                            overall,
+                            &[sid.as_str(), m1, m2, tid],
+                            &target_entry.affiliation,
+                        );
+                        examined += 1;
+                        if examined >= THREE_HOP_NEIGHBOR_CAP {
+                            break;
                         }
                     }
                 }
             }
         }
     }
-
-    ranked.sort_by(|a, b| {
-        b.overall_score
-            .cmp(&a.overall_score)
-            .then_with(|| a.hop_count.cmp(&b.hop_count))
-            .then_with(|| a.node_ids.cmp(&b.node_ids))
-    });
-    ranked.truncate(limit);
 
     let person_summary = |pid: &str| -> Value {
         match people.get(pid) {
@@ -1392,11 +1506,11 @@ mod tests {
 
         let paths = res["paths"].as_array().unwrap();
         assert_eq!(paths.len(), 2);
-        // Balanced path via Maya (61) must outrank bottlenecked path via Dan (34).
+        // Balanced path via Maya (61) must outrank bottlenecked path via Dan (42).
         assert_eq!(paths[0]["connectors"][0]["id"], "p-maya");
         assert_eq!(paths[0]["overallScore"], 61);
         assert_eq!(paths[1]["connectors"][0]["id"], "p-dan");
-        assert_eq!(paths[1]["overallScore"], 34);
+        assert_eq!(paths[1]["overallScore"], 42);
 
         // 3-hop path to Zoe via Maya -> Sarah.
         let res3 = intro_paths_as_of(
@@ -1417,8 +1531,9 @@ mod tests {
             paths3[0]["nodeIds"],
             json!(["p-self", "p-maya", "p-sarah", "p-zoe"])
         );
-        // 0.65 * cbrt(72 * 72 * 90) * (0.5 + 0.5 * (72/90)) = 0.65 * 77.56 * 0.9 = 45.37 -> 45
-        assert_eq!(paths3[0]["overallScore"], 45);
+        // 0.65 * (0.65 * cbrt(72 * 72 * 90) + 0.35 * 72) = 49.15 -> 49 (monotonic >= 47 for 72/72/72).
+        assert_eq!(paths3[0]["overallScore"], 49);
+        assert!(score_3_hop(72.0, 72.0, 90.0, 1.0) >= score_3_hop(72.0, 72.0, 72.0, 1.0));
     }
 
     #[test]

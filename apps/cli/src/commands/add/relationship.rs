@@ -85,6 +85,7 @@ pub(crate) fn resolve_active_person_id(conn: &Connection, raw: &str) -> Result<S
     if trimmed.is_empty() {
         return Err(CliError::Runtime("person reference cannot be blank".into()));
     }
+    let explicit_prefix = trimmed.strip_prefix("person:").is_some();
     let key = trimmed
         .strip_prefix("person:")
         .map(str::trim)
@@ -94,7 +95,7 @@ pub(crate) fn resolve_active_person_id(conn: &Connection, raw: &str) -> Result<S
             "invalid person reference '{raw}' (empty id)"
         )));
     }
-    if key.eq_ignore_ascii_case("self") {
+    if !explicit_prefix && key.eq_ignore_ascii_case("self") {
         return conn
             .query_row(
                 "SELECT id FROM people WHERE is_self = 1 AND archived_at IS NULL LIMIT 1",
@@ -116,32 +117,46 @@ pub(crate) fn resolve_active_person_id(conn: &Connection, raw: &str) -> Result<S
     {
         return Ok(id);
     }
+    if explicit_prefix {
+        return Err(CliError::NotFound(format!("person '{raw}' not found")));
+    }
     let lower = key.to_lowercase();
-    if let Some(id) = conn
-        .query_row(
-            "SELECT p.id
-             FROM people p
-             WHERE p.archived_at IS NULL
-               AND (
-                 lower(p.full_name) = ?1
-                 OR lower(COALESCE(p.preferred_name, '')) = ?1
-                 OR lower(COALESCE(p.primary_email, '')) = ?1
-                 OR EXISTS (
-                   SELECT 1 FROM person_emails pe
-                   WHERE pe.person_id = p.id AND pe.normalized_email = ?1
-                 )
-               )
-             ORDER BY (lower(p.full_name) = ?1) DESC,
-                      COALESCE(p.last_interaction_at, p.updated_at) DESC,
-                      p.updated_at DESC,
-                      p.id ASC
-             LIMIT 1",
-            params![&lower],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?
-    {
-        return Ok(id);
+    let mut exact_stmt = conn.prepare(
+        "SELECT p.id, p.full_name
+         FROM people p
+         WHERE p.archived_at IS NULL
+           AND (
+             lower(p.full_name) = ?1
+             OR lower(COALESCE(p.preferred_name, '')) = ?1
+             OR lower(COALESCE(p.primary_email, '')) = ?1
+             OR EXISTS (
+               SELECT 1 FROM person_emails pe
+               WHERE pe.person_id = p.id AND pe.normalized_email = ?1
+             )
+           )
+         ORDER BY (lower(p.full_name) = ?1) DESC,
+                  COALESCE(p.last_interaction_at, p.updated_at) DESC,
+                  p.updated_at DESC,
+                  p.id ASC
+         LIMIT 5",
+    )?;
+    let exact_matches: Vec<(String, String)> = exact_stmt
+        .query_map(params![&lower], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    if exact_matches.len() == 1 {
+        return Ok(exact_matches[0].0.clone());
+    }
+    if exact_matches.len() > 1 {
+        let choices = exact_matches
+            .iter()
+            .map(|(id, name)| format!("{name} ({id})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(CliError::Runtime(format!(
+            "ambiguous person reference '{raw}' matched multiple people: {choices}; specify by person:<id> or email"
+        )));
     }
     if let Some(id) = resolve_person_id_for_show(conn, key)? {
         let active: bool = conn.query_row(
@@ -304,58 +319,104 @@ pub fn add_relationship_value(
         }
     }
 
-    let resolved_from = resolve_active_person_id(conn, args.from)?;
-    let resolved_to = resolve_active_person_id(conn, args.to)?;
+    let explicit_direction = args.direction.is_some();
+    let started_on = normalize_optional(args.started_on);
+    let ended_on = normalize_optional(args.ended_on);
+    let notes = normalize_optional(args.notes);
+
+    let tx = conn.transaction()?;
+    let resolved_from = resolve_active_person_id(&tx, args.from)?;
+    let resolved_to = resolve_active_person_id(&tx, args.to)?;
     if resolved_from == resolved_to {
         return Err(CliError::Runtime(
             "cannot create a relationship from a person to themselves".into(),
         ));
     }
 
-    let (from_person_id, to_person_id) = if direction == "undirected" && resolved_from > resolved_to
-    {
-        (resolved_to, resolved_from)
-    } else {
-        (resolved_from, resolved_to)
-    };
+    let (mut from_person_id, mut to_person_id) =
+        if direction == "undirected" && resolved_from > resolved_to {
+            (resolved_to.clone(), resolved_from.clone())
+        } else {
+            (resolved_from.clone(), resolved_to.clone())
+        };
 
-    let resolved_source_id = source_id(conn, args.source_slug)?;
-    let started_on = normalize_optional(args.started_on);
-    let ended_on = normalize_optional(args.ended_on);
-    let notes = normalize_optional(args.notes);
-
-    let tx = conn.transaction()?;
+    let resolved_source_id = source_id(&tx, args.source_slug)?;
     let evidence_ref_id =
         resolve_evidence_ref_id(&tx, args.evidence, &from_person_id, &to_person_id, &kind)?;
 
-    let existing_id: Option<String> = tx
+    let existing: Option<(String, String, String, String)> = tx
         .query_row(
-            "SELECT id FROM person_relationships
+            "SELECT id, from_person_id, to_person_id, direction
+             FROM person_relationships
              WHERE from_person_id = ?1 AND to_person_id = ?2 AND kind = ?3
              LIMIT 1",
             params![&from_person_id, &to_person_id, &kind],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
 
-    // For undirected relationships, also detect a legacy reverse-ordered row so
-    // we canonicalize it in place instead of creating a duplicate.
-    let existing_id = match existing_id {
-        Some(id) => Some(id),
+    // For undirected relationships, also detect a legacy reverse-ordered
+    // undirected row (never matching a stored directed row). When direction was
+    // omitted, also detect a previously stored undirected row for a normally
+    // directed kind so omitted direction preserves the override.
+    let existing = match existing {
+        Some(row) => Some(row),
         None if direction == "undirected" => tx
             .query_row(
-                "SELECT id FROM person_relationships
-                 WHERE from_person_id = ?1 AND to_person_id = ?2 AND kind = ?3
+                "SELECT id, from_person_id, to_person_id, direction
+                 FROM person_relationships
+                 WHERE from_person_id = ?1
+                   AND to_person_id = ?2
+                   AND kind = ?3
+                   AND direction = 'undirected'
                  LIMIT 1",
                 params![&to_person_id, &from_person_id, &kind],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?,
+        None if !explicit_direction => {
+            let (canon_from, canon_to) = if resolved_from <= resolved_to {
+                (&resolved_from, &resolved_to)
+            } else {
+                (&resolved_to, &resolved_from)
+            };
+            tx.query_row(
+                "SELECT id, from_person_id, to_person_id, direction
+                 FROM person_relationships
+                 WHERE kind = ?3
+                   AND direction = 'undirected'
+                   AND (
+                     (from_person_id = ?1 AND to_person_id = ?2)
+                     OR (from_person_id = ?2 AND to_person_id = ?1)
+                   )
+                 LIMIT 1",
+                params![canon_from, canon_to, &kind],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()?
+        }
         None => None,
     };
 
-    let (id, created) = match existing_id {
-        Some(id) => {
+    let (id, created) = match existing {
+        Some((id, existing_from, existing_to, existing_direction)) => {
+            let effective_direction = if explicit_direction {
+                direction
+            } else {
+                existing_direction.as_str()
+            };
+            if effective_direction == "undirected" {
+                if resolved_from <= resolved_to {
+                    from_person_id = resolved_from;
+                    to_person_id = resolved_to;
+                } else {
+                    from_person_id = resolved_to;
+                    to_person_id = resolved_from;
+                }
+            } else if !explicit_direction {
+                from_person_id = existing_from;
+                to_person_id = existing_to;
+            }
             tx.execute(
                 "UPDATE person_relationships
                  SET from_person_id = ?2,
@@ -374,7 +435,7 @@ pub fn add_relationship_value(
                     &id,
                     &from_person_id,
                     &to_person_id,
-                    direction,
+                    effective_direction,
                     args.strength,
                     args.confidence,
                     started_on.as_deref(),

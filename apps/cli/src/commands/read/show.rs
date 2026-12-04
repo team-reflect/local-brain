@@ -380,41 +380,51 @@ fn fetch_person_relationships(conn: &Connection, person_id: &str) -> Result<Vec<
                            ELSE pr.from_person_id
                          END
          WHERE (pr.from_person_id = ?1 OR pr.to_person_id = ?1)
-           AND other.archived_at IS NULL
-         ORDER BY (pr.ended_on IS NOT NULL) ASC,
-                  COALESCE(pr.strength, 3) DESC,
-                  other.full_name ASC,
-                  pr.id ASC",
+           AND other.archived_at IS NULL",
     )?;
-    let rows = stmt.query_map(params![person_id], |row| {
-        let from_id: String = row.get(1)?;
-        let kind: String = row.get(5)?;
-        let direction: String = row.get(6)?;
-        let strength: Option<i64> = row.get(7)?;
-        let effective_strength = strength.unwrap_or_else(|| default_strength_for_kind(&kind));
-        let role = if direction == "undirected" {
-            "mutual"
-        } else if from_id == person_id {
-            "outgoing"
-        } else {
-            "incoming"
-        };
-        Ok(json!({
-            "id": row.get::<_, String>(0)?,
-            "otherPersonId": row.get::<_, String>(3)?,
-            "otherPersonName": row.get::<_, String>(4)?,
-            "kind": kind,
-            "direction": direction,
-            "role": role,
-            "strength": strength,
-            "effectiveStrength": effective_strength,
-            "confidence": row.get::<_, Option<f64>>(8)?,
-            "startedOn": row.get::<_, Option<String>>(9)?,
-            "endedOn": row.get::<_, Option<String>>(10)?,
-            "notes": row.get::<_, Option<String>>(11)?,
-        }))
-    })?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(CliError::from)
+    let mut sortable: Vec<(bool, i64, String, String, Value)> = stmt
+        .query_map(params![person_id], |row| {
+            let id: String = row.get(0)?;
+            let from_id: String = row.get(1)?;
+            let other_id: String = row.get(3)?;
+            let other_name: String = row.get(4)?;
+            let kind: String = row.get(5)?;
+            let direction: String = row.get(6)?;
+            let strength: Option<i64> = row.get(7)?;
+            let ended_on: Option<String> = row.get(10)?;
+            let effective_strength = strength.unwrap_or_else(|| default_strength_for_kind(&kind));
+            let role = if direction == "undirected" {
+                "mutual"
+            } else if from_id == person_id {
+                "outgoing"
+            } else {
+                "incoming"
+            };
+            let is_ended = ended_on.is_some();
+            let value = json!({
+                "id": id,
+                "otherPersonId": other_id,
+                "otherPersonName": other_name,
+                "kind": kind,
+                "direction": direction,
+                "role": role,
+                "strength": strength,
+                "effectiveStrength": effective_strength,
+                "confidence": row.get::<_, Option<f64>>(8)?,
+                "startedOn": row.get::<_, Option<String>>(9)?,
+                "endedOn": ended_on,
+                "notes": row.get::<_, Option<String>>(11)?,
+            });
+            Ok((is_ended, effective_strength, other_name, id, value))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    sortable.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.2.cmp(&b.2))
+            .then_with(|| a.3.cmp(&b.3))
+    });
+    Ok(sortable.into_iter().map(|(_, _, _, _, v)| v).collect())
 }
 
 fn fetch_organization(conn: &Connection, id: &str) -> Result<Option<Value>, CliError> {

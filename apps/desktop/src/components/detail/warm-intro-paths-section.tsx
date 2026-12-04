@@ -96,11 +96,22 @@ export function WarmIntroPathsSection({
 }: WarmIntroPathsSectionProps): ReactNode {
   const effectiveLimit = limit ?? (target.kind === 'organization' ? 6 : 4)
   const introQuery = useIntroPaths(target, { maxHops: 2, limit: effectiveLimit })
-  const paths = introQuery.data?.paths ?? []
-
-  if (paths.length === 0) return null
-
   const title = target.kind === 'organization' ? 'Ways in' : 'Warm intro paths'
+
+  if (introQuery.isError) {
+    return (
+      <Section title={title}>
+        <p role="alert" className="text-xs text-destructive">
+          {introQuery.error instanceof Error
+            ? introQuery.error.message
+            : 'Could not compute warm intro paths.'}
+        </p>
+      </Section>
+    )
+  }
+
+  const paths = introQuery.data?.paths ?? []
+  if (paths.length === 0) return null
 
   return (
     <Section title={title}>

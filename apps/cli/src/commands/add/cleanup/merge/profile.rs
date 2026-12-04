@@ -313,7 +313,7 @@ pub(super) fn move_person_relationships(
                    AND kind = ?3
                    AND (
                      (from_person_id = ?1 AND to_person_id = ?2)
-                     OR (?5 = 'undirected' AND from_person_id = ?2 AND to_person_id = ?1)
+                     OR (?5 = 'undirected' AND direction = 'undirected' AND from_person_id = ?2 AND to_person_id = ?1)
                    )
                  LIMIT 1",
                 params![&new_from, &new_to, &row.kind, &row.id, &row.direction],
@@ -337,9 +337,15 @@ pub(super) fn move_person_relationships(
             .optional()?;
 
         if let Some(target_row) = existing {
-            let merged_strength = match (target_row.strength, row.strength) {
-                (Some(a), Some(b)) => Some(a.max(b)),
-                (a, b) => a.or(b),
+            let default_str = crate::commands::add::default_strength_for_kind(&row.kind);
+            let target_eff = target_row.strength.unwrap_or(default_str);
+            let source_eff = row.strength.unwrap_or(default_str);
+            let merged_strength = if target_eff > source_eff {
+                target_row.strength
+            } else if source_eff > target_eff {
+                row.strength
+            } else {
+                target_row.strength.or(row.strength)
             };
             let merged_confidence = match (target_row.confidence, row.confidence) {
                 (Some(a), Some(b)) => Some(a.max(b)),

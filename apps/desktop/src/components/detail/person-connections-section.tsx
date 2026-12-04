@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   CANONICAL_RELATIONSHIP_KINDS,
   defaultStrengthForKind,
@@ -33,6 +33,8 @@ const STRENGTH_OPTIONS = [
 export interface PersonConnectionsSectionProps {
   personId: string
   personName?: string
+  /** True when rendering the user's own `self` dossier (suppresses "Mutual" badge). */
+  isSelf?: boolean
   onOpenPerson: (personId: string) => void
 }
 
@@ -66,6 +68,7 @@ function directionCue(
 export function PersonConnectionsSection({
   personId,
   personName,
+  isSelf = false,
   onOpenPerson,
 }: PersonConnectionsSectionProps): ReactNode {
   const [isAdding, setIsAdding] = useState(false)
@@ -73,9 +76,11 @@ export function PersonConnectionsSection({
   const [kind, setKind] = useState<CanonicalRelationshipKind>('friend')
   const [strengthInput, setStrengthInput] = useState('')
   const [notes, setNotes] = useState('')
+  const activePersonIdRef = useRef(personId)
+  activePersonIdRef.current = personId
 
   const relationshipsQuery = usePersonRelationships(personId)
-  const connectionsQuery = usePersonConnections(personId, { limit: 6 })
+  const connectionsQuery = usePersonConnections(personId, { limit: 6, excludeExplicit: true })
   const peopleQuery = usePeople({}, isAdding)
   const upsert = useUpsertPersonRelationship()
   const remove = useDeletePersonRelationship()
@@ -137,16 +142,19 @@ export function PersonConnectionsSection({
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
     if (!selectedPersonId) return
+    const submittedPersonId = personId
     try {
       await upsert.mutateAsync({
-        fromPersonId: personId,
+        fromPersonId: submittedPersonId,
         toPersonId: selectedPersonId,
         kind,
         strength: strengthInput === '' ? null : Number(strengthInput),
         notes: notes.trim() || null,
       })
-      resetForm()
-      setIsAdding(false)
+      if (activePersonIdRef.current === submittedPersonId) {
+        resetForm()
+        setIsAdding(false)
+      }
     } catch {
       // Mutation error state is rendered inline below.
     }
@@ -293,7 +301,10 @@ export function PersonConnectionsSection({
         >
           {explicitRelationships.map((rel) => {
             const direction = directionCue(rel, personName)
-            const isMutual = mutualPersonIds.has(rel.otherPersonId)
+            const isMutual =
+              !isSelf &&
+              ((rel.otherPersonStrength !== null && rel.otherPersonStrength > 0) ||
+                mutualPersonIds.has(rel.otherPersonId))
             const kindLabel = formatRelationshipKindLabel(rel.kind)
             const isDeleting = remove.isPending && remove.variables === rel.id
             return (
@@ -382,11 +393,23 @@ export function PersonConnectionsSection({
         </div>
       ) : null}
 
+      {relationshipsQuery.isError || connectionsQuery.isError ? (
+        <p role="alert" className="text-xs text-destructive">
+          {relationshipsQuery.error instanceof Error
+            ? relationshipsQuery.error.message
+            : connectionsQuery.error instanceof Error
+              ? connectionsQuery.error.message
+              : 'Could not load connections.'}
+        </p>
+      ) : null}
+
       {!isAdding &&
       explicitRelationships.length === 0 &&
       inferredConnections.length === 0 &&
       !relationshipsQuery.isLoading &&
-      !connectionsQuery.isLoading ? (
+      !connectionsQuery.isLoading &&
+      !relationshipsQuery.isError &&
+      !connectionsQuery.isError ? (
         <p className="text-xs text-muted-foreground">No connections recorded yet.</p>
       ) : null}
     </Section>

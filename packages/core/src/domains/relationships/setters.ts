@@ -32,49 +32,80 @@ export async function upsertPersonRelationship(
   const identity = options.databaseIdentity
   const readDb = identity ? dbForDatabase(identity) : db
 
-  const existing = await readDb
-    .selectFrom('personRelationships')
-    .selectAll()
-    .where('kind', '=', validated.kind)
-    .where((eb) =>
-      validated.direction === 'undirected'
-        ? eb.or([
+  const explicitDirection = input.direction !== undefined
+  const rawFrom = input.fromPersonId.trim()
+  const rawTo = input.toPersonId.trim()
+
+  const findExisting = async () => {
+    const exact = await readDb
+      .selectFrom('personRelationships')
+      .selectAll()
+      .where('kind', '=', validated.kind)
+      .where('fromPersonId', '=', validated.fromPersonId)
+      .where('toPersonId', '=', validated.toPersonId)
+      .executeTakeFirst()
+    if (exact) return exact
+
+    // If caller omitted direction, also check an existing undirected row stored
+    // under canonical order (e.g. a previously saved undirected `mentor`), or
+    // legacy reverse-ordered undirected rows. Never match a stored directed
+    // reverse row when upserting an undirected relationship.
+    if (validated.direction === 'undirected') {
+      return readDb
+        .selectFrom('personRelationships')
+        .selectAll()
+        .where('kind', '=', validated.kind)
+        .where('direction', '=', 'undirected')
+        .where('fromPersonId', '=', validated.toPersonId)
+        .where('toPersonId', '=', validated.fromPersonId)
+        .executeTakeFirst()
+    }
+
+    if (!explicitDirection) {
+      const canonical = canonicalizeRelationshipEndpoints(rawFrom, rawTo, 'undirected')
+      return readDb
+        .selectFrom('personRelationships')
+        .selectAll()
+        .where('kind', '=', validated.kind)
+        .where('direction', '=', 'undirected')
+        .where((eb) =>
+          eb.or([
             eb.and([
-              eb('fromPersonId', '=', validated.fromPersonId),
-              eb('toPersonId', '=', validated.toPersonId),
+              eb('fromPersonId', '=', canonical.fromPersonId),
+              eb('toPersonId', '=', canonical.toPersonId),
             ]),
             eb.and([
-              eb('fromPersonId', '=', validated.toPersonId),
-              eb('toPersonId', '=', validated.fromPersonId),
+              eb('fromPersonId', '=', canonical.toPersonId),
+              eb('toPersonId', '=', canonical.fromPersonId),
             ]),
-          ])
-        : eb.and([
-            eb('fromPersonId', '=', validated.fromPersonId),
-            eb('toPersonId', '=', validated.toPersonId),
           ]),
-    )
-    .executeTakeFirst()
+        )
+        .executeTakeFirst()
+    }
 
-  const now = nowIso()
+    return undefined
+  }
 
-  if (existing) {
-    const updateValues: {
-      fromPersonId: string
-      toPersonId: string
-      direction: string
-      strength?: number | null
-      confidence?: number | null
-      startedOn?: string | null
-      endedOn?: string | null
-      notes?: string | null
-      evidenceRefId?: string | null
-      sourceId?: string | null
-      updatedAt: string
-    } = {
-      fromPersonId: validated.fromPersonId,
-      toPersonId: validated.toPersonId,
-      direction: validated.direction,
-      updatedAt: now,
+  const updateExistingRow = async (
+    existing: Awaited<ReturnType<typeof findExisting>> & object,
+  ): Promise<PersonRelationship> => {
+    const effectiveDirection = explicitDirection
+      ? validated.direction
+      : existing.direction === 'directed'
+        ? 'directed'
+        : 'undirected'
+    const endpoints =
+      effectiveDirection === 'undirected'
+        ? canonicalizeRelationshipEndpoints(rawFrom, rawTo, 'undirected')
+        : explicitDirection
+          ? { fromPersonId: validated.fromPersonId, toPersonId: validated.toPersonId }
+          : { fromPersonId: existing.fromPersonId, toPersonId: existing.toPersonId }
+
+    const updateValues: Updateable<PersonRelationships> = {
+      fromPersonId: endpoints.fromPersonId,
+      toPersonId: endpoints.toPersonId,
+      direction: effectiveDirection,
+      updatedAt: nowIso(),
     }
     if (input.strength !== undefined) updateValues.strength = validated.strength
     if (input.confidence !== undefined) updateValues.confidence = validated.confidence
@@ -96,26 +127,41 @@ export async function upsertPersonRelationship(
     return updated
   }
 
+  const existing = await findExisting()
+  if (existing) {
+    return updateExistingRow(existing)
+  }
+
+  const now = nowIso()
   const id = newId()
-  await execute(
-    db.insertInto('personRelationships').values({
-      id,
-      fromPersonId: validated.fromPersonId,
-      toPersonId: validated.toPersonId,
-      kind: validated.kind,
-      direction: validated.direction,
-      strength: validated.strength,
-      confidence: validated.confidence,
-      startedOn: validated.startedOn,
-      endedOn: validated.endedOn,
-      notes: validated.notes,
-      evidenceRefId: validated.evidenceRefId,
-      sourceId: validated.sourceId,
-      createdAt: now,
-      updatedAt: now,
-    }),
-    identity,
-  )
+  try {
+    await execute(
+      db.insertInto('personRelationships').values({
+        id,
+        fromPersonId: validated.fromPersonId,
+        toPersonId: validated.toPersonId,
+        kind: validated.kind,
+        direction: validated.direction,
+        strength: validated.strength,
+        confidence: validated.confidence,
+        startedOn: validated.startedOn,
+        endedOn: validated.endedOn,
+        notes: validated.notes,
+        evidenceRefId: validated.evidenceRefId,
+        sourceId: validated.sourceId,
+        createdAt: now,
+        updatedAt: now,
+      }),
+      identity,
+    )
+  } catch (error) {
+    // Handle concurrent insert races on the unique key by re-reading and updating.
+    const raced = await findExisting()
+    if (raced) {
+      return updateExistingRow(raced)
+    }
+    throw error
+  }
 
   const created = await getPersonRelationship(id, identity)
   if (!created) {

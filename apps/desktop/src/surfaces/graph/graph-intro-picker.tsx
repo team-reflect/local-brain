@@ -34,9 +34,11 @@ export function GraphIntroPicker({
 
     filtered.sort((a, b) => {
       if (trimmed) {
-        const aPrefix = a.label.toLowerCase().startsWith(trimmed) ? 0 : 1
-        const bPrefix = b.label.toLowerCase().startsWith(trimmed) ? 0 : 1
-        if (aPrefix !== bPrefix) return aPrefix - bPrefix
+        const aLower = a.label.toLowerCase()
+        const bLower = b.label.toLowerCase()
+        const aRank = aLower === trimmed ? 0 : aLower.startsWith(trimmed) ? 1 : 2
+        const bRank = bLower === trimmed ? 0 : bLower.startsWith(trimmed) ? 1 : 2
+        if (aRank !== bRank) return aRank - bRank
       }
       const kindDiff = (a.kind === 'person' ? 0 : 1) - (b.kind === 'person' ? 0 : 1)
       if (kindDiff !== 0) return kindDiff
@@ -144,12 +146,25 @@ export function GraphIntroPicker({
               setActiveIndex(0)
             }}
             onKeyDown={handleKeyDown}
+            role="combobox"
+            aria-expanded={open}
+            aria-controls="graph-intro-target-listbox"
+            aria-activedescendant={
+              matches[clampedIndex]
+                ? `graph-intro-opt-${matches[clampedIndex]!.kind}-${matches[clampedIndex]!.id}`
+                : undefined
+            }
             placeholder="Search person or organization…"
             aria-label="Search intro target"
             className="lb-glass-input h-7 w-full rounded-lg pl-8 pr-2 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/20"
           />
         </div>
-        <div role="listbox" aria-label="Intro path targets" className="flex max-h-56 flex-col overflow-y-auto">
+        <div
+          id="graph-intro-target-listbox"
+          role="listbox"
+          aria-label="Intro path targets"
+          className="flex max-h-56 flex-col overflow-y-auto"
+        >
           {matches.length === 0 ? (
             <p className="px-2.5 py-2 text-xs text-muted-foreground">No matching people or organizations</p>
           ) : (
@@ -162,9 +177,10 @@ export function GraphIntroPicker({
               return (
                 <button
                   key={`${node.kind}-${node.id}`}
+                  id={`graph-intro-opt-${node.kind}-${node.id}`}
                   type="button"
                   role="option"
-                  aria-selected={highlighted || isCurrent}
+                  aria-selected={isCurrent}
                   onClick={() => choose(node)}
                   className={cn(
                     'flex w-full cursor-default select-none items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors',

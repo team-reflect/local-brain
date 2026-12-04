@@ -157,9 +157,9 @@ describe('PersonConnectionsSection', () => {
     expect(screen.getByText('Introduced at the Royal Society')).toBeDefined()
     expect(screen.getByRole('img', { name: 'Relationship strength 5 of 5' })).toBeDefined()
 
-    // Inferred / mutual connection details
+    // Inferred / mutual connection details (both explicit Grace with strength 4 and inferred Alan show Mutual)
     expect(screen.getByRole('button', { name: 'Alan Turing' })).toBeDefined()
-    expect(screen.getByText('Mutual')).toBeDefined()
+    expect(screen.getAllByText('Mutual')).toHaveLength(2)
     expect(screen.getByText('3 shared meetings · Bletchley Park')).toBeDefined()
 
     // Clicking a counterparty or inferred connection opens their dossier.

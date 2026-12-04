@@ -149,6 +149,12 @@ function bestOrgRelation(
   return best
 }
 
+function parseTimestampMs(value: string | null): number | null {
+  if (value === null) return null
+  const ms = Date.parse(value)
+  return Number.isNaN(ms) ? null : ms
+}
+
 function recordInteractionPair(
   acc: PairAccumulator,
   interaction: { id: string; title: string | null; occurredAt: string | null },
@@ -163,10 +169,18 @@ function recordInteractionPair(
 
   const incomingAt = interaction.occurredAt
   const currentAt = acc.latestInteractionOccurredAt
+  const incomingMs = parseTimestampMs(incomingAt)
+  const currentMs = parseTimestampMs(currentAt)
   const isNewer =
     acc.latestInteractionId === null ||
-    (incomingAt !== null && (currentAt === null || incomingAt > currentAt)) ||
-    (incomingAt === currentAt && interaction.id > acc.latestInteractionId)
+    (incomingMs !== null && currentMs !== null
+      ? incomingMs > currentMs || (incomingMs === currentMs && interaction.id > acc.latestInteractionId)
+      : incomingAt !== null && currentAt === null
+        ? true
+        : incomingAt === null && currentAt === null
+          ? interaction.id > acc.latestInteractionId
+          : incomingAt !== null && currentAt !== null &&
+            (incomingAt > currentAt || (incomingAt === currentAt && interaction.id > acc.latestInteractionId)))
   if (isNewer) {
     acc.latestInteractionId = interaction.id
     acc.latestInteractionTitle = interaction.title
@@ -174,7 +188,7 @@ function recordInteractionPair(
   }
 }
 
-function loadRawFriendGraphRows(asOf: string) {
+function loadRawFriendGraphRows() {
   return Promise.all([
     db
       .selectFrom('people')
@@ -189,13 +203,11 @@ function loadRawFriendGraphRows(asOf: string) {
     db
       .selectFrom('interactions')
       .where('archivedAt', 'is', null)
-      .where((eb) => eb.or([eb('occurredAt', 'is', null), eb('occurredAt', '<=', asOf)]))
       .select(['id', 'title', 'occurredAt'])
       .execute(),
     db
       .selectFrom('interactionParticipants')
-      .where('personId', 'is not', null)
-      .select(['interactionId', 'personId'])
+      .select(['id', 'interactionId', 'personId'])
       .execute(),
     db.selectFrom('organizations').where('archivedAt', 'is', null).select(['id', 'name']).execute(),
     db
@@ -232,7 +244,7 @@ export async function buildFriendGraph(asOf = nowIso()): Promise<FriendGraph> {
     projectRows,
     projectPeopleRows,
     openTaskPersonRows,
-  ] = await loadRawFriendGraphRows(asOf)
+  ] = await loadRawFriendGraphRows()
 
   const peopleWithOpenTasks = new Set(openTaskPersonRows.map((row) => row.personId))
 
@@ -288,27 +300,55 @@ export async function buildFriendGraph(asOf = nowIso()): Promise<FriendGraph> {
     }
   }
 
-  const interactionById = new Map(interactionRows.map((row) => [row.id, row]))
-  const participantsByInteraction = new Map<string, Set<string>>()
-  for (const row of participantRows) {
-    if (row.personId === null || !interactionById.has(row.interactionId) || !peopleById.has(row.personId)) {
-      continue
+  const asOfMs = parseTimestampMs(asOf)
+  const interactionById = new Map<string, (typeof interactionRows)[number]>()
+  for (const row of interactionRows) {
+    if (row.occurredAt !== null) {
+      const occurredMs = parseTimestampMs(row.occurredAt)
+      if (occurredMs !== null && asOfMs !== null) {
+        if (occurredMs > asOfMs) continue
+      } else if (row.occurredAt > asOf) {
+        continue
+      }
     }
-    const set = participantsByInteraction.get(row.interactionId) ?? new Set<string>()
-    set.add(row.personId)
-    participantsByInteraction.set(row.interactionId, set)
+    interactionById.set(row.id, row)
   }
 
-  for (const [interactionId, participantSet] of participantsByInteraction) {
+  // Count ALL distinct participant rows (including unlinked and archived
+  // attendees) before applying the >20 broadcast cutoff, size weighting, and
+  // single-participant implicit-self rule so archiving/unlinked rows cannot
+  // shrink a broadcast into a small group or manufacture fake 1:1 self ties.
+  const totalParticipantsByInteraction = new Map<string, Set<string>>()
+  const activeParticipantsByInteraction = new Map<string, Set<string>>()
+  for (const row of participantRows) {
+    if (!interactionById.has(row.interactionId)) continue
+    const totalSet = totalParticipantsByInteraction.get(row.interactionId) ?? new Set<string>()
+    totalSet.add(row.personId !== null ? `p:${row.personId}` : `u:${row.id}`)
+    totalParticipantsByInteraction.set(row.interactionId, totalSet)
+
+    if (row.personId !== null && peopleById.has(row.personId)) {
+      const activeSet = activeParticipantsByInteraction.get(row.interactionId) ?? new Set<string>()
+      activeSet.add(row.personId)
+      activeParticipantsByInteraction.set(row.interactionId, activeSet)
+    }
+  }
+
+  for (const [interactionId, totalSet] of totalParticipantsByInteraction) {
     const interaction = interactionById.get(interactionId)
     if (!interaction) continue
-    const people = [...participantSet]
-    if (people.length === 1 && selfId !== null && people[0] !== selfId) {
-      recordInteractionPair(getOrCreatePair(pairs, selfId, people[0]!), interaction, 2, asOf)
-    } else if (people.length >= 2 && people.length <= MAX_TIE_INTERACTION_PARTICIPANTS) {
-      for (let i = 0; i < people.length; i += 1) {
-        for (let j = i + 1; j < people.length; j += 1) {
-          recordInteractionPair(getOrCreatePair(pairs, people[i]!, people[j]!), interaction, people.length, asOf)
+    const totalCount = totalSet.size
+    const activePeople = [...(activeParticipantsByInteraction.get(interactionId) ?? [])]
+    if (totalCount === 1 && activePeople.length === 1 && selfId !== null && activePeople[0] !== selfId) {
+      recordInteractionPair(getOrCreatePair(pairs, selfId, activePeople[0]!), interaction, 2, asOf)
+    } else if (totalCount >= 2 && totalCount <= MAX_TIE_INTERACTION_PARTICIPANTS) {
+      for (let i = 0; i < activePeople.length; i += 1) {
+        for (let j = i + 1; j < activePeople.length; j += 1) {
+          recordInteractionPair(
+            getOrCreatePair(pairs, activePeople[i]!, activePeople[j]!),
+            interaction,
+            totalCount,
+            asOf,
+          )
         }
       }
     }

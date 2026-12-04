@@ -73,6 +73,8 @@ describe('person relationship validators', () => {
     expect(defaultStrengthForKind('reports_to')).toBe(3)
     expect(defaultStrengthForKind('introduced_by')).toBe(3)
     expect(defaultStrengthForKind('custom_kind')).toBe(3)
+    expect(defaultStrengthForKind('constructor')).toBe(3)
+    expect(defaultStrengthForKind('toString')).toBe(3)
     expect(defaultStrengthForKind('knows')).toBe(2)
 
     expect(effectiveRelationshipStrength('friend', null)).toBe(4)

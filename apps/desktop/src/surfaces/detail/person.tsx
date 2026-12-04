@@ -166,6 +166,7 @@ export function PersonDetail({ id }: { id: string }): ReactNode {
             <PersonConnectionsSection
               personId={id}
               personName={p.fullName}
+              isSelf={Boolean(p.isSelf)}
               onOpenPerson={(personId) => openInspector({ kind: 'person', id: personId })}
             />
 
