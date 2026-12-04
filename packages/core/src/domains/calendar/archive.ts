@@ -176,13 +176,13 @@ export async function archiveCompletedCalendarEvents(
 
   if (eligible.length === 0) {
     if (hadPersistedPending) {
-      const recomputed = await drainPendingRelationshipRecomputes(
+      await drainPendingRelationshipRecomputes(
         new Set(persistedPendingIds),
         true,
         identity,
         nowIsoStr,
+        options.onRelationshipsRecomputed,
       )
-      if (recomputed > 0) options.onRelationshipsRecomputed?.(recomputed)
     }
     return emptyResult('archived', completed.length, skippedNoise, 0)
   }
@@ -249,13 +249,13 @@ export async function archiveCompletedCalendarEvents(
 
   if (toArchive.length === 0) {
     if (hadPersistedPending) {
-      const recomputed = await drainPendingRelationshipRecomputes(
+      await drainPendingRelationshipRecomputes(
         new Set(persistedPendingIds),
         true,
         identity,
         nowIsoStr,
+        options.onRelationshipsRecomputed,
       )
-      if (recomputed > 0) options.onRelationshipsRecomputed?.(recomputed)
     }
     return emptyResult('archived', completed.length, skippedNoise, skippedDuplicate)
   }
@@ -385,13 +385,13 @@ export async function archiveCompletedCalendarEvents(
   const isStaleLoopError = hasLoopError && isAppError(loopError) && loopError.kind === 'stale'
   if (!isStaleLoopError && (touchedPersonIds.size > 0 || hadPersistedPending)) {
     try {
-      const recomputed = await drainPendingRelationshipRecomputes(
+      await drainPendingRelationshipRecomputes(
         touchedPersonIds,
         hadPersistedPending,
         identity,
         nowIsoStr,
+        options.onRelationshipsRecomputed,
       )
-      if (recomputed > 0) options.onRelationshipsRecomputed?.(recomputed)
     } catch (recomputeError) {
       if (!hasLoopError) throw recomputeError
     }

@@ -60,40 +60,47 @@ export async function drainPendingRelationshipRecomputes(
   hadPersistedPending: boolean,
   identity: DatabaseIdentity,
   asOf: string,
+  onRelationshipsRecomputed?: (count: number) => void,
 ): Promise<number> {
   const remaining = new Set(personIds)
   let recomputedCount = 0
   let hasError = false
   let firstError: unknown
 
-  for (const personId of personIds) {
-    try {
-      await recomputeRelationshipIntelligence(personId, { databaseIdentity: identity, asOf })
-      remaining.delete(personId)
-      recomputedCount += 1
-    } catch (error) {
-      if (isAppError(error) && error.kind === 'stale') {
-        throw error
-      }
-      if (!hasError) {
-        hasError = true
-        firstError = error
+  try {
+    for (const personId of personIds) {
+      try {
+        await recomputeRelationshipIntelligence(personId, { databaseIdentity: identity, asOf })
+        remaining.delete(personId)
+        recomputedCount += 1
+      } catch (error) {
+        if (isAppError(error) && error.kind === 'stale') {
+          throw error
+        }
+        if (!hasError) {
+          hasError = true
+          firstError = error
+        }
       }
     }
-  }
 
-  if (remaining.size > 0) {
-    try {
-      await writePendingRecomputePersonIds([...remaining], identity)
-    } catch {
-      // Best-effort persistence; preserve the original recompute failure.
+    if (remaining.size > 0) {
+      try {
+        await writePendingRecomputePersonIds([...remaining], identity)
+      } catch {
+        // Best-effort persistence; preserve the original recompute failure.
+      }
+    } else if (hadPersistedPending) {
+      await writePendingRecomputePersonIds([], identity)
     }
-  } else if (hadPersistedPending) {
-    await writePendingRecomputePersonIds([], identity)
-  }
 
-  if (hasError) {
-    throw firstError
+    if (hasError) {
+      throw firstError
+    }
+    return recomputedCount
+  } finally {
+    if (recomputedCount > 0) {
+      onRelationshipsRecomputed?.(recomputedCount)
+    }
   }
-  return recomputedCount
 }
