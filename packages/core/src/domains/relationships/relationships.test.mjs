@@ -387,6 +387,7 @@ describe('warm-intro pathfinding & person connections (real SQLite)', () => {
       direction: 'undirected',
       strength: 5,
       notes: 'Best friend',
+      endedOn: null,
     })
     expect(relEdges).toContainEqual({
       source: 'alice',
@@ -397,6 +398,7 @@ describe('warm-intro pathfinding & person connections (real SQLite)', () => {
       direction: 'directed',
       strength: 4,
       notes: null,
+      endedOn: null,
     })
   })
 })

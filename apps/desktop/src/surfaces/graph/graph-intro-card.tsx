@@ -9,6 +9,7 @@ import { cn } from '../../lib/utils'
 export interface GraphIntroCardProps {
   target: IntroTarget
   targetLabel: string
+  selfId?: string | null
   result: IntroPathResult | undefined
   isLoading: boolean
   isError: boolean
@@ -29,6 +30,7 @@ function summarizeHopEvidence(path: IntroPath): string {
 export function GraphIntroCard({
   target,
   targetLabel,
+  selfId,
   result,
   isLoading,
   isError,
@@ -38,6 +40,7 @@ export function GraphIntroCard({
   onClear,
 }: GraphIntroCardProps): ReactNode {
   const paths = result?.paths ?? []
+  const missingSelf = selfId === null && result?.selfId === null
 
   return (
     <aside
@@ -76,7 +79,9 @@ export function GraphIntroCard({
           <p className="px-2 py-3 text-xs text-destructive">Could not compute intro paths.</p>
         ) : paths.length === 0 ? (
           <p className="px-2 py-3 text-xs text-muted-foreground">
-            No warm intro paths found within 2 hops.
+            {missingSelf
+              ? 'Set your self profile to trace warm intro paths.'
+              : 'No warm intro paths found within 2 hops.'}
           </p>
         ) : (
           <ul className="flex flex-col gap-1">
@@ -84,77 +89,69 @@ export function GraphIntroCard({
               const active = index === selectedPathIndex
               const evidence = summarizeHopEvidence(path)
               return (
-                <li key={path.nodeIds.join('->')}>
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    aria-pressed={active}
-                    onClick={() => onSelectPath(index)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault()
-                        onSelectPath(index)
-                      }
-                    }}
-                    className={cn(
-                      'flex flex-col gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors',
-                      active
-                        ? 'border-primary/35 bg-accent/55'
-                        : 'border-transparent hover:bg-foreground/[0.04]',
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 flex-wrap items-center gap-1 text-xs font-medium text-foreground">
-                        <span className="text-muted-foreground">You</span>
-                        {path.connectors.map((connector) => (
-                          <span key={connector.id} className="inline-flex items-center gap-1">
-                            <ArrowRight aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-                            <button
-                              type="button"
-                              onClick={(event) => {
-                                event.stopPropagation()
-                                onOpenPerson(connector.id)
-                              }}
-                              className="cursor-pointer truncate text-foreground underline-offset-2 hover:text-primary hover:underline"
-                            >
-                              {connector.name}
-                            </button>
-                          </span>
-                        ))}
-                        <ArrowRight aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-                        <button
-                          type="button"
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            onOpenPerson(path.targetPerson.id)
-                          }}
-                          className="cursor-pointer truncate text-foreground underline-offset-2 hover:text-primary hover:underline"
-                        >
-                          {path.targetPerson.name}
-                        </button>
-                      </div>
-                      <StrengthMeter strength={path.strength} className="shrink-0" />
+                <li
+                  key={path.nodeIds.join('->')}
+                  className={cn(
+                    'flex flex-col gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors',
+                    active
+                      ? 'border-primary/35 bg-accent/55'
+                      : 'border-transparent hover:bg-foreground/[0.04]',
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1 text-xs font-medium text-foreground">
+                      <span className="text-muted-foreground">You</span>
+                      {path.connectors.map((connector) => (
+                        <span key={connector.id} className="inline-flex items-center gap-1">
+                          <ArrowRight aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                          <button
+                            type="button"
+                            onClick={() => onOpenPerson(connector.id)}
+                            className="cursor-pointer truncate text-foreground underline-offset-2 hover:text-primary hover:underline"
+                          >
+                            {connector.name}
+                          </button>
+                        </span>
+                      ))}
+                      <ArrowRight aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                      <button
+                        type="button"
+                        onClick={() => onOpenPerson(path.targetPerson.id)}
+                        className="cursor-pointer truncate text-foreground underline-offset-2 hover:text-primary hover:underline"
+                      >
+                        {path.targetPerson.name}
+                      </button>
                     </div>
-
-                    {path.targetAffiliation ? (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {path.targetAffiliation.title ? (
-                          <span className="truncate text-[11px] text-muted-foreground">
-                            {path.targetAffiliation.title}
-                          </span>
-                        ) : null}
-                        <Badge tone={path.targetAffiliation.isCurrent ? 'accent' : 'neutral'}>
-                          {path.targetAffiliation.isCurrent ? 'Current' : 'Alumni'}
-                        </Badge>
-                      </div>
-                    ) : null}
-
-                    {evidence ? (
-                      <p className={cn(metaText, 'line-clamp-2 text-[10px] leading-snug')}>
-                        {evidence}
-                      </p>
-                    ) : null}
+                    <button
+                      type="button"
+                      aria-pressed={active}
+                      aria-label={`Highlight intro path ${index + 1} on graph`}
+                      title={active ? 'Highlighted on graph' : 'Highlight path on graph'}
+                      onClick={() => onSelectPath(index)}
+                      className="inline-flex shrink-0 cursor-default items-center rounded px-1 py-0.5 hover:bg-foreground/[0.06]"
+                    >
+                      <StrengthMeter strength={path.strength} className="shrink-0" />
+                    </button>
                   </div>
+
+                  {path.targetAffiliation ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {path.targetAffiliation.title ? (
+                        <span className="truncate text-[11px] text-muted-foreground">
+                          {path.targetAffiliation.title}
+                        </span>
+                      ) : null}
+                      <Badge tone={path.targetAffiliation.isCurrent ? 'accent' : 'neutral'}>
+                        {path.targetAffiliation.isCurrent ? 'Current' : 'Alumni'}
+                      </Badge>
+                    </div>
+                  ) : null}
+
+                  {evidence ? (
+                    <p className={cn(metaText, 'line-clamp-2 text-[10px] leading-snug')}>
+                      {evidence}
+                    </p>
+                  ) : null}
                 </li>
               )
             })}

@@ -1,3 +1,5 @@
+import type { Updateable } from 'kysely'
+import type { PersonRelationships } from '@local-brain/db'
 import { db, dbForDatabase } from '../../db/client'
 import { execute } from '../../db/commands'
 import { newId } from '../../db/id'
@@ -134,7 +136,7 @@ export async function updatePersonRelationship(
 ): Promise<number> {
   const clean = validatePersonRelationshipPatch(patch)
   const identity = options.databaseIdentity
-  const values: Record<string, unknown> = { ...clean, updatedAt: nowIso() }
+  const values: Updateable<PersonRelationships> = { ...clean, updatedAt: nowIso() }
 
   if (clean.direction === 'undirected') {
     const existing = await getPersonRelationship(id, identity)
@@ -144,12 +146,12 @@ export async function updatePersonRelationship(
       existing.toPersonId,
       'undirected',
     )
-    values['fromPersonId'] = endpoints.fromPersonId
-    values['toPersonId'] = endpoints.toPersonId
+    values.fromPersonId = endpoints.fromPersonId
+    values.toPersonId = endpoints.toPersonId
   }
 
   return execute(
-    db.updateTable('personRelationships').set(values as never).where('id', '=', id),
+    db.updateTable('personRelationships').set(values).where('id', '=', id),
     identity,
   )
 }

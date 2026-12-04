@@ -69,6 +69,8 @@ export interface GraphEdge {
   strength?: number
   /** For `relationship` edges: optional notes describing the relationship. */
   notes?: string | null
+  /** For `relationship` edges: optional end date when the relationship has ended. */
+  endedOn?: string | null
 }
 
 export interface Graph {
@@ -322,7 +324,16 @@ export async function getGraph(): Promise<Graph> {
       db.selectFrom('memoryLinks').select(['memoryId', 'recordType', 'recordId']).execute(),
       db
         .selectFrom('personRelationships')
-        .select(['id', 'fromPersonId', 'toPersonId', 'kind', 'direction', 'strength', 'notes'])
+        .select([
+          'id',
+          'fromPersonId',
+          'toPersonId',
+          'kind',
+          'direction',
+          'strength',
+          'notes',
+          'endedOn',
+        ])
         .orderBy('updatedAt', 'desc')
         .orderBy('id', 'asc')
         .execute(),
@@ -349,6 +360,7 @@ export async function getGraph(): Promise<Graph> {
         direction: row.direction === 'directed' ? 'directed' : 'undirected',
         strength: effectiveRelationshipStrength(row.kind, row.strength),
         notes: row.notes,
+        endedOn: row.endedOn,
       })
     }
   }

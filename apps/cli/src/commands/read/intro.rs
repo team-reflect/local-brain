@@ -35,6 +35,8 @@ struct PersonNode {
     full_name: String,
     headline: Option<String>,
     is_self: bool,
+    current_organization_id: Option<String>,
+    current_title: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -133,11 +135,11 @@ fn interaction_size_weight(participant_count: usize) -> f64 {
 }
 
 fn interaction_recency_multiplier(days_ago: Option<f64>) -> f64 {
-    match days_ago {
-        Some(d) if d <= 30.0 => 1.0,
-        Some(d) if d <= 90.0 => 0.8,
-        Some(d) if d <= 180.0 => 0.6,
-        Some(d) if d <= 365.0 => 0.4,
+    match days_ago.map(|d| d.max(0.0).floor() as i64) {
+        Some(d) if d <= 30 => 1.0,
+        Some(d) if d <= 90 => 0.8,
+        Some(d) if d <= 180 => 0.6,
+        Some(d) if d <= 365 => 0.4,
         _ => 0.25,
     }
 }
@@ -481,7 +483,7 @@ fn load_tie_graph(conn: &Connection, as_of: &str) -> Result<TieGraph, CliError> 
     let mut self_id: Option<String> = None;
     {
         let mut stmt = conn.prepare(
-            "SELECT id, full_name, headline, is_self
+            "SELECT id, full_name, headline, is_self, current_organization_id, current_title
              FROM people
              WHERE archived_at IS NULL",
         )?;
@@ -491,6 +493,8 @@ fn load_tie_graph(conn: &Connection, as_of: &str) -> Result<TieGraph, CliError> 
                 full_name: row.get(1)?,
                 headline: row.get(2)?,
                 is_self: row.get::<_, i64>(3)? == 1,
+                current_organization_id: row.get(4)?,
+                current_title: row.get(5)?,
             })
         })?;
         for row in rows {
@@ -687,7 +691,21 @@ fn load_tie_graph(conn: &Connection, as_of: &str) -> Result<TieGraph, CliError> 
         }
     }
 
-    // 5. Shared organizations (`affiliations` joined with active `organizations`).
+    // 5. Shared organizations (`affiliations` + `people.current_organization_id`
+    // fallback joined with active `organizations`).
+    let mut active_org_names: HashMap<String, String> = HashMap::new();
+    {
+        let mut stmt =
+            conn.prepare("SELECT id, name FROM organizations WHERE archived_at IS NULL")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (oid, name) = row?;
+            active_org_names.insert(oid, name);
+        }
+    }
+
     let mut affiliations_by_org: HashMap<String, HashMap<String, Vec<AffiliationRecord>>> =
         HashMap::new();
     {
@@ -699,14 +717,16 @@ fn load_tie_graph(conn: &Connection, as_of: &str) -> Result<TieGraph, CliError> 
              WHERE o.archived_at IS NULL",
         )?;
         let rows = stmt.query_map([], |row| {
+            let ended_on: Option<String> = row.get(5)?;
+            let is_current = row.get::<_, i64>(3)? == 1 && ended_on.is_none();
             Ok((
                 row.get::<_, String>(0)?,
                 AffiliationRecord {
                     organization_id: row.get(1)?,
                     organization_name: row.get(2)?,
-                    is_current: row.get::<_, i64>(3)? == 1,
+                    is_current,
                     started_on: row.get(4)?,
-                    ended_on: row.get(5)?,
+                    ended_on,
                 },
             ))
         })?;
@@ -721,6 +741,31 @@ fn load_tie_graph(conn: &Connection, as_of: &str) -> Result<TieGraph, CliError> 
                 .entry(pid)
                 .or_default()
                 .push(aff);
+        }
+    }
+
+    // Synthesize a current tenure from `people.current_organization_id` when
+    // no explicit `affiliations` row exists for that (person, org) pair,
+    // matching TypeScript `buildFriendGraph`.
+    for person in people.values() {
+        let Some(org_id) = person.current_organization_id.as_deref() else {
+            continue;
+        };
+        let Some(org_name) = active_org_names.get(org_id) else {
+            continue;
+        };
+        let by_person = affiliations_by_org.entry(org_id.to_string()).or_default();
+        if !by_person.contains_key(&person.id) {
+            by_person
+                .entry(person.id.clone())
+                .or_default()
+                .push(AffiliationRecord {
+                    organization_id: org_id.to_string(),
+                    organization_name: org_name.clone(),
+                    is_current: true,
+                    started_on: None,
+                    ended_on: None,
+                });
         }
     }
 
@@ -856,17 +901,22 @@ fn load_org_targets(
     self_id: Option<&str>,
 ) -> Result<Vec<TargetEntry>, CliError> {
     let mut stmt = conn.prepare(
-        "SELECT person_id, title, role, is_current
+        "SELECT person_id, title, role, is_current, ended_on
          FROM affiliations
          WHERE organization_id = ?1
-         ORDER BY is_current DESC, updated_at DESC, id ASC",
+         ORDER BY CASE WHEN is_current = 1 AND ended_on IS NULL THEN 1 ELSE 0 END DESC,
+                  is_primary DESC,
+                  COALESCE(started_on, '') DESC,
+                  id ASC",
     )?;
     let rows = stmt.query_map(params![org_id], |row| {
+        let ended_on: Option<String> = row.get(4)?;
+        let is_current = row.get::<_, i64>(3)? == 1 && ended_on.is_none();
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, Option<String>>(1)?,
             row.get::<_, Option<String>>(2)?,
-            row.get::<_, i64>(3)? == 1,
+            is_current,
         ))
     })?;
     let mut seen: HashSet<String> = HashSet::new();
@@ -889,6 +939,33 @@ fn load_org_targets(
             }),
         });
     }
+
+    // Fallback: include active non-self people linked only via
+    // `people.current_organization_id` (matching TypeScript `findIntroPaths`).
+    let mut fallback_people: Vec<&PersonNode> = people
+        .values()
+        .filter(|person| {
+            self_id != Some(person.id.as_str())
+                && person.current_organization_id.as_deref() == Some(org_id)
+                && !seen.contains(&person.id)
+        })
+        .collect();
+    fallback_people.sort_by(|a, b| a.id.cmp(&b.id));
+    for person in fallback_people {
+        seen.insert(person.id.clone());
+        targets.push(TargetEntry {
+            person_id: person.id.clone(),
+            weight: 1.0,
+            affiliation: Some(TargetAffiliation {
+                organization_id: org_id.to_string(),
+                organization_name: org_name.to_string(),
+                title: person.current_title.clone(),
+                role: None,
+                is_current: true,
+            }),
+        });
+    }
+
     Ok(targets)
 }
 
@@ -1426,5 +1503,54 @@ mod tests {
         )
         .unwrap();
         assert_eq!(zoe_res["count"], 0);
+    }
+
+    #[test]
+    fn org_fallback_ended_on_current_and_whole_day_recency_match_ts() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        seed_basic_people(&conn);
+
+        // Link Maya via current_organization_id only (no affiliations row),
+        // and Dan via stale is_current=1 + ended_on IS NOT NULL (must be alumni).
+        conn.execute_batch(
+            "INSERT INTO organizations (id, name) VALUES ('org-linear', 'Linear');
+             UPDATE people
+               SET current_organization_id = 'org-linear', current_title = 'Engineer'
+             WHERE id = 'p-maya';
+             INSERT INTO affiliations (id, person_id, organization_id, title, is_current, ended_on)
+               VALUES ('aff-stale', 'p-dan', 'org-linear', 'Old Role', 1, '2025-01-01');
+             INSERT INTO person_relationships (id, from_person_id, to_person_id, kind, direction, strength) VALUES
+               ('r-maya', 'p-maya', 'p-self', 'friend', 'undirected', 4),
+               ('r-dan', 'p-dan', 'p-self', 'friend', 'undirected', 4);",
+        )
+        .unwrap();
+
+        let org_res = intro_paths_as_of(
+            &conn,
+            IntroArgs {
+                target: "Linear",
+                kind: Some("organization"),
+                max_hops: 2,
+                limit: 10,
+            },
+            "2026-06-20T00:00:00Z",
+        )
+        .unwrap();
+        let paths = org_res["paths"].as_array().unwrap();
+        assert_eq!(paths[0]["targetPerson"]["id"], "p-maya");
+        assert_eq!(paths[0]["overallScore"], 72);
+        assert_eq!(paths[0]["targetAffiliation"]["isCurrent"], true);
+        assert_eq!(paths[0]["targetAffiliation"]["title"], "Engineer");
+
+        let dan_direct = paths
+            .iter()
+            .find(|p| p["targetPerson"]["id"] == "p-dan" && p["isDirect"] == true)
+            .unwrap();
+        assert_eq!(dan_direct["overallScore"], 43);
+        assert_eq!(dan_direct["targetAffiliation"]["isCurrent"], false);
+
+        // Fractional 30.5 days ago floors to 30 whole days -> 1.0 recency multiplier.
+        assert_eq!(interaction_recency_multiplier(Some(30.5)), 1.0);
+        assert_eq!(interaction_recency_multiplier(Some(31.0)), 0.8);
     }
 }

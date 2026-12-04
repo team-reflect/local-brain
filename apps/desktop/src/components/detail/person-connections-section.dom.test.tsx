@@ -45,6 +45,9 @@ vi.mock('../../lib/queries', () => ({
   useDeletePersonRelationship: () => ({
     mutate: deleteMutate,
     isPending: false,
+    isError: false,
+    error: null,
+    reset: vi.fn(),
     variables: undefined,
   }),
 }))

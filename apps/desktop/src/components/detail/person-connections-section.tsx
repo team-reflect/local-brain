@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import {
   CANONICAL_RELATIONSHIP_KINDS,
   defaultStrengthForKind,
@@ -79,6 +79,18 @@ export function PersonConnectionsSection({
   const peopleQuery = usePeople({}, isAdding)
   const upsert = useUpsertPersonRelationship()
   const remove = useDeletePersonRelationship()
+
+  useEffect(() => {
+    setIsAdding(false)
+    setSelectedPersonId('')
+    setKind('friend')
+    setStrengthInput('')
+    setNotes('')
+    upsert.reset()
+    remove.reset()
+    // Reset inline editor and mutation error state whenever the viewed person changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [personId])
 
   const explicitRelationships = relationshipsQuery.data ?? []
   const allConnections = connectionsQuery.data ?? []
@@ -266,6 +278,12 @@ export function PersonConnectionsSection({
             </Button>
           </div>
         </form>
+      ) : null}
+
+      {remove.isError ? (
+        <p role="alert" className="text-xs text-destructive">
+          {remove.error instanceof Error ? remove.error.message : 'Could not remove connection.'}
+        </p>
       ) : null}
 
       {explicitRelationships.length > 0 ? (

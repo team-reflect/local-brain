@@ -76,7 +76,7 @@ fn relationship_edges(
     person_ids: &HashSet<String>,
 ) -> Result<Vec<Value>, CliError> {
     let mut stmt = conn.prepare(
-        "SELECT id, from_person_id, to_person_id, kind, direction, strength, notes
+        "SELECT id, from_person_id, to_person_id, kind, direction, strength, notes, ended_on
          FROM person_relationships
          ORDER BY created_at ASC, id ASC",
     )?;
@@ -89,11 +89,12 @@ fn relationship_edges(
             row.get::<_, String>(4)?,
             row.get::<_, Option<i64>>(5)?,
             row.get::<_, Option<String>>(6)?,
+            row.get::<_, Option<String>>(7)?,
         ))
     })?;
     let mut edges = Vec::new();
     for row in rows {
-        let (id, source, target, rel_kind, direction, strength, notes) = row?;
+        let (id, source, target, rel_kind, direction, strength, notes, ended_on) = row?;
         if !person_ids.contains(&source) || !person_ids.contains(&target) {
             continue;
         }
@@ -107,6 +108,7 @@ fn relationship_edges(
             "direction": direction,
             "strength": effective_strength,
             "notes": notes,
+            "endedOn": ended_on,
         }));
     }
     Ok(edges)

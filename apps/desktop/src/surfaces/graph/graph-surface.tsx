@@ -61,7 +61,15 @@ export function GraphSurface({
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null)
   const hadInspectorTargetRef = useRef(false)
 
-  const introPathsQuery = useIntroPaths(introTarget, GRAPH_INTRO_OPTIONS)
+  const activeIntroTarget = useMemo<IntroTarget | null>(() => {
+    if (!introTarget || !graph.data) return introTarget
+    const exists = graph.data.nodes.some(
+      (node) => node.id === introTarget.id && node.kind === introTarget.kind,
+    )
+    return exists ? introTarget : null
+  }, [graph.data, introTarget])
+
+  const introPathsQuery = useIntroPaths(activeIntroTarget, GRAPH_INTRO_OPTIONS)
 
   const presentKinds = useMemo(() => {
     if (!graph.data) return [] as VisibleGraphFilterKind[]
@@ -84,28 +92,29 @@ export function GraphSurface({
   }, [graph.data])
 
   const introTargetLabel = useMemo(() => {
-    if (!introTarget || !graph.data) return ''
+    if (!activeIntroTarget || !graph.data) return ''
     return (
-      graph.data.nodes.find((node) => node.id === introTarget.id)?.label ?? introTarget.id
+      graph.data.nodes.find((node) => node.id === activeIntroTarget.id)?.label ??
+      activeIntroTarget.id
     )
-  }, [graph.data, introTarget])
+  }, [activeIntroTarget, graph.data])
 
   const activeIntroPaths = introPathsQuery.data?.paths ?? []
   const clampedPathIndex =
     activeIntroPaths.length === 0 ? 0 : Math.min(selectedPathIndex, activeIntroPaths.length - 1)
 
   const introPathNodeIds = useMemo<ReadonlySet<string> | null>(() => {
-    if (!introTarget) return null
-    const ids = new Set<string>([introTarget.id])
+    if (!activeIntroTarget) return null
+    const ids = new Set<string>([activeIntroTarget.id])
     if (graph.data?.selfId) ids.add(graph.data.selfId)
     for (const path of activeIntroPaths) {
       for (const nodeId of path.nodeIds) ids.add(nodeId)
     }
     return ids
-  }, [activeIntroPaths, graph.data?.selfId, introTarget])
+  }, [activeIntroPaths, activeIntroTarget, graph.data?.selfId])
 
   const introPathEdges = useMemo<IntroPathHighlightEdge[]>(() => {
-    if (!introTarget || activeIntroPaths.length === 0) return []
+    if (!activeIntroTarget || activeIntroPaths.length === 0) return []
     const byPair = new Map<string, IntroPathHighlightEdge>()
     const recordEdge = (a: string, b: string, isPrimary: boolean): void => {
       const [sourceId, targetId] = a < b ? [a, b] : [b, a]
@@ -121,13 +130,13 @@ export function GraphSurface({
       for (const hop of path.hops) {
         recordEdge(hop.fromPersonId, hop.toPersonId, isPrimary)
       }
-      if (introTarget.kind === 'organization') {
-        recordEdge(path.targetPerson.id, introTarget.id, isPrimary)
+      if (activeIntroTarget.kind === 'organization') {
+        recordEdge(path.targetPerson.id, activeIntroTarget.id, isPrimary)
       }
     })
 
     return [...byPair.values()]
-  }, [activeIntroPaths, clampedPathIndex, introTarget])
+  }, [activeIntroPaths, activeIntroTarget, clampedPathIndex])
 
   const filteredView = useMemo(() => {
     if (!graph.data) return null
@@ -385,10 +394,11 @@ export function GraphSurface({
             </div>
           ) : null}
 
-          {introTarget ? (
+          {activeIntroTarget ? (
             <GraphIntroCard
-              target={introTarget}
+              target={activeIntroTarget}
               targetLabel={introTargetLabel}
+              selfId={graph.data?.selfId ?? null}
               result={introPathsQuery.data}
               isLoading={introPathsQuery.isLoading}
               isError={introPathsQuery.isError}
@@ -468,7 +478,7 @@ export function GraphSurface({
             searchableNodes={layout?.nodes ?? []}
             onFocusNode={handleFocusNode}
             introCandidates={introCandidates}
-            introTarget={introTarget}
+            introTarget={activeIntroTarget}
             onSelectIntroTarget={handleSelectIntroTarget}
             onClearIntroTarget={handleClearIntroTarget}
             onZoomIn={zoomIn}
