@@ -13,6 +13,7 @@ import {
   listPersonPhones,
 } from '../../domains/people/getters'
 import { getProject } from '../../domains/projects/getters'
+import { listPersonRelationships } from '../../domains/relationships/getters'
 import { getTask, listTaskAssignees } from '../../domains/tasks/getters'
 import type { SourceRecordType } from '../../retrieval/types'
 import {
@@ -29,11 +30,12 @@ import { isVisibleArchived } from './record-visibility'
 export type { RecordSummary } from './record-summary-derived'
 
 async function personSummary(id: string): Promise<RecordSummary | undefined> {
-  const [person, emails, phones, affiliations] = await Promise.all([
+  const [person, emails, phones, affiliations, relationships] = await Promise.all([
     getPerson(id),
     listPersonEmails(id),
     listPersonPhones(id),
     listPersonAffiliations(id),
+    listPersonRelationships(id),
   ])
   if (!person || !isVisibleArchived(person)) return undefined
 
@@ -82,6 +84,17 @@ async function personSummary(id: string): Promise<RecordSummary | undefined> {
         endedOn: affiliation.endedOn,
         isCurrent: Boolean(affiliation.isCurrent),
         isPrimary: Boolean(affiliation.isPrimary),
+      })),
+      relationships: relationships.map((relationship) => ({
+        otherPersonId: relationship.otherPersonId,
+        otherPersonName: relationship.otherPersonName,
+        kind: relationship.kind,
+        direction: relationship.direction,
+        role: relationship.role,
+        strength: relationship.effectiveStrength,
+        startedOn: relationship.startedOn,
+        endedOn: relationship.endedOn,
+        notes: relationship.notes,
       })),
       createdAt: person.createdAt,
       updatedAt: person.updatedAt,

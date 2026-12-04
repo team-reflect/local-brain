@@ -86,6 +86,28 @@ describe('deriveInteractionEdges', () => {
       ),
     ).toEqual([])
   })
+
+  it('skips giant broadcast interactions (>20 participants) while preserving <=20 groups', () => {
+    const twentyIds = Array.from({ length: 20 }, (_, index) => `p${index}`)
+    const twentyOneIds = [...twentyIds, 'p20']
+    const allIds = new Set(['self', ...twentyOneIds])
+
+    const kept = deriveInteractionEdges(
+      [{ id: 'small-enough' }],
+      twentyIds.map((personId) => ({ interactionId: 'small-enough', personId })),
+      allIds,
+      'self',
+    )
+    expect(kept).toHaveLength((20 * 19) / 2)
+
+    const skipped = deriveInteractionEdges(
+      [{ id: 'broadcast' }],
+      twentyOneIds.map((personId) => ({ interactionId: 'broadcast', personId })),
+      allIds,
+      'self',
+    )
+    expect(skipped).toEqual([])
+  })
 })
 
 describe('deriveMemoryEdges', () => {

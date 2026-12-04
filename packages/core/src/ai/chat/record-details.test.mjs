@@ -120,6 +120,41 @@ describe('getChatRecords', () => {
     expect(person?.metadata).toMatchObject({ notes: 'Prefers written updates.' })
   })
 
+  it('includes explicit person relationships in person detail metadata', async () => {
+    await db
+      .insertInto('people')
+      .values([
+        { id: 'person-1', fullName: 'Maya Chen' },
+        { id: 'person-2', fullName: 'Sam Rivera' },
+      ])
+      .execute()
+    await db
+      .insertInto('personRelationships')
+      .values({
+        id: 'rel-1',
+        fromPersonId: 'person-1',
+        toPersonId: 'person-2',
+        kind: 'close_friend',
+        direction: 'undirected',
+        strength: 5,
+        notes: 'College roommates',
+      })
+      .execute()
+
+    const [detail] = await getChatRecords([{ recordType: 'person', recordId: 'person-1' }])
+    expect(detail?.metadata['relationships']).toEqual([
+      expect.objectContaining({
+        otherPersonId: 'person-2',
+        otherPersonName: 'Sam Rivera',
+        kind: 'close_friend',
+        direction: 'undirected',
+        role: 'mutual',
+        strength: 5,
+        notes: 'College roommates',
+      }),
+    ])
+  })
+
   it('bounds large nested metadata arrays independently of chunk text', async () => {
     await db
       .insertInto('interactions')
