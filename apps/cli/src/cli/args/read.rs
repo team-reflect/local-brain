@@ -77,3 +77,18 @@ pub struct GraphArgs {
     #[arg(long, default_value = "self")]
     pub center: String,
 }
+
+#[derive(Parser)]
+pub struct IntroArgs {
+    /// Target person or organization (ID, email, name, or `person:<id>` / `organization:<id>`).
+    pub target: String,
+    /// Target record kind (`person` or `organization`). Inferred if omitted.
+    #[arg(long)]
+    pub kind: Option<String>,
+    /// Maximum hops from self (1..=3).
+    #[arg(long, default_value_t = 2)]
+    pub max_hops: usize,
+    /// Maximum ranked intro paths to return.
+    #[arg(long, default_value_t = 10)]
+    pub limit: usize,
+}

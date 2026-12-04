@@ -13,6 +13,7 @@ const DOCUMENTED: &[&[&str]] = &[
     &["doctor"],
     &["contract"],
     &["add", "person"],
+    &["add", "relationship"],
     &["add", "asset"],
     &["add", "document"],
     &["add", "interaction"],
@@ -66,6 +67,7 @@ const DOCUMENTED: &[&[&str]] = &[
     &["changes"],
     &["import-context"],
     &["graph"],
+    &["intro"],
 ];
 
 #[test]

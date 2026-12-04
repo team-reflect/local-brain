@@ -233,6 +233,98 @@ pub(super) fn tool_definitions() -> Value {
                     "evidence": { "type": "array", "items": { "type": "string" } }
                 }
             }
+        },
+        {
+            "name": "brain_intro_paths",
+            "description": "Find ranked warm-intro paths from self to a target person or organization across explicit person relationships, small-group interactions, shared organizations, and shared projects.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["target"],
+                "properties": {
+                    "target": {
+                        "type": "string",
+                        "description": "Target person or organization (ID, email, name, or person:<id> / organization:<id>)."
+                    },
+                    "kind": {
+                        "type": "string",
+                        "enum": ["person", "organization"],
+                        "description": "Optional target kind. Inferred from prefix or lookup when omitted."
+                    },
+                    "maxHops": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 3,
+                        "default": 2,
+                        "description": "Maximum hops from self (1 = direct, 2 = one connector, 3 = two connectors)."
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100,
+                        "default": 10,
+                        "description": "Maximum number of ranked paths to return."
+                    }
+                }
+            }
+        },
+        {
+            "name": "brain_add_relationship",
+            "description": "Record or update an explicit person-to-person relationship (e.g. close_friend, friend, spouse, partner, family, cofounder, colleague, advisor, investor, mentor, reports_to, introduced_by, knows).",
+            "inputSchema": {
+                "type": "object",
+                "required": ["from", "to", "kind"],
+                "properties": {
+                    "from": {
+                        "type": "string",
+                        "description": "Source person (ID, email, name, or 'self')."
+                    },
+                    "to": {
+                        "type": "string",
+                        "description": "Target person (ID, email, name, or 'self')."
+                    },
+                    "kind": {
+                        "type": "string",
+                        "description": "Relationship kind (normalized lowercase snake_case, e.g. close_friend, friend, cofounder, colleague, introduced_by)."
+                    },
+                    "direction": {
+                        "type": "string",
+                        "enum": ["undirected", "directed"],
+                        "description": "Optional direction override. Defaults to directed for introduced_by/reports_to/mentor/advisor/investor, else undirected."
+                    },
+                    "strength": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 5,
+                        "description": "Optional closeness override (1..5)."
+                    },
+                    "confidence": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 1.0,
+                        "description": "Optional confidence (0.0..1.0)."
+                    },
+                    "startedOn": {
+                        "type": "string",
+                        "description": "Optional start date (YYYY-MM-DD)."
+                    },
+                    "endedOn": {
+                        "type": "string",
+                        "description": "Optional end date (YYYY-MM-DD)."
+                    },
+                    "notes": {
+                        "type": "string",
+                        "description": "Optional free-text notes about the relationship."
+                    },
+                    "source": {
+                        "type": "string",
+                        "description": "Optional upstream source slug."
+                    },
+                    "evidence": {
+                        "type": "string",
+                        "description": "Optional evidence ref (record_type:id, record_type:id#chunk, record_type:id~quote, or chunk:id)."
+                    }
+                }
+            }
         }
     ])
 }

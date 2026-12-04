@@ -27,6 +27,7 @@ mod participants;
 mod person;
 mod person_import;
 mod project;
+mod relationship;
 mod suggestion;
 mod task;
 pub(crate) mod text;
@@ -187,6 +188,8 @@ pub use person::{
     SetSelfArgs,
 };
 pub use project::{add_project, AddProjectArgs};
+pub use relationship::{add_relationship, add_relationship_value, AddRelationshipArgs};
+pub(crate) use relationship::{default_strength_for_kind, resolve_active_person_id};
 pub use suggestion::{
     accept_suggestion, dismiss_suggestion, list_suggestions, suggest, SuggestArgs, SuggestionKind,
 };

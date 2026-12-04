@@ -73,6 +73,7 @@ brain --json brief set --text-file brief.md [--date YYYY-MM-DD]
 brain --json maintenance health
 brain --json tasks plan-day --limit 25
 brain --json graph --center self
+brain --json intro "Sarah Lin" [--kind person|organization] [--max-hops 2] [--limit 10]
 brain --json suggest list
 brain --json import audit --limit 100
 brain mcp
@@ -110,7 +111,8 @@ over stdin/stdout (all diagnostics go strictly to stderr). It exposes:
   `brain_get_records`, `brain_search`, `brain_show` (supports ID or name),
   `brain_today`, `brain_calendar`, `brain_brief_get`, `brain_health`,
   `brain_tasks_list`, `brain_tasks_add`, `brain_tasks_update`,
-  `brain_tasks_complete`, `brain_remember`.
+  `brain_tasks_complete`, `brain_remember`, `brain_intro_paths`,
+  `brain_add_relationship`.
 - Resources: `brain://today`, `brain://projects`, `brain://health`.
 
 ## Maintenance Commands
@@ -395,6 +397,30 @@ brain --json enrich organization <org-id> \
   --source-urls-json '["https://example.com"]' \
   --model "agent-research" --prompt-fingerprint "org-profile-v1"
 ```
+
+Record explicit person-to-person relationships and find warm-intro paths:
+
+```bash
+brain --json add relationship --from self --to "Maya Chen" --kind close_friend \
+  --notes "College friend"
+brain --json add relationship --from "Maya Chen" --to "Sarah Lin" --kind cofounder \
+  --strength 5 --started-on 2022-03-01 --evidence interaction:<id>~"cofounders"
+
+brain --json intro "Sarah Lin" --max-hops 2 --limit 10
+brain --json intro "Stripe" --kind organization --max-hops 2
+```
+
+`brain add relationship` normalizes `--kind` to lowercase `snake_case`,
+canonicalizes undirected pairs (`from < to`), upserts on `(from, to, kind)`,
+and defaults `--direction` to `directed` for `introduced_by`, `reports_to`,
+`mentor`, `advisor`, and `investor` (else `undirected`). `brain intro` ranks
+direct contacts and 2-hop/3-hop warm introductions across explicit
+`person_relationships`, small-group past interactions (ignoring broadcasts with
+`>20` participants), shared organizations, and shared projects. `brain graph`
+includes `relationshipStrength` on person nodes and explicit `relationship`
+edges, and `brain show person` includes the person's `relationships` list.
+Use `brain unlink person:<id-a> person:<id-b> --reason "..."` to remove a
+mistaken relationship.
 
 Clean up a mistaken import or duplicate shell:
 

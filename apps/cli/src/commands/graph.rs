@@ -10,8 +10,11 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 
+use crate::commands::add::default_strength_for_kind;
 use crate::error::CliError;
 use crate::output::print_json;
+
+const MAX_INTERACTION_EDGE_PARTICIPANTS: usize = 20;
 
 fn label(label: Option<String>, fallback: &str) -> String {
     let value = label.unwrap_or_default();
@@ -39,6 +42,74 @@ fn collect(
         nodes.push(json!({ "id": id, "kind": kind, "label": label(raw_label, kind) }));
     }
     Ok(())
+}
+
+fn collect_people(
+    conn: &Connection,
+    sql: &str,
+    sql_params: &[&dyn rusqlite::ToSql],
+    nodes: &mut Vec<Value>,
+) -> Result<(), CliError> {
+    let mut stmt = conn.prepare(sql)?;
+    let rows: Vec<(String, Option<String>, Option<i64>)> = stmt
+        .query_map(sql_params, |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<i64>>(2)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (id, raw_label, relationship_strength) in rows {
+        nodes.push(json!({
+            "id": id,
+            "kind": "person",
+            "label": label(raw_label, "person"),
+            "relationshipStrength": relationship_strength,
+        }));
+    }
+    Ok(())
+}
+
+fn relationship_edges(
+    conn: &Connection,
+    person_ids: &HashSet<String>,
+) -> Result<Vec<Value>, CliError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, from_person_id, to_person_id, kind, direction, strength, notes
+         FROM person_relationships
+         ORDER BY created_at ASC, id ASC",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, Option<i64>>(5)?,
+            row.get::<_, Option<String>>(6)?,
+        ))
+    })?;
+    let mut edges = Vec::new();
+    for row in rows {
+        let (id, source, target, rel_kind, direction, strength, notes) = row?;
+        if !person_ids.contains(&source) || !person_ids.contains(&target) {
+            continue;
+        }
+        let effective_strength = strength.unwrap_or_else(|| default_strength_for_kind(&rel_kind));
+        edges.push(json!({
+            "source": source,
+            "target": target,
+            "kind": "relationship",
+            "relationshipId": id,
+            "relationshipKind": rel_kind,
+            "direction": direction,
+            "strength": effective_strength,
+            "notes": notes,
+        }));
+    }
+    Ok(edges)
 }
 
 fn node_id(node: &Value) -> Option<&str> {
@@ -147,6 +218,9 @@ fn derive_interaction_edges(
 ) -> Vec<Value> {
     let mut interaction_edges: HashMap<String, (String, String, i64, String)> = HashMap::new();
     for (interaction_id, people) in people_by_interaction {
+        if people.len() > MAX_INTERACTION_EDGE_PARTICIPANTS {
+            continue;
+        }
         let people: Vec<&String> = people.iter().collect();
         if people.len() >= 2 {
             for a in 0..people.len() {
@@ -262,16 +336,26 @@ pub fn graph(conn: &Connection, json: bool) -> Result<(), CliError> {
     // than interpolating the id into the SQL string.
     let (people_sql, people_params): (String, Vec<&dyn rusqlite::ToSql>) = match &self_id {
         Some(id) => (
-            "SELECT id, full_name FROM people WHERE archived_at IS NULL AND is_self = 0 AND id <> ?1 ORDER BY full_name ASC".to_string(),
+            "SELECT p.id, p.full_name, rs.relationship_strength
+             FROM people p
+             LEFT JOIN relationship_strengths rs ON rs.person_id = p.id
+             WHERE p.archived_at IS NULL AND p.is_self = 0 AND p.id <> ?1
+             ORDER BY p.full_name ASC"
+                .to_string(),
             vec![id],
         ),
         None => (
-            "SELECT id, full_name FROM people WHERE archived_at IS NULL AND is_self = 0 ORDER BY full_name ASC".to_string(),
+            "SELECT p.id, p.full_name, rs.relationship_strength
+             FROM people p
+             LEFT JOIN relationship_strengths rs ON rs.person_id = p.id
+             WHERE p.archived_at IS NULL AND p.is_self = 0
+             ORDER BY p.full_name ASC"
+                .to_string(),
             Vec::new(),
         ),
     };
 
-    collect(conn, &people_sql, &people_params, "person", &mut nodes)?;
+    collect_people(conn, &people_sql, &people_params, &mut nodes)?;
     collect(
         conn,
         "SELECT id, name FROM organizations WHERE archived_at IS NULL ORDER BY name ASC",
@@ -330,6 +414,7 @@ pub fn graph(conn: &Connection, json: bool) -> Result<(), CliError> {
             edges.push(json!({ "source": id, "target": project["id"], "kind": "owns" }));
         }
     }
+    edges.extend(relationship_edges(conn, &person_ids)?);
     edges.extend(edges_from(
         conn,
         "SELECT person_id, organization_id FROM affiliations",

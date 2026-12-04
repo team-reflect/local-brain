@@ -206,6 +206,11 @@ durable, high-signal intelligence — avoid noisy or speculative entries:
     --memory-kind <kind>
   ```
 
+- **Explicit relationships:** When a newly ingested message, meeting, or note
+  confirms a durable person-to-person link (e.g., `close_friend`, `friend`,
+  `family`, `cofounder`, `colleague`, `advisor`, `investor`, `introduced_by`),
+  record it with `brain --brain "$BRAIN_ROOT" --json add relationship --from <person> --to <person> --kind <kind> [--evidence ...]`.
+
 ### 3. Reconcile Open Tasks and 30-Day Stale Hygiene
 
 Follow the bundled `brain-task-review` skill to reconcile the full active

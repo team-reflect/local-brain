@@ -163,6 +163,8 @@ pub enum Command {
     ImportContext(ImportContextArgs),
     /// The user-centered knowledge graph as JSON.
     Graph(GraphArgs),
+    /// Find ranked warm-intro paths from self to a person or organization.
+    Intro(IntroArgs),
     /// Show a record by kind and id.
     Show {
         /// person | organization | project | task

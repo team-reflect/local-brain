@@ -455,6 +455,14 @@ brain --brain "$BRAIN_ROOT" --json affiliate --person <person-id> --org <org-id>
   --seniority "<level>" --current --primary
 ```
 
+Explicit person-to-person relationships (when clear evidence confirms friends,
+family, cofounders, colleagues, advisors, or introducers):
+
+```bash
+brain --brain "$BRAIN_ROOT" --json add relationship --from <person> --to <person> \
+  --kind <kind> [--strength 1..5] [--notes "<text>"] [--evidence <record:id|chunk:id>]
+```
+
 Avoid speculative bios. Weak evidence can still support a weak headline such as
 `Picardo contact from Gmail correspondence`.
 

@@ -473,3 +473,205 @@ fn graph_does_not_cap_dense_node_kinds() {
         assert!(node_ids.contains(id.as_str()), "graph omitted {id}");
     }
 }
+
+#[test]
+fn relationships_graph_show_unlink_and_intro_end_to_end() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+
+    run_json(
+        &db,
+        &[
+            "--json",
+            "self",
+            "set",
+            "--full-name",
+            "Alex Self",
+            "--email",
+            "alex@example.com",
+        ],
+    );
+    let maya = run_json(
+        &db,
+        &[
+            "--json",
+            "add",
+            "person",
+            "--full-name",
+            "Maya Chen",
+            "--email",
+            "maya@example.com",
+        ],
+    );
+    let sarah = run_json(
+        &db,
+        &[
+            "--json",
+            "add",
+            "person",
+            "--full-name",
+            "Sarah Lin",
+            "--email",
+            "sarah@example.com",
+        ],
+    );
+    let org = run_json(&db, &["--json", "add", "organization", "--name", "Stripe"]);
+    let maya_id = maya["id"].as_str().unwrap();
+    let sarah_id = sarah["id"].as_str().unwrap();
+    let org_id = org["id"].as_str().unwrap();
+
+    run_json(
+        &db,
+        &[
+            "--json",
+            "affiliate",
+            "--person",
+            sarah_id,
+            "--org",
+            org_id,
+            "--title",
+            "VP Engineering",
+            "--current",
+        ],
+    );
+
+    // Add explicit relationships via CLI.
+    let rel1 = run_json(
+        &db,
+        &[
+            "--json",
+            "add",
+            "relationship",
+            "--from",
+            "self",
+            "--to",
+            "Maya Chen",
+            "--kind",
+            "close_friend",
+            "--notes",
+            "Trusted friend",
+        ],
+    );
+    assert_eq!(rel1["created"], true);
+    assert_eq!(rel1["effectiveStrength"], 5);
+
+    let rel2 = run_json(
+        &db,
+        &[
+            "--json",
+            "add",
+            "relationship",
+            "--from",
+            "Maya Chen",
+            "--to",
+            "Sarah Lin",
+            "--kind",
+            "cofounder",
+            "--strength",
+            "5",
+            "--notes",
+            "Built previous startup together",
+        ],
+    );
+    assert_eq!(rel2["created"], true);
+
+    // `show person` includes relationships array and explicit strength boost.
+    let shown_maya = run_json(&db, &["--json", "show", "person", "Maya Chen"]);
+    assert_eq!(shown_maya["relationshipStrength"], 5);
+    let maya_rels = shown_maya["relationships"].as_array().unwrap();
+    assert_eq!(maya_rels.len(), 2);
+    assert!(maya_rels
+        .iter()
+        .any(|r| r["otherPersonId"] == sarah_id && r["kind"] == "cofounder" && r["strength"] == 5));
+
+    // Seed a 21-person broadcast meeting so we verify `brain graph` skips broadcast interaction edges.
+    {
+        let conn = Connection::open(&db).unwrap();
+        conn.execute(
+            "INSERT INTO interactions (id, kind, title, occurred_at)
+             VALUES ('int-broadcast', 'meeting', 'Company All Hands', '2026-06-15T10:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO interaction_participants (id, interaction_id, person_id)
+             VALUES ('ip-bc-1', 'int-broadcast', ?1), ('ip-bc-2', 'int-broadcast', ?2)",
+            rusqlite::params![maya_id, sarah_id],
+        )
+        .unwrap();
+        for idx in 0..19 {
+            let pid = format!("p-bc-{idx:02}");
+            conn.execute("INSERT INTO people (id, full_name) VALUES (?1, ?1)", [&pid])
+                .unwrap();
+            conn.execute(
+                "INSERT INTO interaction_participants (id, interaction_id, person_id)
+                 VALUES (?1, 'int-broadcast', ?2)",
+                rusqlite::params![format!("ip-bc-extra-{idx:02}"), &pid],
+            )
+            .unwrap();
+        }
+    }
+
+    // `brain graph` includes `relationshipStrength` on person nodes, explicit `relationship` edges,
+    // and omits the >20-participant broadcast interaction edge.
+    let graph = run_json(&db, &["--json", "graph", "--center", "self"]);
+    let maya_node = graph["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == maya_id)
+        .unwrap();
+    assert_eq!(maya_node["relationshipStrength"], 5);
+    let edges = graph["edges"].as_array().unwrap();
+    assert!(edges.iter().any(|e| {
+        e["kind"] == "relationship"
+            && e["relationshipKind"] == "cofounder"
+            && e["strength"] == 5
+            && e["notes"] == "Built previous startup together"
+    }));
+    assert!(
+        !edges
+            .iter()
+            .any(|e| e["kind"] == "interaction" && e["interactionId"] == "int-broadcast"),
+        "broadcast interaction (>20 participants) must be excluded from graph interaction edges"
+    );
+
+    // `brain intro` finds 2-hop warm intro to Sarah and to Stripe.
+    let intro_person = run_json(&db, &["--json", "intro", "Sarah Lin", "--max-hops", "2"]);
+    assert_eq!(intro_person["target"]["kind"], "person");
+    assert_eq!(intro_person["count"], 1);
+    assert_eq!(intro_person["paths"][0]["connectors"][0]["id"], maya_id);
+    assert_eq!(intro_person["paths"][0]["overallScore"], 77); // round(0.85 * 90) = 77
+
+    let intro_org = run_json(&db, &["--json", "intro", "Stripe", "--max-hops", "2"]);
+    assert_eq!(intro_org["target"]["kind"], "organization");
+    assert_eq!(intro_org["count"], 1);
+    assert_eq!(intro_org["paths"][0]["targetPerson"]["id"], sarah_id);
+    assert_eq!(
+        intro_org["paths"][0]["targetAffiliation"]["title"],
+        "VP Engineering"
+    );
+
+    // Human-readable output succeeds cleanly.
+    let human = run(&db, &["intro", "Sarah Lin"]);
+    assert!(human.status.success());
+    let stdout = String::from_utf8_lossy(&human.stdout);
+    assert!(stdout.contains("Maya Chen -> Sarah Lin"));
+
+    // `brain unlink person:A person:B` deletes the explicit relationship and writes provenance.
+    let unlinked = run_json(
+        &db,
+        &[
+            "--json",
+            "unlink",
+            &format!("person:{maya_id}"),
+            &format!("person:{sarah_id}"),
+            "--reason",
+            "no longer cofounders",
+        ],
+    );
+    assert_eq!(unlinked["rowsRemoved"], 1);
+
+    let after_unlink = run_json(&db, &["--json", "intro", "Sarah Lin", "--max-hops", "2"]);
+    assert_eq!(after_unlink["count"], 0);
+}

@@ -1,6 +1,8 @@
 use rusqlite::Connection;
 
-use super::profile::ensure_external_identities_mergeable;
+use super::profile::{
+    ensure_external_identities_mergeable, move_person_relationships, plan_person_relationships,
+};
 use super::relations::{
     apply_contact_decisions, classify_contact_moves, contact_stats, count_relation, move_relation,
     ContactAction, EMAIL_CHANNEL, EVIDENCE_REFS,
@@ -148,4 +150,78 @@ fn contact_merge_skips_handles_owned_by_a_third_active_person() {
         )
         .unwrap();
     assert_eq!(owner, "source");
+}
+
+#[test]
+fn person_relationships_merge_drops_self_loops_recanonicalizes_and_dedupes() {
+    let conn = brain_schema::open_in_memory().unwrap();
+    // Choose IDs so source ('p-a') < third ('p-m') < target ('p-z'),
+    // forcing undirected re-canonicalization when moving 'p-a' -> 'p-z'.
+    conn.execute_batch(
+        "INSERT INTO people (id, full_name) VALUES
+           ('p-a', 'Source Duplicate'),
+           ('p-m', 'Middle Friend'),
+           ('p-n', 'Other Friend'),
+           ('p-z', 'Target Canonical');
+         -- 1. Self-loop between source and target -> must be dropped
+         INSERT INTO person_relationships (id, from_person_id, to_person_id, kind, direction, strength)
+           VALUES ('r-self', 'p-a', 'p-z', 'friend', 'undirected', 4);
+         -- 2. Undirected edge (p-a, p-m, colleague) -> must move and re-canonicalize to (p-m, p-z, colleague)
+         INSERT INTO person_relationships (id, from_person_id, to_person_id, kind, direction, strength, notes)
+           VALUES ('r-move-undir', 'p-a', 'p-m', 'colleague', 'undirected', 3, 'Worked at Acme');
+         -- 3. Undirected edge (p-a, p-n, friend) conflicts with existing (p-n, p-z, friend) -> must merge keeping higher strength + notes
+         INSERT INTO person_relationships (id, from_person_id, to_person_id, kind, direction, strength, notes)
+           VALUES ('r-dup-src', 'p-a', 'p-n', 'friend', 'undirected', 5, 'Met in Austin'),
+                  ('r-dup-tgt', 'p-n', 'p-z', 'friend', 'undirected', 3, NULL);
+         -- 4. Directed edge (p-a -> p-m, mentor) -> must move keeping direction (p-z -> p-m)
+         INSERT INTO person_relationships (id, from_person_id, to_person_id, kind, direction, strength)
+           VALUES ('r-dir', 'p-a', 'p-m', 'mentor', 'directed', 4);",
+    )
+    .unwrap();
+
+    let plan = plan_person_relationships(&conn, "p-a", "p-z").unwrap();
+    let applied = move_person_relationships(&conn, "p-a", "p-z").unwrap();
+    assert_eq!(plan, applied);
+    assert_eq!((applied.moved, applied.merged, applied.dropped), (2, 1, 1));
+
+    // No rows remain referencing p-a.
+    let remaining_source: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM person_relationships WHERE from_person_id = 'p-a' OR to_person_id = 'p-a'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(remaining_source, 0);
+
+    // Undirected colleague edge was re-canonicalized to (p-m, p-z).
+    let (from_col, to_col): (String, String) = conn
+        .query_row(
+            "SELECT from_person_id, to_person_id FROM person_relationships WHERE id = 'r-move-undir'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((from_col.as_str(), to_col.as_str()), ("p-m", "p-z"));
+
+    // Duplicate friend edge kept target row with max strength (5) and preserved notes.
+    let (strength, notes): (Option<i64>, Option<String>) = conn
+        .query_row(
+            "SELECT strength, notes FROM person_relationships WHERE id = 'r-dup-tgt'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(strength, Some(5));
+    assert_eq!(notes.as_deref(), Some("Met in Austin"));
+
+    // Directed mentor edge kept direction (p-z -> p-m).
+    let (dir_from, dir_to): (String, String) = conn
+        .query_row(
+            "SELECT from_person_id, to_person_id FROM person_relationships WHERE id = 'r-dir'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((dir_from.as_str(), dir_to.as_str()), ("p-z", "p-m"));
 }

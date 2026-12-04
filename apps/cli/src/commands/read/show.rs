@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use super::super::to_like_pattern_lower;
 use super::query::like_prefix_lower;
+use crate::commands::add::default_strength_for_kind;
 use crate::error::CliError;
 use crate::output::print_json;
 
@@ -284,69 +285,136 @@ fn fetch_person(conn: &Connection, id: &str) -> Result<Option<Value>, CliError> 
     // (`<= now`) so future scheduled calendar events can never pollute a
     // person's last interaction timestamp. Fall back to cached columns only
     // when they are also `<= now`.
-    conn.query_row(
-        "SELECT p.id,
-                p.full_name,
-                p.preferred_name,
-                p.headline,
-                p.primary_email,
-                p.primary_phone,
-                p.location,
-                p.summary,
-                p.notes,
-                rs.relationship_strength,
-                COALESCE(
-                  (
-                    SELECT i.occurred_at
-                    FROM interactions i
-                    JOIN interaction_participants ip ON ip.interaction_id = i.id
-                    WHERE ip.person_id = p.id
-                      AND i.archived_at IS NULL
-                      AND i.occurred_at IS NOT NULL
-                      AND julianday(i.occurred_at) <= julianday('now')
-                    ORDER BY julianday(i.occurred_at) DESC
-                    LIMIT 1
-                  ),
-                  CASE
-                    WHEN p.last_interaction_at IS NOT NULL
-                     AND julianday(p.last_interaction_at) <= julianday('now')
-                    THEN p.last_interaction_at
-                    ELSE NULL
-                  END,
-                  CASE
-                    WHEN rs.last_interaction_at IS NOT NULL
-                     AND julianday(rs.last_interaction_at) <= julianday('now')
-                    THEN rs.last_interaction_at
-                    ELSE NULL
-                  END
-                ) AS last_interaction_at
-         FROM people p
-         LEFT JOIN relationship_strengths rs ON rs.person_id = p.id
-         WHERE p.id = ?1 AND p.archived_at IS NULL",
-        params![id],
-        |row| {
-            let full_name: String = row.get(1)?;
-            let headline: Option<String> = row.get(3)?;
-            Ok(json!({
-                "kind": "person",
-                "id": row.get::<_, String>(0)?,
-                "title": full_name,
-                "fullName": full_name,
-                "preferredName": row.get::<_, Option<String>>(2)?,
-                "subtitle": headline,
-                "headline": headline,
-                "primaryEmail": row.get::<_, Option<String>>(4)?,
-                "primaryPhone": row.get::<_, Option<String>>(5)?,
-                "location": row.get::<_, Option<String>>(6)?,
-                "summary": row.get::<_, Option<String>>(7)?,
-                "notes": row.get::<_, Option<String>>(8)?,
-                "relationshipStrength": row.get::<_, Option<i64>>(9)?,
-                "lastInteractionAt": row.get::<_, Option<String>>(10)?,
-            }))
-        },
-    )
-    .optional()
-    .map_err(CliError::from)
+    let Some(mut person) = conn
+        .query_row(
+            "SELECT p.id,
+                    p.full_name,
+                    p.preferred_name,
+                    p.headline,
+                    p.primary_email,
+                    p.primary_phone,
+                    p.location,
+                    p.summary,
+                    p.notes,
+                    rs.relationship_strength,
+                    COALESCE(
+                      (
+                        SELECT i.occurred_at
+                        FROM interactions i
+                        JOIN interaction_participants ip ON ip.interaction_id = i.id
+                        WHERE ip.person_id = p.id
+                          AND i.archived_at IS NULL
+                          AND i.occurred_at IS NOT NULL
+                          AND julianday(i.occurred_at) <= julianday('now')
+                        ORDER BY julianday(i.occurred_at) DESC
+                        LIMIT 1
+                      ),
+                      CASE
+                        WHEN p.last_interaction_at IS NOT NULL
+                         AND julianday(p.last_interaction_at) <= julianday('now')
+                        THEN p.last_interaction_at
+                        ELSE NULL
+                      END,
+                      CASE
+                        WHEN rs.last_interaction_at IS NOT NULL
+                         AND julianday(rs.last_interaction_at) <= julianday('now')
+                        THEN rs.last_interaction_at
+                        ELSE NULL
+                      END
+                    ) AS last_interaction_at
+             FROM people p
+             LEFT JOIN relationship_strengths rs ON rs.person_id = p.id
+             WHERE p.id = ?1 AND p.archived_at IS NULL",
+            params![id],
+            |row| {
+                let full_name: String = row.get(1)?;
+                let headline: Option<String> = row.get(3)?;
+                Ok(json!({
+                    "kind": "person",
+                    "id": row.get::<_, String>(0)?,
+                    "title": full_name,
+                    "fullName": full_name,
+                    "preferredName": row.get::<_, Option<String>>(2)?,
+                    "subtitle": headline,
+                    "headline": headline,
+                    "primaryEmail": row.get::<_, Option<String>>(4)?,
+                    "primaryPhone": row.get::<_, Option<String>>(5)?,
+                    "location": row.get::<_, Option<String>>(6)?,
+                    "summary": row.get::<_, Option<String>>(7)?,
+                    "notes": row.get::<_, Option<String>>(8)?,
+                    "relationshipStrength": row.get::<_, Option<i64>>(9)?,
+                    "lastInteractionAt": row.get::<_, Option<String>>(10)?,
+                }))
+            },
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+
+    let relationships = fetch_person_relationships(conn, id)?;
+    if let Some(obj) = person.as_object_mut() {
+        obj.insert("relationships".to_string(), Value::Array(relationships));
+    }
+    Ok(Some(person))
+}
+
+fn fetch_person_relationships(conn: &Connection, person_id: &str) -> Result<Vec<Value>, CliError> {
+    let mut stmt = conn.prepare(
+        "SELECT pr.id,
+                pr.from_person_id,
+                pr.to_person_id,
+                other.id,
+                other.full_name,
+                pr.kind,
+                pr.direction,
+                pr.strength,
+                pr.confidence,
+                pr.started_on,
+                pr.ended_on,
+                pr.notes
+         FROM person_relationships pr
+         JOIN people other
+           ON other.id = CASE
+                           WHEN pr.from_person_id = ?1 THEN pr.to_person_id
+                           ELSE pr.from_person_id
+                         END
+         WHERE (pr.from_person_id = ?1 OR pr.to_person_id = ?1)
+           AND other.archived_at IS NULL
+         ORDER BY (pr.ended_on IS NOT NULL) ASC,
+                  COALESCE(pr.strength, 3) DESC,
+                  other.full_name ASC,
+                  pr.id ASC",
+    )?;
+    let rows = stmt.query_map(params![person_id], |row| {
+        let from_id: String = row.get(1)?;
+        let kind: String = row.get(5)?;
+        let direction: String = row.get(6)?;
+        let strength: Option<i64> = row.get(7)?;
+        let effective_strength = strength.unwrap_or_else(|| default_strength_for_kind(&kind));
+        let role = if direction == "undirected" {
+            "mutual"
+        } else if from_id == person_id {
+            "outgoing"
+        } else {
+            "incoming"
+        };
+        Ok(json!({
+            "id": row.get::<_, String>(0)?,
+            "otherPersonId": row.get::<_, String>(3)?,
+            "otherPersonName": row.get::<_, String>(4)?,
+            "kind": kind,
+            "direction": direction,
+            "role": role,
+            "strength": strength,
+            "effectiveStrength": effective_strength,
+            "confidence": row.get::<_, Option<f64>>(8)?,
+            "startedOn": row.get::<_, Option<String>>(9)?,
+            "endedOn": row.get::<_, Option<String>>(10)?,
+            "notes": row.get::<_, Option<String>>(11)?,
+        }))
+    })?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(CliError::from)
 }
 
 fn fetch_organization(conn: &Connection, id: &str) -> Result<Option<Value>, CliError> {

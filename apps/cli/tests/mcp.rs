@@ -199,6 +199,8 @@ fn mcp_stdio_lifecycle_tools_and_resources() {
         "brain_tasks_update",
         "brain_tasks_complete",
         "brain_remember",
+        "brain_intro_paths",
+        "brain_add_relationship",
     ] {
         assert!(
             tool_names.contains(&expected),
@@ -397,6 +399,61 @@ fn mcp_stdio_lifecycle_tools_and_resources() {
     let health = client.call_tool("brain_health", json!({}));
     assert!(health["dbBytes"].as_u64().unwrap() > 0);
     assert!(health["embeddings"]["totalChunks"].as_u64().unwrap() >= 2);
+
+    // 5b. brain_add_relationship + brain_intro_paths over MCP
+    seed(&[
+        "self",
+        "set",
+        "--full-name",
+        "Alex Self",
+        "--email",
+        "alex@example.com",
+    ]);
+    let target_person = seed(&[
+        "add",
+        "person",
+        "--full-name",
+        "Sarah Lin",
+        "--email",
+        "sarah@example.com",
+    ]);
+    let target_person_id = target_person["id"].as_str().unwrap().to_string();
+
+    let rel_self = client.call_tool(
+        "brain_add_relationship",
+        json!({
+            "from": "self",
+            "to": "Maya Chen",
+            "kind": "close_friend",
+            "notes": "Known for years"
+        }),
+    );
+    assert_eq!(rel_self["created"], true);
+    assert_eq!(rel_self["effectiveStrength"], 5);
+
+    let rel_maya = client.call_tool(
+        "brain_add_relationship",
+        json!({
+            "from": "Maya Chen",
+            "to": "Sarah Lin",
+            "kind": "cofounder",
+            "strength": 5
+        }),
+    );
+    assert_eq!(rel_maya["created"], true);
+
+    let intros = client.call_tool(
+        "brain_intro_paths",
+        json!({
+            "target": "Sarah Lin",
+            "maxHops": 2,
+            "limit": 5
+        }),
+    );
+    assert_eq!(intros["target"]["id"], target_person_id);
+    assert_eq!(intros["count"], 1);
+    assert_eq!(intros["paths"][0]["connectors"][0]["id"], person_id);
+    assert_eq!(intros["paths"][0]["overallScore"], 77);
 
     // 6. resources/list & resources/read
     let res_list = client.request("resources/list", json!({}));

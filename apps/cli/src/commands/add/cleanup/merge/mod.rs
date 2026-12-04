@@ -22,8 +22,9 @@ use crate::output::print_json;
 
 use profile::{
     ensure_external_identities_mergeable, fill_person_profile_from_source, insert_merge_provenance,
-    move_affiliations, move_external_identities, notes_would_change, profile_fields_filled,
-    source_provenance_rows,
+    move_affiliations, move_external_identities, move_person_relationships, notes_would_change,
+    plan_person_relationships, profile_fields_filled, source_provenance_rows,
+    PersonRelationshipMergeStats,
 };
 use relations::{
     apply_contact_decisions, classify_contact_moves, contact_stats, count, count_relation,
@@ -37,6 +38,7 @@ struct MergePlan {
     emails: MoveStats,
     phones: MoveStats,
     affiliations: MoveStats,
+    person_relationships: PersonRelationshipMergeStats,
     participants: MoveStats,
     document_links: MoveStats,
     project_links: MoveStats,
@@ -68,6 +70,9 @@ impl MergePlan {
             "phonesMerged": self.phones.merged,
             "affiliationsMoved": self.affiliations.moved,
             "affiliationsMerged": self.affiliations.merged,
+            "personRelationshipsMoved": self.person_relationships.moved,
+            "personRelationshipsMerged": self.person_relationships.merged,
+            "personRelationshipsDropped": self.person_relationships.dropped,
             "participantsRelinked": self.participants.moved,
             "participantsMerged": self.participants.merged,
             "documentLinksMoved": self.document_links.moved,
@@ -130,6 +135,7 @@ fn plan_person_merge(
         emails,
         phones,
         affiliations: count_relation(conn, &AFFILIATIONS, from_person_id, to_person_id)?,
+        person_relationships: plan_person_relationships(conn, from_person_id, to_person_id)?,
         participants: count_relation(conn, &PARTICIPANTS, from_person_id, to_person_id)?,
         document_links: count_relation(conn, &DOCUMENT_LINKS, from_person_id, to_person_id)?,
         project_links: count_relation(conn, &PROJECT_LINKS, from_person_id, to_person_id)?,
@@ -203,6 +209,7 @@ fn apply_person_merge(
     let affiliations = move_affiliations(conn, from_person_id, to_person_id)?;
     sync_person_current_affiliation(conn, to_person_id)?;
     sync_person_current_affiliation(conn, from_person_id)?;
+    let person_relationships = move_person_relationships(conn, from_person_id, to_person_id)?;
     let participants = move_relation(conn, &PARTICIPANTS, from_person_id, to_person_id)?;
     let document_links = move_relation(conn, &DOCUMENT_LINKS, from_person_id, to_person_id)?;
     let project_links = move_relation(conn, &PROJECT_LINKS, from_person_id, to_person_id)?;
@@ -267,6 +274,7 @@ fn apply_person_merge(
         emails,
         phones,
         affiliations,
+        person_relationships,
         participants,
         document_links,
         project_links,

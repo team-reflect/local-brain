@@ -288,10 +288,25 @@ fn unlink_asset(
     )?)
 }
 
+/// Remove explicit person-to-person relationship rows between two people in
+/// either direction.
+fn unlink_person_relationship(
+    conn: &Connection,
+    left_id: &str,
+    right_id: &str,
+) -> Result<usize, CliError> {
+    Ok(conn.execute(
+        "DELETE FROM person_relationships
+         WHERE (from_person_id = ?1 AND to_person_id = ?2)
+            OR (from_person_id = ?2 AND to_person_id = ?1)",
+        params![left_id, right_id],
+    )?)
+}
+
 /// Remove a single typed link between two records, identified as `kind:id`. The
-/// pair is resolved to a [`LinkSpec`] (or the polymorphic asset-link path) and the
-/// matching join row deleted, or foreign key cleared, with unlink provenance on
-/// both endpoints.
+/// pair is resolved to a [`LinkSpec`] (or the polymorphic asset-link / symmetric
+/// person-relationship path) and the matching join row deleted, or foreign key
+/// cleared, with unlink provenance on both endpoints.
 pub fn unlink_records(
     conn: &mut Connection,
     json_output: bool,
@@ -308,6 +323,8 @@ pub fn unlink_records(
     let tx = conn.transaction()?;
     let changed = if left_kind == "asset" || right_kind == "asset" {
         unlink_asset(&tx, left, right)?
+    } else if left_kind == "person" && right_kind == "person" {
+        unlink_person_relationship(&tx, left.1, right.1)?
     } else {
         let key = relation_key(&left_kind, &right_kind);
         match LINK_SPECS.iter().find(|(spec_key, _)| *spec_key == key) {
