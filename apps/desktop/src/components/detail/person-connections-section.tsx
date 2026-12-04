@@ -78,6 +78,7 @@ export function PersonConnectionsSection({
   const [notes, setNotes] = useState('')
   const activePersonIdRef = useRef(personId)
   activePersonIdRef.current = personId
+  const draftTokenRef = useRef(0)
 
   const relationshipsQuery = usePersonRelationships(personId)
   const connectionsQuery = usePersonConnections(personId, { limit: 6, excludeExplicit: true })
@@ -86,6 +87,7 @@ export function PersonConnectionsSection({
   const remove = useDeletePersonRelationship()
 
   useEffect(() => {
+    draftTokenRef.current += 1
     setIsAdding(false)
     setSelectedPersonId('')
     setKind('friend')
@@ -143,6 +145,7 @@ export function PersonConnectionsSection({
     event.preventDefault()
     if (!selectedPersonId) return
     const submittedPersonId = personId
+    const submittedToken = draftTokenRef.current
     try {
       await upsert.mutateAsync({
         fromPersonId: submittedPersonId,
@@ -151,7 +154,10 @@ export function PersonConnectionsSection({
         strength: strengthInput === '' ? null : Number(strengthInput),
         notes: notes.trim() || null,
       })
-      if (activePersonIdRef.current === submittedPersonId) {
+      if (
+        activePersonIdRef.current === submittedPersonId &&
+        draftTokenRef.current === submittedToken
+      ) {
         resetForm()
         setIsAdding(false)
       }
@@ -257,6 +263,14 @@ export function PersonConnectionsSection({
               />
             </label>
           </div>
+
+          {peopleQuery.isError ? (
+            <p role="alert" className="text-xs text-destructive">
+              {peopleQuery.error instanceof Error
+                ? peopleQuery.error.message
+                : 'Could not load people list.'}
+            </p>
+          ) : null}
 
           {upsert.isError ? (
             <p role="alert" className="text-xs text-destructive">

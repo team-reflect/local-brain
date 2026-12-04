@@ -6,7 +6,6 @@ use serde_json::{json, Value};
 
 use super::identity::source_id;
 use super::text::normalize_optional;
-use crate::commands::read::resolve_person_id_for_show;
 use crate::commands::record_ref::parse_record_ref;
 use crate::commands::{parse_evidence_ref, to_like_pattern_lower, EvidenceLocator};
 use crate::error::CliError;
@@ -158,15 +157,61 @@ pub(crate) fn resolve_active_person_id(conn: &Connection, raw: &str) -> Result<S
             "ambiguous person reference '{raw}' matched multiple people: {choices}; specify by person:<id> or email"
         )));
     }
-    if let Some(id) = resolve_person_id_for_show(conn, key)? {
-        let active: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM people WHERE id = ?1 AND archived_at IS NULL)",
-            params![&id],
-            |row| row.get(0),
-        )?;
-        if active {
-            return Ok(id);
-        }
+    // Check prefix and substring matches across active people, rejecting
+    // ambiguity before falling back to single-row lookup.
+    let prefix_pat = format!("{lower}%");
+    let mut prefix_stmt = conn.prepare(
+        "SELECT id, full_name
+         FROM people
+         WHERE archived_at IS NULL
+           AND (lower(full_name) LIKE ?1 OR lower(COALESCE(preferred_name, '')) LIKE ?1)
+         ORDER BY full_name ASC, id ASC
+         LIMIT 5",
+    )?;
+    let prefix_matches: Vec<(String, String)> = prefix_stmt
+        .query_map(params![&prefix_pat], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    if prefix_matches.len() == 1 {
+        return Ok(prefix_matches[0].0.clone());
+    }
+    if prefix_matches.len() > 1 {
+        let choices = prefix_matches
+            .iter()
+            .map(|(id, name)| format!("{name} ({id})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(CliError::Runtime(format!(
+            "ambiguous person reference '{raw}' matched multiple people: {choices}; specify by person:<id> or email"
+        )));
+    }
+    let contains_pat = format!("%{lower}%");
+    let mut contains_stmt = conn.prepare(
+        "SELECT id, full_name
+         FROM people
+         WHERE archived_at IS NULL
+           AND (lower(full_name) LIKE ?1 OR lower(COALESCE(preferred_name, '')) LIKE ?1)
+         ORDER BY full_name ASC, id ASC
+         LIMIT 5",
+    )?;
+    let contains_matches: Vec<(String, String)> = contains_stmt
+        .query_map(params![&contains_pat], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    if contains_matches.len() == 1 {
+        return Ok(contains_matches[0].0.clone());
+    }
+    if contains_matches.len() > 1 {
+        let choices = contains_matches
+            .iter()
+            .map(|(id, name)| format!("{name} ({id})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(CliError::Runtime(format!(
+            "ambiguous person reference '{raw}' matched multiple people: {choices}; specify by person:<id> or email"
+        )));
     }
     Err(CliError::NotFound(format!("person '{raw}' not found")))
 }
@@ -319,7 +364,7 @@ pub fn add_relationship_value(
         }
     }
 
-    let explicit_direction = args.direction.is_some();
+    let explicit_direction = normalize_optional(args.direction).is_some();
     let started_on = normalize_optional(args.started_on);
     let ended_on = normalize_optional(args.ended_on);
     let notes = normalize_optional(args.notes);

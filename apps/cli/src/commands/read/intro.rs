@@ -16,7 +16,7 @@ use crate::error::CliError;
 use crate::output::print_json;
 
 const MAX_GROUP_INTERACTION_PARTICIPANTS: usize = 20;
-const THREE_HOP_NEIGHBOR_CAP: usize = 30;
+const MAX_SHARED_GROUP_CLIQUE_SIZE: usize = 100;
 const DEFAULT_MAX_HOPS: usize = 2;
 const MAX_ALLOWED_HOPS: usize = 3;
 const DEFAULT_LIMIT: usize = 10;
@@ -389,15 +389,15 @@ fn resolve_target(
                 resolve_active_org_id(conn, trimmed)?,
             ),
         }
-    } else if let Some(rest) = trimmed.strip_prefix("person:") {
-        ("person".to_string(), resolve_active_person_id(conn, rest)?)
-    } else if let Some(rest) = trimmed
-        .strip_prefix("organization:")
-        .or_else(|| trimmed.strip_prefix("org:"))
-    {
+    } else if trimmed.starts_with("person:") {
+        (
+            "person".to_string(),
+            resolve_active_person_id(conn, trimmed)?,
+        )
+    } else if trimmed.starts_with("organization:") || trimmed.starts_with("org:") {
         (
             "organization".to_string(),
-            resolve_active_org_id(conn, rest)?,
+            resolve_active_org_id(conn, trimmed)?,
         )
     } else {
         // Auto-resolve: prefer exact active ID/name/email/domain matches first
@@ -842,6 +842,9 @@ fn load_tie_graph(conn: &Connection, as_of: &str) -> Result<TieGraph, CliError> 
     }
 
     for (org_id, by_person) in &affiliations_by_org {
+        if by_person.len() > MAX_SHARED_GROUP_CLIQUE_SIZE {
+            continue;
+        }
         let pids: Vec<&String> = by_person.keys().collect();
         for i in 0..pids.len() {
             for j in (i + 1)..pids.len() {
@@ -901,6 +904,9 @@ fn load_tie_graph(conn: &Connection, as_of: &str) -> Result<TieGraph, CliError> 
     }
 
     for (project_id, (project_name, members)) in &people_by_project {
+        if members.len() > MAX_SHARED_GROUP_CLIQUE_SIZE {
+            continue;
+        }
         let pids: Vec<&String> = members.iter().collect();
         for i in 0..pids.len() {
             for j in (i + 1)..pids.len() {
@@ -1106,18 +1112,34 @@ fn intro_paths_as_of(
     let edge_score =
         |a: &str, b: &str| -> Option<i64> { edges.get(&ordered_pair(a, b)).map(|e| e.score) };
 
-    // Maintain only the best `limit` candidates during traversal, cloning
-    // `node_ids` and `target_affiliation` only when a candidate beats the
-    // current worst retained entry.
-    let mut ranked: Vec<RankedPath> = Vec::with_capacity(limit + 1);
-    let mut consider_candidate =
-        |overall: i64, hops: &[&str], affiliation: &Option<TargetAffiliation>| {
+    struct BoundedRankedPaths {
+        items: Vec<RankedPath>,
+        limit: usize,
+    }
+    impl BoundedRankedPaths {
+        fn min_score_for_three_hop(&self) -> i64 {
+            if self.items.len() < self.limit {
+                return 1;
+            }
+            let worst = &self.items[self.items.len() - 1];
+            if worst.hop_count < 3 {
+                worst.overall_score + 1
+            } else {
+                worst.overall_score
+            }
+        }
+        fn consider(
+            &mut self,
+            overall: i64,
+            hops: &[&str],
+            affiliation: &Option<TargetAffiliation>,
+        ) {
             if overall <= 0 {
                 return;
             }
             let hop_count = hops.len() - 1;
-            if ranked.len() >= limit {
-                let worst = &ranked[ranked.len() - 1];
+            if self.items.len() >= self.limit {
+                let worst = &self.items[self.items.len() - 1];
                 match overall.cmp(&worst.overall_score) {
                     std::cmp::Ordering::Less => return,
                     std::cmp::Ordering::Equal => match hop_count.cmp(&worst.hop_count) {
@@ -1143,7 +1165,8 @@ fn intro_paths_as_of(
                 strength: score_to_strength(overall),
                 target_affiliation: affiliation.clone(),
             };
-            let pos = ranked
+            let pos = self
+                .items
                 .binary_search_by(|existing| {
                     existing
                         .overall_score
@@ -1153,11 +1176,17 @@ fn intro_paths_as_of(
                         .then_with(|| existing.node_ids.cmp(&candidate.node_ids))
                 })
                 .unwrap_or_else(|idx| idx);
-            ranked.insert(pos, candidate);
-            if ranked.len() > limit {
-                ranked.pop();
+            self.items.insert(pos, candidate);
+            if self.items.len() > self.limit {
+                self.items.pop();
             }
-        };
+        }
+    }
+
+    let mut collector = BoundedRankedPaths {
+        items: Vec::with_capacity(limit + 1),
+        limit,
+    };
 
     let self_neighbors = adj.get(sid.as_str()).map(Vec::as_slice).unwrap_or(&[]);
 
@@ -1168,7 +1197,7 @@ fn intro_paths_as_of(
         // 1-hop (direct).
         if let Some(h1) = edge_score(&sid, tid) {
             let overall = score_1_hop(h1 as f64, w);
-            consider_candidate(overall, &[sid.as_str(), tid], &target_entry.affiliation);
+            collector.consider(overall, &[sid.as_str(), tid], &target_entry.affiliation);
         }
 
         // 2-hop (one connector).
@@ -1179,7 +1208,7 @@ fn intro_paths_as_of(
                 }
                 if let Some(h2) = edge_score(mid, tid) {
                     let overall = score_2_hop(h1 as f64, h2 as f64, w);
-                    consider_candidate(
+                    collector.consider(
                         overall,
                         &[sid.as_str(), mid, tid],
                         &target_entry.affiliation,
@@ -1188,48 +1217,57 @@ fn intro_paths_as_of(
             }
         }
 
-        // 3-hop (two connectors): filter visited/target nodes BEFORE applying
-        // the top-30 cap and check target reachability directly.
+        // 3-hop (two connectors): exact branch-and-bound pruning using sorted
+        // neighbor scores and monotonic `score_3_hop` so no optimal path is dropped.
         if args.max_hops >= 3 {
-            let target_neighbors: HashMap<&str, i64> = adj
-                .get(tid)
-                .map(|list| {
-                    list.iter()
-                        .copied()
-                        .filter(|&(n, _)| n != sid.as_str())
-                        .collect()
-                })
-                .unwrap_or_default();
-            if !target_neighbors.is_empty() {
-                for &(m1, h1) in self_neighbors
-                    .iter()
-                    .filter(|&&(n, _)| n != tid)
-                    .take(THREE_HOP_NEIGHBOR_CAP)
-                {
+            let mut target_neighbors: HashMap<&str, i64> = HashMap::new();
+            let mut max_h3: i64 = 0;
+            if let Some(list) = adj.get(tid) {
+                for &(n, s) in list {
+                    if n != sid.as_str() {
+                        target_neighbors.insert(n, s);
+                        if s > max_h3 {
+                            max_h3 = s;
+                        }
+                    }
+                }
+            }
+            if max_h3 > 0 {
+                for &(m1, h1) in self_neighbors {
+                    if m1 == tid {
+                        continue;
+                    }
+                    if score_3_hop(h1 as f64, 100.0, max_h3 as f64, w)
+                        < collector.min_score_for_three_hop()
+                    {
+                        break;
+                    }
                     let m1_neighbors = adj.get(m1).map(Vec::as_slice).unwrap_or(&[]);
-                    let mut examined = 0usize;
                     for &(m2, h2) in m1_neighbors {
                         if m2 == sid || m2 == m1 || m2 == tid {
                             continue;
+                        }
+                        if score_3_hop(h1 as f64, h2 as f64, max_h3 as f64, w)
+                            < collector.min_score_for_three_hop()
+                        {
+                            break;
                         }
                         let Some(&h3) = target_neighbors.get(m2) else {
                             continue;
                         };
                         let overall = score_3_hop(h1 as f64, h2 as f64, h3 as f64, w);
-                        consider_candidate(
+                        collector.consider(
                             overall,
                             &[sid.as_str(), m1, m2, tid],
                             &target_entry.affiliation,
                         );
-                        examined += 1;
-                        if examined >= THREE_HOP_NEIGHBOR_CAP {
-                            break;
-                        }
                     }
                 }
             }
         }
     }
+
+    let ranked = collector.items;
 
     let person_summary = |pid: &str| -> Value {
         match people.get(pid) {

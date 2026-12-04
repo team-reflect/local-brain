@@ -89,23 +89,20 @@ export async function upsertPersonRelationship(
   const updateExistingRow = async (
     existing: Awaited<ReturnType<typeof findExisting>> & object,
   ): Promise<PersonRelationship> => {
-    const effectiveDirection = explicitDirection
-      ? validated.direction
-      : existing.direction === 'directed'
-        ? 'directed'
-        : 'undirected'
-    const endpoints =
-      effectiveDirection === 'undirected'
-        ? canonicalizeRelationshipEndpoints(rawFrom, rawTo, 'undirected')
-        : explicitDirection
-          ? { fromPersonId: validated.fromPersonId, toPersonId: validated.toPersonId }
-          : { fromPersonId: existing.fromPersonId, toPersonId: existing.toPersonId }
-
     const updateValues: Updateable<PersonRelationships> = {
-      fromPersonId: endpoints.fromPersonId,
-      toPersonId: endpoints.toPersonId,
-      direction: effectiveDirection,
       updatedAt: nowIso(),
+    }
+    // Only write direction and endpoints when the caller explicitly provided
+    // direction (or when repairing a legacy reverse-ordered undirected row), so
+    // a notes-only upsert cannot clobber a concurrent direction change.
+    if (explicitDirection) {
+      const endpoints =
+        validated.direction === 'undirected'
+          ? canonicalizeRelationshipEndpoints(rawFrom, rawTo, 'undirected')
+          : { fromPersonId: validated.fromPersonId, toPersonId: validated.toPersonId }
+      updateValues.fromPersonId = endpoints.fromPersonId
+      updateValues.toPersonId = endpoints.toPersonId
+      updateValues.direction = validated.direction
     }
     if (input.strength !== undefined) updateValues.strength = validated.strength
     if (input.confidence !== undefined) updateValues.confidence = validated.confidence

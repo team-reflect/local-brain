@@ -394,9 +394,11 @@ export async function buildFriendGraph(asOf = nowIso()): Promise<FriendGraph> {
     })
   }
 
+  // Cap quadratic coworker/project clique expansion (>100 members) while keeping all org affiliates indexed.
+  const MAX_SHARED_GROUP_CLIQUE_SIZE = 100
   for (const [orgId, byPerson] of affiliationsByOrg) {
     const org = organizationsById.get(orgId)
-    if (!org) continue
+    if (!org || byPerson.size > MAX_SHARED_GROUP_CLIQUE_SIZE) continue
     const entries = [...byPerson.entries()]
     for (let i = 0; i < entries.length; i += 1) {
       for (let j = i + 1; j < entries.length; j += 1) {
@@ -419,7 +421,7 @@ export async function buildFriendGraph(asOf = nowIso()): Promise<FriendGraph> {
 
   for (const [projectId, memberSet] of membersByProject) {
     const project = projectsById.get(projectId)
-    if (!project) continue
+    if (!project || memberSet.size > MAX_SHARED_GROUP_CLIQUE_SIZE) continue
     const members = [...memberSet]
     for (let i = 0; i < members.length; i += 1) {
       for (let j = i + 1; j < members.length; j += 1) {

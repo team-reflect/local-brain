@@ -36,7 +36,6 @@ export type {
 const DEFAULT_INTRO_MAX_HOPS = 2
 const DEFAULT_INTRO_LIMIT = 10
 const DEFAULT_CONNECTIONS_LIMIT = 20
-const MAX_THREE_HOP_NEIGHBORS = 30
 const CURRENT_AFFILIATION_WEIGHT = 1.0
 const PAST_AFFILIATION_WEIGHT = 0.6
 
@@ -174,6 +173,13 @@ class BoundedCandidateCollector {
     this.limit = limit
   }
 
+  /** Minimum score a 3-hop candidate must reach to be able to enter the bounded top-K set. */
+  minScoreForThreeHop(): number {
+    if (this.items.length < this.limit) return 1
+    const worst = this.items[this.items.length - 1]!
+    return worst.hopCount < 3 ? worst.overallScore + 1 : worst.overallScore
+  }
+
   consider(
     nodeIds: string[],
     edges: PairwiseEdge[],
@@ -286,27 +292,35 @@ function collectPathsToTargetPerson(
     }
   }
 
-  // 3-hop extended intros: filter out invalid/visited endpoints before capping
-  // to top 30 neighbors, and intersect with target neighbors when available.
+  // 3-hop extended intros: exact branch-and-bound pruning using sorted neighbor
+  // scores and monotonic `scoreIntroPath` so no optimal path is ever dropped.
   if (maxHops >= 3) {
     const targetNeighborEdges = graph.adjacency.get(targetId) ?? []
     const targetNeighborMap = new Map<string, PairwiseEdge>()
+    let maxH3 = 0
     for (const neighbor of targetNeighborEdges) {
       if (neighbor.otherPersonId !== selfId) {
         targetNeighborMap.set(neighbor.otherPersonId, neighbor.edge)
+        if (neighbor.edge.score > maxH3) maxH3 = neighbor.edge.score
       }
     }
-    if (targetNeighborMap.size > 0) {
-      const firstCandidates = selfNeighbors
-        .filter((n) => n.otherPersonId !== targetId)
-        .slice(0, MAX_THREE_HOP_NEIGHBORS)
-      for (const first of firstCandidates) {
+    if (maxH3 > 0) {
+      for (const first of selfNeighbors) {
         const m1 = first.otherPersonId
+        if (m1 === targetId) continue
+        if (scoreIntroPath([first.edge.score, 100, maxH3], targetWeight) < collector.minScoreForThreeHop()) {
+          break
+        }
         const m1Neighbors = graph.adjacency.get(m1) ?? []
-        let examined = 0
         for (const second of m1Neighbors) {
           const m2 = second.otherPersonId
           if (m2 === selfId || m2 === m1 || m2 === targetId) continue
+          if (
+            scoreIntroPath([first.edge.score, second.edge.score, maxH3], targetWeight) <
+            collector.minScoreForThreeHop()
+          ) {
+            break
+          }
           const thirdEdge = targetNeighborMap.get(m2)
           if (!thirdEdge) continue
           collector.consider(
@@ -316,8 +330,6 @@ function collectPathsToTargetPerson(
             targetAffiliation,
             scoreIntroPath([first.edge.score, second.edge.score, thirdEdge.score], targetWeight),
           )
-          examined += 1
-          if (examined >= MAX_THREE_HOP_NEIGHBORS) break
         }
       }
     }
@@ -333,11 +345,16 @@ export async function findIntroPaths(
   target: IntroTarget,
   options: IntroPathOptions = {},
 ): Promise<IntroPathResult> {
-  const maxHops = Math.max(
-    1,
-    Math.min(3, Math.trunc(options.maxHops ?? DEFAULT_INTRO_MAX_HOPS)),
-  ) as 1 | 2 | 3
-  const limit = Math.max(1, Math.trunc(options.limit ?? DEFAULT_INTRO_LIMIT))
+  const rawMaxHops =
+    options.maxHops !== undefined && Number.isFinite(options.maxHops)
+      ? Math.trunc(options.maxHops)
+      : DEFAULT_INTRO_MAX_HOPS
+  const maxHops = Math.max(1, Math.min(3, rawMaxHops)) as 1 | 2 | 3
+  const rawLimit =
+    options.limit !== undefined && Number.isFinite(options.limit)
+      ? Math.trunc(options.limit)
+      : DEFAULT_INTRO_LIMIT
+  const limit = Math.max(1, rawLimit)
   const asOf = options.asOf ?? nowIso()
 
   const graph = await buildFriendGraph(asOf)
@@ -417,7 +434,11 @@ export async function getPersonConnections(
   personId: string,
   options: PersonConnectionsOptions = {},
 ): Promise<PersonConnectionSummary[]> {
-  const limit = Math.max(1, Math.trunc(options.limit ?? DEFAULT_CONNECTIONS_LIMIT))
+  const rawLimit =
+    options.limit !== undefined && Number.isFinite(options.limit)
+      ? Math.trunc(options.limit)
+      : DEFAULT_CONNECTIONS_LIMIT
+  const limit = Math.max(1, rawLimit)
   const asOf = options.asOf ?? nowIso()
   const includeSelf = options.includeSelf ?? false
   const excludeExplicit = options.excludeExplicit ?? false

@@ -15,5 +15,4 @@ pub(crate) use query::{DEFAULT_RECORD_DETAIL_CHARS, MAX_RECORD_DETAIL_CHARS};
 pub use records::{get_records, get_records_value, GetRecordsArgs};
 pub use retrieve::{retrieve, retrieve_value, RetrieveArgs};
 pub use search::{search, search_value};
-pub(crate) use show::resolve_person_id_for_show;
 pub use show::{show, show_value};

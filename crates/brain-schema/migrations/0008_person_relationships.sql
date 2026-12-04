@@ -90,7 +90,7 @@ explicit_signals AS (
   FROM (
     SELECT
       CASE
-        WHEN EXISTS (SELECT 1 FROM people s WHERE s.id = pr.from_person_id AND s.is_self = 1)
+        WHEN EXISTS (SELECT 1 FROM people s WHERE s.id = pr.from_person_id AND s.is_self = 1 AND s.archived_at IS NULL)
         THEN pr.to_person_id
         ELSE pr.from_person_id
       END AS other_person_id,
@@ -116,8 +116,8 @@ explicit_signals AS (
     FROM person_relationships pr
     WHERE pr.ended_on IS NULL
       AND (
-        EXISTS (SELECT 1 FROM people s WHERE s.id = pr.from_person_id AND s.is_self = 1)
-        OR EXISTS (SELECT 1 FROM people s WHERE s.id = pr.to_person_id AND s.is_self = 1)
+        EXISTS (SELECT 1 FROM people s WHERE s.id = pr.from_person_id AND s.is_self = 1 AND s.archived_at IS NULL)
+        OR EXISTS (SELECT 1 FROM people s WHERE s.id = pr.to_person_id AND s.is_self = 1 AND s.archived_at IS NULL)
       )
   )
   GROUP BY other_person_id
