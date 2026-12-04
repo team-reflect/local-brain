@@ -947,6 +947,57 @@ describe('SettingsSurface (Plan 08)', () => {
     expect(screen.getByRole('button', { name: 'Set up sync…' })).toBeDefined()
   })
 
+  it('shows Apple Calendar live lane and superseded Google Calendar rows when live calendar is enabled', async () => {
+    const recentIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString()
+    const staleIso = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString()
+
+    installFakeBridge({
+      query: (sql) => {
+        if (sql.includes('from "sources"')) {
+          return [
+            { id: 's-gmail', slug: 'gmail_gws', name: 'Gmail (gws)' },
+            { id: 's-gcal', slug: 'google_calendar', name: 'Google Calendar' },
+            { id: 's-gcal-pic', slug: 'google_calendar_picardo', name: 'Google Calendar (Picardo)' },
+          ]
+        }
+        if (sql.includes('from "external_identities"') && sql.includes('inner join "interactions"')) {
+          return [
+            { source_id: 's-gmail', count: 120, latest_at: recentIso },
+            { source_id: 's-gcal', count: 831, latest_at: staleIso },
+            { source_id: 's-gcal-pic', count: 12, latest_at: staleIso },
+          ]
+        }
+        if (sql.includes('from "settings"')) {
+          return [{ value_json: JSON.stringify({ enabled: true, selectedCalendarIds: ['cal-1'] }) }]
+        }
+        if (sql.includes('from "content_chunks" as "cc"') && sql.includes('inner join "chunk_embeddings"')) {
+          return [{ count: 100 }]
+        }
+        if (sql.includes('from "content_chunks"')) {
+          return [{ count: 100 }]
+        }
+        if (sql.includes('from "tasks"')) {
+          return [{ count: 0 }]
+        }
+        if (sql.includes('from "ai_notes"')) {
+          return [{ latest_brief_at: recentIso }]
+        }
+        return []
+      },
+    })
+
+    renderWithProviders(<SettingsSurface section="sync" />)
+
+    const sourceList = await screen.findByRole('list', { name: 'Synced source lanes' })
+    expect(within(sourceList).getByText('Apple Calendar')).toBeDefined()
+    expect(within(sourceList).getByText('Read live via macOS EventKit')).toBeDefined()
+    expect(within(sourceList).getByText('Google Calendar')).toBeDefined()
+    expect(within(sourceList).getByText('Google Calendar (Picardo)')).toBeDefined()
+    expect(within(sourceList).getAllByText('Superseded')).toHaveLength(2)
+    expect(within(sourceList).getAllByText(/Replaced by Apple Calendar \(live\)/)).toHaveLength(2)
+    expect(within(sourceList).queryByText('Stale')).toBeNull()
+  })
+
   it('renders the Calendar section in the navigator and settings column', async () => {
     installFakeBridge({
       respond: (command) => {

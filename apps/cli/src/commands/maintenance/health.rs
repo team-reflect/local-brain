@@ -8,8 +8,14 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 use super::{db_file_bytes, round1};
+use crate::commands::report::read_calendar_settings;
 use crate::error::CliError;
 use crate::output::print_json;
+
+/// Replacement lane identifier when live macOS Apple Calendar
+/// (`settings['calendar.v1'].enabled == true`) supersedes legacy batch-imported
+/// calendar sources.
+const LIVE_CALENDAR_SUPERSEDED_BY: &str = "apple_calendar";
 
 /// Policy table: non-recurring / internal source slugs that should never
 /// trigger `staleSources` alerts even when no new records have arrived recently.
@@ -41,6 +47,14 @@ fn is_non_recurring_source_slug(slug: &str) -> bool {
     NON_RECURRING_SOURCE_SLUGS.contains(&slug)
 }
 
+fn is_legacy_calendar_source_slug(slug: &str) -> bool {
+    let normalized = slug.trim().to_ascii_lowercase();
+    normalized == "google_calendar"
+        || normalized.starts_with("google_calendar_")
+        || normalized == "gcal"
+        || normalized.starts_with("gcal_")
+}
+
 fn superseded_successors_for_slug(slug: &str) -> Option<&'static [&'static str]> {
     SUPERSEDED_SOURCE_SLUGS
         .iter()
@@ -55,7 +69,10 @@ struct RawSourceRow {
     days_stale: Option<f64>,
 }
 
-fn load_source_health(conn: &Connection) -> Result<Vec<Value>, CliError> {
+fn load_source_health(
+    conn: &Connection,
+    live_calendar_enabled: bool,
+) -> Result<Vec<Value>, CliError> {
     let raw_sources: Vec<RawSourceRow> = {
         let mut stmt = conn.prepare(
             "WITH source_latest AS (
@@ -101,7 +118,7 @@ fn load_source_health(conn: &Connection) -> Result<Vec<Value>, CliError> {
     Ok(raw_sources
         .iter()
         .map(|row| {
-            let superseded_by = resolve_superseded_by(row, &by_slug);
+            let superseded_by = resolve_superseded_by(row, &by_slug, live_calendar_enabled);
             let active = !is_non_recurring_source_slug(&row.slug) && superseded_by.is_none();
             json!({
                 "slug": row.slug,
@@ -118,7 +135,11 @@ fn load_source_health(conn: &Connection) -> Result<Vec<Value>, CliError> {
 fn resolve_superseded_by(
     row: &RawSourceRow,
     by_slug: &HashMap<&str, (&Option<String>, Option<f64>)>,
+    live_calendar_enabled: bool,
 ) -> Option<String> {
+    if live_calendar_enabled && is_legacy_calendar_source_slug(&row.slug) {
+        return Some(LIVE_CALENDAR_SUPERSEDED_BY.to_string());
+    }
     superseded_successors_for_slug(&row.slug).and_then(|successors| {
         successors.iter().find_map(|&succ| {
             let (succ_latest, succ_days) = by_slug.get(succ)?;
@@ -175,7 +196,8 @@ pub fn health_value(conn: &Connection, db_path: Option<&Path>) -> Result<Value, 
         "contentChunks": total_chunks_i64,
     });
 
-    let sources = load_source_health(conn)?;
+    let live_calendar_enabled = read_calendar_settings(conn).enabled;
+    let sources = load_source_health(conn, live_calendar_enabled)?;
 
     let total_chunks = total_chunks_i64.max(0) as u64;
     let embedded_chunks = count(
@@ -239,6 +261,7 @@ pub fn health_value(conn: &Connection, db_path: Option<&Path>) -> Result<Value, 
         "dbBytes": db_bytes,
         "counts": counts,
         "sources": sources,
+        "liveCalendarEnabled": live_calendar_enabled,
         "embeddings": {
             "totalChunks": total_chunks,
             "embeddedChunks": embedded_chunks,

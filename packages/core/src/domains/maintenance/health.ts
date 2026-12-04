@@ -3,6 +3,7 @@ import type { Database } from '@local-brain/db'
 import { db } from '../../db/client'
 import { EMBEDDING_MODEL_ID } from '../../embeddings/model'
 import { DAILY_BRIEF_NOTE_KIND } from '../../reports/daily-brief-note'
+import { CALENDAR_SETTINGS_KEY, calendarSettingsSchema } from '../settings/calendar'
 import { OPEN_TASK_STATUSES, STALE_TASK_DAYS } from '../tasks/lifecycle'
 
 const MS_PER_DAY = 86_400_000
@@ -39,6 +40,24 @@ export const SUPERSEDED_SOURCE_SLUGS: Readonly<Record<string, string>> = {
   reflect_notes: 'reflect',
 }
 
+/**
+ * Replacement lane identifier used when live macOS Apple Calendar
+ * (`settings['calendar.v1'].enabled === true`) supersedes legacy batch-imported
+ * calendar sources.
+ */
+export const LIVE_CALENDAR_SUPERSEDED_BY = 'apple_calendar'
+
+/** Return `true` for legacy batch-imported Google Calendar source slugs. */
+export function isLegacyCalendarSourceSlug(slug: string): boolean {
+  const normalized = normalizeSourceSlug(slug)
+  return (
+    normalized === 'google_calendar' ||
+    normalized.startsWith('google_calendar_') ||
+    normalized === 'gcal' ||
+    normalized.startsWith('gcal_')
+  )
+}
+
 /** Per-source import volume and freshness summary. */
 export interface BrainHealthSource {
   slug: string
@@ -62,6 +81,8 @@ export interface BrainHealthEmbeddings {
 /** High-level freshness and hygiene snapshot for the active brain. */
 export interface BrainHealth {
   sources: BrainHealthSource[]
+  /** Whether live macOS Apple Calendar (`settings['calendar.v1'].enabled`) is enabled. */
+  liveCalendarEnabled?: boolean
   /** Active recurring, non-superseded sources (seen within 90d) that are >2 days stale. */
   staleSourceCount: number
   /** Most recent import timestamp across active recurring, non-superseded sources. */
@@ -171,10 +192,21 @@ function compareHealthSources(a: BrainHealthSource, b: BrainHealthSource): numbe
   return a.slug.localeCompare(b.slug)
 }
 
+function parseLiveCalendarEnabled(rawValueJson: string | undefined): boolean {
+  if (!rawValueJson) return false
+  try {
+    const parsed: unknown = JSON.parse(rawValueJson)
+    return calendarSettingsSchema.parse(parsed).enabled
+  } catch {
+    return false
+  }
+}
+
 function buildHealthSources(
   sourcesList: readonly SourceRow[],
   statsBySource: ReadonlyMap<string, SourceAggregate>,
   nowMs: number,
+  liveCalendarEnabled: boolean,
 ): BrainHealthSource[] {
   const baseSources = sourcesList.map((source) => {
     const aggregate = statsBySource.get(source.id)
@@ -200,11 +232,13 @@ function buildHealthSources(
       const normalized = normalizeSourceSlug(source.slug)
       const replacementSlug = SUPERSEDED_SOURCE_SLUGS[normalized]
       const supersededBy =
-        replacementSlug &&
-        latestAtBySlug.has(replacementSlug) &&
-        isNewerTimestamp(latestAtBySlug.get(replacementSlug) ?? null, source.latestAt)
-          ? replacementSlug
-          : null
+        liveCalendarEnabled && isLegacyCalendarSourceSlug(normalized)
+          ? LIVE_CALENDAR_SUPERSEDED_BY
+          : replacementSlug &&
+              latestAtBySlug.has(replacementSlug) &&
+              isNewerTimestamp(latestAtBySlug.get(replacementSlug) ?? null, source.latestAt)
+            ? replacementSlug
+            : null
       return {
         ...source,
         isRecurring: isRecurringSource(source.slug),
@@ -262,6 +296,7 @@ export async function getBrainHealth(
     embeddedChunksRow,
     staleTasksRow,
     latestBriefRow,
+    calendarSettingRow,
   ] = await Promise.all([
     database.selectFrom('sources').select(['id', 'slug', 'name']).orderBy('slug', 'asc').execute(),
     database
@@ -313,10 +348,16 @@ export async function getBrainHealth(
       .where('kind', '=', DAILY_BRIEF_NOTE_KIND)
       .select(sql<string | null>`max(coalesce(generated_at, updated_at, created_at))`.as('latestBriefAt'))
       .executeTakeFirst(),
+    database
+      .selectFrom('settings')
+      .select('valueJson')
+      .where('key', '=', CALENDAR_SETTINGS_KEY)
+      .executeTakeFirst(),
   ])
 
+  const liveCalendarEnabled = parseLiveCalendarEnabled(calendarSettingRow?.valueJson)
   const statsBySource = aggregateSourceStats(interactionStats, documentStats)
-  const sources = buildHealthSources(sourcesList, statsBySource, nowMs)
+  const sources = buildHealthSources(sourcesList, statsBySource, nowMs, liveCalendarEnabled)
   const { staleSourceCount, latestSyncAt } = summarizeSourceFreshness(sources)
   const embeddings = computeEmbeddingCoverage(
     totalChunksRow?.count ?? 0,
@@ -325,6 +366,7 @@ export async function getBrainHealth(
 
   return {
     sources,
+    liveCalendarEnabled,
     staleSourceCount,
     latestSyncAt,
     daysSinceLastSync: computeDaysStale(latestSyncAt, nowMs),

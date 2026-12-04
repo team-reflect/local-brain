@@ -766,6 +766,104 @@ fn stale_sources_ignores_non_recurring_and_superseded_lanes() {
 }
 
 #[test]
+fn stale_sources_supersedes_legacy_google_calendar_when_live_apple_calendar_enabled() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("brain");
+
+    run_json(&root, &["doctor"]);
+    let conn = Connection::open(root.join("brain.sqlite")).unwrap();
+    let stale_ts: String = conn
+        .query_row(
+            "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-5 days')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let fresh_ts: String = conn
+        .query_row(
+            "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hours')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+
+    for slug in ["gmail_gws", "google_calendar", "google_calendar_picardo"] {
+        conn.execute(
+            "INSERT OR IGNORE INTO sources (id, slug, name) VALUES (?1, ?2, ?2)",
+            params![format!("src-{slug}"), slug],
+        )
+        .unwrap();
+    }
+
+    for (slug, ts) in [
+        ("gmail_gws", fresh_ts.as_str()),
+        ("google_calendar", stale_ts.as_str()),
+        ("google_calendar_picardo", stale_ts.as_str()),
+    ] {
+        let iid = format!("int-{slug}");
+        conn.execute(
+            "INSERT INTO interactions (id, kind, title, occurred_at, created_at)
+             VALUES (?1, 'event', ?1, ?2, ?2)",
+            params![iid, ts],
+        )
+        .unwrap();
+        let sid: String = conn
+            .query_row(
+                "SELECT id FROM sources WHERE slug = ?1",
+                params![slug],
+                |r| r.get(0),
+            )
+            .unwrap();
+        conn.execute(
+            "INSERT INTO external_identities (id, entity_type, entity_id, source_id, kind, external_id)
+             VALUES (?1, 'interaction', ?2, ?3, 'event', ?2)",
+            params![format!("ei-{iid}"), iid, sid],
+        )
+        .unwrap();
+    }
+    drop(conn);
+
+    // Without live Apple Calendar enabled, both legacy calendar lanes count as stale.
+    let before = run_json(&root, &["maintenance", "health"]);
+    assert_eq!(before["liveCalendarEnabled"], false);
+    let before_today = run_json(&root, &["today"]);
+    assert_eq!(before_today["health"]["staleSourceCount"], 2);
+
+    // Enable live Apple Calendar (`settings['calendar.v1']`).
+    let conn = Connection::open(root.join("brain.sqlite")).unwrap();
+    conn.execute(
+        "INSERT INTO settings (key, value_json) VALUES ('calendar.v1', ?1)",
+        params![r#"{"enabled":true,"selectedCalendarIds":["cal-1"]}"#],
+    )
+    .unwrap();
+    drop(conn);
+
+    let after = run_json(&root, &["maintenance", "health"]);
+    assert_eq!(after["liveCalendarEnabled"], true);
+    let sources = after["sources"].as_array().unwrap();
+    let find_src = |slug: &str| {
+        sources
+            .iter()
+            .find(|s| s["slug"].as_str() == Some(slug))
+            .unwrap()
+    };
+    assert_eq!(find_src("google_calendar")["active"], false);
+    assert_eq!(
+        find_src("google_calendar")["supersededBy"],
+        "apple_calendar"
+    );
+    assert_eq!(find_src("google_calendar_picardo")["active"], false);
+    assert_eq!(
+        find_src("google_calendar_picardo")["supersededBy"],
+        "apple_calendar"
+    );
+    assert_eq!(find_src("gmail_gws")["active"], true);
+
+    let after_today = run_json(&root, &["today"]);
+    assert_eq!(after_today["health"]["staleSourceCount"], 0);
+}
+
+#[test]
 fn task_chunking_index_tasks_and_clean_quotes_maintenance() {
     let dir = TempDir::new().unwrap();
     let root = dir.path().join("brain");

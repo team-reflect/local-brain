@@ -19,6 +19,7 @@ interface HealthQueryFixtures {
   embeddedChunks?: number
   staleOpenTasks?: number
   latestBriefAt?: string | null
+  calendarSettingsJson?: string | null
 }
 
 function installHealthBridge(fixtures: HealthQueryFixtures = {}): void {
@@ -47,6 +48,13 @@ function installHealthBridge(fixtures: HealthQueryFixtures = {}): void {
       if (sql.includes('from "ai_notes"')) {
         return Promise.resolve([{ latest_brief_at: fixtures.latestBriefAt ?? null }])
       }
+      if (sql.includes('from "settings"')) {
+        return Promise.resolve(
+          fixtures.calendarSettingsJson != null
+            ? [{ value_json: fixtures.calendarSettingsJson }]
+            : [],
+        )
+      }
       return Promise.resolve([])
     },
   })
@@ -61,6 +69,7 @@ describe('getBrainHealth', () => {
     const health = await getBrainHealth(db, { now: NOW })
     expect(health).toEqual({
       sources: [],
+      liveCalendarEnabled: false,
       staleSourceCount: 0,
       latestSyncAt: null,
       daysSinceLastSync: null,
@@ -240,6 +249,63 @@ describe('getBrainHealth', () => {
     const health = await getBrainHealth(db, { now: NOW })
     expect(health.daysSinceLastSync).toBe(2.1)
     expect(health.staleSourceCount).toBe(1)
+  })
+
+  it('marks legacy Google Calendar lanes superseded by apple_calendar when live Apple Calendar is enabled', async () => {
+    installHealthBridge({
+      sources: [
+        { id: 's-gmail-gws', slug: 'gmail_gws', name: 'Gmail (gws)' },
+        { id: 's-gcal', slug: 'google_calendar', name: 'Google Calendar' },
+        { id: 's-gcal-picardo', slug: 'google_calendar_picardo', name: 'Google Calendar (Picardo)' },
+        { id: 's-gcal-short', slug: 'gcal', name: 'GCal' },
+      ],
+      interactions: [
+        { source_id: 's-gmail-gws', count: 100, latest_at: '2026-11-30T08:00:00.000Z' },
+        { source_id: 's-gcal', count: 831, latest_at: '2026-11-25T19:00:00.000Z' },
+        { source_id: 's-gcal-picardo', count: 12, latest_at: '2026-11-24T15:00:00.000Z' },
+        { source_id: 's-gcal-short', count: 5, latest_at: '2026-11-24T12:00:00.000Z' },
+      ],
+      calendarSettingsJson: JSON.stringify({
+        enabled: true,
+        selectedCalendarIds: ['cal-1', 'cal-2'],
+      }),
+    })
+
+    const health = await getBrainHealth(db, { now: NOW })
+    expect(health.liveCalendarEnabled).toBe(true)
+    expect(health.staleSourceCount).toBe(0)
+    expect(health.latestSyncAt).toBe('2026-11-30T08:00:00.000Z')
+    expect(health.sources.find((s) => s.slug === 'google_calendar')?.supersededBy).toBe(
+      'apple_calendar',
+    )
+    expect(health.sources.find((s) => s.slug === 'google_calendar_picardo')?.supersededBy).toBe(
+      'apple_calendar',
+    )
+    expect(health.sources.find((s) => s.slug === 'gcal')?.supersededBy).toBe('apple_calendar')
+    expect(health.sources.find((s) => s.slug === 'gmail_gws')?.supersededBy).toBeNull()
+  })
+
+  it('keeps Google Calendar lanes active when live Apple Calendar is disabled', async () => {
+    installHealthBridge({
+      sources: [
+        { id: 's-gcal', slug: 'google_calendar', name: 'Google Calendar' },
+        { id: 's-gcal-picardo', slug: 'google_calendar_picardo', name: 'Google Calendar (Picardo)' },
+      ],
+      interactions: [
+        { source_id: 's-gcal', count: 831, latest_at: '2026-11-25T19:00:00.000Z' },
+        { source_id: 's-gcal-picardo', count: 12, latest_at: '2026-11-24T15:00:00.000Z' },
+      ],
+      calendarSettingsJson: JSON.stringify({
+        enabled: false,
+        selectedCalendarIds: null,
+      }),
+    })
+
+    const health = await getBrainHealth(db, { now: NOW })
+    expect(health.liveCalendarEnabled).toBe(false)
+    expect(health.staleSourceCount).toBe(2)
+    expect(health.sources.find((s) => s.slug === 'google_calendar')?.supersededBy).toBeNull()
+    expect(health.sources.find((s) => s.slug === 'google_calendar_picardo')?.supersededBy).toBeNull()
   })
 })
 

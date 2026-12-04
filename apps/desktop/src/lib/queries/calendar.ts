@@ -117,6 +117,7 @@ export function useSetCalendarSettings() {
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: CALENDAR_SETTINGS_KEY })
       void queryClient.invalidateQueries({ queryKey: CALENDAR_LIVE_EVENTS_PREFIX })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.brainHealth() })
     },
     meta: { affectsChunks: false },
   })
@@ -171,6 +172,7 @@ export function useConnectCalendar() {
           queryClient.setQueryData<CalendarSettings>(CALENDAR_SETTINGS_KEY, result.settings)
         }
         void queryClient.invalidateQueries({ queryKey: CALENDAR_LIVE_EVENTS_PREFIX })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.brainHealth() })
       } else {
         void queryClient.invalidateQueries({ queryKey: CALENDAR_AUTH_KEY })
       }

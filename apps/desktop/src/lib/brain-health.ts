@@ -1,4 +1,9 @@
-import { STALE_SOURCE_DAYS, type BrainHealth, type BrainHealthSource } from '@local-brain/core'
+import {
+  LIVE_CALENDAR_SUPERSEDED_BY,
+  STALE_SOURCE_DAYS,
+  type BrainHealth,
+  type BrainHealthSource,
+} from '@local-brain/core'
 
 export const EMBEDDING_COVERAGE_ATTENTION_THRESHOLD = 95
 export const STALE_TASKS_ATTENTION_THRESHOLD = 10
@@ -70,6 +75,12 @@ export function formatIndexCoverage(health: BrainHealth): string {
   return health.embeddings.totalChunks > 0
     ? `${health.embeddings.coveragePct}% indexed`
     : 'Index ready'
+}
+
+/** Format a `supersededBy` replacement lane identifier for user-facing copy. */
+export function formatSupersededReplacement(supersededBy: string): string {
+  if (supersededBy === LIVE_CALENDAR_SUPERSEDED_BY) return 'Apple Calendar (live)'
+  return supersededBy
 }
 
 /** Clamp a percentage value to `[0, 100]`, mapping non-finite inputs to `0`. */
