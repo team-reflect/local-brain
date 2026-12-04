@@ -998,6 +998,152 @@ describe('SettingsSurface (Plan 08)', () => {
     expect(within(sourceList).queryByText('Stale')).toBeNull()
   })
 
+  it('merges SQLite apple_calendar archived counts into the single live Apple Calendar lane', async () => {
+    const recentIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString()
+    const staleIso = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString()
+
+    installFakeBridge({
+      query: (sql) => {
+        if (sql.includes('from "sources"')) {
+          return [
+            { id: 's-gmail', slug: 'gmail_gws', name: 'Gmail (gws)' },
+            { id: 's-acal', slug: 'apple_calendar', name: 'Apple Calendar' },
+            { id: 's-gcal', slug: 'google_calendar', name: 'Google Calendar' },
+          ]
+        }
+        if (sql.includes('from "external_identities"') && sql.includes('inner join "interactions"')) {
+          return [
+            { source_id: 's-gmail', count: 120, latest_at: recentIso },
+            { source_id: 's-acal', count: 14, latest_at: recentIso },
+            { source_id: 's-gcal', count: 831, latest_at: staleIso },
+          ]
+        }
+        if (sql.includes('from "settings"')) {
+          return [
+            {
+              value_json: JSON.stringify({
+                enabled: true,
+                selectedCalendarIds: ['cal-1'],
+                archivePastEvents: true,
+              }),
+            },
+          ]
+        }
+        if (sql.includes('from "content_chunks" as "cc"') && sql.includes('inner join "chunk_embeddings"')) {
+          return [{ count: 100 }]
+        }
+        if (sql.includes('from "content_chunks"')) {
+          return [{ count: 100 }]
+        }
+        if (sql.includes('from "tasks"')) {
+          return [{ count: 0 }]
+        }
+        if (sql.includes('from "ai_notes"')) {
+          return [{ latest_brief_at: recentIso }]
+        }
+        return []
+      },
+    })
+
+    renderWithProviders(<SettingsSurface section="sync" />)
+
+    const sourceList = await screen.findByRole('list', { name: 'Synced source lanes' })
+    expect(within(sourceList).getAllByText('Apple Calendar')).toHaveLength(1)
+    expect(
+      within(sourceList).getByText('Read live via macOS EventKit · 14 past events archived'),
+    ).toBeDefined()
+    expect(screen.getByText('3 sources')).toBeDefined()
+  })
+
+  it('uses singular archived event copy on the live Apple Calendar lane when 1 event is archived', async () => {
+    const recentIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString()
+
+    installFakeBridge({
+      query: (sql) => {
+        if (sql.includes('from "sources"')) {
+          return [{ id: 's-acal', slug: 'apple_calendar', name: 'Apple Calendar' }]
+        }
+        if (sql.includes('from "external_identities"') && sql.includes('inner join "interactions"')) {
+          return [{ source_id: 's-acal', count: 1, latest_at: recentIso }]
+        }
+        if (sql.includes('from "settings"')) {
+          return [
+            {
+              value_json: JSON.stringify({
+                enabled: true,
+                selectedCalendarIds: ['cal-1'],
+                archivePastEvents: true,
+              }),
+            },
+          ]
+        }
+        if (sql.includes('from "content_chunks" as "cc"') && sql.includes('inner join "chunk_embeddings"')) {
+          return [{ count: 10 }]
+        }
+        if (sql.includes('from "content_chunks"')) {
+          return [{ count: 10 }]
+        }
+        if (sql.includes('from "tasks"')) {
+          return [{ count: 0 }]
+        }
+        return []
+      },
+    })
+
+    renderWithProviders(<SettingsSurface section="sync" />)
+
+    const sourceList = await screen.findByRole('list', { name: 'Synced source lanes' })
+    expect(within(sourceList).getAllByText('Apple Calendar')).toHaveLength(1)
+    expect(
+      within(sourceList).getByText('Read live via macOS EventKit · 1 past event archived'),
+    ).toBeDefined()
+    expect(screen.getByText('1 source')).toBeDefined()
+  })
+
+  it('renders SQLite apple_calendar as an idle non-recurring source when live calendar is disabled', async () => {
+    const recentIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString()
+
+    installFakeBridge({
+      query: (sql) => {
+        if (sql.includes('from "sources"')) {
+          return [{ id: 's-acal', slug: 'apple_calendar', name: 'Apple Calendar' }]
+        }
+        if (sql.includes('from "external_identities"') && sql.includes('inner join "interactions"')) {
+          return [{ source_id: 's-acal', count: 14, latest_at: recentIso }]
+        }
+        if (sql.includes('from "settings"')) {
+          return [
+            {
+              value_json: JSON.stringify({
+                enabled: false,
+                selectedCalendarIds: ['cal-1'],
+                archivePastEvents: true,
+              }),
+            },
+          ]
+        }
+        if (sql.includes('from "content_chunks" as "cc"') && sql.includes('inner join "chunk_embeddings"')) {
+          return [{ count: 10 }]
+        }
+        if (sql.includes('from "content_chunks"')) {
+          return [{ count: 10 }]
+        }
+        if (sql.includes('from "tasks"')) {
+          return [{ count: 0 }]
+        }
+        return []
+      },
+    })
+
+    renderWithProviders(<SettingsSurface section="sync" />)
+
+    const sourceList = await screen.findByRole('list', { name: 'Synced source lanes' })
+    expect(within(sourceList).getAllByText('Apple Calendar')).toHaveLength(1)
+    expect(within(sourceList).getByText('Idle')).toBeDefined()
+    expect(within(sourceList).getByText('14 items · One-off / manual source')).toBeDefined()
+    expect(within(sourceList).queryByText('Live')).toBeNull()
+  })
+
   it('renders the Calendar section in the navigator and settings column', async () => {
     installFakeBridge({
       respond: (command) => {

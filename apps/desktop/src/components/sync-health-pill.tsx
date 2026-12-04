@@ -1,6 +1,10 @@
 import { useState, type ReactNode } from 'react'
 import { ArrowUpRight, ChevronUp } from 'lucide-react'
-import type { BrainHealth, BrainHealthSource } from '@local-brain/core'
+import {
+  APPLE_CALENDAR_SOURCE_SLUG,
+  type BrainHealth,
+  type BrainHealthSource,
+} from '@local-brain/core'
 import {
   clampPct,
   classifyHealthAttention,
@@ -44,10 +48,15 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
   const attention = classifyHealthAttention(health)
   const pillLabel = formatPillLabel(health, attention)
   const sortedSources = sortSourcesForDisplay(health.sources)
-  const staleSources = sortedSources.filter((source) => classifySourceLane(source) === 'stale')
-  const nonStaleSources = sortedSources.filter((source) => classifySourceLane(source) !== 'stale')
   const showLiveCalendar = health.liveCalendarEnabled === true
-  const hasAnySources = showLiveCalendar || sortedSources.length > 0
+  const visibleSources = showLiveCalendar
+    ? sortedSources.filter(
+        (source) => source.slug.trim().toLowerCase() !== APPLE_CALENDAR_SOURCE_SLUG,
+      )
+    : sortedSources
+  const staleSources = visibleSources.filter((source) => classifySourceLane(source) === 'stale')
+  const nonStaleSources = visibleSources.filter((source) => classifySourceLane(source) !== 'stale')
+  const hasAnySources = showLiveCalendar || visibleSources.length > 0
   const coveragePct = clampPct(health.embeddings.coveragePct)
 
   function openSyncSetup(): void {

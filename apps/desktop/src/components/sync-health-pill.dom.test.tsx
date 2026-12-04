@@ -185,4 +185,64 @@ describe('SyncHealthPill', () => {
     expect(screen.getByText('Google Calendar (Picardo)')).toBeDefined()
     expect(screen.getAllByText('legacy')).toHaveLength(2)
   })
+
+  it('merges SQLite apple_calendar into the single Live Apple Calendar row when live calendar is enabled', () => {
+    healthDataMock.current = makeHealth({
+      liveCalendarEnabled: true,
+      staleSourceCount: 0,
+      sources: [
+        {
+          slug: 'gmail_gws',
+          name: 'Gmail (gws)',
+          count: 120,
+          latestAt: '2026-12-04T09:15:00.000Z',
+          daysStale: 0.1,
+          isRecurring: true,
+          supersededBy: null,
+        },
+        {
+          slug: 'apple_calendar',
+          name: 'Apple Calendar',
+          count: 14,
+          latestAt: '2026-12-04T08:00:00.000Z',
+          daysStale: 0.2,
+          isRecurring: false,
+          supersededBy: null,
+        },
+      ],
+    })
+    render(<SyncHealthPill />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sync health: Synced today' }))
+
+    expect(screen.getAllByText('Apple Calendar')).toHaveLength(1)
+    expect(screen.getByText('Live')).toBeDefined()
+    expect(screen.queryByText('2026-12-04')).not.toBeNull() // Gmail date still present
+    expect(screen.getAllByText('2026-12-04')).toHaveLength(1)
+  })
+
+  it('renders SQLite apple_calendar normally when live calendar is disabled', () => {
+    healthDataMock.current = makeHealth({
+      liveCalendarEnabled: false,
+      staleSourceCount: 0,
+      sources: [
+        {
+          slug: 'apple_calendar',
+          name: 'Apple Calendar',
+          count: 14,
+          latestAt: '2026-12-03T18:00:00.000Z',
+          daysStale: 0.8,
+          isRecurring: false,
+          supersededBy: null,
+        },
+      ],
+    })
+    render(<SyncHealthPill />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sync health: Synced today' }))
+
+    expect(screen.getAllByText('Apple Calendar')).toHaveLength(1)
+    expect(screen.queryByText('Live')).toBeNull()
+    expect(screen.getByText('2026-12-03')).toBeDefined()
+  })
 })

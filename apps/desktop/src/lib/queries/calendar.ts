@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   activeDatabaseIdentity,
+  archiveCompletedCalendarEvents,
   defaultSelectedCalendarIds,
   getCalendarAuthorizationStatus,
   getCalendarSettings,
@@ -11,6 +12,8 @@ import {
   requestCalendarAccess,
   setCalendarSettings,
   subscribeCalendarChanged,
+  type ArchiveCompletedCalendarEventsOptions,
+  type ArchiveCompletedCalendarEventsResult,
   type CalendarAuthorizationStatus,
   type CalendarInfo,
   type CalendarSettings,
@@ -18,6 +21,10 @@ import {
   type LiveCalendarEvent,
 } from '@local-brain/core'
 
+import {
+  invalidateCalendarArchiveQueries,
+  runExclusiveCalendarArchive,
+} from '../calendar-archive-sync-controller'
 import { queryKeys } from './keys'
 
 async function isSameActiveBrain(expected: DatabaseIdentity): Promise<boolean> {
@@ -102,6 +109,7 @@ export function useSetCalendarSettings() {
           patch.selectedCalendarIds !== undefined
             ? patch.selectedCalendarIds
             : (current?.selectedCalendarIds ?? null),
+        archivePastEvents: patch.archivePastEvents ?? current?.archivePastEvents ?? true,
       }))
       return { previous, identity }
     },
@@ -186,6 +194,46 @@ export function useOpenCalendarSystemSettings() {
   return useMutation({
     mutationFn: openCalendarSystemSettings,
     meta: { affectsChunks: false },
+  })
+}
+
+export type ArchiveCompletedCalendarEventsMutationOptions = Omit<
+  ArchiveCompletedCalendarEventsOptions,
+  'expectedIdentity'
+>
+
+/**
+ * Manually trigger selective archival of recently completed Apple Calendar
+ * events into SQLite, pinned to the active brain identity and serialized with
+ * background archival passes.
+ */
+export function useArchiveCompletedCalendarEvents() {
+  const queryClient = useQueryClient()
+  return useMutation<
+    ArchiveCompletedCalendarEventsResult,
+    Error,
+    ArchiveCompletedCalendarEventsMutationOptions | void,
+    { identity: DatabaseIdentity | null }
+  >({
+    mutationFn: async (options) => {
+      const identity = await activeDatabaseIdentity()
+      return runExclusiveCalendarArchive(() =>
+        archiveCompletedCalendarEvents({
+          ...(options ?? {}),
+          expectedIdentity: identity,
+        }),
+      )
+    },
+    onMutate: async () => {
+      const identity = await activeDatabaseIdentity().catch(() => null)
+      return { identity }
+    },
+    onSuccess: async (result, _variables, context) => {
+      if (result.archived <= 0) return
+      if (context?.identity && !(await isSameActiveBrain(context.identity))) return
+      await invalidateCalendarArchiveQueries(queryClient)
+    },
+    meta: { affectsChunks: true },
   })
 }
 

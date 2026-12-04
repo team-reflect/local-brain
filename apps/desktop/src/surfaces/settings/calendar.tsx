@@ -1,8 +1,9 @@
 import { useEffect, useMemo, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { ExternalLink, RefreshCw } from 'lucide-react'
+import { Archive, ExternalLink, RefreshCw } from 'lucide-react'
 import {
   defaultSelectedCalendarIds,
+  type ArchiveCompletedCalendarEventsResult,
   type CalendarAuthorizationStatus,
   type CalendarInfo,
 } from '@local-brain/core'
@@ -16,6 +17,7 @@ import {
   CALENDAR_AUTH_KEY,
   CALENDAR_LIVE_EVENTS_PREFIX,
   CALENDARS_KEY,
+  useArchiveCompletedCalendarEvents,
   useCalendarAuthorization,
   useCalendarChangeSubscription,
   useCalendars,
@@ -81,10 +83,64 @@ function calendarPillLabel(calendar: CalendarInfo): string | null {
   return null
 }
 
+function formatArchiveResultMessage(result: ArchiveCompletedCalendarEventsResult): string {
+  switch (result.status) {
+    case 'skipped_no_calendars':
+      return 'No calendars selected'
+    case 'skipped_disabled':
+      return 'Archival is off'
+    case 'skipped_unauthorized':
+      return 'Calendar access required'
+    case 'archived':
+      if (result.archived > 0) {
+        return `Archived ${result.archived.toLocaleString()} past ${result.archived === 1 ? 'event' : 'events'}`
+      }
+      return 'Up to date'
+  }
+}
+
+interface CalendarSwitchProps {
+  checked: boolean
+  disabled?: boolean
+  label: string
+  onCheckedChange: (checked: boolean) => void
+}
+
+function CalendarSwitch({
+  checked,
+  disabled = false,
+  label,
+  onCheckedChange,
+}: CalendarSwitchProps): ReactNode {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onCheckedChange(!checked)}
+      className={cn(
+        'relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-default select-none items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-50',
+        checked ? 'border-primary bg-primary' : 'border-border bg-secondary',
+      )}
+    >
+      <span
+        aria-hidden
+        className={cn(
+          'pointer-events-none block size-3.5 rounded-full bg-white shadow-xs transition-transform',
+          checked ? 'translate-x-4' : 'translate-x-0.5',
+        )}
+      />
+    </button>
+  )
+}
+
 /**
  * Settings → Calendar section for live read-only macOS Apple Calendar access.
  * Connects via EventKit, lets the user pick which calendars appear on Today,
- * and groups calendars by account with their native colors.
+ * controls selective archival of completed events, and groups calendars by
+ * account with their native colors.
  */
 export function CalendarSettings(): ReactNode {
   const queryClient = useQueryClient()
@@ -93,9 +149,11 @@ export function CalendarSettings(): ReactNode {
   const connectCalendar = useConnectCalendar()
   const setCalendarSettings = useSetCalendarSettings()
   const openSystemSettings = useOpenCalendarSystemSettings()
+  const archiveEvents = useArchiveCompletedCalendarEvents()
 
   const status = authQuery.data
   const enabled = settingsQuery.data?.enabled ?? false
+  const archivePastEvents = settingsQuery.data?.archivePastEvents ?? true
   const isConnected = status === 'fullAccess' && enabled
   const blocked = isAccessBlocked(status)
 
@@ -131,13 +189,27 @@ export function CalendarSettings(): ReactNode {
   const badge = statusBadgeForCalendar(status, enabled)
   const busy = connectCalendar.isPending || setCalendarSettings.isPending
   const actionError = connectCalendar.error ?? setCalendarSettings.error ?? openSystemSettings.error
+  const archiveStatusMessage =
+    !archiveEvents.isPending && archiveEvents.data
+      ? formatArchiveResultMessage(archiveEvents.data)
+      : null
 
   function handleToggleEnabled(nextChecked: boolean): void {
+    archiveEvents.reset()
     if (nextChecked) {
       connectCalendar.mutate()
       return
     }
     setCalendarSettings.mutate({ enabled: false })
+  }
+
+  function handleToggleArchivePastEvents(nextChecked: boolean): void {
+    archiveEvents.reset()
+    setCalendarSettings.mutate({ archivePastEvents: nextChecked })
+  }
+
+  function handleArchiveNow(): void {
+    archiveEvents.mutate()
   }
 
   function handleToggleCalendar(calendarId: string, checked: boolean): void {
@@ -164,33 +236,17 @@ export function CalendarSettings(): ReactNode {
             </div>
             <p className="mt-0.5 text-xs text-pretty text-muted-foreground">
               Show live upcoming events from macOS Calendar across your connected Google, iCloud,
-              and Exchange accounts. Read-only and never synced to SQLite.
+              and Exchange accounts. Read-only access via macOS EventKit.
             </p>
           </div>
 
           {status !== undefined && status !== 'unsupported' ? (
-            <button
-              type="button"
-              role="switch"
-              aria-checked={isConnected}
-              aria-label="Enable Apple Calendar"
+            <CalendarSwitch
+              checked={isConnected}
               disabled={busy || blocked}
-              onClick={() => handleToggleEnabled(!isConnected)}
-              className={cn(
-                'relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-default select-none items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-50',
-                isConnected
-                  ? 'border-primary bg-primary'
-                  : 'border-border bg-secondary',
-              )}
-            >
-              <span
-                aria-hidden
-                className={cn(
-                  'pointer-events-none block size-3.5 rounded-full bg-white shadow-xs transition-transform',
-                  isConnected ? 'translate-x-4' : 'translate-x-0.5',
-                )}
-              />
-            </button>
+              label="Enable Apple Calendar"
+              onCheckedChange={handleToggleEnabled}
+            />
           ) : null}
         </div>
 
@@ -264,6 +320,54 @@ export function CalendarSettings(): ReactNode {
           </Alert>
         ) : null}
       </div>
+
+      {isConnected ? (
+        <div className="px-4 py-3.5">
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium text-foreground">Archive completed events</div>
+              <p className="mt-0.5 text-xs text-pretty text-muted-foreground">
+                Selectively saves finished events into Local Brain for person timelines, search, and
+                Chat. Skips solo time-blocks, declined invites, and duplicates (such as Granola
+                meetings).
+              </p>
+            </div>
+            <CalendarSwitch
+              checked={archivePastEvents}
+              disabled={busy}
+              label="Archive completed events"
+              onCheckedChange={handleToggleArchivePastEvents}
+            />
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center gap-2.5">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!archivePastEvents || archiveEvents.isPending || busy}
+              onClick={handleArchiveNow}
+            >
+              {archiveEvents.isPending ? (
+                <RefreshCw aria-hidden className="size-3.5 animate-spin" />
+              ) : (
+                <Archive aria-hidden className="size-3.5" />
+              )}
+              <span>{archiveEvents.isPending ? 'Archiving…' : 'Archive now'}</span>
+            </Button>
+            {archiveStatusMessage ? (
+              <span role="status" className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                {archiveStatusMessage}
+              </span>
+            ) : null}
+          </div>
+
+          {archiveEvents.isError ? (
+            <Alert variant="error" className="mt-3">
+              {errorMessage(archiveEvents.error)}
+            </Alert>
+          ) : null}
+        </div>
+      ) : null}
 
       {isConnected ? (
         <div className="px-4 py-3.5">

@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import type { CalendarAuthorizationStatus, CalendarInfo, CalendarSettings } from '@local-brain/core'
+import type {
+  CalendarAuthorizationStatus,
+  CalendarEvent,
+  CalendarInfo,
+  CalendarSettings,
+} from '@local-brain/core'
 import { installFakeBridge, renderWithProviders } from '../../test/utils'
 import { CalendarSettings as CalendarSettingsSection, groupCalendarsBySource } from './calendar'
 
@@ -55,6 +60,8 @@ function installCalendarBridge(options: {
   status: CalendarAuthorizationStatus
   settings?: CalendarSettings | null
   calendars?: CalendarInfo[]
+  events?: CalendarEvent[]
+  listEventsError?: Error
   grantOnRequest?: boolean
 }): CalendarBridgeHarness {
   let status: CalendarAuthorizationStatus = options.status
@@ -78,6 +85,11 @@ function installCalendarBridge(options: {
         }
         case 'calendar_list_calendars':
           return options.calendars ?? SAMPLE_CALENDARS
+        case 'calendar_list_events':
+          if (options.listEventsError) {
+            return Promise.reject(options.listEventsError)
+          }
+          return options.events ?? []
         case 'calendar_open_system_settings':
           return null
         case 'db_execute': {
@@ -91,9 +103,11 @@ function installCalendarBridge(options: {
         case 'db_batch': {
           const statements = (args['statements'] as Array<{ sql?: string; params: unknown[] }>) ?? []
           for (const statement of statements) {
-            const [key, valueJson] = statement.params
-            if (typeof key === 'string' && typeof valueJson === 'string') {
-              stored.set(key, valueJson)
+            if (statement.sql?.includes('"settings"')) {
+              const [key, valueJson] = statement.params
+              if (typeof key === 'string' && typeof valueJson === 'string') {
+                stored.set(key, valueJson)
+              }
             }
           }
           return statements.map(() => 1)
@@ -183,6 +197,7 @@ describe('CalendarSettings', () => {
     expect(harness.getSettings()).toEqual({
       enabled: true,
       selectedCalendarIds: ['cal-personal', 'cal-work'],
+      archivePastEvents: true,
     })
 
     // Read-only and Subscribed pills highlight shared/subscribed calendars.
@@ -198,7 +213,11 @@ describe('CalendarSettings', () => {
   it('toggles individual calendars and persists updated selection', async () => {
     const harness = installCalendarBridge({
       status: 'fullAccess',
-      settings: { enabled: true, selectedCalendarIds: ['cal-personal', 'cal-work'] },
+      settings: {
+        enabled: true,
+        selectedCalendarIds: ['cal-personal', 'cal-work'],
+        archivePastEvents: true,
+      },
     })
 
     renderWithProviders(<CalendarSettingsSection />)
@@ -214,6 +233,7 @@ describe('CalendarSettings', () => {
     expect(harness.getSettings()).toEqual({
       enabled: true,
       selectedCalendarIds: ['cal-personal', 'cal-work', 'cal-alice'],
+      archivePastEvents: true,
     })
 
     const personalCheckbox = screen.getByRole('checkbox', { name: 'alex@maccaw.org' })
@@ -223,13 +243,18 @@ describe('CalendarSettings', () => {
     expect(harness.getSettings()).toEqual({
       enabled: true,
       selectedCalendarIds: ['cal-work', 'cal-alice'],
+      archivePastEvents: true,
     })
   })
 
   it('disables Apple Calendar via switch while preserving selected calendar IDs', async () => {
     const harness = installCalendarBridge({
       status: 'fullAccess',
-      settings: { enabled: true, selectedCalendarIds: ['cal-personal'] },
+      settings: {
+        enabled: true,
+        selectedCalendarIds: ['cal-personal'],
+        archivePastEvents: true,
+      },
     })
 
     renderWithProviders(<CalendarSettingsSection />)
@@ -243,6 +268,7 @@ describe('CalendarSettings', () => {
     expect(harness.getSettings()).toEqual({
       enabled: false,
       selectedCalendarIds: ['cal-personal'],
+      archivePastEvents: true,
     })
   })
 
@@ -275,7 +301,7 @@ describe('CalendarSettings', () => {
   it('shows Internet Accounts guidance when 0 calendars are returned', async () => {
     installCalendarBridge({
       status: 'fullAccess',
-      settings: { enabled: true, selectedCalendarIds: [] },
+      settings: { enabled: true, selectedCalendarIds: [], archivePastEvents: true },
       calendars: [],
     })
 
@@ -284,5 +310,136 @@ describe('CalendarSettings', () => {
     expect(
       await screen.findByText(/Add your Google, iCloud, or Exchange accounts in System Settings/),
     ).toBeDefined()
+  })
+
+  it('toggles Archive completed events and disables Archive now while off', async () => {
+    const harness = installCalendarBridge({
+      status: 'fullAccess',
+      settings: {
+        enabled: true,
+        selectedCalendarIds: ['cal-personal'],
+        archivePastEvents: true,
+      },
+    })
+
+    renderWithProviders(<CalendarSettingsSection />)
+
+    const archiveToggle = await screen.findByRole('switch', { name: 'Archive completed events' })
+    const archiveNowButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Archive now' })
+    expect(archiveToggle.getAttribute('aria-checked')).toBe('true')
+    expect(archiveNowButton.disabled).toBe(false)
+
+    fireEvent.click(archiveToggle)
+
+    await waitFor(() => expect(archiveToggle.getAttribute('aria-checked')).toBe('false'))
+    expect(archiveNowButton.disabled).toBe(true)
+    expect(harness.getSettings()).toEqual({
+      enabled: true,
+      selectedCalendarIds: ['cal-personal'],
+      archivePastEvents: false,
+    })
+
+    fireEvent.click(archiveToggle)
+
+    await waitFor(() => expect(archiveToggle.getAttribute('aria-checked')).toBe('true'))
+    expect(archiveNowButton.disabled).toBe(false)
+    expect(harness.getSettings()).toEqual({
+      enabled: true,
+      selectedCalendarIds: ['cal-personal'],
+      archivePastEvents: true,
+    })
+  })
+
+  it('runs Archive now and shows archived event count or Up to date', async () => {
+    const twoHoursAgo = Date.now() - 2 * 60 * 60 * 1000
+    const completedMeeting: CalendarEvent = {
+      id: 'evt-past-1',
+      calendarId: 'cal-work',
+      calendarTitle: 'Picardo',
+      calendarSource: 'alex@picardo.health',
+      calendarColor: '#059669',
+      title: 'Customer Design Review',
+      startsAt: twoHoursAgo - 45 * 60 * 1000,
+      endsAt: twoHoursAgo,
+      allDay: false,
+      recurring: false,
+      availability: 'busy',
+      canceled: false,
+      location: 'Zoom',
+      url: 'https://zoom.us/j/123456',
+      notes: 'Reviewed prototype feedback.',
+      organizer: {
+        name: 'Alex',
+        email: 'alex@picardo.health',
+        status: 'accepted',
+        isCurrentUser: true,
+        isPerson: true,
+      },
+      attendees: [
+        {
+          name: 'Sarah Lin',
+          email: 'sarah@example.com',
+          status: 'accepted',
+          isCurrentUser: false,
+          isPerson: true,
+        },
+      ],
+    }
+
+    installCalendarBridge({
+      status: 'fullAccess',
+      settings: {
+        enabled: true,
+        selectedCalendarIds: ['cal-work'],
+        archivePastEvents: true,
+      },
+      events: [completedMeeting],
+    })
+
+    renderWithProviders(<CalendarSettingsSection />)
+
+    const archiveNowButton = await screen.findByRole('button', { name: 'Archive now' })
+    fireEvent.click(archiveNowButton)
+
+    expect(await screen.findByRole('status')).toBeDefined()
+    expect(screen.getByText('Archived 1 past event')).toBeDefined()
+  })
+
+  it('shows Up to date when Archive now finds no new completed events', async () => {
+    installCalendarBridge({
+      status: 'fullAccess',
+      settings: {
+        enabled: true,
+        selectedCalendarIds: ['cal-work'],
+        archivePastEvents: true,
+      },
+      events: [],
+    })
+
+    renderWithProviders(<CalendarSettingsSection />)
+
+    const archiveNowButton = await screen.findByRole('button', { name: 'Archive now' })
+    fireEvent.click(archiveNowButton)
+
+    expect(await screen.findByText('Up to date')).toBeDefined()
+  })
+
+  it('shows an error alert when Archive now fails', async () => {
+    installCalendarBridge({
+      status: 'fullAccess',
+      settings: {
+        enabled: true,
+        selectedCalendarIds: ['cal-work'],
+        archivePastEvents: true,
+      },
+      listEventsError: new Error('EventKit store temporarily unavailable'),
+    })
+
+    renderWithProviders(<CalendarSettingsSection />)
+
+    const archiveNowButton = await screen.findByRole('button', { name: 'Archive now' })
+    fireEvent.click(archiveNowButton)
+
+    expect(await screen.findByText('EventKit store temporarily unavailable')).toBeDefined()
   })
 })

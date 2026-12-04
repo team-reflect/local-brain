@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { AlertTriangle, CheckCircle2, Cpu, Database, RefreshCw, Terminal } from 'lucide-react'
-import type { BrainHealthSource } from '@local-brain/core'
+import { APPLE_CALENDAR_SOURCE_SLUG, type BrainHealthSource } from '@local-brain/core'
 import { Badge, type BadgeTone } from '../../components/badge'
 import { Button } from '../../components/button'
 import { QueryError } from '../../components/query-error'
@@ -137,10 +137,25 @@ export function SyncAutomationSettings(): ReactNode {
     coveragePct < EMBEDDING_COVERAGE_ATTENTION_THRESHOLD
 
   const sortedSources = health ? sortSourcesForDisplay(health.sources) : []
-  const staleSources = sortedSources.filter((source) => classifySourceLane(source) === 'stale')
-  const nonStaleSources = sortedSources.filter((source) => classifySourceLane(source) !== 'stale')
   const showLiveCalendar = health?.liveCalendarEnabled === true
-  const totalLaneCount = sortedSources.length + (showLiveCalendar ? 1 : 0)
+  const archivedAppleCalendarSource = showLiveCalendar
+    ? sortedSources.find(
+        (source) => source.slug.trim().toLowerCase() === APPLE_CALENDAR_SOURCE_SLUG,
+      )
+    : undefined
+  const archivedCalendarCount = archivedAppleCalendarSource?.count ?? 0
+  const visibleSources = showLiveCalendar
+    ? sortedSources.filter(
+        (source) => source.slug.trim().toLowerCase() !== APPLE_CALENDAR_SOURCE_SLUG,
+      )
+    : sortedSources
+  const staleSources = visibleSources.filter((source) => classifySourceLane(source) === 'stale')
+  const nonStaleSources = visibleSources.filter((source) => classifySourceLane(source) !== 'stale')
+  const totalLaneCount = visibleSources.length + (showLiveCalendar ? 1 : 0)
+  const liveCalendarDetail =
+    archivedCalendarCount > 0
+      ? `Read live via macOS EventKit · ${archivedCalendarCount.toLocaleString()} past ${archivedCalendarCount === 1 ? 'event' : 'events'} archived`
+      : 'Read live via macOS EventKit'
 
   return (
     <SettingsSection id="sync">
@@ -314,7 +329,7 @@ export function SyncAutomationSettings(): ReactNode {
                     <Badge tone="success">Live</Badge>
                   </div>
                   <p className="mt-0.5 pl-4 text-xs text-muted-foreground">
-                    Read live via macOS EventKit
+                    {liveCalendarDetail}
                   </p>
                 </div>
                 <div className="shrink-0 text-right">
