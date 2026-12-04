@@ -14,6 +14,7 @@ const coreMocks = vi.hoisted(() => ({
   getChatRecords: vi.fn(),
   listChatTasks: vi.fn(),
   listProjects: vi.fn(),
+  readChatCalendarEvents: vi.fn(),
   searchRecordCandidates: vi.fn(),
   updateMemory: vi.fn(),
   updateOrganization: vi.fn(),
@@ -53,6 +54,12 @@ vi.mock('../../db/identity', () => ({
 
 vi.mock('./task-browser', () => ({
   listChatTasks: coreMocks.listChatTasks,
+}))
+
+vi.mock('./calendar-reader', () => ({
+  DEFAULT_CHAT_CALENDAR_LIMIT: 30,
+  MAX_CHAT_CALENDAR_LIMIT: 50,
+  readChatCalendarEvents: coreMocks.readChatCalendarEvents,
 }))
 
 vi.mock('../../domains/projects/getters', () => ({
@@ -205,6 +212,26 @@ describe('buildChatTools', () => {
         truncated: false,
       },
     ])
+    coreMocks.readChatCalendarEvents.mockResolvedValue({
+      calendarSource: 'eventkit',
+      after: '2026-06-19',
+      before: '2026-07-03',
+      count: 1,
+      events: [
+        {
+          title: 'Product Sync',
+          startsAt: '2026-06-20T10:00:00-05:00',
+          endsAt: '2026-06-20T10:45:00-05:00',
+          allDay: false,
+          calendarTitle: 'Work',
+          displayLocation: null,
+          meetingUrl: 'https://meet.google.com/abc-defg-hij',
+          organizer: null,
+          attendees: [],
+          cleanNotes: null,
+        },
+      ],
+    })
 
     const tools = chatTools()
     const searchRecords = toolByName(tools, 'search_records')
@@ -212,6 +239,7 @@ describe('buildChatTools', () => {
     const getRecords = toolByName(tools, 'get_records')
     const listTasks = toolByName(tools, 'list_tasks')
     const listProjectsTool = toolByName(tools, 'list_projects')
+    const getCalendarEvents = toolByName(tools, 'get_calendar_events')
     const searchOutput = await searchRecords.execute(searchRecords.inputSchema.parse({ query: 'budget' }))
     const browseOutput = await browseRecords.execute(
       browseRecords.inputSchema.parse({ recordTypes: ['interaction'] }),
@@ -221,8 +249,18 @@ describe('buildChatTools', () => {
     )
     const tasksOutput = await listTasks.execute(listTasks.inputSchema.parse({ statuses: ['open'] }))
     const projectsOutput = await listProjectsTool.execute(listProjectsTool.inputSchema.parse({ status: 'active' }))
+    const calendarOutput = await getCalendarEvents.execute(
+      getCalendarEvents.inputSchema.parse({ after: '2026-06-19', query: 'Sync', limit: 10 }),
+    )
 
-    for (const tool of [searchRecords, browseRecords, getRecords, listTasks, listProjectsTool]) {
+    for (const tool of [
+      searchRecords,
+      browseRecords,
+      getRecords,
+      listTasks,
+      listProjectsTool,
+      getCalendarEvents,
+    ]) {
       expect(tool.needsApproval).toBeUndefined()
     }
     expect(searchOutput).toMatchObject({ count: 1, semanticAvailable: true })
@@ -240,6 +278,54 @@ describe('buildChatTools', () => {
       count: 1,
       records: [expect.objectContaining({ recordRef: 'project:p1' })],
     })
+    expect(calendarOutput).toMatchObject({
+      calendarSource: 'eventkit',
+      count: 1,
+    })
+    expect(coreMocks.readChatCalendarEvents).toHaveBeenCalledWith({
+      after: '2026-06-19',
+      query: 'Sync',
+      limit: 10,
+    })
+  })
+
+  it('guards get_calendar_events with active database identity, bounds limit, and does not consume discovery budget', async () => {
+    coreMocks.searchRecordCandidates.mockResolvedValue({ candidates: [], semanticAvailable: true })
+    coreMocks.readChatCalendarEvents.mockResolvedValue({
+      calendarSource: 'database',
+      after: '2026-06-19',
+      before: '2026-06-26',
+      count: 0,
+      events: [],
+    })
+
+    const tools = buildChatTools({
+      databaseIdentity: { databasePath: '/brain-a/brain.sqlite', generation: 3 },
+    }) as unknown as Record<string, TestTool>
+    const getCalendarEvents = toolByName(tools, 'get_calendar_events')
+    const searchRecords = toolByName(tools, 'search_records')
+
+    expect(() => getCalendarEvents.inputSchema.parse({ limit: 0 })).toThrow()
+    expect(() => getCalendarEvents.inputSchema.parse({ limit: 51 })).toThrow()
+
+    await getCalendarEvents.execute(
+      getCalendarEvents.inputSchema.parse({
+        after: '  2026-06-19  ',
+        before: '   ',
+        query: '  Sarah  ',
+      }),
+    )
+    expect(coreMocks.assertActiveDatabaseIdentity).toHaveBeenCalledTimes(2)
+    expect(coreMocks.readChatCalendarEvents).toHaveBeenCalledWith({
+      after: '2026-06-19',
+      query: 'Sarah',
+      databaseIdentity: { databasePath: '/brain-a/brain.sqlite', generation: 3 },
+    })
+
+    // Both search/browse discovery calls remain available in the same turn.
+    await searchRecords.execute(searchRecords.inputSchema.parse({ query: 'Sarah' }))
+    await searchRecords.execute(searchRecords.inputSchema.parse({ query: 'roadmap' }))
+    expect(coreMocks.searchRecordCandidates).toHaveBeenCalledTimes(2)
   })
 
   it('combines topic search with relationship, type, kind, and date filters', async () => {

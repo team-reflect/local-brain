@@ -288,6 +288,129 @@ describe('ChatToolChip — list_tasks', () => {
   })
 })
 
+describe('ChatToolChip — get_calendar_events', () => {
+  it('shows pending label with optional query', () => {
+    renderChip({
+      type: 'tool-get_calendar_events',
+      toolCallId: 'tc-cal-1',
+      state: 'input-available',
+      input: { query: 'Sarah' },
+    })
+    expect(screen.getByText('Checked calendar for "Sarah"')).not.toBeNull()
+  })
+
+  it('shows event count, Apple Calendar source label, and clickable matched people when settled', () => {
+    const onOpenSource = vi.fn()
+    render(
+      <ChatToolChip
+        part={{
+          type: 'tool-get_calendar_events',
+          toolCallId: 'tc-cal-2',
+          state: 'output-available',
+          input: { after: '2026-12-04', before: '2026-12-11' },
+          output: {
+            calendarSource: 'eventkit',
+            after: '2026-12-04',
+            before: '2026-12-11',
+            count: 3,
+            events: [
+              {
+                title: '1:1 with Sarah',
+                startsAt: '2026-12-04T10:00:00-06:00',
+                endsAt: '2026-12-04T10:30:00-06:00',
+                allDay: false,
+                organizer: {
+                  name: 'Sarah Jones',
+                  email: 'sarah@acme.com',
+                  personId: 'person-sarah',
+                  personName: 'Sarah Jones',
+                },
+                attendees: [],
+              },
+            ],
+          },
+        }}
+        onOpenSource={onOpenSource}
+      />,
+    )
+
+    expect(screen.getByText('Checked calendar · 3 events · Apple Calendar')).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Sarah Jones/ }))
+    expect(onOpenSource).toHaveBeenCalledWith(
+      expect.objectContaining({ recordRef: 'person:person-sarah', title: 'Sarah Jones' }),
+    )
+  })
+
+  it('shows Local Brain source label and clickable fallback interaction source', () => {
+    const onOpenSource = vi.fn()
+    render(
+      <ChatToolChip
+        part={{
+          type: 'tool-get_calendar_events',
+          toolCallId: 'tc-cal-3',
+          state: 'output-available',
+          input: {},
+          output: {
+            calendarSource: 'database',
+            after: '2026-12-04',
+            before: '2026-12-18',
+            count: 1,
+            events: [
+              {
+                recordType: 'interaction',
+                recordId: 'int-1',
+                recordRef: 'interaction:int-1',
+                title: 'Board Prep',
+                startsAt: '2026-12-05T15:00:00.000Z',
+                endsAt: '2026-12-05T16:00:00.000Z',
+                allDay: false,
+                organizer: null,
+                attendees: [],
+              },
+            ],
+          },
+        }}
+        onOpenSource={onOpenSource}
+      />,
+    )
+
+    expect(screen.getByText('Checked calendar · 1 event · Local Brain')).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Board Prep/ }))
+    expect(onOpenSource).toHaveBeenCalledWith(
+      expect.objectContaining({ recordRef: 'interaction:int-1', title: 'Board Prep' }),
+    )
+  })
+
+  it('shows Stopped when settled while unfinished and renders errors cleanly', () => {
+    const { rerender } = render(
+      <ChatToolChip
+        settled
+        part={{
+          type: 'tool-get_calendar_events',
+          toolCallId: 'tc-cal-4',
+          state: 'input-available',
+          input: {},
+        }}
+      />,
+    )
+    expect(screen.getByText('Checked calendar — Stopped')).not.toBeNull()
+
+    rerender(
+      <ChatToolChip
+        settled
+        part={{
+          type: 'tool-get_calendar_events',
+          toolCallId: 'tc-cal-5',
+          state: 'output-error',
+          input: {},
+          errorText: 'Invalid date',
+        }}
+      />,
+    )
+    expect(screen.getByText('Checked calendar — Invalid date')).not.toBeNull()
+  })
+})
+
 describe('ChatToolChip — get_records', () => {
   it('shows generic label while pending', () => {
     renderChip({

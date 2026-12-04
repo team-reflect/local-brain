@@ -71,6 +71,8 @@ describe('buildChatSystemPrompt', () => {
     expect(prompt).toContain('at most four model steps')
     expect(prompt).toContain('After get_records returns')
     expect(prompt).toContain('list_tasks')
+    expect(prompt).toContain('get_calendar_events')
+    expect(prompt).toContain('Apple Calendar is connected')
     expect(prompt).toContain('relatedTo')
     expect(prompt).not.toContain('mode:"semantic"')
   })

@@ -151,4 +151,75 @@ describe('chat sources', () => {
     expect(source).toBeDefined()
     expect(routeForChatSource(source!)).toEqual({ kind: 'interaction', id: 'interaction-1' })
   })
+
+  it('extracts matched people and fallback interactions from get_calendar_events without breaking citation safety', () => {
+    const liveSources = chatSourcesFromMessageParts([
+      {
+        type: 'tool-get_calendar_events',
+        state: 'output-available',
+        output: {
+          calendarSource: 'eventkit',
+          events: [
+            {
+              title: 'Sync with Alana',
+              startsAt: '2026-12-04T10:00:00-06:00',
+              organizer: {
+                name: 'Alana',
+                personId: 'person-alana',
+                personName: 'Alana Podrx',
+              },
+              attendees: [
+                { name: 'Alana', personId: 'person-alana', personName: 'Alana Podrx' },
+                { name: 'External Guest', personId: null, personName: null },
+              ],
+            },
+          ],
+        },
+      },
+    ])
+
+    expect([...liveSources.keys()]).toEqual(['person:person-alana'])
+    expect(routeForChatSource(liveSources.get('person:person-alana')!)).toEqual({
+      kind: 'person',
+      id: 'person-alana',
+    })
+
+    const liveRendered = prepareChatCitationMarkdown(
+      'Meeting [[record:person:person-alana]] and [[record:interaction:invented-id]]',
+      liveSources,
+    )
+    expect(liveRendered).toContain('[Alana Podrx](#local-brain-citation=person%3Aperson-alana)')
+    expect(liveRendered).toContain('[[record:interaction:invented-id]]')
+
+    const fallbackSources = chatSourcesFromToolPart({
+      type: 'tool-get_calendar_events',
+      state: 'output-available',
+      output: {
+        calendarSource: 'database',
+        events: [
+          {
+            recordType: 'interaction',
+            recordId: 'int-1',
+            recordRef: 'interaction:int-1',
+            title: 'Board Prep',
+            startsAt: '2026-12-05T15:00:00.000Z',
+            organizer: null,
+            attendees: [
+              { name: 'Sarah', personId: 'person-sarah', personName: 'Sarah Jones' },
+            ],
+          },
+        ],
+      },
+    })
+
+    expect(fallbackSources.map((s) => s.recordRef)).toEqual([
+      'interaction:int-1',
+      'person:person-sarah',
+    ])
+    expect(fallbackSources[0]?.date).toBe('2026-12-05T15:00:00.000Z')
+    expect(routeForChatSource(fallbackSources[0]!)).toEqual({
+      kind: 'interaction',
+      id: 'int-1',
+    })
+  })
 })

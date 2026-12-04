@@ -15,7 +15,7 @@ export interface HealthAttentionState {
 export type SourceStatus = 'fresh' | 'stale' | 'muted'
 
 /** Detailed source-lane state used in Settings → Sync & Automation. */
-export type SourceLaneState = 'fresh' | 'stale' | 'superseded' | 'idle'
+export type SourceLaneState = 'fresh' | 'stale' | 'idle'
 
 /** Classify whether a brain health snapshot requires user attention. */
 export function classifyHealthAttention(health: BrainHealth): HealthAttentionState {
@@ -36,7 +36,6 @@ export function classifyHealthAttention(health: BrainHealth): HealthAttentionSta
 
 /** Classify a synced source's detailed lane state. */
 export function classifySourceLane(source: BrainHealthSource): SourceLaneState {
-  if (source.supersededBy) return 'superseded'
   if (source.isRecurring === false || source.daysStale === null) return 'idle'
   return source.daysStale > STALE_SOURCE_DAYS ? 'stale' : 'fresh'
 }
@@ -47,9 +46,9 @@ export function classifySourceStatus(source: BrainHealthSource): SourceStatus {
   return lane === 'fresh' || lane === 'stale' ? lane : 'muted'
 }
 
-/** Sort sources with stale lanes first, then fresh, idle, and superseded, breaking ties by name. */
+/** Sort sources with stale lanes first, then fresh and idle, breaking ties by name. */
 export function sortSourcesForDisplay(sources: readonly BrainHealthSource[]): BrainHealthSource[] {
-  const rank: Record<SourceLaneState, number> = { stale: 0, fresh: 1, idle: 2, superseded: 3 }
+  const rank: Record<SourceLaneState, number> = { stale: 0, fresh: 1, idle: 2 }
   return [...sources].sort((a, b) => {
     const stateDiff = rank[classifySourceLane(a)] - rank[classifySourceLane(b)]
     if (stateDiff !== 0) return stateDiff

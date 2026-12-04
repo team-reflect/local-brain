@@ -12,6 +12,11 @@ import { trimToNull } from '../../text/normalize'
 import { ValidationError } from '../../validation'
 import { createChatReadBudget, type ChatRecordDetailBudget } from './read-budget'
 import {
+  DEFAULT_CHAT_CALENDAR_LIMIT,
+  MAX_CHAT_CALENDAR_LIMIT,
+  readChatCalendarEvents,
+} from './calendar-reader'
+import {
   DEFAULT_RECORD_DETAIL_CHARS,
   DEFAULT_RECORD_DETAIL_TOTAL_CHARS,
   MAX_RECORD_DETAIL_CHARS,
@@ -338,6 +343,45 @@ function createChatReadTools(options: BuildChatReadToolsOptions) {
           })),
           count: projects.length,
         }
+      },
+    }),
+
+    get_calendar_events: tool({
+      description:
+        'Read calendar events and meetings across a date range (past, today, or upcoming). ' +
+        'Uses live Apple Calendar directly when enabled and authorized, and falls back to stored SQLite calendar/meeting interactions otherwise. ' +
+        'Use this for schedule questions like what is on today, this week, next Monday, last Tuesday, or when meeting a specific person.',
+      inputSchema: z.object({
+        after: optionalString.describe(
+          'Inclusive range start as a YYYY-MM-DD local date or ISO-8601 timestamp (defaults to today).',
+        ),
+        before: optionalString.describe(
+          'Inclusive range end as a YYYY-MM-DD local date or ISO-8601 timestamp (defaults to 14 days after start).',
+        ),
+        query: optionalString.describe(
+          'Optional case-insensitive filter matching event title, location, notes, calendar, or attendee/organizer name or email.',
+        ),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_CHAT_CALENDAR_LIMIT)
+          .optional()
+          .describe(`Max events to return (default ${DEFAULT_CHAT_CALENDAR_LIMIT})`),
+      }),
+      execute: async ({ after, before, query, limit }) => {
+        const afterValue = nonBlank(after)
+        const beforeValue = nonBlank(before)
+        const queryValue = nonBlank(query)
+        return guardedRead(identity, () =>
+          readChatCalendarEvents({
+            ...(afterValue ? { after: afterValue } : {}),
+            ...(beforeValue ? { before: beforeValue } : {}),
+            ...(queryValue ? { query: queryValue } : {}),
+            ...(limit !== undefined ? { limit } : {}),
+            ...(identity ? { databaseIdentity: identity } : {}),
+          }),
+        )
       },
     }),
   }

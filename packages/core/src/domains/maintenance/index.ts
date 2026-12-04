@@ -281,10 +281,8 @@ export async function hardDeleteRecord(kind: DeletableKind, id: string): Promise
 
 export {
   ACTIVE_SOURCE_WINDOW_DAYS,
-  MANUAL_SOURCE_SLUGS,
   NON_RECURRING_SOURCE_SLUGS,
   STALE_SOURCE_DAYS,
-  SUPERSEDED_SOURCE_SLUGS,
   getBrainHealth,
   type BrainHealth,
   type BrainHealthEmbeddings,

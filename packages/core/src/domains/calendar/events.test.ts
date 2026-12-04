@@ -6,7 +6,9 @@ import {
   extractMeetingUrl,
   filterDisplayableCalendarEvents,
   isDeclinedByCurrentUser,
+  listLiveCalendarEventsInRange,
   listLiveUpcomingEvents,
+  resolveCalendarDateRange,
   resolveCalendarPeopleByEmail,
 } from './events'
 
@@ -474,5 +476,150 @@ describe('resolveCalendarPeopleByEmail & listLiveUpcomingEvents', () => {
     expect(
       cleanCalendarNotes('See <https://example.com/agenda> and email <alice@example.com> <b>soon</b>.'),
     ).toBe('See <https://example.com/agenda> and email <alice@example.com> **soon**.')
+  })
+})
+
+describe('resolveCalendarDateRange & listLiveCalendarEventsInRange', () => {
+  it('defaults to local today through +14 days when bounds are omitted', () => {
+    const now = new Date(2026, 11, 1, 14, 30, 0, 0)
+    const range = resolveCalendarDateRange({ now })
+
+    expect(range).toEqual({
+      after: '2026-12-01',
+      before: '2026-12-15',
+      startMs: localMs(2026, 12, 1, 0, 0),
+      endMs: localMs(2026, 12, 16, 0, 0) - 1,
+    })
+  })
+
+  it('supports YYYY-MM-DD local bounds, ISO timestamps, single-ended ranges, and span clamping', () => {
+    const now = new Date(2026, 11, 10, 9, 0, 0, 0)
+
+    const pastOnly = resolveCalendarDateRange({ before: '2026-11-20', now })
+    expect(pastOnly.after).toBe('2026-11-06')
+    expect(pastOnly.before).toBe('2026-11-20')
+
+    const afterOnly = resolveCalendarDateRange({ after: '2026-10-01', now })
+    expect(afterOnly.after).toBe('2026-10-01')
+    expect(afterOnly.before).toBe('2026-10-15')
+
+    const isoRange = resolveCalendarDateRange({
+      after: '2026-12-01T08:00:00Z',
+      before: '2026-12-02T18:30:00Z',
+      now,
+    })
+    expect(isoRange.startMs).toBe(Date.parse('2026-12-01T08:00:00Z'))
+    expect(isoRange.endMs).toBe(Date.parse('2026-12-02T18:30:00Z'))
+
+    const clamped = resolveCalendarDateRange({
+      after: '2026-01-01',
+      before: '2029-01-01',
+      now,
+    })
+    expect(clamped.after).toBe('2026-01-01')
+    expect(clamped.before).toBe('2027-01-01')
+  })
+
+  it('rejects malformed dates, impossible calendar dates, and inverted bounds', () => {
+    expect(() => resolveCalendarDateRange({ after: 'next monday' })).toThrow(/Invalid calendar after/)
+    expect(() => resolveCalendarDateRange({ before: '2026-02-30' })).toThrow(/Invalid calendar before/)
+    expect(() =>
+      resolveCalendarDateRange({ after: '2026-12-10', before: '2026-12-05' }),
+    ).toThrow(/must be on or after/)
+  })
+
+  it('short-circuits with zero bridge calls when calendarIds is empty', async () => {
+    let called = false
+    setBridge({
+      invoke: () => {
+        called = true
+        return Promise.resolve([])
+      },
+    })
+
+    await expect(
+      listLiveCalendarEventsInRange({
+        after: '2026-12-01',
+        before: '2026-12-07',
+        calendarIds: [],
+      }),
+    ).resolves.toEqual([])
+    expect(called).toBe(false)
+  })
+
+  it('queries arbitrary past/future ranges, matches query against CRM-enriched names, and applies limit after filtering', async () => {
+    const capturedInvokes: Array<{ command: string; args: Record<string, unknown> }> = []
+    const nativeEvents: CalendarEvent[] = [
+      makeEvent({
+        id: 'evt-1',
+        title: 'Design Critique',
+        startsAt: localMs(2026, 11, 24, 9, 0),
+        endsAt: localMs(2026, 11, 24, 9, 45),
+        attendees: [
+          {
+            name: 'S. Jones',
+            email: 'sarah@acme.com',
+            isCurrentUser: false,
+            isPerson: true,
+            status: 'accepted',
+          },
+        ],
+      }),
+      makeEvent({
+        id: 'evt-2',
+        title: 'Dentist Appointment',
+        startsAt: localMs(2026, 11, 24, 14, 0),
+        endsAt: localMs(2026, 11, 24, 15, 0),
+      }),
+      makeEvent({
+        id: 'evt-3',
+        title: 'Follow-up with Sarah',
+        startsAt: localMs(2026, 11, 25, 11, 0),
+        endsAt: localMs(2026, 11, 25, 11, 30),
+        notes: '<p>Review Q4 milestones</p>',
+      }),
+    ]
+
+    setBridge({
+      invoke: (command, args) => {
+        capturedInvokes.push({ command, args })
+        if (command === 'calendar_list_events') {
+          return Promise.resolve(nativeEvents)
+        }
+        if (command === 'db_query') {
+          const sqlText = String(args['sql'] ?? '')
+          if (sqlText.includes('person_emails')) {
+            return Promise.resolve([
+              { normalizedEmail: 'sarah@acme.com', id: 'person-sarah', fullName: 'Sarah Jones' },
+            ])
+          }
+          return Promise.resolve([])
+        }
+        return Promise.resolve(null)
+      },
+    })
+
+    const matched = await listLiveCalendarEventsInRange({
+      after: '2026-11-24',
+      before: '2026-11-26',
+      calendarIds: ['cal-work'],
+      query: 'sarah',
+      limit: 1,
+    })
+
+    expect(capturedInvokes[0]).toEqual({
+      command: 'calendar_list_events',
+      args: {
+        start: localMs(2026, 11, 24, 0, 0),
+        end: localMs(2026, 11, 27, 0, 0) - 1,
+        calendarIds: ['cal-work'],
+      },
+    })
+    expect(matched).toHaveLength(1)
+    expect(matched[0]?.id).toBe('evt-1')
+    expect(matched[0]?.attendees[0]).toMatchObject({
+      personId: 'person-sarah',
+      personName: 'Sarah Jones',
+    })
   })
 })

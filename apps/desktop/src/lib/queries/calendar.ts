@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   activeDatabaseIdentity,
+  archiveCompletedCalendarEvents,
   defaultSelectedCalendarIds,
   getCalendarAuthorizationStatus,
   getCalendarSettings,
@@ -11,6 +12,8 @@ import {
   requestCalendarAccess,
   setCalendarSettings,
   subscribeCalendarChanged,
+  type ArchiveCompletedCalendarEventsOptions,
+  type ArchiveCompletedCalendarEventsResult,
   type CalendarAuthorizationStatus,
   type CalendarInfo,
   type CalendarSettings,
@@ -18,6 +21,10 @@ import {
   type LiveCalendarEvent,
 } from '@local-brain/core'
 
+import {
+  invalidateCalendarArchiveQueries,
+  runExclusiveCalendarArchive,
+} from '../calendar-archive-sync-controller'
 import { queryKeys } from './keys'
 
 async function isSameActiveBrain(expected: DatabaseIdentity): Promise<boolean> {
@@ -54,7 +61,7 @@ export function useCalendarAuthorization() {
 export function useCalendarSettings() {
   return useQuery<CalendarSettings>({
     queryKey: CALENDAR_SETTINGS_KEY,
-    queryFn: getCalendarSettings,
+    queryFn: () => getCalendarSettings(),
   })
 }
 
@@ -102,6 +109,7 @@ export function useSetCalendarSettings() {
           patch.selectedCalendarIds !== undefined
             ? patch.selectedCalendarIds
             : (current?.selectedCalendarIds ?? null),
+        archivePastEvents: patch.archivePastEvents ?? current?.archivePastEvents ?? true,
       }))
       return { previous, identity }
     },
@@ -117,6 +125,7 @@ export function useSetCalendarSettings() {
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: CALENDAR_SETTINGS_KEY })
       void queryClient.invalidateQueries({ queryKey: CALENDAR_LIVE_EVENTS_PREFIX })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.brainHealth() })
     },
     meta: { affectsChunks: false },
   })
@@ -171,6 +180,7 @@ export function useConnectCalendar() {
           queryClient.setQueryData<CalendarSettings>(CALENDAR_SETTINGS_KEY, result.settings)
         }
         void queryClient.invalidateQueries({ queryKey: CALENDAR_LIVE_EVENTS_PREFIX })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.brainHealth() })
       } else {
         void queryClient.invalidateQueries({ queryKey: CALENDAR_AUTH_KEY })
       }
@@ -184,6 +194,55 @@ export function useOpenCalendarSystemSettings() {
   return useMutation({
     mutationFn: openCalendarSystemSettings,
     meta: { affectsChunks: false },
+  })
+}
+
+export type ArchiveCompletedCalendarEventsMutationOptions = Omit<
+  ArchiveCompletedCalendarEventsOptions,
+  'expectedIdentity'
+>
+
+/**
+ * Manually trigger selective archival of recently completed Apple Calendar
+ * events into SQLite, pinned to the active brain identity and serialized with
+ * background archival passes.
+ */
+export function useArchiveCompletedCalendarEvents() {
+  const queryClient = useQueryClient()
+  return useMutation<
+    ArchiveCompletedCalendarEventsResult,
+    Error,
+    ArchiveCompletedCalendarEventsMutationOptions | void
+  >({
+    mutationFn: async (options) => {
+      const identity = await activeDatabaseIdentity()
+      let needsRefresh = false
+      try {
+        const result = await runExclusiveCalendarArchive(() =>
+          archiveCompletedCalendarEvents({
+            ...(options ?? {}),
+            expectedIdentity: identity,
+            onEventArchived: (interactionId) => {
+              needsRefresh = true
+              options?.onEventArchived?.(interactionId)
+            },
+            onRelationshipsRecomputed: (count) => {
+              if (count > 0) needsRefresh = true
+              options?.onRelationshipsRecomputed?.(count)
+            },
+          }),
+        )
+        if (result.archived > 0) {
+          needsRefresh = true
+        }
+        return result
+      } finally {
+        if (needsRefresh && (await isSameActiveBrain(identity))) {
+          await invalidateCalendarArchiveQueries(queryClient)
+        }
+      }
+    },
+    meta: { affectsChunks: true },
   })
 }
 
