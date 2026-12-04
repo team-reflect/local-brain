@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { FolderOpen, ListTodo, PencilLine, Search, TextSearch } from 'lucide-react'
+import { Calendar, FolderOpen, ListTodo, PencilLine, Search, TextSearch } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import type { ChatSource } from './chat-sources'
 import {
@@ -212,6 +212,42 @@ function ListProjectsChip({
   )
 }
 
+function calendarSourceLabel(source: unknown): string | null {
+  if (source === 'eventkit') return 'Apple Calendar'
+  if (source === 'database') return 'Local Brain'
+  return null
+}
+
+function GetCalendarEventsChip({
+  part,
+  settled,
+  onOpenSource,
+}: {
+  part: ToolPart
+  settled: boolean
+  onOpenSource?: (source: ChatSource) => void
+}): ReactNode {
+  const pending = isToolPartPending(part, { settled })
+  const interrupted = isToolPartInterrupted(part, settled)
+  const errored = !pending && part.state === 'output-error'
+  const query = String(part.input?.['query'] ?? '').trim()
+  const count = typeof part.output?.['count'] === 'number' ? part.output['count'] : null
+  const sourceLabel = calendarSourceLabel(part.output?.['calendarSource'])
+
+  return (
+    <div className="min-w-0">
+      <ChipFrame pending={pending} errored={errored} icon={<Calendar aria-hidden className="size-3.5" />}>
+        {query ? `Checked calendar for "${query}"` : 'Checked calendar'}
+        {interrupted ? ' — Stopped' : ''}
+        {!pending && !interrupted && !errored && count !== null ? countSuffix(count, 'event') : ''}
+        {!pending && !interrupted && !errored && sourceLabel ? ` · ${sourceLabel}` : ''}
+        {errored ? ` — ${part.errorText ?? 'error'}` : ''}
+      </ChipFrame>
+      <ChatToolSources part={part} {...(onOpenSource ? { onOpenSource } : {})} />
+    </div>
+  )
+}
+
 interface ChatToolChipProps {
   part: ToolPart
   /** True once the assistant turn is no longer actively streaming. */
@@ -262,6 +298,14 @@ export function ChatToolChip({
     case 'list_projects':
       return (
         <ListProjectsChip
+          part={part}
+          settled={settled}
+          {...(onOpenSource ? { onOpenSource } : {})}
+        />
+      )
+    case 'get_calendar_events':
+      return (
+        <GetCalendarEventsChip
           part={part}
           settled={settled}
           {...(onOpenSource ? { onOpenSource } : {})}

@@ -659,7 +659,7 @@ fn today_filters_future_recent_interactions_includes_upcoming_events_and_calenda
 }
 
 #[test]
-fn stale_sources_ignores_non_recurring_and_superseded_lanes() {
+fn stale_sources_ignores_non_recurring_lanes_and_tracks_live_calendar() {
     let dir = TempDir::new().unwrap();
     let root = dir.path().join("brain");
 
@@ -685,11 +685,8 @@ fn stale_sources_ignores_non_recurring_and_superseded_lanes() {
         "manual",
         "daily_review",
         "google_drive",
-        "gmail",
+        "apple_calendar",
         "gmail_gws",
-        "gmail_plugin",
-        "gmail_picardo",
-        "reflect_notes",
         "reflect",
         "whatsapp",
     ] {
@@ -727,13 +724,10 @@ fn stale_sources_ignores_non_recurring_and_superseded_lanes() {
     seed_ext("manual", 1, &stale_ts);
     seed_ext("daily_review", 1, &stale_ts);
     seed_ext("google_drive", 1, &stale_ts);
+    seed_ext("apple_calendar", 1, &stale_ts);
 
-    // Retired sources are stale, while their successors are fresh -> must NOT trigger staleSources.
-    seed_ext("gmail", 1, &stale_ts);
+    // Fresh recurring sources.
     seed_ext("gmail_gws", 1, &fresh_ts);
-    seed_ext("gmail_plugin", 1, &stale_ts);
-    seed_ext("gmail_picardo", 1, &fresh_ts);
-    seed_ext("reflect_notes", 1, &stale_ts);
     seed_ext("reflect", 1, &fresh_ts);
 
     // Active recurring lane `whatsapp` IS >2 days stale -> MUST be the ONLY staleSource!
@@ -741,6 +735,7 @@ fn stale_sources_ignores_non_recurring_and_superseded_lanes() {
     drop(conn);
 
     let health = run_json(&root, &["maintenance", "health"]);
+    assert_eq!(health["liveCalendarEnabled"], false);
     let sources = health["sources"].as_array().unwrap();
     let find_src = |slug: &str| {
         sources
@@ -751,18 +746,25 @@ fn stale_sources_ignores_non_recurring_and_superseded_lanes() {
     assert_eq!(find_src("manual")["active"], false);
     assert_eq!(find_src("daily_review")["active"], false);
     assert_eq!(find_src("google_drive")["active"], false);
-    assert_eq!(find_src("gmail")["active"], false);
-    assert_eq!(find_src("gmail")["supersededBy"], "gmail_gws");
-    assert_eq!(find_src("gmail_plugin")["active"], false);
-    assert_eq!(find_src("gmail_plugin")["supersededBy"], "gmail_picardo");
-    assert_eq!(find_src("reflect_notes")["active"], false);
-    assert_eq!(find_src("reflect_notes")["supersededBy"], "reflect");
+    assert_eq!(find_src("apple_calendar")["active"], false);
+    assert_eq!(find_src("gmail_gws")["active"], true);
     assert_eq!(find_src("whatsapp")["active"], true);
-    assert!(find_src("whatsapp")["supersededBy"].is_null());
 
     let today = run_json(&root, &["today"]);
     assert_eq!(today["health"]["staleSourceCount"], 1);
     assert_eq!(today["health"]["staleSources"][0]["slug"], "whatsapp");
+
+    // Enabling live Apple Calendar flips `liveCalendarEnabled` to true.
+    let conn = Connection::open(root.join("brain.sqlite")).unwrap();
+    conn.execute(
+        "INSERT INTO settings (key, value_json) VALUES ('calendar.v1', ?1)",
+        params![r#"{"enabled":true,"selectedCalendarIds":["cal-1"]}"#],
+    )
+    .unwrap();
+    drop(conn);
+
+    let after = run_json(&root, &["maintenance", "health"]);
+    assert_eq!(after["liveCalendarEnabled"], true);
 }
 
 #[test]

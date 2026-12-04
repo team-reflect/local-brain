@@ -1,9 +1,14 @@
 import { useState, type ReactNode } from 'react'
 import { ArrowUpRight, ChevronUp } from 'lucide-react'
-import type { BrainHealth, BrainHealthSource } from '@local-brain/core'
+import {
+  APPLE_CALENDAR_SOURCE_SLUG,
+  type BrainHealth,
+  type BrainHealthSource,
+} from '@local-brain/core'
 import {
   clampPct,
   classifyHealthAttention,
+  classifySourceLane,
   classifySourceStatus,
   formatIndexCoverage,
   formatSyncFreshness,
@@ -43,6 +48,15 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
   const attention = classifyHealthAttention(health)
   const pillLabel = formatPillLabel(health, attention)
   const sortedSources = sortSourcesForDisplay(health.sources)
+  const showLiveCalendar = health.liveCalendarEnabled === true
+  const visibleSources = showLiveCalendar
+    ? sortedSources.filter(
+        (source) => source.slug.trim().toLowerCase() !== APPLE_CALENDAR_SOURCE_SLUG,
+      )
+    : sortedSources
+  const staleSources = visibleSources.filter((source) => classifySourceLane(source) === 'stale')
+  const nonStaleSources = visibleSources.filter((source) => classifySourceLane(source) !== 'stale')
+  const hasAnySources = showLiveCalendar || visibleSources.length > 0
   const coveragePct = clampPct(health.embeddings.coveragePct)
 
   function openSyncSetup(): void {
@@ -122,40 +136,27 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
 
           <div className="max-h-56 overflow-y-auto px-3.5 py-2.5">
             <p className="mb-1.5 text-[11px] font-medium text-muted-foreground">Sources</p>
-            {sortedSources.length > 0 ? (
+            {hasAnySources ? (
               <ul className="flex flex-col gap-1.5">
-                {sortedSources.map((source) => {
-                  const status = classifySourceStatus(source)
-                  return (
-                    <li
-                      key={source.slug}
-                      className="flex items-center justify-between gap-2 text-xs"
-                    >
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span
-                          aria-hidden
-                          className={cn('size-1.5 shrink-0 rounded-full', SOURCE_DOT_CLASS[status])}
-                        />
-                        <span
-                          className={cn(
-                            'truncate',
-                            status === 'muted' ? 'text-muted-foreground' : 'text-foreground',
-                          )}
-                        >
-                          {source.name}
-                        </span>
-                        {source.supersededBy ? (
-                          <span className="shrink-0 rounded bg-foreground/[0.06] px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
-                            legacy
-                          </span>
-                        ) : null}
-                      </div>
-                      <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
-                        {formatSourceDate(source)}
-                      </span>
-                    </li>
-                  )
-                })}
+                {staleSources.map((source) => renderSourceRow(source))}
+                {showLiveCalendar ? (
+                  <li
+                    key="__live_apple_calendar__"
+                    className="flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        aria-hidden
+                        className={cn('size-1.5 shrink-0 rounded-full', SOURCE_DOT_CLASS.fresh)}
+                      />
+                      <span className="truncate text-foreground">Apple Calendar</span>
+                    </div>
+                    <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+                      Live
+                    </span>
+                  </li>
+                ) : null}
+                {nonStaleSources.map((source) => renderSourceRow(source))}
               </ul>
             ) : (
               <p className="text-xs text-muted-foreground">No sources synced yet.</p>
@@ -216,6 +217,31 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
         </PopoverContent>
       </Popover>
     </div>
+  )
+}
+
+function renderSourceRow(source: BrainHealthSource): ReactNode {
+  const status = classifySourceStatus(source)
+  return (
+    <li key={source.slug} className="flex items-center justify-between gap-2 text-xs">
+      <div className="flex min-w-0 items-center gap-2">
+        <span
+          aria-hidden
+          className={cn('size-1.5 shrink-0 rounded-full', SOURCE_DOT_CLASS[status])}
+        />
+        <span
+          className={cn(
+            'truncate',
+            status === 'muted' ? 'text-muted-foreground' : 'text-foreground',
+          )}
+        >
+          {source.name}
+        </span>
+      </div>
+      <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+        {formatSourceDate(source)}
+      </span>
+    </li>
   )
 }
 

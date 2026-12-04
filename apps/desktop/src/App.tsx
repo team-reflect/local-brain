@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { AppShell } from './components/app-shell'
 import { BrainChooser } from './components/brain-chooser'
+import { CalendarArchiveSync } from './components/calendar-archive-sync'
 import { EmbeddingsSync } from './components/embeddings-sync'
 import { Loading } from './components/loading'
 import { useActiveBrain } from './lib/queries'
@@ -20,6 +21,7 @@ function BrainWorkspace(): ReactNode {
     <RouterProvider>
       <ChatSessionProvider>
         <EmbeddingsSync />
+        <CalendarArchiveSync />
         <AppShell />
       </ChatSessionProvider>
     </RouterProvider>

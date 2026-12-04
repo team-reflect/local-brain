@@ -5,13 +5,18 @@ import {
   type DatabaseIdentity,
 } from '../../db/identity'
 import { listProjects } from '../../domains/projects/getters'
-import { findIntroPaths } from '../../domains/relationships/intros'
 import { searchRecordCandidates } from '../../retrieval/record-candidates'
 import type { RelatedRecordRef } from '../../retrieval/related-records'
 import { RETRIEVABLE_SOURCE_KINDS } from '../../retrieval/types'
 import { trimToNull } from '../../text/normalize'
 import { ValidationError } from '../../validation'
 import { createChatReadBudget, type ChatRecordDetailBudget } from './read-budget'
+import {
+  DEFAULT_CHAT_CALENDAR_LIMIT,
+  MAX_CHAT_CALENDAR_LIMIT,
+  readChatCalendarEvents,
+} from './calendar-reader'
+import { createFindIntroPathsTool } from './intro-tool'
 import {
   DEFAULT_RECORD_DETAIL_CHARS,
   DEFAULT_RECORD_DETAIL_TOTAL_CHARS,
@@ -28,8 +33,6 @@ const MAX_GET_RECORDS = 10
 const MAX_RECORD_CHUNK_IDS = 5
 const DEFAULT_PROJECTS_LIMIT = 30
 const DEFAULT_TASKS_LIMIT = 30
-const DEFAULT_INTRO_PATHS_LIMIT = 8
-const MAX_INTRO_PATHS_LIMIT = 15
 
 const recordTypeEnum = z.enum(RETRIEVABLE_SOURCE_KINDS)
 const optionalString = z.string().optional()
@@ -344,108 +347,44 @@ function createChatReadTools(options: BuildChatReadToolsOptions) {
       },
     }),
 
-    find_intro_paths: tool({
+    find_intro_paths: createFindIntroPathsTool(identity),
+
+    get_calendar_events: tool({
       description:
-        'Find ranked direct connections and warm-introduction paths (1–3 hops) from the user to a target person or organization across explicit relationships, shared interactions, shared organizations, and shared projects. ' +
-        'Resolve the exact targetId with search_records first when needed.',
+        'Read calendar events and meetings across a date range (past, today, or upcoming). ' +
+        'Uses live Apple Calendar directly when enabled and authorized, and falls back to stored SQLite calendar/meeting interactions otherwise. ' +
+        'Use this for schedule questions like what is on today, this week, next Monday, last Tuesday, or when meeting a specific person.',
       inputSchema: z.object({
-        targetKind: z
-          .enum(['person', 'organization'])
-          .describe('Whether the target is a person or an organization.'),
-        targetId: z
-          .string()
-          .trim()
-          .min(1)
-          .describe('Exact Local Brain record id of the target person or organization.'),
-        maxHops: z
-          .number()
-          .int()
-          .min(1)
-          .max(3)
-          .optional()
-          .describe('Max hops from the user: 1 direct, 2 warm intro (default), 3 extended.'),
+        after: optionalString.describe(
+          'Inclusive range start as a YYYY-MM-DD local date or ISO-8601 timestamp (defaults to today).',
+        ),
+        before: optionalString.describe(
+          'Inclusive range end as a YYYY-MM-DD local date or ISO-8601 timestamp (defaults to 14 days after start).',
+        ),
+        query: optionalString.describe(
+          'Optional case-insensitive filter matching event title, location, notes, calendar, or attendee/organizer name or email.',
+        ),
         limit: z
           .number()
           .int()
           .min(1)
-          .max(MAX_INTRO_PATHS_LIMIT)
+          .max(MAX_CHAT_CALENDAR_LIMIT)
           .optional()
-          .describe(`Max ranked intro paths to return (default ${DEFAULT_INTRO_PATHS_LIMIT}).`),
+          .describe(`Max events to return (default ${DEFAULT_CHAT_CALENDAR_LIMIT})`),
       }),
-      execute: async ({ targetKind, targetId, maxHops, limit }) => {
-        const result = await guardedRead(identity, () =>
-          findIntroPaths(
-            { kind: targetKind, id: targetId },
-            {
-              ...(maxHops !== undefined ? { maxHops: maxHops as 1 | 2 | 3 } : {}),
-              limit: limit ?? DEFAULT_INTRO_PATHS_LIMIT,
-            },
-          ),
+      execute: async ({ after, before, query, limit }) => {
+        const afterValue = nonBlank(after)
+        const beforeValue = nonBlank(before)
+        const queryValue = nonBlank(query)
+        return guardedRead(identity, () =>
+          readChatCalendarEvents({
+            ...(afterValue ? { after: afterValue } : {}),
+            ...(beforeValue ? { before: beforeValue } : {}),
+            ...(queryValue ? { query: queryValue } : {}),
+            ...(limit !== undefined ? { limit } : {}),
+            ...(identity ? { databaseIdentity: identity } : {}),
+          }),
         )
-        return {
-          selfId: result.selfId,
-          target: {
-            recordType: result.target.kind,
-            recordId: result.target.id,
-            recordRef: `${result.target.kind}:${result.target.id}`,
-            name: result.target.name,
-            found: result.target.found,
-          },
-          count: result.paths.length,
-          paths: result.paths.map((path) => ({
-            hopCount: path.hopCount,
-            isDirect: path.isDirect,
-            overallScore: path.overallScore,
-            strength: path.strength,
-            summary: path.summary,
-            targetPerson: {
-              recordType: 'person' as const,
-              recordId: path.targetPerson.id,
-              recordRef: `person:${path.targetPerson.id}`,
-              name: path.targetPerson.name,
-              headline: path.targetPerson.headline,
-            },
-            ...(path.targetAffiliation
-              ? {
-                  targetAffiliation: {
-                    organizationId: path.targetAffiliation.organizationId,
-                    organizationName: path.targetAffiliation.organizationName,
-                    title: path.targetAffiliation.title,
-                    role: path.targetAffiliation.role,
-                    isCurrent: path.targetAffiliation.isCurrent,
-                  },
-                }
-              : {}),
-            connectors: path.connectors.map((connector) => ({
-              recordType: 'person' as const,
-              recordId: connector.id,
-              recordRef: `person:${connector.id}`,
-              name: connector.name,
-              headline: connector.headline,
-            })),
-            hops: path.hops.map((hop) => ({
-              fromPersonId: hop.fromPersonId,
-              fromName: hop.fromName,
-              toPersonId: hop.toPersonId,
-              toName: hop.toName,
-              score: hop.score,
-              strength: hop.strength,
-              summary: hop.summary,
-              explicitKinds: hop.explicitKinds,
-              sharedInteractionCount: hop.sharedInteractionCount,
-              smallGroupInteractionCount: hop.smallGroupInteractionCount,
-              ...(hop.latestInteractionId
-                ? {
-                    latestInteractionId: hop.latestInteractionId,
-                    latestInteractionRef: `interaction:${hop.latestInteractionId}`,
-                    latestInteractionTitle: hop.latestInteractionTitle,
-                  }
-                : {}),
-              sharedOrganizations: hop.sharedOrganizations,
-              sharedProjects: hop.sharedProjects,
-            })),
-          })),
-        }
       },
     }),
   }

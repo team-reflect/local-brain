@@ -240,7 +240,7 @@ describe('UpcomingSchedule (live EventKit)', () => {
 
     const harness = setupLiveScheduleBridge({
       status: 'fullAccess',
-      settings: { enabled: true, selectedCalendarIds: ['cal-work'] },
+      settings: { enabled: true, selectedCalendarIds: ['cal-work'], archivePastEvents: true },
       events: [
         makeNativeEvent({
           id: 'ev-today',
@@ -317,7 +317,7 @@ describe('UpcomingSchedule (live EventKit)', () => {
 
     const harness = setupLiveScheduleBridge({
       status: 'fullAccess',
-      settings: { enabled: true, selectedCalendarIds: ['cal-work'] },
+      settings: { enabled: true, selectedCalendarIds: ['cal-work'], archivePastEvents: true },
       events: [
         makeNativeEvent({
           id: 'ev-tomorrow',
@@ -349,7 +349,7 @@ describe('UpcomingSchedule (live EventKit)', () => {
   it('shows multi-day empty copy when 7d has no events', async () => {
     setupLiveScheduleBridge({
       status: 'fullAccess',
-      settings: { enabled: true, selectedCalendarIds: ['cal-work'] },
+      settings: { enabled: true, selectedCalendarIds: ['cal-work'], archivePastEvents: true },
       events: [],
     })
 
@@ -368,7 +368,7 @@ describe('UpcomingSchedule (live EventKit)', () => {
 
     setupLiveScheduleBridge({
       status: 'fullAccess',
-      settings: { enabled: true, selectedCalendarIds: ['cal-work'] },
+      settings: { enabled: true, selectedCalendarIds: ['cal-work'], archivePastEvents: true },
       events: [1, 2, 3, 4, 5].map((day) =>
         makeNativeEvent({
           id: `ev-day-${day}`,
@@ -420,7 +420,7 @@ describe('UpcomingSchedule (live EventKit)', () => {
     const startA = localDayTime(0, 10, 0)
     const harness = setupLiveScheduleBridge({
       status: 'fullAccess',
-      settings: { enabled: true, selectedCalendarIds: ['cal-work'] },
+      settings: { enabled: true, selectedCalendarIds: ['cal-work'], archivePastEvents: true },
       events: [
         makeNativeEvent({
           id: 'ev-a',
@@ -521,7 +521,7 @@ describe('UpcomingSchedule (live EventKit)', () => {
   it('shows No calendars selected message and navigates to Settings → Calendar', async () => {
     setupLiveScheduleBridge({
       status: 'fullAccess',
-      settings: { enabled: true, selectedCalendarIds: [] },
+      settings: { enabled: true, selectedCalendarIds: [], archivePastEvents: true },
     })
 
     renderWithProviders(
@@ -542,7 +542,7 @@ describe('UpcomingSchedule (live EventKit)', () => {
   it('navigates to Settings → Calendar when clicking the header settings icon', async () => {
     setupLiveScheduleBridge({
       status: 'fullAccess',
-      settings: { enabled: true, selectedCalendarIds: ['cal-work'] },
+      settings: { enabled: true, selectedCalendarIds: ['cal-work'], archivePastEvents: true },
       events: [],
     })
 

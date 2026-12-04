@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { AlertTriangle, CheckCircle2, Cpu, Database, RefreshCw, Terminal } from 'lucide-react'
-import type { BrainHealthSource } from '@local-brain/core'
+import { APPLE_CALENDAR_SOURCE_SLUG, type BrainHealthSource } from '@local-brain/core'
 import { Badge, type BadgeTone } from '../../components/badge'
 import { Button } from '../../components/button'
 import { QueryError } from '../../components/query-error'
@@ -26,8 +26,6 @@ function sourceStatusBadge(state: SourceLaneState): { label: string; tone: Badge
       return { label: 'Fresh', tone: 'success' }
     case 'stale':
       return { label: 'Stale', tone: 'warning' }
-    case 'superseded':
-      return { label: 'Superseded', tone: 'neutral' }
     case 'idle':
       return { label: 'Idle', tone: 'neutral' }
   }
@@ -35,9 +33,6 @@ function sourceStatusBadge(state: SourceLaneState): { label: string; tone: Badge
 
 function sourceDetailLine(source: BrainHealthSource, state: SourceLaneState): string {
   const itemText = `${source.count.toLocaleString()} ${source.count === 1 ? 'item' : 'items'}`
-  if (state === 'superseded' && source.supersededBy) {
-    return `${itemText} · Replaced by ${source.supersededBy}`
-  }
   if (state === 'stale' && source.daysStale !== null) {
     const days = Math.max(1, Math.round(source.daysStale))
     return `${itemText} · ${days}d behind — refresh via daily import`
@@ -49,6 +44,52 @@ function sourceDetailLine(source: BrainHealthSource, state: SourceLaneState): st
     return `${itemText} · No records synced yet`
   }
   return itemText
+}
+
+function renderSourceLaneItem(source: BrainHealthSource): ReactNode {
+  const state = classifySourceLane(source)
+  const pill = sourceStatusBadge(state)
+  const detail = sourceDetailLine(source, state)
+  return (
+    <li
+      key={source.slug}
+      className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-3 py-2.5"
+    >
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <span
+            aria-hidden
+            className={cn(
+              'size-2 shrink-0 rounded-full',
+              state === 'fresh'
+                ? 'bg-emerald-500 dark:bg-emerald-400'
+                : state === 'stale'
+                  ? 'bg-amber-500 dark:bg-amber-400'
+                  : 'bg-muted-foreground/40',
+            )}
+          />
+          <span className="truncate text-sm font-medium text-foreground">{source.name}</span>
+          <Badge tone={pill.tone}>{pill.label}</Badge>
+        </div>
+        <p
+          className={cn(
+            'mt-0.5 pl-4 text-xs',
+            state === 'stale' ? 'text-amber-700 dark:text-amber-300' : 'text-muted-foreground',
+          )}
+        >
+          {detail}
+        </p>
+      </div>
+      <div className="shrink-0 text-right">
+        <span
+          title={source.latestAt ?? 'Never synced'}
+          className="font-mono text-[11px] tabular-nums text-muted-foreground"
+        >
+          {formatRelativeTimestamp(source.latestAt, Date.now(), 'Never')}
+        </span>
+      </div>
+    </li>
+  )
 }
 
 function cliReadiness(state: string | undefined): { label: string; tone: BadgeTone } {
@@ -90,6 +131,25 @@ export function SyncAutomationSettings(): ReactNode {
     coveragePct < EMBEDDING_COVERAGE_ATTENTION_THRESHOLD
 
   const sortedSources = health ? sortSourcesForDisplay(health.sources) : []
+  const showLiveCalendar = health?.liveCalendarEnabled === true
+  const archivedAppleCalendarSource = showLiveCalendar
+    ? sortedSources.find(
+        (source) => source.slug.trim().toLowerCase() === APPLE_CALENDAR_SOURCE_SLUG,
+      )
+    : undefined
+  const archivedCalendarCount = archivedAppleCalendarSource?.count ?? 0
+  const visibleSources = showLiveCalendar
+    ? sortedSources.filter(
+        (source) => source.slug.trim().toLowerCase() !== APPLE_CALENDAR_SOURCE_SLUG,
+      )
+    : sortedSources
+  const staleSources = visibleSources.filter((source) => classifySourceLane(source) === 'stale')
+  const nonStaleSources = visibleSources.filter((source) => classifySourceLane(source) !== 'stale')
+  const totalLaneCount = visibleSources.length + (showLiveCalendar ? 1 : 0)
+  const liveCalendarDetail =
+    archivedCalendarCount > 0
+      ? `Read live via macOS EventKit · ${archivedCalendarCount.toLocaleString()} past ${archivedCalendarCount === 1 ? 'event' : 'events'} archived`
+      : 'Read live via macOS EventKit'
 
   return (
     <SettingsSection id="sync">
@@ -206,12 +266,12 @@ export function SyncAutomationSettings(): ReactNode {
             </span>
             {health ? (
               <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                {sortedSources.length} {sortedSources.length === 1 ? 'source' : 'sources'}
+                {totalLaneCount} {totalLaneCount === 1 ? 'source' : 'sources'}
               </span>
             ) : null}
           </div>
           <Button
-            variant={sortedSources.length === 0 ? 'primary' : 'outline'}
+            variant={totalLaneCount === 0 ? 'primary' : 'outline'}
             size="sm"
             onClick={() => openOnboarding(3)}
           >
@@ -229,7 +289,7 @@ export function SyncAutomationSettings(): ReactNode {
               onRetry={() => void healthQuery.refetch()}
             />
           </div>
-        ) : sortedSources.length === 0 ? (
+        ) : totalLaneCount === 0 ? (
           <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-border bg-background/50 p-3.5">
             <p className="min-w-0 flex-1 text-xs text-muted-foreground">
               No synced source lanes yet. Pick your sources to generate a tailored backfill and
@@ -245,55 +305,35 @@ export function SyncAutomationSettings(): ReactNode {
             aria-label="Synced source lanes"
             className="mt-3 divide-y divide-border/70 rounded-lg border border-border bg-background/50"
           >
-            {sortedSources.map((source) => {
-              const state = classifySourceLane(source)
-              const pill = sourceStatusBadge(state)
-              const detail = sourceDetailLine(source, state)
-              return (
-                <li
-                  key={source.slug}
-                  className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-3 py-2.5"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span
-                        aria-hidden
-                        className={cn(
-                          'size-2 shrink-0 rounded-full',
-                          state === 'fresh'
-                            ? 'bg-emerald-500 dark:bg-emerald-400'
-                            : state === 'stale'
-                              ? 'bg-amber-500 dark:bg-amber-400'
-                              : 'bg-muted-foreground/40',
-                        )}
-                      />
-                      <span className="truncate text-sm font-medium text-foreground">
-                        {source.name}
-                      </span>
-                      <Badge tone={pill.tone}>{pill.label}</Badge>
-                    </div>
-                    <p
-                      className={cn(
-                        'mt-0.5 pl-4 text-xs',
-                        state === 'stale'
-                          ? 'text-amber-700 dark:text-amber-300'
-                          : 'text-muted-foreground',
-                      )}
-                    >
-                      {detail}
-                    </p>
-                  </div>
-                  <div className="shrink-0 text-right">
+            {staleSources.map((source) => renderSourceLaneItem(source))}
+            {showLiveCalendar ? (
+              <li
+                key="__live_apple_calendar__"
+                className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-3 py-2.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
                     <span
-                      title={source.latestAt ?? 'Never synced'}
-                      className="font-mono text-[11px] tabular-nums text-muted-foreground"
-                    >
-                      {formatRelativeTimestamp(source.latestAt, Date.now(), 'Never')}
+                      aria-hidden
+                      className="size-2 shrink-0 rounded-full bg-emerald-500 dark:bg-emerald-400"
+                    />
+                    <span className="truncate text-sm font-medium text-foreground">
+                      Apple Calendar
                     </span>
+                    <Badge tone="success">Live</Badge>
                   </div>
-                </li>
-              )
-            })}
+                  <p className="mt-0.5 pl-4 text-xs text-muted-foreground">
+                    {liveCalendarDetail}
+                  </p>
+                </div>
+                <div className="shrink-0 text-right">
+                  <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                    Live
+                  </span>
+                </div>
+              </li>
+            ) : null}
+            {nonStaleSources.map((source) => renderSourceLaneItem(source))}
           </ul>
         )}
       </div>

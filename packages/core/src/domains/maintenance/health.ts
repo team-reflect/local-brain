@@ -3,6 +3,7 @@ import type { Database } from '@local-brain/db'
 import { db } from '../../db/client'
 import { EMBEDDING_MODEL_ID } from '../../embeddings/model'
 import { DAILY_BRIEF_NOTE_KIND } from '../../reports/daily-brief-note'
+import { CALENDAR_SETTINGS_KEY, calendarSettingsSchema } from '../settings/calendar'
 import { OPEN_TASK_STATUSES, STALE_TASK_DAYS } from '../tasks/lifecycle'
 
 const MS_PER_DAY = 86_400_000
@@ -12,9 +13,6 @@ export const STALE_SOURCE_DAYS = 2
 
 /** Only sources with activity within this window count toward `staleSourceCount`. */
 export const ACTIVE_SOURCE_WINDOW_DAYS = 90
-
-/** Source slugs excluded from automated sync freshness metrics (kept for backwards compatibility). */
-export const MANUAL_SOURCE_SLUGS: ReadonlySet<string> = new Set(['manual'])
 
 /** Non-recurring or internal source slugs excluded from sync freshness and staleness metrics. */
 export const NON_RECURRING_SOURCE_SLUGS: ReadonlySet<string> = new Set([
@@ -26,18 +24,8 @@ export const NON_RECURRING_SOURCE_SLUGS: ReadonlySet<string> = new Set([
   'daily_review',
   'daily_import_review',
   'google_drive',
+  'apple_calendar',
 ])
-
-/**
- * Legacy source slugs mapped to the active replacement lane that supersedes them.
- * Retained for backwards compatibility with pre-migration local brains whose
- * historical `sources` rows still carry legacy slugs.
- */
-export const SUPERSEDED_SOURCE_SLUGS: Readonly<Record<string, string>> = {
-  gmail: 'gmail_gws',
-  gmail_plugin: 'gmail_picardo',
-  reflect_notes: 'reflect',
-}
 
 /** Per-source import volume and freshness summary. */
 export interface BrainHealthSource {
@@ -46,8 +34,6 @@ export interface BrainHealthSource {
   count: number
   latestAt: string | null
   daysStale: number | null
-  /** Active replacement lane slug when this legacy source is superseded by a newer lane. */
-  supersededBy?: string | null
   /** Whether this source represents a recurring sync lane counted toward freshness. */
   isRecurring?: boolean
 }
@@ -62,9 +48,11 @@ export interface BrainHealthEmbeddings {
 /** High-level freshness and hygiene snapshot for the active brain. */
 export interface BrainHealth {
   sources: BrainHealthSource[]
-  /** Active recurring, non-superseded sources (seen within 90d) that are >2 days stale. */
+  /** Whether live macOS Apple Calendar (`settings['calendar.v1'].enabled`) is enabled. */
+  liveCalendarEnabled?: boolean
+  /** Active recurring sources (seen within 90d) that are >2 days stale. */
   staleSourceCount: number
-  /** Most recent import timestamp across active recurring, non-superseded sources. */
+  /** Most recent import timestamp across active recurring sources. */
   latestSyncAt: string | null
   /** Days since `latestSyncAt`, or `null` when no active recurring imports exist. */
   daysSinceLastSync: number | null
@@ -129,16 +117,6 @@ function isRecurringSource(slug: string): boolean {
   return !NON_RECURRING_SOURCE_SLUGS.has(normalizeSourceSlug(slug))
 }
 
-function isNewerTimestamp(candidate: string | null, baseline: string | null): boolean {
-  if (!candidate) return false
-  const candidateMs = Date.parse(candidate)
-  if (Number.isNaN(candidateMs)) return false
-  if (!baseline) return true
-  const baselineMs = Date.parse(baseline)
-  if (Number.isNaN(baselineMs)) return true
-  return candidateMs > baselineMs
-}
-
 function aggregateSourceStats(
   interactionStats: readonly SourceStatRow[],
   documentStats: readonly SourceStatRow[],
@@ -171,44 +149,32 @@ function compareHealthSources(a: BrainHealthSource, b: BrainHealthSource): numbe
   return a.slug.localeCompare(b.slug)
 }
 
+function parseLiveCalendarEnabled(rawValueJson: string | undefined): boolean {
+  if (!rawValueJson) return false
+  try {
+    const parsed: unknown = JSON.parse(rawValueJson)
+    return calendarSettingsSchema.parse(parsed).enabled
+  } catch {
+    return false
+  }
+}
+
 function buildHealthSources(
   sourcesList: readonly SourceRow[],
   statsBySource: ReadonlyMap<string, SourceAggregate>,
   nowMs: number,
 ): BrainHealthSource[] {
-  const baseSources = sourcesList.map((source) => {
-    const aggregate = statsBySource.get(source.id)
-    const latestAt = aggregate?.latestAt ?? null
-    return {
-      slug: source.slug,
-      name: source.name,
-      count: aggregate?.count ?? 0,
-      latestAt,
-      daysStale: computeDaysStale(latestAt, nowMs),
-    }
-  })
-
-  const latestAtBySlug = new Map<string, string | null>()
-  for (const source of baseSources) {
-    const normalized = normalizeSourceSlug(source.slug)
-    const existing = latestAtBySlug.get(normalized) ?? null
-    latestAtBySlug.set(normalized, maxIso(existing, source.latestAt))
-  }
-
-  return baseSources
+  return sourcesList
     .map((source): BrainHealthSource => {
-      const normalized = normalizeSourceSlug(source.slug)
-      const replacementSlug = SUPERSEDED_SOURCE_SLUGS[normalized]
-      const supersededBy =
-        replacementSlug &&
-        latestAtBySlug.has(replacementSlug) &&
-        isNewerTimestamp(latestAtBySlug.get(replacementSlug) ?? null, source.latestAt)
-          ? replacementSlug
-          : null
+      const aggregate = statsBySource.get(source.id)
+      const latestAt = aggregate?.latestAt ?? null
       return {
-        ...source,
+        slug: source.slug,
+        name: source.name,
+        count: aggregate?.count ?? 0,
+        latestAt,
+        daysStale: computeDaysStale(latestAt, nowMs),
         isRecurring: isRecurringSource(source.slug),
-        supersededBy,
       }
     })
     .sort(compareHealthSources)
@@ -218,7 +184,7 @@ function summarizeSourceFreshness(sources: readonly BrainHealthSource[]): Source
   let staleSourceCount = 0
   let latestSyncAt: string | null = null
   for (const source of sources) {
-    if (!source.isRecurring || source.supersededBy) continue
+    if (!source.isRecurring) continue
     latestSyncAt = maxIso(latestSyncAt, source.latestAt)
     if (
       source.daysStale !== null &&
@@ -262,6 +228,7 @@ export async function getBrainHealth(
     embeddedChunksRow,
     staleTasksRow,
     latestBriefRow,
+    calendarSettingRow,
   ] = await Promise.all([
     database.selectFrom('sources').select(['id', 'slug', 'name']).orderBy('slug', 'asc').execute(),
     database
@@ -313,8 +280,14 @@ export async function getBrainHealth(
       .where('kind', '=', DAILY_BRIEF_NOTE_KIND)
       .select(sql<string | null>`max(coalesce(generated_at, updated_at, created_at))`.as('latestBriefAt'))
       .executeTakeFirst(),
+    database
+      .selectFrom('settings')
+      .select('valueJson')
+      .where('key', '=', CALENDAR_SETTINGS_KEY)
+      .executeTakeFirst(),
   ])
 
+  const liveCalendarEnabled = parseLiveCalendarEnabled(calendarSettingRow?.valueJson)
   const statsBySource = aggregateSourceStats(interactionStats, documentStats)
   const sources = buildHealthSources(sourcesList, statsBySource, nowMs)
   const { staleSourceCount, latestSyncAt } = summarizeSourceFreshness(sources)
@@ -325,6 +298,7 @@ export async function getBrainHealth(
 
   return {
     sources,
+    liveCalendarEnabled,
     staleSourceCount,
     latestSyncAt,
     daysSinceLastSync: computeDaysStale(latestSyncAt, nowMs),

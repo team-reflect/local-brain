@@ -20,10 +20,15 @@ export interface CalendarSettings {
    * a selection yet (`[]` means explicitly zero calendars selected).
    */
   selectedCalendarIds: string[] | null
+  /**
+   * Whether completed events from selected calendars are selectively archived
+   * into SQLite `interactions` for timelines, search, and Chat.
+   */
+  archivePastEvents: boolean
 }
 
 function defaultCalendarSettings(): CalendarSettings {
-  return { enabled: false, selectedCalendarIds: null }
+  return { enabled: false, selectedCalendarIds: null, archivePastEvents: true }
 }
 
 /** Default calendar settings when no persisted value exists or stored JSON is invalid. */
@@ -51,12 +56,15 @@ export const calendarSettingsSchema = z
   .object({
     enabled: z.boolean().catch(false),
     selectedCalendarIds: selectedCalendarIdsSchema.default(null),
+    archivePastEvents: z.boolean().catch(true).default(true),
   })
   .catch(defaultCalendarSettings)
 
 /** Load persisted calendar settings from SQLite, falling back safely if absent or corrupt. */
-export async function getCalendarSettings(): Promise<CalendarSettings> {
-  const raw = await getSettingRaw(CALENDAR_SETTINGS_KEY)
+export async function getCalendarSettings(
+  identity?: DatabaseIdentity,
+): Promise<CalendarSettings> {
+  const raw = await getSettingRaw(CALENDAR_SETTINGS_KEY, identity)
   return calendarSettingsSchema.parse(raw)
 }
 
@@ -74,13 +82,17 @@ export function setCalendarSettings(
   const run = calendarSettingsUpdateQueue
     .catch(() => undefined)
     .then(async () => {
-      const current = await getCalendarSettings()
+      const current = await getCalendarSettings(identity)
       const next = calendarSettingsSchema.parse({
         enabled: patch.enabled !== undefined ? patch.enabled : current.enabled,
         selectedCalendarIds:
           patch.selectedCalendarIds !== undefined
             ? patch.selectedCalendarIds
             : current.selectedCalendarIds,
+        archivePastEvents:
+          patch.archivePastEvents !== undefined
+            ? patch.archivePastEvents
+            : current.archivePastEvents,
       })
       await setSetting(CALENDAR_SETTINGS_KEY, next, identity)
       return next
