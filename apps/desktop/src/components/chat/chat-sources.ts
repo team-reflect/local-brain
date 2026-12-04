@@ -164,6 +164,7 @@ function sourceFromRecord(record: Record<string, unknown>): ChatSource | null {
       nonBlankString(record['date']) ??
       nonBlankString(record['recordDate']) ??
       nonBlankString(record['occurredAt']) ??
+      nonBlankString(record['startsAt']) ??
       nonBlankString(record['updatedAt']),
     chunkIds: chunkIdsFromRecord(record),
     available: record['found'] !== false && record['archived'] !== true,
@@ -186,16 +187,64 @@ function mergeSource(current: ChatSource | undefined, incoming: ChatSource): Cha
   }
 }
 
+function personSourceFromCalendarAttendee(value: unknown): ChatSource | null {
+  const attendee = objectRecord(value)
+  if (!attendee) return null
+  const personId = nonBlankString(attendee['personId'])
+  if (!personId) return null
+  return {
+    recordType: 'person',
+    recordId: personId,
+    recordRef: `person:${personId}`,
+    title: nonBlankString(attendee['personName']) ?? nonBlankString(attendee['name']),
+    date: null,
+    chunkIds: new Set<string>(),
+    available: true,
+    navigationRecordType: 'person',
+    navigationRecordId: personId,
+  }
+}
+
 /** Sources carried by one settled read-tool output. */
 export function chatSourcesFromToolPart(part: ChatSourceToolPart): ChatSource[] {
   if (part.state !== 'output-available' || !part.output) return []
   const toolName = part.type?.startsWith('tool-') ? part.type.slice(5) : part.type
+  const sources = new Map<string, ChatSource>()
+
+  if (toolName === 'get_calendar_events') {
+    for (const event of objectArray(part.output['events'])) {
+      const interactionSource = sourceFromRecord(event)
+      if (interactionSource && interactionSource.recordType === 'interaction') {
+        sources.set(
+          interactionSource.recordRef,
+          mergeSource(sources.get(interactionSource.recordRef), interactionSource),
+        )
+      }
+      const organizerSource = personSourceFromCalendarAttendee(event['organizer'])
+      if (organizerSource) {
+        sources.set(
+          organizerSource.recordRef,
+          mergeSource(sources.get(organizerSource.recordRef), organizerSource),
+        )
+      }
+      for (const attendee of objectArray(event['attendees'])) {
+        const attendeeSource = personSourceFromCalendarAttendee(attendee)
+        if (attendeeSource) {
+          sources.set(
+            attendeeSource.recordRef,
+            mergeSource(sources.get(attendeeSource.recordRef), attendeeSource),
+          )
+        }
+      }
+    }
+    return [...sources.values()]
+  }
+
   const keys = toolName === 'search_records' || toolName === 'browse_records'
     ? ['records', 'hits', 'candidates']
     : toolName === 'get_records' || toolName === 'list_tasks' || toolName === 'list_projects'
       ? ['records']
       : []
-  const sources = new Map<string, ChatSource>()
 
   for (const key of keys) {
     for (const record of objectArray(part.output[key])) {

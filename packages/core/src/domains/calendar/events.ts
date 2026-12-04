@@ -6,9 +6,20 @@ import {
   type CalendarAttendee,
   type CalendarEvent,
 } from '../../ipc/calendar'
-import { normalizeEmail } from '../../text/normalize'
+import { normalizeEmail, trimToNull } from '../../text/normalize'
+import {
+  addLocalDays,
+  resolveCalendarDateRange,
+  startOfLocalDay,
+  type CalendarDateRangeInput,
+} from './date-range'
 import { cleanCalendarNotes, extractMeetingUrl, resolveDisplayLocation } from './notes'
 
+export {
+  resolveCalendarDateRange,
+  type CalendarDateRangeInput,
+  type ResolvedCalendarDateRange,
+} from './date-range'
 export { cleanCalendarNotes, extractMeetingUrl } from './notes'
 
 /**
@@ -45,6 +56,15 @@ export interface ListLiveUpcomingEventsOptions {
   now?: Date
 }
 
+export interface ListLiveCalendarEventsInRangeOptions extends CalendarDateRangeInput {
+  /** Native EventKit calendar identifiers to include. */
+  calendarIds: readonly string[]
+  /** Optional case-insensitive text filter matched across title, location, notes, calendar, and people. */
+  query?: string
+  /** Max events to return (clamped to 1..200; defaults to 50). */
+  limit?: number
+}
+
 export interface ResolvedCalendarPerson {
   id: string
   fullName: string
@@ -53,6 +73,8 @@ export interface ResolvedCalendarPerson {
 const PLACEHOLDER_TITLES = new Set(['block', 'busy'])
 const MIN_DAYS = 1
 const MAX_DAYS = 365
+const DEFAULT_RANGE_LIMIT = 50
+const MAX_RANGE_LIMIT = 200
 const EMAIL_QUERY_BATCH_SIZE = 200
 
 /** True when the current user explicitly declined this event. */
@@ -237,35 +259,38 @@ function enrichAttendee(
   }
 }
 
-function startOfLocalDay(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, 0, 0, 0)
-}
-
-function addLocalDays(date: Date, days: number): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days, 0, 0, 0, 0)
-}
-
-/**
- * Fetch live upcoming EventKit events across `[startOfLocalDay(now), startOfLocalDay(now) + days]`,
- * apply display filtering and deduplication, extract meeting links and cleaned notes,
- * and enrich attendees/organizers with matching Local Brain people in one batched query.
- */
-export async function listLiveUpcomingEvents(
-  options: ListLiveUpcomingEventsOptions,
-): Promise<LiveCalendarEvent[]> {
-  if (options.calendarIds.length === 0) {
-    return []
+function liveEventMatchesQuery(event: LiveCalendarEvent, queryLower: string): boolean {
+  const fields: Array<string | null | undefined> = [
+    event.title,
+    event.displayLocation,
+    event.location,
+    event.cleanNotes,
+    event.calendarTitle,
+    event.calendarSource,
+    event.organizer?.name,
+    event.organizer?.email,
+    event.organizer?.personName,
+  ]
+  for (const field of fields) {
+    if (field && field.toLowerCase().includes(queryLower)) {
+      return true
+    }
   }
+  for (const attendee of event.attendees) {
+    if (
+      attendee.name.toLowerCase().includes(queryLower) ||
+      (attendee.email && attendee.email.toLowerCase().includes(queryLower)) ||
+      (attendee.personName && attendee.personName.toLowerCase().includes(queryLower))
+    ) {
+      return true
+    }
+  }
+  return false
+}
 
-  const clampedDays = Math.max(MIN_DAYS, Math.min(MAX_DAYS, Math.floor(options.days)))
-  const now = options.now ?? new Date()
-  const start = startOfLocalDay(now)
-  const end = addLocalDays(start, clampedDays)
-
-  const rawEvents = await listNativeCalendarEvents(
-    { start: start.getTime(), end: end.getTime() - 1 },
-    options.calendarIds,
-  )
+async function enrichDisplayableCalendarEvents(
+  rawEvents: readonly CalendarEvent[],
+): Promise<LiveCalendarEvent[]> {
   const displayable = filterDisplayableCalendarEvents(rawEvents)
 
   const emails: string[] = []
@@ -294,4 +319,63 @@ export async function listLiveUpcomingEvents(
       attendees: event.attendees.map((attendee) => enrichAttendee(attendee, peopleByEmail)),
     }
   })
+}
+
+/**
+ * Fetch live upcoming EventKit events across `[startOfLocalDay(now), startOfLocalDay(now) + days]`,
+ * apply display filtering and deduplication, extract meeting links and cleaned notes,
+ * and enrich attendees/organizers with matching Local Brain people in one batched query.
+ */
+export async function listLiveUpcomingEvents(
+  options: ListLiveUpcomingEventsOptions,
+): Promise<LiveCalendarEvent[]> {
+  if (options.calendarIds.length === 0) {
+    return []
+  }
+
+  const clampedDays = Math.max(MIN_DAYS, Math.min(MAX_DAYS, Math.floor(options.days)))
+  const now = options.now ?? new Date()
+  const start = startOfLocalDay(now)
+  const end = addLocalDays(start, clampedDays)
+
+  const rawEvents = await listNativeCalendarEvents(
+    { start: start.getTime(), end: end.getTime() - 1 },
+    options.calendarIds,
+  )
+  return enrichDisplayableCalendarEvents(rawEvents)
+}
+
+/**
+ * Fetch live EventKit events across an arbitrary date/timestamp range (past or future),
+ * reusing display filtering, cross-calendar deduplication, video-link extraction,
+ * note cleaning, and batched Local Brain person enrichment.
+ */
+export async function listLiveCalendarEventsInRange(
+  options: ListLiveCalendarEventsInRangeOptions,
+): Promise<LiveCalendarEvent[]> {
+  const range = resolveCalendarDateRange({
+    ...(options.after !== undefined ? { after: options.after } : {}),
+    ...(options.before !== undefined ? { before: options.before } : {}),
+    ...(options.now !== undefined ? { now: options.now } : {}),
+  })
+  if (options.calendarIds.length === 0) {
+    return []
+  }
+
+  const rawEvents = await listNativeCalendarEvents(
+    { start: range.startMs, end: range.endMs },
+    options.calendarIds,
+  )
+  const enriched = await enrichDisplayableCalendarEvents(rawEvents)
+
+  const normalizedQuery = trimToNull(options.query)?.toLowerCase() ?? null
+  const matched = normalizedQuery
+    ? enriched.filter((event) => liveEventMatchesQuery(event, normalizedQuery))
+    : enriched
+
+  const clampedLimit =
+    options.limit === undefined
+      ? DEFAULT_RANGE_LIMIT
+      : Math.max(1, Math.min(MAX_RANGE_LIMIT, Math.floor(options.limit)))
+  return matched.slice(0, clampedLimit)
 }
