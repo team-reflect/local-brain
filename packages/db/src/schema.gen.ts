@@ -491,6 +491,23 @@ export interface PersonPhones {
   updatedAt: Generated<string>
 }
 
+export interface PersonRelationships {
+  id: string
+  fromPersonId: string
+  toPersonId: string
+  kind: string
+  direction: Generated<string>
+  strength: number | null
+  confidence: number | null
+  startedOn: string | null
+  endedOn: string | null
+  notes: string | null
+  evidenceRefId: string | null
+  sourceId: string | null
+  createdAt: Generated<string>
+  updatedAt: Generated<string>
+}
+
 export interface ProjectDocuments {
   id: string
   projectId: string
@@ -710,6 +727,7 @@ export interface Database {
   people: People
   personEmails: PersonEmails
   personPhones: PersonPhones
+  personRelationships: PersonRelationships
   projectDocuments: ProjectDocuments
   projectInteractions: ProjectInteractions
   projectOrganizations: ProjectOrganizations

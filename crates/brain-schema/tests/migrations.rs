@@ -226,6 +226,72 @@ fn embedding_gemma_migration_clears_old_vectors_and_preserves_durable_chunks() {
     );
 }
 
+#[test]
+fn person_relationships_migration_upgrades_from_v7_and_updates_view() {
+    register_sqlite_vec().unwrap();
+    let mut conn = Connection::open_in_memory().unwrap();
+    migrate_to_version(&mut conn, 7).unwrap();
+
+    conn.execute(
+        "INSERT INTO people (id, full_name, is_self) VALUES ('p_self', 'Alex', 1)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO people (id, full_name) VALUES ('p_friend', 'Sam')",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO tasks (id, title, status) VALUES ('t_cancel', 'Dropped', 'cancelled')",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO task_people (id, task_id, person_id) VALUES ('tp_1', 't_cancel', 'p_friend')",
+        [],
+    )
+    .unwrap();
+
+    // On v7, cancelled tasks were still counted as open_tasks (status != 'done').
+    let v7_strength: Option<i64> = conn
+        .query_row(
+            "SELECT relationship_strength FROM relationship_strengths WHERE person_id = 'p_friend'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(v7_strength, Some(1));
+
+    migrate(&mut conn).unwrap();
+    assert_eq!(schema_version(&conn).unwrap(), LATEST_SCHEMA_VERSION as i64);
+
+    // On v8, cancelled tasks are excluded -> NULL until an explicit edge is added.
+    let v8_before: Option<i64> = conn
+        .query_row(
+            "SELECT relationship_strength FROM relationship_strengths WHERE person_id = 'p_friend'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(v8_before, None);
+
+    conn.execute(
+        "INSERT INTO person_relationships (id, from_person_id, to_person_id, kind)
+         VALUES ('pr_1', 'p_self', 'p_friend', 'friend')",
+        [],
+    )
+    .unwrap();
+    let v8_after: Option<i64> = conn
+        .query_row(
+            "SELECT relationship_strength FROM relationship_strengths WHERE person_id = 'p_friend'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(v8_after, Some(4));
+}
+
 /// Every durable product table named in docs/launch-schema.md exists.
 #[test]
 fn durable_tables_exist() {
@@ -249,6 +315,7 @@ fn durable_tables_exist() {
         "external_identities",
         "person_emails",
         "person_phones",
+        "person_relationships",
         "assets",
         "asset_links",
         "asset_texts",

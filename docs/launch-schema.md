@@ -39,8 +39,12 @@ The clean launch baseline is:
 - `0006_task_statuses.sql` - canonical task lifecycle normalization.
 - `0007_embedding_gemma.sql` - clears `chunk_embeddings` and recreates
   `chunk_vectors` as `vec0(embedding float[256] distance_metric=cosine)` for
-  EmbeddingGemma 300M `Q8_0` (`LATEST_SCHEMA_VERSION = 7`; see
+  EmbeddingGemma 300M `Q8_0` (see
   [TDR 0001](decisions/0001-llama-cpp-embeddings.md)).
+- `0008_person_relationships.sql` - adds durable `person_relationships` edges
+  and updates the `relationship_strengths` view to incorporate active explicit
+  self-to-person relationships, exclude cancelled tasks, and ignore future
+  interactions (`LATEST_SCHEMA_VERSION = 8`).
 
 Backwards compatibility with old `brain.sqlite` files is not required before
 launch. Reimport from source instead of carrying old incremental migrations.
@@ -82,6 +86,18 @@ longer profile.
 role family, seniority, started/ended dates, current/primary flags, notes, and
 optional evidence pointer. Current/primary affiliations synchronize the person
 cache.
+
+`person_relationships` stores durable person-to-person relationships (for
+example `spouse`, `partner`, `family`, `close_friend`, `cofounder`, `friend`,
+`colleague`, `advisor`, `investor`, `mentor`, `reports_to`, `introduced_by`, or
+`knows`) with direction (`undirected` or `directed`), optional explicit
+closeness `strength` (1–5), optional `confidence` (0.0–1.0), `started_on` /
+`ended_on` dates, notes, and optional `evidence_ref_id` and `source_id`
+provenance. Self-loops are disallowed and `(from_person_id, to_person_id, kind)`
+is unique. Active (`ended_on IS NULL`) relationships touching the user's self
+person also feed into the select-only `relationship_strengths` view as an
+explicit strength floor (using `strength` or a kind-based default) alongside
+recent past interactions and open (non-done, non-cancelled) tasks.
 
 `organization_profiles` stores AI/research enrichment rows: canonical name,
 website, one-line description, category, why it matters, offerings JSON, notable
