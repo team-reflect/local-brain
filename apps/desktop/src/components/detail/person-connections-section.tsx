@@ -415,7 +415,9 @@ export function PersonConnectionsSection({
                     >
                       {connection.name}
                     </button>
-                    {connection.isMutualWithSelf ? <Badge tone="neutral">Mutual</Badge> : null}
+                    {!isSelf && connection.isMutualWithSelf ? (
+                      <Badge tone="neutral">Mutual</Badge>
+                    ) : null}
                   </div>
                   {connection.summary ? (
                     <p className="mt-0.5 truncate text-xs text-muted-foreground">
