@@ -2,8 +2,9 @@
 
 use rusqlite::{params, Connection};
 
-use crate::commands::add::cleanup::contacts::email_owned_by_other;
-use crate::commands::add::text::{normalize_email, normalize_phone};
+use crate::commands::add::cleanup::contacts::{email_owned_by_other, phone_owned_by_other};
+use crate::commands::add::participants::relink_participants_for_handle;
+use crate::commands::add::text::{normalize_email, normalize_phone, valid_email};
 use crate::error::CliError;
 use crate::id::new_id;
 
@@ -116,6 +117,17 @@ pub(super) fn insert_person_handles(
                 source_id
             ],
         )?;
+        if valid_email(&email.normalized) {
+            relink_participants_for_handle(
+                conn,
+                &email.normalized,
+                person_id,
+                None,
+                false,
+                Some(&email.email),
+                None,
+            )?;
+        }
     }
 
     let has_primary_phone: bool = conn.query_row(
@@ -124,12 +136,12 @@ pub(super) fn insert_person_handles(
         |row| row.get(0),
     )?;
     for (index, phone) in phones.iter().enumerate() {
+        let normalized_phone = normalize_phone(Some(phone));
         let is_primary_handle = !has_primary_phone
             && match primary_phone.as_deref() {
                 Some(primary) => {
                     let normalized_primary = normalize_phone(Some(primary));
-                    normalized_primary.is_some()
-                        && normalized_primary == normalize_phone(Some(phone))
+                    normalized_primary.is_some() && normalized_primary == normalized_phone
                 }
                 None => index == 0,
             };
@@ -142,11 +154,24 @@ pub(super) fn insert_person_handles(
                 new_id(),
                 person_id,
                 phone,
-                normalize_phone(Some(phone)).unwrap_or_else(|| phone.clone()),
+                normalized_phone.as_deref().unwrap_or(phone.as_str()),
                 is_primary,
                 source_id,
             ],
         )?;
+        if let Some(normalized) = normalized_phone.as_deref() {
+            if !phone_owned_by_other(conn, person_id, normalized)? {
+                relink_participants_for_handle(
+                    conn,
+                    normalized,
+                    person_id,
+                    None,
+                    false,
+                    Some(phone.as_str()),
+                    None,
+                )?;
+            }
+        }
     }
     Ok(())
 }

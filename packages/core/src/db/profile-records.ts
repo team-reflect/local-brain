@@ -11,6 +11,7 @@ import {
   type NewPerson,
   type PersonPatch,
 } from '../domains/people/validators'
+import { relinkUnresolvedParticipantsForPerson } from '../domains/people/relink-participants'
 import { contentChunkProjection } from '../ingest/content-projection'
 import {
   ORGANIZATION_PROFILE_COLUMNS,
@@ -93,6 +94,13 @@ export async function createPersonProfileRecord(
   const identity = expectedIdentity ?? (await activeDatabaseIdentity())
   const planned = await planPersonInsert(clean, identity)
   await batch(planned.statements, identity)
+  if (planned.clean.primaryEmail || planned.clean.primaryPhone) {
+    await relinkUnresolvedParticipantsForPerson(
+      planned.id,
+      { emails: [planned.clean.primaryEmail], phones: [planned.clean.primaryPhone] },
+      identity,
+    )
+  }
   return planned.id
 }
 
@@ -164,14 +172,34 @@ export async function updatePersonProfileRecord(
 ): Promise<number> {
   const clean = validatePersonPatch(patch)
   const changesProfile = PERSON_PROFILE_COLUMNS.some((column) => clean[column] !== undefined)
-  if (!changesProfile) return updateRecord('people', id, clean, expectedIdentity)
+  const hasHandlePatch = Boolean(clean.primaryEmail || clean.primaryPhone)
+  if (!changesProfile) {
+    const affected = await updateRecord('people', id, clean, expectedIdentity)
+    if (affected > 0 && hasHandlePatch) {
+      const identity = expectedIdentity ?? (await activeDatabaseIdentity())
+      await relinkUnresolvedParticipantsForPerson(
+        id,
+        { emails: [clean.primaryEmail], phones: [clean.primaryPhone] },
+        identity,
+      )
+    }
+    return affected
+  }
 
   const identity = expectedIdentity ?? (await activeDatabaseIdentity())
   const planned = await planPersonUpdate(id, clean, identity)
   if (!planned) return 0
 
   const [affected] = await batch(planned.statements, identity)
-  return affected ?? 0
+  const updated = affected ?? 0
+  if (updated > 0 && hasHandlePatch) {
+    await relinkUnresolvedParticipantsForPerson(
+      id,
+      { emails: [clean.primaryEmail], phones: [clean.primaryPhone] },
+      identity,
+    )
+  }
+  return updated
 }
 
 /**

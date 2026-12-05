@@ -221,6 +221,9 @@ fn handle_owned_by_other(
     normalized: &str,
     kind: &ContactKind,
 ) -> Result<bool, CliError> {
+    if kind.table == PHONE.table {
+        return phone_owned_by_other(conn, person_id, normalized);
+    }
     Ok(conn.query_row(
         &format!(
             "SELECT EXISTS(
@@ -281,6 +284,47 @@ pub(crate) fn email_owned_by_other(
     normalized_email: &str,
 ) -> Result<bool, CliError> {
     handle_owned_by_other(conn, person_id, normalized_email, &EMAIL)
+}
+
+/// Whether any *other* active person already owns `normalized_phone` (via a
+/// `person_phones` row or `people.primary_phone`). Avoids relying on the custom
+/// `normalize_phone` SQLite UDF so it works on raw `brain_schema` connections.
+pub(crate) fn phone_owned_by_other(
+    conn: &Connection,
+    person_id: &str,
+    normalized_phone: &str,
+) -> Result<bool, CliError> {
+    let owned_in_table: bool = conn.query_row(
+        "SELECT EXISTS(
+           SELECT 1
+           FROM person_phones h
+           JOIN people p ON p.id = h.person_id
+           WHERE p.archived_at IS NULL
+             AND p.id <> ?1
+             AND h.normalized_phone = ?2
+         )",
+        params![person_id, normalized_phone],
+        |row| row.get(0),
+    )?;
+    if owned_in_table {
+        return Ok(true);
+    }
+    let mut stmt = conn.prepare(
+        "SELECT primary_phone
+         FROM people
+         WHERE archived_at IS NULL
+           AND id <> ?1
+           AND primary_phone IS NOT NULL
+           AND trim(primary_phone) <> ''",
+    )?;
+    let mut rows = stmt.query(params![person_id])?;
+    while let Some(row) = rows.next()? {
+        let primary: Option<String> = row.get(0)?;
+        if normalize_phone(primary.as_deref()).as_deref() == Some(normalized_phone) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn active_handle_owners(
@@ -350,15 +394,30 @@ fn person_handle_add(
         )?;
     }
     normalize_primary_handle(&tx, args.person_id, kind)?;
+    let relink = super::super::participants::relink_participants_for_handle(
+        &tx,
+        &normalized,
+        args.person_id,
+        None,
+        false,
+        Some(&display),
+        None,
+    )?;
     tx.commit()?;
     if json_output {
-        print_json(&handle_json(
+        let mut obj = match handle_json(
             kind,
             args.person_id,
             &normalized,
             "created",
             json!(!existed),
-        ))
+        ) {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        };
+        obj.insert("participantsRelinked".into(), json!(relink.updated_rows));
+        obj.insert("participantsMerged".into(), json!(relink.merged_rows));
+        print_json(&Value::Object(obj))
     } else {
         println!("{} {normalized}", kind.noun);
         Ok(())

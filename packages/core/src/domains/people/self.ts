@@ -12,6 +12,7 @@ import { nowIso } from '../../db/time'
 import { normalizeEmail, squish } from '../../text/normalize'
 import { requireText } from '../../validation'
 import { getSelf } from './getters'
+import { relinkUnresolvedParticipantsForPerson } from './relink-participants'
 
 /** Input for creating or updating the brain's single `is_self = 1` profile. */
 export interface UpsertSelfProfileInput {
@@ -108,6 +109,9 @@ async function runUpsertSelfProfile(
       ),
     ]
     await batch(statements, identity)
+    if (emails.length > 0) {
+      await relinkUnresolvedParticipantsForPerson(planned.id, { emails }, identity)
+    }
     return planned.id
   }
 
@@ -172,5 +176,8 @@ async function runUpsertSelfProfile(
   }
 
   await batch(statements, identity)
+  if (emails.length > 0) {
+    await relinkUnresolvedParticipantsForPerson(existing.id, { emails }, identity)
+  }
   return existing.id
 }
