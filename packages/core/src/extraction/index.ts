@@ -9,6 +9,7 @@ export {
   type ExtractedPerson,
   type ExtractedOrganization,
   type ExtractedAffiliation,
+  type ExtractedRelationship,
   type ExtractedProject,
   type ExtractedTask,
   type ExtractedMemory,

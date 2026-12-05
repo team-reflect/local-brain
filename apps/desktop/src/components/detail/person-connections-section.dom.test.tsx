@@ -112,7 +112,15 @@ beforeEach(() => {
       startedOn: null,
       endedOn: null,
       notes: 'Introduced at the Royal Society',
-      evidenceRefId: null,
+      evidenceRefId: 'ev-1',
+      evidence: {
+        evidenceRefId: 'ev-1',
+        chunkId: 'chunk-1',
+        recordType: 'interaction',
+        recordId: 'int-royal',
+        recordTitle: 'Royal Society Dinner',
+        snippet: 'Grace introduced Ada at the Royal Society.',
+      },
       createdAt: '2026-06-01T00:00:00.000Z',
       updatedAt: '2026-06-01T00:00:00.000Z',
     },
@@ -143,11 +151,13 @@ beforeEach(() => {
 describe('PersonConnectionsSection', () => {
   it('renders explicit relationships with direction cue, notes, strength, and inferred mutual connections', () => {
     const onOpenPerson = vi.fn()
+    const onOpenEvidence = vi.fn()
     renderWithProviders(
       <PersonConnectionsSection
         personId="p1"
         personName="Ada Lovelace"
         onOpenPerson={onOpenPerson}
+        onOpenEvidence={onOpenEvidence}
       />,
     )
 
@@ -157,6 +167,10 @@ describe('PersonConnectionsSection', () => {
     expect(screen.getByLabelText('Outgoing')).toBeDefined()
     expect(screen.getByText('Introduced at the Royal Society')).toBeDefined()
     expect(screen.getByRole('img', { name: 'Relationship strength 5 of 5' })).toBeDefined()
+
+    // Clicking the backing evidence citation opens that source record.
+    fireEvent.click(screen.getByRole('button', { name: 'Royal Society Dinner' }))
+    expect(onOpenEvidence).toHaveBeenCalledWith('interaction', 'int-royal')
 
     // Inferred / mutual connection details (both explicit Grace with strength 4 and inferred Alan show Mutual)
     expect(screen.getByRole('button', { name: 'Alan Turing' })).toBeDefined()

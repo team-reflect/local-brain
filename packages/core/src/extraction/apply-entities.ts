@@ -2,8 +2,11 @@ import { db } from '../db/client'
 import { newId } from '../db/id'
 import type { DatabaseIdentity } from '../db/identity'
 import { planOrganizationInsert, planPersonInsert } from '../db/profile-records'
+import { nowIso } from '../db/time'
+import { validateNewPersonRelationship } from '../domains/relationships/validators'
+import { ValidationError } from '../validation'
 import type { ApplyContext } from './apply-context'
-import { loadAffiliationPairs } from './apply-store'
+import { loadAffiliationPairs, loadRelationshipKeys } from './apply-store'
 import type { ExtractionResult } from './contracts'
 import {
   matchOrganization,
@@ -145,5 +148,76 @@ export async function applyAffiliations(
       }),
     )
     ctx.summary.affiliations.created++
+  }
+}
+
+export async function applyRelationships(
+  ctx: ApplyContext,
+  relationships: ExtractionResult['relationships'],
+  databaseIdentity: DatabaseIdentity,
+): Promise<void> {
+  if (relationships.length === 0) return
+  const personIds = [...ctx.resolved.values()].filter((r) => r.type === 'person').map((r) => r.id)
+  const existing = await loadRelationshipKeys(personIds, databaseIdentity)
+  const now = nowIso()
+
+  for (const relationship of relationships) {
+    if (!ctx.accepts(relationship.confidence)) continue
+    const fromPerson = ctx.resolved.get(relationship.fromPersonRef)
+    const toPerson = ctx.resolved.get(relationship.toPersonRef)
+    if (fromPerson?.type !== 'person' || toPerson?.type !== 'person') continue
+    if (fromPerson.id === toPerson.id) continue
+
+    let validated
+    try {
+      validated = validateNewPersonRelationship({
+        fromPersonId: fromPerson.id,
+        toPersonId: toPerson.id,
+        kind: relationship.kind,
+        ...(relationship.direction != null ? { direction: relationship.direction } : {}),
+        strength: relationship.strength ?? null,
+        confidence: relationship.confidence ?? null,
+        startedOn: relationship.startedOn ?? null,
+        endedOn: relationship.endedOn ?? null,
+        notes: relationship.notes ?? null,
+      })
+    } catch (error) {
+      if (error instanceof ValidationError) continue
+      throw error
+    }
+
+    const dedupeKey = `${validated.fromPersonId}\u0000${validated.toPersonId}\u0000${validated.kind}`
+    if (existing.has(dedupeKey)) continue
+    existing.add(dedupeKey)
+
+    const evidenceRefId =
+      relationship.evidence.length > 0
+        ? ctx.pushPrimaryEvidence(
+            'person',
+            validated.fromPersonId,
+            relationship.evidence,
+            `relationship:${validated.kind}:${validated.toPersonId}`,
+          )
+        : null
+
+    ctx.inserts.relationships.push(
+      db.insertInto('personRelationships').values({
+        id: newId(),
+        fromPersonId: validated.fromPersonId,
+        toPersonId: validated.toPersonId,
+        kind: validated.kind,
+        direction: validated.direction,
+        strength: validated.strength,
+        confidence: validated.confidence,
+        startedOn: validated.startedOn,
+        endedOn: validated.endedOn,
+        notes: validated.notes,
+        evidenceRefId,
+        sourceId: null,
+        createdAt: now,
+        updatedAt: now,
+      }),
+    )
+    ctx.summary.relationships.created++
   }
 }

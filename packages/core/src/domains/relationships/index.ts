@@ -49,6 +49,7 @@ export {
   listAllPersonRelationships,
   type PersonRelationship,
   type PersonRelationshipView,
+  type RelationshipEvidenceCitation,
 } from './getters'
 export {
   upsertPersonRelationship,

@@ -57,6 +57,22 @@ export async function loadAffiliationPairs(
   return new Set(rows.map((row) => `${row.personId}:${row.organizationId}`))
 }
 
+/** Existing `from\0to\0kind` relationship keys touching any of the given people. */
+export async function loadRelationshipKeys(
+  personIds: readonly string[],
+  databaseIdentity?: DatabaseIdentity,
+): Promise<Set<string>> {
+  if (personIds.length === 0) return new Set()
+  const rows = await (databaseIdentity ? dbForDatabase(databaseIdentity) : db)
+    .selectFrom('personRelationships')
+    .select(['fromPersonId', 'toPersonId', 'kind'])
+    .where((eb) =>
+      eb.or([eb('fromPersonId', 'in', personIds), eb('toPersonId', 'in', personIds)]),
+    )
+    .execute()
+  return new Set(rows.map((row) => `${row.fromPersonId}\u0000${row.toPersonId}\u0000${row.kind}`))
+}
+
 /** Non-archived tasks as `{id, title}` candidates for duplicate-title avoidance. */
 export function loadTaskCandidates(
   databaseIdentity?: DatabaseIdentity,

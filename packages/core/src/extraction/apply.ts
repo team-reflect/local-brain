@@ -13,7 +13,13 @@ import {
 } from './match'
 import { loadChunkMap, loadSourceLinks, sourceLinkStatement, type ApplySource } from './apply-store'
 import { ApplyContext, type ApplySummary } from './apply-context'
-import { applyAffiliations, applyOrganizations, applyPeople, applyProjects } from './apply-entities'
+import {
+  applyAffiliations,
+  applyOrganizations,
+  applyPeople,
+  applyProjects,
+  applyRelationships,
+} from './apply-entities'
 import { applyTasks } from './apply-tasks'
 import { applyMemories } from './apply-memories'
 
@@ -84,6 +90,7 @@ export async function applyExtraction(
   await applyOrganizations(ctx, result.organizations, databaseIdentity)
   applyProjects(ctx, result.projects)
   await applyAffiliations(ctx, result.affiliations, databaseIdentity)
+  await applyRelationships(ctx, result.relationships, databaseIdentity)
   await applyTasks(ctx, result.tasks, databaseIdentity)
 
   // Link every resolved entity back to the source record, then the memories that

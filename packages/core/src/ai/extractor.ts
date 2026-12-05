@@ -22,11 +22,13 @@ Return ONLY a single JSON object (no prose, no code fences) with these optional 
 - "people": { ref, fullName, preferredName?, primaryEmail?, headline?, location? }
 - "organizations": { ref, name, kind?, domain?, location? }
 - "affiliations": { personRef, organizationRef, title?, role?, isCurrent? }
+- "relationships": { fromPersonRef, toPersonRef, kind, direction?, strength?, notes?, evidence?: [{ chunkIndex, note? }] }
 - "projects": { ref, name }
 - "tasks": { ref, title, description?, status?, dueAt?, scheduledFor?, projectRef?, assigneeRefs?, personRefs?, evidence? }
 - "memories": { kind, claim, confidence?, subjects?: [{ ref, role? }], evidence?: [{ chunkIndex, note? }] }
 Rules:
 - "ref" is a short local id you invent (e.g. "p1", "org1"); reuse it to link entities.
+- relationship "kind" is lowercase snake_case (e.g. close_friend, friend, family, spouse, partner, cofounder, colleague, former_coworker, classmate, advisor, investor, mentor, reports_to, introduced_by). Only emit explicit relationships clearly supported by the text.
 - memory "kind" is one of: fact, preference, decision, commitment, instruction, risk, idea.
 - evidence "chunkIndex" must point at one of the numbered SOURCE CHUNKS below.
 - Prefer merging onto an existing candidate (reuse its exact name) over inventing duplicates.

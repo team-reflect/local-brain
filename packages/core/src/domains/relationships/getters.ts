@@ -2,6 +2,7 @@ import type { Selectable } from 'kysely'
 import type { PersonRelationships } from '@local-brain/db'
 import { db, dbForDatabase } from '../../db/client'
 import type { DatabaseIdentity } from '../../db/identity'
+import { sanitizeSnippet } from '../../text/sanitize-snippet'
 import {
   effectiveRelationshipStrength,
   type RelationshipDirection,
@@ -11,6 +12,16 @@ import {
 /** A durable row in `person_relationships` with narrowed `direction`. */
 export type PersonRelationship = Omit<Selectable<PersonRelationships>, 'direction'> & {
   direction: RelationshipDirection
+}
+
+/** Resolved backing citation for an explicit `person_relationships` row. */
+export interface RelationshipEvidenceCitation {
+  evidenceRefId: string
+  chunkId: string
+  recordType: string
+  recordId: string
+  recordTitle: string | null
+  snippet: string
 }
 
 /** A person-to-person relationship projected from one person's perspective. */
@@ -31,8 +42,103 @@ export interface PersonRelationshipView {
   endedOn: string | null
   notes: string | null
   evidenceRefId: string | null
+  evidence?: RelationshipEvidenceCitation | null
   createdAt: string
   updatedAt: string
+}
+
+function buildEvidenceSnippet(
+  text: string,
+  quoteStart: number | null,
+  quoteEnd: number | null,
+): string {
+  const raw =
+    quoteStart !== null &&
+    quoteEnd !== null &&
+    quoteStart >= 0 &&
+    quoteEnd > quoteStart &&
+    quoteEnd <= text.length
+      ? text.slice(quoteStart, quoteEnd)
+      : text
+  const clean = sanitizeSnippet(raw).replace(/\s+/g, ' ').trim()
+  return clean.length > 120 ? `${clean.slice(0, 119).trimEnd()}…` : clean
+}
+
+async function loadRelationshipEvidence(
+  evidenceRefIds: readonly string[],
+): Promise<Map<string, RelationshipEvidenceCitation>> {
+  const result = new Map<string, RelationshipEvidenceCitation>()
+  if (evidenceRefIds.length === 0) return result
+
+  const rows = await db
+    .selectFrom('evidenceRefs')
+    .innerJoin('contentChunks', 'contentChunks.id', 'evidenceRefs.chunkId')
+    .select([
+      'evidenceRefs.id as evidenceRefId',
+      'evidenceRefs.chunkId as chunkId',
+      'evidenceRefs.quoteStart as quoteStart',
+      'evidenceRefs.quoteEnd as quoteEnd',
+      'contentChunks.recordType as recordType',
+      'contentChunks.recordId as recordId',
+      'contentChunks.text as text',
+    ])
+    .where('evidenceRefs.id', 'in', evidenceRefIds)
+    .execute()
+
+  if (rows.length === 0) return result
+
+  const interactionIds = [
+    ...new Set(rows.filter((r) => r.recordType === 'interaction').map((r) => r.recordId)),
+  ]
+  const documentIds = [
+    ...new Set(rows.filter((r) => r.recordType === 'document').map((r) => r.recordId)),
+  ]
+
+  const [interactionRows, documentRows] = await Promise.all([
+    interactionIds.length > 0
+      ? db
+          .selectFrom('interactions')
+          .select(['id', 'title', 'kind'])
+          .where('id', 'in', interactionIds)
+          .where('archivedAt', 'is', null)
+          .execute()
+      : Promise.resolve([]),
+    documentIds.length > 0
+      ? db
+          .selectFrom('documents')
+          .select(['id', 'title'])
+          .where('id', 'in', documentIds)
+          .where('archivedAt', 'is', null)
+          .execute()
+      : Promise.resolve([]),
+  ])
+
+  const interactionTitleById = new Map(
+    interactionRows.map((row) => [row.id, row.title?.trim() || row.kind || 'Interaction']),
+  )
+  const documentTitleById = new Map(
+    documentRows.map((row) => [row.id, row.title?.trim() || 'Document']),
+  )
+
+  for (const row of rows) {
+    let recordTitle: string | null = null
+    if (row.recordType === 'interaction') {
+      if (!interactionTitleById.has(row.recordId)) continue
+      recordTitle = interactionTitleById.get(row.recordId) ?? null
+    } else if (row.recordType === 'document') {
+      if (!documentTitleById.has(row.recordId)) continue
+      recordTitle = documentTitleById.get(row.recordId) ?? null
+    }
+    result.set(row.evidenceRefId, {
+      evidenceRefId: row.evidenceRefId,
+      chunkId: row.chunkId,
+      recordType: row.recordType,
+      recordId: row.recordId,
+      recordTitle,
+      snippet: buildEvidenceSnippet(row.text, row.quoteStart, row.quoteEnd),
+    })
+  }
+  return result
 }
 
 function toPersonRelationship(row: Selectable<PersonRelationships>): PersonRelationship {
@@ -80,18 +186,24 @@ export async function listPersonRelationships(
     ),
   ]
 
-  const counterparties = await db
-    .selectFrom('people')
-    .leftJoin('relationshipStrengths', 'relationshipStrengths.personId', 'people.id')
-    .select([
-      'people.id as id',
-      'people.fullName as fullName',
-      'people.headline as headline',
-      'relationshipStrengths.relationshipStrength as relationshipStrength',
-    ])
-    .where('people.id', 'in', otherIds)
-    .where('people.archivedAt', 'is', null)
-    .execute()
+  const evidenceIds = [
+    ...new Set(rows.map((row) => row.evidenceRefId).filter((id): id is string => id !== null)),
+  ]
+  const [counterparties, evidenceById] = await Promise.all([
+    db
+      .selectFrom('people')
+      .leftJoin('relationshipStrengths', 'relationshipStrengths.personId', 'people.id')
+      .select([
+        'people.id as id',
+        'people.fullName as fullName',
+        'people.headline as headline',
+        'relationshipStrengths.relationshipStrength as relationshipStrength',
+      ])
+      .where('people.id', 'in', otherIds)
+      .where('people.archivedAt', 'is', null)
+      .execute(),
+    loadRelationshipEvidence(evidenceIds),
+  ])
 
   const counterpartyById = new Map(counterparties.map((person) => [person.id, person]))
   const views: PersonRelationshipView[] = []
@@ -124,6 +236,7 @@ export async function listPersonRelationships(
       endedOn: row.endedOn,
       notes: row.notes,
       evidenceRefId: row.evidenceRefId,
+      evidence: row.evidenceRefId ? (evidenceById.get(row.evidenceRefId) ?? null) : null,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     })

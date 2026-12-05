@@ -26,6 +26,7 @@ export interface ApplySummary {
   projects: { created: number; matched: number }
   tasks: { created: number; matched: number }
   affiliations: { created: number }
+  relationships: { created: number }
   memories: { created: number; duplicate: number }
   links: { created: number }
   evidence: { created: number; unresolved: number }
@@ -40,6 +41,7 @@ export function emptySummary(): ApplySummary {
     projects: { created: 0, matched: 0 },
     tasks: { created: 0, matched: 0 },
     affiliations: { created: 0 },
+    relationships: { created: 0 },
     memories: { created: 0, duplicate: 0 },
     links: { created: 0 },
     evidence: { created: 0, unresolved: 0 },
@@ -66,6 +68,7 @@ interface Buckets {
   contentChunks: Compilable[]
   memoryLinks: Compilable[]
   evidence: Compilable[]
+  relationships: Compilable[]
 }
 
 export class ApplyContext {
@@ -83,6 +86,7 @@ export class ApplyContext {
     contentChunks: [],
     memoryLinks: [],
     evidence: [],
+    relationships: [],
   }
 
   constructor(
@@ -149,6 +153,37 @@ export class ApplyContext {
     }
   }
 
+  /** Attach the first resolvable evidence chunk to a person relationship, returning its `evidence_refs.id`. */
+  pushPrimaryEvidence(
+    subjectType: 'person',
+    subjectId: string,
+    evidence: ExtractionResult['relationships'][number]['evidence'],
+    fallbackNote: string,
+  ): string | null {
+    for (const ref of evidence) {
+      const chunkId = this.chunkMap.get(ref.chunkIndex)
+      if (!chunkId) {
+        this.summary.evidence.unresolved++
+        continue
+      }
+      const evidenceId = newId()
+      this.inserts.evidence.push(
+        db.insertInto('evidenceRefs').values({
+          id: evidenceId,
+          subjectType,
+          subjectId,
+          chunkId,
+          quoteStart: ref.quoteStart ?? null,
+          quoteEnd: ref.quoteEnd ?? null,
+          note: ref.note ?? fallbackNote,
+        }),
+      )
+      this.summary.evidence.created++
+      return evidenceId
+    }
+    return null
+  }
+
   /** Every insert, ordered so foreign keys resolve within the one transaction. */
   statements(): Compilable[] {
     const { inserts } = this
@@ -163,6 +198,7 @@ export class ApplyContext {
       ...inserts.contentChunks,
       ...inserts.memoryLinks,
       ...inserts.evidence,
+      ...inserts.relationships,
     ]
   }
 }

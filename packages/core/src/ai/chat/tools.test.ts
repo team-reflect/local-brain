@@ -22,6 +22,7 @@ const coreMocks = vi.hoisted(() => ({
   updatePerson: vi.fn(),
   updateProject: vi.fn(),
   updateTask: vi.fn(),
+  upsertPersonRelationship: vi.fn(),
 }))
 
 vi.mock('ai', () => ({
@@ -69,6 +70,10 @@ vi.mock('../../domains/projects/getters', () => ({
 
 vi.mock('../../domains/relationships/intros', () => ({
   findIntroPaths: coreMocks.findIntroPaths,
+}))
+
+vi.mock('../../domains/relationships/setters', () => ({
+  upsertPersonRelationship: coreMocks.upsertPersonRelationship,
 }))
 
 vi.mock('./record-details', () => ({
@@ -608,9 +613,36 @@ describe('buildChatTools', () => {
       'log_interaction',
       'remember_fact',
       'update_memory',
+      'upsert_person_relationship',
     ]) {
       expect(toolByName(tools, name).needsApproval, name).toBe(true)
     }
+  })
+
+  it('saves explicit person relationships through upsertPersonRelationship on approval', async () => {
+    coreMocks.upsertPersonRelationship.mockResolvedValue({ id: 'rel-99' })
+    const tools = chatTools()
+    const upsertTool = toolByName(tools, 'upsert_person_relationship')
+
+    await expect(
+      upsertTool.execute(
+        upsertTool.inputSchema.parse({
+          fromPersonId: 'p-self',
+          toPersonId: 'p-maya',
+          kind: 'close_friend',
+          strength: 5,
+          notes: 'College roommates',
+        }),
+      ),
+    ).resolves.toEqual({ kind: 'relationship', action: 'saved', id: 'rel-99' })
+
+    expect(coreMocks.upsertPersonRelationship).toHaveBeenCalledWith({
+      fromPersonId: 'p-self',
+      toPersonId: 'p-maya',
+      kind: 'close_friend',
+      strength: 5,
+      notes: 'College roommates',
+    })
   })
 
   it('creates, updates, and completes tasks through domain setters', async () => {

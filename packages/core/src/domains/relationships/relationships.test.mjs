@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
+  applyExtraction,
   db,
   deletePersonRelationship,
   findIntroPaths,
@@ -8,6 +9,7 @@ import {
   listAllPersonRelationships,
   listPersonRelationships,
   newId,
+  parseExtractionResult,
   updatePersonRelationship,
   upsertPersonRelationship,
   ValidationError,
@@ -430,5 +432,65 @@ describe('warm-intro pathfinding & person connections (real SQLite)', () => {
     const conns = await getPersonConnections('target', { asOf: AS_OF, limit: 5 })
     expect(conns.length).toBeGreaterThan(0)
     expect(conns[0].sharedOrganizations).toEqual(['MegaCorp'])
+  })
+
+  it('extracts person relationships with chunk evidence and resolves citations in listPersonRelationships', async () => {
+    await insertPerson('self', 'Alex', { isSelf: 1 })
+    await db
+      .insertInto('interactions')
+      .values({ id: 'int-intro', kind: 'email', title: 'Intro: Maya <> Sarah', occurredAt: AS_OF })
+      .execute()
+    await db
+      .insertInto('contentChunks')
+      .values({
+        id: 'chunk-intro-0',
+        recordType: 'interaction',
+        recordId: 'int-intro',
+        chunkIndex: 0,
+        text: 'Maya Lin introduced Sarah Chen as her former cofounder from Stripe.',
+      })
+      .execute()
+
+    const parsed = parseExtractionResult({
+      people: [
+        { ref: 'p1', fullName: 'Maya Lin' },
+        { ref: 'p2', fullName: 'Sarah Chen' },
+      ],
+      relationships: [
+        {
+          fromPersonRef: 'p1',
+          toPersonRef: 'p2',
+          kind: 'cofounder',
+          notes: 'Former cofounders',
+          evidence: [{ chunkIndex: 0 }],
+        },
+      ],
+    })
+
+    const summary = await applyExtraction(
+      { recordType: 'interaction', recordId: 'int-intro' },
+      parsed,
+    )
+    expect(summary.relationships.created).toBe(1)
+    expect(summary.evidence.created).toBe(1)
+
+    // Re-applying the same extraction dedupes without error.
+    const repeat = await applyExtraction(
+      { recordType: 'interaction', recordId: 'int-intro' },
+      parsed,
+    )
+    expect(repeat.relationships.created).toBe(0)
+
+    const allPeople = await db.selectFrom('people').select(['id', 'fullName']).execute()
+    const maya = allPeople.find((p) => p.fullName === 'Maya Lin')
+    const rels = await listPersonRelationships(maya.id)
+    expect(rels).toHaveLength(1)
+    expect(rels[0].kind).toBe('cofounder')
+    expect(rels[0].evidence).toMatchObject({
+      recordType: 'interaction',
+      recordId: 'int-intro',
+      recordTitle: 'Intro: Maya <> Sarah',
+    })
+    expect(rels[0].evidence.snippet).toContain('Maya Lin introduced Sarah Chen')
   })
 })

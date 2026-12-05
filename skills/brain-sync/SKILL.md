@@ -206,10 +206,23 @@ durable, high-signal intelligence — avoid noisy or speculative entries:
     --memory-kind <kind>
   ```
 
-- **Explicit relationships:** When a newly ingested message, meeting, or note
-  confirms a durable person-to-person link (e.g., `close_friend`, `friend`,
-  `family`, `cofounder`, `colleague`, `advisor`, `investor`, `introduced_by`),
-  record it with `brain --brain "$BRAIN_ROOT" --json add relationship --from <person> --to <person> --kind <kind> [--evidence ...]`.
+- **Explicit relationships (friend graph enrichment):** Actively mine newly
+  ingested emails, meeting notes, and messages for explicit relationship cues:
+  - Warm intros (`"introducing you to"`, `"cc'ing"`, `"connect you with"`,
+    `"met through"`) → `--kind introduced_by` (`--from <introduced-person> --to <introducer>` or `--from self --to <introducer>` as evidenced).
+  - Close social, family, or founding ties (`close_friend`, `friend`, `spouse`,
+    `partner`, `family`, `cofounder`, `classmate`, `neighbor`) and advisory/reporting
+    roles (`advisor`, `investor`, `mentor`, `reports_to`, `colleague`, `former_coworker`).
+  - Record each confirmed link with `--evidence` pointing to the supporting
+    interaction or document quote (never fabricate relationships from a single
+    cold/broadcast thread):
+
+  ```bash
+  brain --brain "$BRAIN_ROOT" --json add relationship \
+    --from <person> --to <person> --kind <kind> \
+    [--strength 1..5] [--notes "<brief context>"] \
+    --evidence interaction:<id>~"<short distinctive quote>"
+  ```
 
 ### 3. Reconcile Open Tasks and 30-Day Stale Hygiene
 

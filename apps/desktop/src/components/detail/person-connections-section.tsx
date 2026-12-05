@@ -6,7 +6,7 @@ import {
   type CanonicalRelationshipKind,
   type PersonRelationshipView,
 } from '@local-brain/core'
-import { ArrowLeft, ArrowRight, Plus, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, FileText, Plus, Trash2 } from 'lucide-react'
 import {
   useDeletePersonRelationship,
   usePeople,
@@ -20,6 +20,15 @@ import { Button } from '../button'
 import { Section } from '../section'
 import { NativeSelect } from '../ui/native-select'
 import { StrengthMeter } from './strength-meter'
+
+const NAVIGABLE_EVIDENCE_TYPES = new Set([
+  'interaction',
+  'document',
+  'person',
+  'organization',
+  'project',
+  'task',
+])
 
 const STRENGTH_OPTIONS = [
   { value: '5', label: '5 — Closest' },
@@ -35,6 +44,7 @@ export interface PersonConnectionsSectionProps {
   /** True when rendering the user's own `self` dossier (suppresses "Mutual" badge). */
   isSelf?: boolean
   onOpenPerson: (personId: string) => void
+  onOpenEvidence?: (recordType: string, recordId: string) => void
 }
 
 function directionCue(
@@ -69,6 +79,7 @@ export function PersonConnectionsSection({
   personName,
   isSelf = false,
   onOpenPerson,
+  onOpenEvidence,
 }: PersonConnectionsSectionProps): ReactNode {
   const [isAdding, setIsAdding] = useState(false)
   const [selectedPersonId, setSelectedPersonId] = useState('')
@@ -372,6 +383,35 @@ export function PersonConnectionsSection({
                     <p className="mt-1 whitespace-pre-wrap text-xs leading-5 text-muted-foreground">
                       {rel.notes}
                     </p>
+                  ) : null}
+                  {rel.evidence ? (
+                    <div className="mt-1 flex items-center gap-1.5">
+                      {onOpenEvidence && NAVIGABLE_EVIDENCE_TYPES.has(rel.evidence.recordType) ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenEvidence(rel.evidence!.recordType, rel.evidence!.recordId)
+                          }
+                          title={rel.evidence.snippet || undefined}
+                          className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded border border-border/70 bg-foreground/[0.03] px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+                        >
+                          <FileText aria-hidden className="size-3 shrink-0 text-primary/80" />
+                          <span className="truncate">
+                            {rel.evidence.recordTitle ?? rel.evidence.recordType}
+                          </span>
+                        </button>
+                      ) : (
+                        <span
+                          title={rel.evidence.snippet || undefined}
+                          className="inline-flex max-w-full items-center gap-1 rounded border border-border/70 bg-foreground/[0.03] px-1.5 py-0.5 text-[11px] text-muted-foreground"
+                        >
+                          <FileText aria-hidden className="size-3 shrink-0 text-primary/80" />
+                          <span className="truncate">
+                            {rel.evidence.recordTitle ?? rel.evidence.recordType}
+                          </span>
+                        </span>
+                      )}
+                    </div>
                   ) : null}
                 </div>
 
