@@ -7,13 +7,19 @@ import {
   DossierTasksSection,
   ImportantDatesSection,
   PersonAffiliationsSection,
+  PersonConnectionsSection,
   PersonContactSection,
   SourceTrailSection,
   StrengthMeter,
+  WarmIntroPathsSection,
 } from '../../components/detail'
 import { CopyChip, DetailFields, InitialsAvatar } from '../../components/detail-fields'
 import { DetailPage } from '../../components/detail-page'
-import { openLinkedRecord, useInspector } from '../../components/inspector-sheet'
+import {
+  openLinkedRecord,
+  useInspector,
+  type InspectorTargetKind,
+} from '../../components/inspector-sheet'
 import { LinkedRecords } from '../../components/linked-records'
 import { MemoryList } from '../../components/memory-list'
 import { formatLastSeen } from '../../lib/date-format'
@@ -31,6 +37,19 @@ import {
 import { filterPastLinkedInteractions } from '../../lib/record-format'
 import { sectionLabel } from '../../lib/ui'
 import { useRouter } from '../../routing/router'
+
+const EVIDENCE_INSPECTOR_KINDS = new Set<InspectorTargetKind>([
+  'interaction',
+  'document',
+  'person',
+  'organization',
+  'project',
+  'task',
+])
+
+function isInspectorRecordKind(value: string): value is InspectorTargetKind {
+  return EVIDENCE_INSPECTOR_KINDS.has(value as InspectorTargetKind)
+}
 
 function fullLocation({
   location,
@@ -152,6 +171,26 @@ export function PersonDetail({ id }: { id: string }): ReactNode {
                 />
               </>
             ) : null}
+
+            {!p.isSelf ? (
+              <WarmIntroPathsSection
+                target={{ kind: 'person', id }}
+                limit={4}
+                onOpenPerson={(personId) => openInspector({ kind: 'person', id: personId })}
+              />
+            ) : null}
+
+            <PersonConnectionsSection
+              personId={id}
+              personName={p.fullName}
+              isSelf={Boolean(p.isSelf)}
+              onOpenPerson={(personId) => openInspector({ kind: 'person', id: personId })}
+              onOpenEvidence={(recordType, recordId) => {
+                if (isInspectorRecordKind(recordType)) {
+                  openInspector({ kind: recordType, id: recordId })
+                }
+              }}
+            />
 
             {memories.data ? (
               <MemoryList records={memories.data} recordType="person" recordId={id} />

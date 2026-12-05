@@ -35,6 +35,9 @@ pub fn run(cli: Cli) -> Result<(), CliError> {
                 AddCommand::PersonFromEmail(a) => {
                     add::add_person_from_email(&mut conn, json, a.to_command())
                 }
+                AddCommand::Relationship(a) => {
+                    add::add_relationship(&mut conn, json, a.to_command())
+                }
                 AddCommand::Asset(a) => add::add_asset(
                     &mut conn,
                     storage.assets_path.as_deref(),
@@ -396,6 +399,10 @@ pub fn run(cli: Cli) -> Result<(), CliError> {
             }
             let conn = db::open_existing(&db_path)?;
             graph_cmd::graph(&conn, json)
+        }
+        Command::Intro(a) => {
+            let conn = db::open_existing(&db_path)?;
+            read::intro(&conn, json, a.to_command())
         }
     }
 }

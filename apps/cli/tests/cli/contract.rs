@@ -119,6 +119,14 @@ fn contract_reports_agent_cli_contract() {
         .as_str()
         .unwrap()
         .contains("brain --json add project"));
+    assert!(contract["commands"]["addRelationship"]["usage"]
+        .as_str()
+        .unwrap()
+        .contains("brain --json add relationship"));
+    assert!(contract["commands"]["intro"]["usage"]
+        .as_str()
+        .unwrap()
+        .contains("brain --json intro"));
     assert!(contract["commands"]["today"]["returns"]
         .as_str()
         .unwrap()

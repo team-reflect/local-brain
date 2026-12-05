@@ -24,6 +24,7 @@ const WRITE_TOOL_LABEL: Record<string, string> = {
   log_interaction: 'Log interaction',
   remember_fact: 'Remember fact',
   update_memory: 'Update memory',
+  upsert_person_relationship: 'Save connection',
 }
 
 interface ApprovalField {

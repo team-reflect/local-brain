@@ -30,9 +30,9 @@ There is no hosted account, cloud database, or telemetry. Your data stays on you
 
 Open the app to see your upcoming schedule, an editorial daily brief with collapsible sections, high-priority tasks that need attention, items you are waiting on, and evidence-backed suggestions. A sync-health pill in the sidebar tracks source freshness and local embedding coverage at a glance.
 
-### Living graph
+### Living graph & warm intros
 
-Explore your network as a force-directed map centered on you. People, organizations, and projects cluster by real relationships, with instant focus search, type filters, and optional weighted interaction edges.
+Explore your network as a force-directed map centered on you. People, organizations, and projects cluster by real relationships—combining explicit person-to-person connections (`friend`, `cofounder`, `advisor`, `introduced_by`, and more), shared small-group interactions, org tenures, and active projects—with instant focus search, type filters, connection-strength filtering (`All` / `3+` / `4+`), optional weighted interaction edges, and interactive **Find intro** pathfinding that highlights ranked 1- and 2-hop warm routes directly on the canvas.
 
 <p align="center">
   <picture>
@@ -56,7 +56,7 @@ Ask questions across your emails, meeting notes, calendar, tasks, and contacts u
 
 ### Smart dossiers
 
-Click any person, organization, or project to open a slide-over dossier showing relationship strength, contact chips, active tasks, recent interactions, and curated memories linked back to their original quotes.
+Click any person, organization, or project to open a slide-over dossier showing relationship strength, ranked **Warm intro paths** / **Ways in**, explicit and inferred connections with evidence links, contact chips, active tasks, recent interactions, and curated memories linked back to their original quotes.
 
 <p align="center">
   <picture>
@@ -124,6 +124,12 @@ brain --json show person "Daniel Okafor"
 brain --json report daily
 brain --json calendar --after 2026-12-01
 
+# Record explicit person-to-person connections & trace warm intro paths
+brain --json add relationship \
+  --from self --to "Daniel Okafor" --kind close_friend \
+  --evidence interaction:<id>~"weekly coffee"
+brain --json intro "Stripe" --kind organization --max-hops 2
+
 # Write evidence-backed tasks and facts
 brain --json add task \
   --title "Send SOC 2 brief to Samir before 1 PM" \
@@ -155,7 +161,7 @@ Run `brain mcp` to expose your active brain over stdio JSON-RPC 2.0 to Claude Co
 }
 ```
 
-Available tools include `brain_retrieve`, `brain_get_records`, `brain_search`, `brain_show`, `brain_today`, `brain_calendar`, `brain_brief_get`, `brain_health`, `brain_tasks_list`, `brain_tasks_add`, `brain_tasks_update`, `brain_tasks_complete`, and `brain_remember`, alongside `brain://today`, `brain://projects`, and `brain://health` resources.
+Available tools include `brain_retrieve`, `brain_get_records`, `brain_search`, `brain_show`, `brain_today`, `brain_calendar`, `brain_brief_get`, `brain_health`, `brain_tasks_list`, `brain_tasks_add`, `brain_tasks_update`, `brain_tasks_complete`, `brain_remember`, `brain_add_relationship`, and `brain_intro_paths`, alongside `brain://today`, `brain://projects`, and `brain://health` resources.
 
 ### 3. Bundled agent skills
 

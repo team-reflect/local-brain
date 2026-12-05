@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Graph } from '@local-brain/core'
 import { centerViewportOnNode, zoomViewportAroundPoint } from './graph-geometry'
 import { layoutGraph } from './graph-layout'
+import { DEFAULT_VISIBLE_KINDS, filterGraphForView, type VisibleGraphFilterKind } from './graph-nodes'
 
 const GRAPH: Graph = {
   selfId: 'self',
@@ -179,5 +180,133 @@ describe('layoutGraph', () => {
     expect(zoomed.scale).toBe(1.25)
     expect(zoomed.offsetX + 440 * zoomed.scale).toBeCloseTo(440, 5)
     expect(zoomed.offsetY + 380 * zoomed.scale).toBeCloseTo(380, 5)
+  })
+
+  it('clusters explicit relationship edges proportionally to strength and preserves metadata', () => {
+    const graph: Graph = {
+      selfId: 'self',
+      nodes: [
+        { id: 'self', kind: 'self', label: 'You' },
+        { id: 'a', kind: 'person', label: 'Alice', relationshipStrength: 5 },
+        { id: 'b', kind: 'person', label: 'Bob', relationshipStrength: 4 },
+        { id: 'c', kind: 'person', label: 'Charlie', relationshipStrength: 1 },
+      ],
+      edges: [
+        { source: 'self', target: 'a', kind: 'knows' },
+        { source: 'self', target: 'b', kind: 'knows' },
+        { source: 'self', target: 'c', kind: 'knows' },
+        {
+          source: 'a',
+          target: 'b',
+          kind: 'relationship',
+          relationshipId: 'rel-1',
+          relationshipKind: 'close_friend',
+          direction: 'undirected',
+          strength: 5,
+          notes: 'College roommates',
+        },
+      ],
+    }
+
+    const layout = layoutGraph(graph)
+    const byId = new Map(layout.nodes.map((node) => [node.id, node]))
+    const dist = (p: string, q: string): number => {
+      const n1 = byId.get(p)
+      const n2 = byId.get(q)
+      return Math.hypot((n1?.x ?? 0) - (n2?.x ?? 0), (n1?.y ?? 0) - (n2?.y ?? 0))
+    }
+
+    expect(dist('a', 'b')).toBeLessThan(dist('a', 'c'))
+
+    const relEdge = layout.edges.find((edge) => edge.kind === 'relationship')
+    expect(relEdge).toMatchObject({
+      relationshipId: 'rel-1',
+      relationshipKind: 'close_friend',
+      direction: 'undirected',
+      strength: 5,
+      notes: 'College roommates',
+    })
+  })
+
+  it('scales person radius and importance rank by relationshipStrength', () => {
+    const graph: Graph = {
+      selfId: 'self',
+      nodes: [
+        { id: 'self', kind: 'self', label: 'You' },
+        { id: 'close', kind: 'person', label: 'Close Contact', relationshipStrength: 5 },
+        { id: 'weak', kind: 'person', label: 'Acquaintance', relationshipStrength: 1 },
+      ],
+      edges: [
+        { source: 'self', target: 'close', kind: 'knows' },
+        { source: 'self', target: 'weak', kind: 'knows' },
+      ],
+    }
+
+    const layout = layoutGraph(graph)
+    const closeNode = layout.nodes.find((node) => node.id === 'close')
+    const weakNode = layout.nodes.find((node) => node.id === 'weak')
+
+    expect(closeNode?.relationshipStrength).toBe(5)
+    expect(weakNode?.relationshipStrength).toBe(1)
+    expect(closeNode?.radius).toBeGreaterThan(weakNode?.radius ?? 99)
+    expect(closeNode?.importanceRank).toBeLessThan(weakNode?.importanceRank ?? 0)
+  })
+})
+
+describe('filterGraphForView', () => {
+  const SAMPLE_GRAPH: Graph = {
+    selfId: 'self',
+    nodes: [
+      { id: 'self', kind: 'self', label: 'You' },
+      { id: 'p-strong', kind: 'person', label: 'Strong Contact', relationshipStrength: 5 },
+      { id: 'p-mid', kind: 'person', label: 'Mid Contact', relationshipStrength: 3 },
+      { id: 'p-weak', kind: 'person', label: 'Weak Contact', relationshipStrength: 1 },
+      { id: 'p-unscored', kind: 'person', label: 'Unscored Contact', relationshipStrength: null },
+      { id: 'org1', kind: 'organization', label: 'Acme' },
+    ],
+    edges: [
+      { source: 'self', target: 'p-strong', kind: 'knows' },
+      { source: 'self', target: 'p-mid', kind: 'knows' },
+      { source: 'self', target: 'p-weak', kind: 'knows' },
+      { source: 'self', target: 'p-unscored', kind: 'knows' },
+      { source: 'p-strong', target: 'p-mid', kind: 'relationship', relationshipKind: 'friend', strength: 4 },
+      { source: 'p-weak', target: 'org1', kind: 'affiliation' },
+    ],
+  }
+
+  it('includes explicit relationship edges by default and hides them when toggled off', () => {
+    const defaultKinds = new Set<VisibleGraphFilterKind>(DEFAULT_VISIBLE_KINDS)
+    const withRels = filterGraphForView(SAMPLE_GRAPH, defaultKinds, false)
+    expect(withRels.filtered.edges.some((edge) => edge.kind === 'relationship')).toBe(true)
+
+    const withoutRelKind = new Set<VisibleGraphFilterKind>(
+      DEFAULT_VISIBLE_KINDS.filter((kind) => kind !== 'relationship'),
+    )
+    const withoutRels = filterGraphForView(SAMPLE_GRAPH, withoutRelKind, false)
+    expect(withoutRels.filtered.edges.some((edge) => edge.kind === 'relationship')).toBe(false)
+  })
+
+  it('filters non-self people by minStrength while keeping self and preserved intro-path nodes', () => {
+    const defaultKinds = new Set<VisibleGraphFilterKind>(DEFAULT_VISIBLE_KINDS)
+
+    const onlyFourPlus = filterGraphForView(SAMPLE_GRAPH, defaultKinds, false, { minStrength: 4 })
+    const fourPlusIds = new Set(onlyFourPlus.filtered.nodes.map((node) => node.id))
+    expect(fourPlusIds.has('self')).toBe(true)
+    expect(fourPlusIds.has('p-strong')).toBe(true)
+    expect(fourPlusIds.has('p-mid')).toBe(false)
+    expect(fourPlusIds.has('p-weak')).toBe(false)
+    expect(fourPlusIds.has('p-unscored')).toBe(false)
+
+    // Preserved intro-path nodes survive even when below minStrength.
+    const withPreservedIntro = filterGraphForView(SAMPLE_GRAPH, defaultKinds, false, {
+      minStrength: 4,
+      preservedNodeIds: new Set(['self', 'p-mid', 'p-weak']),
+    })
+    const preservedIds = new Set(withPreservedIntro.filtered.nodes.map((node) => node.id))
+    expect(preservedIds.has('self')).toBe(true)
+    expect(preservedIds.has('p-strong')).toBe(true)
+    expect(preservedIds.has('p-mid')).toBe(true)
+    expect(preservedIds.has('p-weak')).toBe(true)
+    expect(preservedIds.has('p-unscored')).toBe(false)
   })
 })

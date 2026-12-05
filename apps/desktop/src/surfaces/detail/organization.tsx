@@ -7,6 +7,7 @@ import {
   DossierTasksSection,
   OrganizationProfilesSection,
   SourceTrailSection,
+  WarmIntroPathsSection,
 } from '../../components/detail'
 import { CopyChip, DetailFields, InitialsAvatar } from '../../components/detail-fields'
 import { DetailPage } from '../../components/detail-page'
@@ -93,6 +94,12 @@ export function OrganizationDetail({ id }: { id: string }): ReactNode {
             {summaryText ? (
               <p className="lb-prose text-sm leading-relaxed text-foreground">{summaryText}</p>
             ) : null}
+
+            <WarmIntroPathsSection
+              target={{ kind: 'organization', id }}
+              limit={6}
+              onOpenPerson={(personId) => openInspector({ kind: 'person', id: personId })}
+            />
 
             {/* Actionable context immediately above the fold */}
             {links.data ? (

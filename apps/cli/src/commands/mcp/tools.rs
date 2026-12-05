@@ -8,14 +8,15 @@ use serde_json::{json, Map, Value};
 
 use super::{jsonrpc_error, jsonrpc_ok, WarmEmbedder};
 use crate::commands::add::{
-    add_task_value, complete_task_value, get_daily_brief_value, normalize_task_status,
-    remember_value, update_task_value, AddTaskArgs, CompleteTaskArgs, RememberArgs, UpdateTaskArgs,
-    VALID_MEMORY_KINDS,
+    add_relationship_value, add_task_value, complete_task_value, get_daily_brief_value,
+    normalize_task_status, remember_value, update_task_value, AddRelationshipArgs, AddTaskArgs,
+    CompleteTaskArgs, RememberArgs, UpdateTaskArgs, VALID_MEMORY_KINDS,
 };
 use crate::commands::maintenance::health_value;
 use crate::commands::read::{
-    get_records_value, retrieve_value, search_value, show_value, GetRecordsArgs, RetrieveArgs,
-    DEFAULT_RECORD_DETAIL_CHARS, MAX_RECORD_DETAIL_CHARS,
+    get_records_value, intro_paths_value, retrieve_value, search_value, show_value, GetRecordsArgs,
+    IntroArgs, RetrieveArgs, DEFAULT_RECORD_DETAIL_CHARS, INTRO_DEFAULT_LIMIT,
+    INTRO_DEFAULT_MAX_HOPS, MAX_RECORD_DETAIL_CHARS,
 };
 use crate::commands::report::{calendar_value, daily_brief_value, CalendarArgs, CalendarSource};
 use crate::commands::{parse_evidence_refs, parse_links};
@@ -51,6 +52,8 @@ pub(super) fn handle_tool_call(
         "brain_tasks_update" => tool_tasks_update(conn, args),
         "brain_tasks_complete" => tool_tasks_complete(conn, args),
         "brain_remember" => tool_remember(conn, args),
+        "brain_intro_paths" => tool_intro_paths(conn, args),
+        "brain_add_relationship" => tool_add_relationship(conn, args),
         other => return jsonrpc_error(id, -32602, format!("unknown tool: {other}")),
     };
 
@@ -475,6 +478,56 @@ fn tool_remember(conn: &mut Connection, args: &Map<String, Value>) -> Result<Val
             claim,
             confidence,
             links,
+            evidence,
+        },
+    )
+}
+
+fn tool_intro_paths(conn: &Connection, args: &Map<String, Value>) -> Result<Value, CliError> {
+    let target = req_str(args, "target")?;
+    let kind = opt_str(args, "kind");
+    let max_hops = opt_usize(args, "maxHops", INTRO_DEFAULT_MAX_HOPS);
+    let limit = opt_usize(args, "limit", INTRO_DEFAULT_LIMIT).clamp(1, 100);
+    intro_paths_value(
+        conn,
+        IntroArgs {
+            target,
+            kind,
+            max_hops,
+            limit,
+        },
+    )
+}
+
+fn tool_add_relationship(
+    conn: &mut Connection,
+    args: &Map<String, Value>,
+) -> Result<Value, CliError> {
+    let from = req_str(args, "from")?;
+    let to = req_str(args, "to")?;
+    let kind = req_str(args, "kind")?;
+    let direction = opt_str(args, "direction");
+    let strength = opt_i64(args, "strength");
+    let confidence = args.get("confidence").and_then(Value::as_f64);
+    let started_on = opt_str(args, "startedOn");
+    let ended_on = opt_str(args, "endedOn");
+    let notes = opt_str(args, "notes");
+    let source_slug = opt_str(args, "source");
+    let evidence = opt_str(args, "evidence");
+
+    add_relationship_value(
+        conn,
+        AddRelationshipArgs {
+            from,
+            to,
+            kind,
+            direction,
+            strength,
+            confidence,
+            started_on,
+            ended_on,
+            notes,
+            source_slug,
             evidence,
         },
     )

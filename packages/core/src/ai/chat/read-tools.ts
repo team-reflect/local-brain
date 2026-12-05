@@ -16,6 +16,7 @@ import {
   MAX_CHAT_CALENDAR_LIMIT,
   readChatCalendarEvents,
 } from './calendar-reader'
+import { createFindIntroPathsTool } from './intro-tool'
 import {
   DEFAULT_RECORD_DETAIL_CHARS,
   DEFAULT_RECORD_DETAIL_TOTAL_CHARS,
@@ -345,6 +346,8 @@ function createChatReadTools(options: BuildChatReadToolsOptions) {
         }
       },
     }),
+
+    find_intro_paths: createFindIntroPathsTool(identity),
 
     get_calendar_events: tool({
       description:

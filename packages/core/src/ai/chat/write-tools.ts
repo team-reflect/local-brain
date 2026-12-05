@@ -16,6 +16,7 @@ import {
 } from '../../domains/organizations/setters'
 import { createPerson, updatePerson } from '../../domains/people/setters'
 import { createProject, updateProject } from '../../domains/projects/setters'
+import { upsertPersonRelationship } from '../../domains/relationships/setters'
 import { TASK_STATUSES } from '../../domains/tasks/lifecycle'
 import { completeTask, createTask, updateTask } from '../../domains/tasks/setters'
 import { MEMORY_KINDS } from '../../extraction/contracts'
@@ -146,6 +147,22 @@ export const updateMemorySchema = rememberFactSchema
   .partial()
   .extend({ id: idField })
 
+export const upsertPersonRelationshipSchema = z.object({
+  fromPersonId: idField.describe('First person record id (use the user self record id when connecting to the user)'),
+  toPersonId: idField.describe('Second person record id'),
+  kind: z
+    .string()
+    .min(1)
+    .describe(
+      'Relationship kind, e.g. close_friend, friend, family, spouse, partner, cofounder, colleague, former_coworker, classmate, neighbor, advisor, investor, mentor, reports_to, introduced_by',
+    ),
+  direction: z.enum(['undirected', 'directed']).optional(),
+  strength: z.number().int().min(1).max(5).nullable().optional(),
+  startedOn: nullableString,
+  endedOn: nullableString,
+  notes: nullableString,
+})
+
 export const CHAT_WRITE_TOOL_NAMES = [
   'create_task',
   'update_task',
@@ -159,6 +176,7 @@ export const CHAT_WRITE_TOOL_NAMES = [
   'log_interaction',
   'remember_fact',
   'update_memory',
+  'upsert_person_relationship',
 ] as const
 
 export type ChatWriteToolName = (typeof CHAT_WRITE_TOOL_NAMES)[number]
@@ -277,6 +295,14 @@ export async function executeChatWriteTool(
       const affected = await updateMemory(id, stripUndefined(patch), ...identityArgs(expectedIdentity))
       return { kind: 'memory', action: 'updated', id, affected: requireAffected('memory', 'updated', id, affected) }
     }
+    case 'upsert_person_relationship': {
+      const parsed = upsertPersonRelationshipSchema.parse(input)
+      const saved = await upsertPersonRelationship(
+        stripUndefined(parsed),
+        ...(expectedIdentity ? [{ databaseIdentity: expectedIdentity }] : []),
+      )
+      return { kind: 'relationship', action: 'saved', id: saved.id }
+    }
   }
 }
 
@@ -366,6 +392,12 @@ function createChatWriteTools(identity: DatabaseIdentity | undefined) {
       'update_memory',
       'Update an existing memory by id. Use this for correcting the claim, kind, confidence, or validity dates.',
       updateMemorySchema,
+      identity,
+    ),
+    upsert_person_relationship: makeWriteTool(
+      'upsert_person_relationship',
+      'Save an explicit durable connection between two people (friend, cofounder, colleague, advisor, investor, mentor, introduced_by, etc.). Resolve both person ids first.',
+      upsertPersonRelationshipSchema,
       identity,
     ),
   }

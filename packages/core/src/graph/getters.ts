@@ -1,4 +1,9 @@
 import { db } from '../db/client'
+import { MAX_TIE_INTERACTION_PARTICIPANTS } from '../domains/relationships/strength'
+import {
+  effectiveRelationshipStrength,
+  type RelationshipDirection,
+} from '../domains/relationships/validators'
 
 /**
  * The user-centered knowledge graph. A read-only assembler that loads the
@@ -32,6 +37,8 @@ export interface GraphNode {
   id: string
   kind: GraphNodeKind
   label: string
+  /** For `person` nodes: 1–5 closeness score from `relationship_strengths`, or null if unscored. */
+  relationshipStrength?: number | null
 }
 
 export type GraphEdgeKind =
@@ -42,6 +49,7 @@ export type GraphEdgeKind =
   | 'task'
   | 'memory'
   | 'interaction'
+  | 'relationship'
 
 export interface GraphEdge {
   source: string
@@ -51,6 +59,18 @@ export interface GraphEdge {
   weight?: number
   /** For `interaction` edges: the most recent interaction, for navigation. */
   interactionId?: string
+  /** For `relationship` edges: durable `person_relationships.id`. */
+  relationshipId?: string
+  /** For `relationship` edges: normalized kind (e.g. `close_friend`, `colleague`). */
+  relationshipKind?: string
+  /** For `relationship` edges: whether the edge is `undirected` or `directed`. */
+  direction?: RelationshipDirection
+  /** For `relationship` edges: effective 1–5 closeness strength (explicit or kind default). */
+  strength?: number
+  /** For `relationship` edges: optional notes describing the relationship. */
+  notes?: string | null
+  /** For `relationship` edges: optional end date when the relationship has ended. */
+  endedOn?: string | null
 }
 
 export interface Graph {
@@ -130,7 +150,7 @@ export function deriveInteractionEdges(
 
   for (const [interactionId, group] of peopleByInteraction) {
     const people = [...group]
-    if (people.length >= 2) {
+    if (people.length >= 2 && people.length <= MAX_TIE_INTERACTION_PARTICIPANTS) {
       for (let i = 0; i < people.length; i += 1) {
         for (let j = i + 1; j < people.length; j += 1) {
           link(people[i]!, people[j]!, interactionId)
@@ -178,64 +198,91 @@ export function deriveMemoryEdges(
 }
 
 export async function getGraph(): Promise<Graph> {
-  const [people, organizations, projects, tasks, documents, interactions, memories] =
-    await Promise.all([
-      db
-        .selectFrom('people')
-        .where('archivedAt', 'is', null)
-        .orderBy('isSelf', 'desc')
-        .orderBy('fullName', 'asc')
-        .select(['id', 'fullName', 'isSelf'])
-        .execute(),
-      db
-        .selectFrom('organizations')
-        .where('archivedAt', 'is', null)
-        .orderBy('name', 'asc')
-        .select(['id', 'name'])
-        .execute(),
-      db
-        .selectFrom('projects')
-        .where('archivedAt', 'is', null)
-        .orderBy('createdAt', 'desc')
-        .select(['id', 'name'])
-        .execute(),
-      db
-        .selectFrom('tasks')
-        .where('archivedAt', 'is', null)
-        .orderBy('createdAt', 'desc')
-        .select(['id', 'title', 'projectId'])
-        .execute(),
-      db
-        .selectFrom('documents')
-        .where('archivedAt', 'is', null)
-        .orderBy('createdAt', 'desc')
-        .select(['id', 'title'])
-        .execute(),
-      // Ordered most-recent-first so derived edges keep the latest interaction
-      // as their representative.
-      db
-        .selectFrom('interactions')
-        .where('archivedAt', 'is', null)
-        .orderBy('occurredAt', 'desc')
-        .select(['id'])
-        .execute(),
-      db
-        .selectFrom('memories')
-        .where('archivedAt', 'is', null)
-        .orderBy('createdAt', 'desc')
-        .select(['id', 'claim'])
-        .execute(),
-    ])
+  const [
+    people,
+    relationshipStrengthRows,
+    organizations,
+    projects,
+    tasks,
+    documents,
+    interactions,
+    memories,
+  ] = await Promise.all([
+    db
+      .selectFrom('people')
+      .where('archivedAt', 'is', null)
+      .orderBy('isSelf', 'desc')
+      .orderBy('fullName', 'asc')
+      .select(['id', 'fullName', 'isSelf'])
+      .execute(),
+    db
+      .selectFrom('relationshipStrengths')
+      .select(['personId', 'relationshipStrength'])
+      .execute(),
+    db
+      .selectFrom('organizations')
+      .where('archivedAt', 'is', null)
+      .orderBy('name', 'asc')
+      .select(['id', 'name'])
+      .execute(),
+    db
+      .selectFrom('projects')
+      .where('archivedAt', 'is', null)
+      .orderBy('createdAt', 'desc')
+      .select(['id', 'name'])
+      .execute(),
+    db
+      .selectFrom('tasks')
+      .where('archivedAt', 'is', null)
+      .orderBy('createdAt', 'desc')
+      .select(['id', 'title', 'projectId'])
+      .execute(),
+    db
+      .selectFrom('documents')
+      .where('archivedAt', 'is', null)
+      .orderBy('createdAt', 'desc')
+      .select(['id', 'title'])
+      .execute(),
+    // Ordered most-recent-first so derived edges keep the latest interaction
+    // as their representative.
+    db
+      .selectFrom('interactions')
+      .where('archivedAt', 'is', null)
+      .orderBy('occurredAt', 'desc')
+      .select(['id'])
+      .execute(),
+    db
+      .selectFrom('memories')
+      .where('archivedAt', 'is', null)
+      .orderBy('createdAt', 'desc')
+      .select(['id', 'claim'])
+      .execute(),
+  ])
 
   const selfRow = people.find((person) => person.isSelf === 1)
   const selfId = selfRow?.id ?? null
+  const strengthByPerson = new Map<string, number | null>()
+  for (const row of relationshipStrengthRows) {
+    if (row.personId !== null) {
+      strengthByPerson.set(row.personId, row.relationshipStrength)
+    }
+  }
 
   const nodes: GraphNode[] = [
-    ...people.map<GraphNode>((person) => ({
-      id: person.id,
-      kind: person.isSelf === 1 ? 'self' : 'person',
-      label: label(person.fullName, 'Unnamed'),
-    })),
+    ...people.map<GraphNode>((person) =>
+      person.isSelf === 1
+        ? {
+            id: person.id,
+            kind: 'self',
+            label: label(person.fullName, 'Unnamed'),
+          }
+        : {
+            id: person.id,
+            kind: 'person',
+            label: label(person.fullName, 'Unnamed'),
+            relationshipStrength: strengthByPerson.get(person.id) ?? null,
+          },
+    ),
     ...organizations.map<GraphNode>((org) => ({
       id: org.id,
       kind: 'organization',
@@ -269,12 +316,28 @@ export async function getGraph(): Promise<Graph> {
   const inScope = (...ids: string[]): boolean => ids.every((id) => nodeIds.has(id))
   const projectIds = new Set(projects.map((project) => project.id))
 
-  const [affiliations, projectPeople, participants, memoryLinks] = await Promise.all([
-    db.selectFrom('affiliations').select(['personId', 'organizationId']).execute(),
-    db.selectFrom('projectPeople').select(['projectId', 'personId']).execute(),
-    db.selectFrom('interactionParticipants').select(['interactionId', 'personId']).execute(),
-    db.selectFrom('memoryLinks').select(['memoryId', 'recordType', 'recordId']).execute(),
-  ])
+  const [affiliations, projectPeople, participants, memoryLinks, personRelationships] =
+    await Promise.all([
+      db.selectFrom('affiliations').select(['personId', 'organizationId']).execute(),
+      db.selectFrom('projectPeople').select(['projectId', 'personId']).execute(),
+      db.selectFrom('interactionParticipants').select(['interactionId', 'personId']).execute(),
+      db.selectFrom('memoryLinks').select(['memoryId', 'recordType', 'recordId']).execute(),
+      db
+        .selectFrom('personRelationships')
+        .select([
+          'id',
+          'fromPersonId',
+          'toPersonId',
+          'kind',
+          'direction',
+          'strength',
+          'notes',
+          'endedOn',
+        ])
+        .orderBy('updatedAt', 'desc')
+        .orderBy('id', 'asc')
+        .execute(),
+    ])
 
   const edges: GraphEdge[] = []
 
@@ -284,6 +347,21 @@ export async function getGraph(): Promise<Graph> {
     }
     for (const project of projects) {
       edges.push({ source: selfId, target: project.id, kind: 'owns' })
+    }
+  }
+  for (const row of personRelationships) {
+    if (inScope(row.fromPersonId, row.toPersonId)) {
+      edges.push({
+        source: row.fromPersonId,
+        target: row.toPersonId,
+        kind: 'relationship',
+        relationshipId: row.id,
+        relationshipKind: row.kind,
+        direction: row.direction === 'directed' ? 'directed' : 'undirected',
+        strength: effectiveRelationshipStrength(row.kind, row.strength),
+        notes: row.notes,
+        endedOn: row.endedOn,
+      })
     }
   }
   for (const row of affiliations) {

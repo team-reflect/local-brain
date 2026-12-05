@@ -11,6 +11,7 @@ const coreMocks = vi.hoisted(() => ({
   createPerson: vi.fn(),
   createProject: vi.fn(),
   createTask: vi.fn(),
+  findIntroPaths: vi.fn(),
   getChatRecords: vi.fn(),
   listChatTasks: vi.fn(),
   listProjects: vi.fn(),
@@ -21,6 +22,7 @@ const coreMocks = vi.hoisted(() => ({
   updatePerson: vi.fn(),
   updateProject: vi.fn(),
   updateTask: vi.fn(),
+  upsertPersonRelationship: vi.fn(),
 }))
 
 vi.mock('ai', () => ({
@@ -64,6 +66,14 @@ vi.mock('./calendar-reader', () => ({
 
 vi.mock('../../domains/projects/getters', () => ({
   listProjects: coreMocks.listProjects,
+}))
+
+vi.mock('../../domains/relationships/intros', () => ({
+  findIntroPaths: coreMocks.findIntroPaths,
+}))
+
+vi.mock('../../domains/relationships/setters', () => ({
+  upsertPersonRelationship: coreMocks.upsertPersonRelationship,
 }))
 
 vi.mock('./record-details', () => ({
@@ -603,9 +613,36 @@ describe('buildChatTools', () => {
       'log_interaction',
       'remember_fact',
       'update_memory',
+      'upsert_person_relationship',
     ]) {
       expect(toolByName(tools, name).needsApproval, name).toBe(true)
     }
+  })
+
+  it('saves explicit person relationships through upsertPersonRelationship on approval', async () => {
+    coreMocks.upsertPersonRelationship.mockResolvedValue({ id: 'rel-99' })
+    const tools = chatTools()
+    const upsertTool = toolByName(tools, 'upsert_person_relationship')
+
+    await expect(
+      upsertTool.execute(
+        upsertTool.inputSchema.parse({
+          fromPersonId: 'p-self',
+          toPersonId: 'p-maya',
+          kind: 'close_friend',
+          strength: 5,
+          notes: 'College roommates',
+        }),
+      ),
+    ).resolves.toEqual({ kind: 'relationship', action: 'saved', id: 'rel-99' })
+
+    expect(coreMocks.upsertPersonRelationship).toHaveBeenCalledWith({
+      fromPersonId: 'p-self',
+      toPersonId: 'p-maya',
+      kind: 'close_friend',
+      strength: 5,
+      notes: 'College roommates',
+    })
   })
 
   it('creates, updates, and completes tasks through domain setters', async () => {
@@ -704,5 +741,113 @@ describe('buildChatTools', () => {
       { claim: 'Alex prefers async updates.', kind: 'preference' },
       [{ recordType: 'person', recordId: 'person-1', role: 'subject' }],
     )
+  })
+
+  it('finds warm intro paths without approval and returns citable record refs', async () => {
+    coreMocks.findIntroPaths.mockResolvedValue({
+      selfId: 'self-1',
+      target: { kind: 'person', id: 'person-target', name: 'Target Person', found: true },
+      paths: [
+        {
+          hops: [
+            {
+              fromPersonId: 'self-1',
+              toPersonId: 'person-bridge',
+              fromName: 'Alex',
+              toName: 'Bridge',
+              score: 90,
+              strength: 5,
+              summary: 'Close friend',
+              explicitKinds: ['close_friend'],
+              sharedInteractionCount: 2,
+              smallGroupInteractionCount: 2,
+              latestInteractionId: 'int-1',
+              latestInteractionTitle: 'Coffee catchup',
+              sharedOrganizations: [],
+              sharedProjects: [],
+            },
+            {
+              fromPersonId: 'person-bridge',
+              toPersonId: 'person-target',
+              fromName: 'Bridge',
+              toName: 'Target Person',
+              score: 72,
+              strength: 4,
+              summary: 'Friend · Both at Acme',
+              explicitKinds: ['friend'],
+              sharedInteractionCount: 1,
+              smallGroupInteractionCount: 1,
+              latestInteractionId: null,
+              latestInteractionTitle: null,
+              sharedOrganizations: ['Acme'],
+              sharedProjects: [],
+            },
+          ],
+          nodeIds: ['self-1', 'person-bridge', 'person-target'],
+          connectors: [
+            { id: 'person-bridge', name: 'Bridge', headline: 'Partner', relationshipStrength: 5 },
+          ],
+          targetPerson: {
+            id: 'person-target',
+            name: 'Target Person',
+            headline: 'VP Eng',
+            relationshipStrength: null,
+          },
+          targetAffiliation: null,
+          hopCount: 2,
+          overallScore: 62,
+          strength: 4,
+          isDirect: false,
+          summary: 'Via Bridge → Target Person',
+        },
+      ],
+    })
+
+    const tools = chatTools()
+    const introTool = toolByName(tools, 'find_intro_paths')
+    expect(introTool.needsApproval).toBeUndefined()
+
+    const parsed = introTool.inputSchema.parse({
+      targetKind: 'person',
+      targetId: 'person-target',
+      maxHops: 2,
+      limit: 5,
+    })
+    const output = await introTool.execute(parsed)
+
+    expect(coreMocks.findIntroPaths).toHaveBeenCalledWith(
+      { kind: 'person', id: 'person-target' },
+      { maxHops: 2, limit: 5 },
+    )
+    expect(output).toMatchObject({
+      selfId: 'self-1',
+      target: {
+        recordType: 'person',
+        recordId: 'person-target',
+        recordRef: 'person:person-target',
+        name: 'Target Person',
+        found: true,
+      },
+      count: 1,
+      paths: [
+        expect.objectContaining({
+          hopCount: 2,
+          isDirect: false,
+          overallScore: 62,
+          connectors: [expect.objectContaining({ recordRef: 'person:person-bridge' })],
+          hops: [
+            expect.objectContaining({ latestInteractionRef: 'interaction:int-1' }),
+            expect.objectContaining({ sharedOrganizations: ['Acme'] }),
+          ],
+        }),
+      ],
+    })
+
+    expect(() =>
+      introTool.inputSchema.parse({ targetKind: 'person', targetId: '   ' }),
+    ).toThrow()
+    expect(() =>
+      introTool.inputSchema.parse({ targetKind: 'person', targetId: 'p1', maxHops: 4 }),
+    ).toThrow()
   })
 })

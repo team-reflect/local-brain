@@ -1,6 +1,8 @@
 //! Profile field merging, affiliation/external-identity bespoke movers, and
 //! merge provenance for `brain merge person`.
 
+use std::collections::HashSet;
+
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::json;
 
@@ -154,6 +156,260 @@ pub(super) fn source_provenance_rows(
         "SELECT COUNT(*) FROM record_provenance WHERE record_type = 'person' AND record_id = ?1",
         &[from_person_id],
     )
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct PersonRelationshipMergeStats {
+    pub(super) moved: usize,
+    pub(super) merged: usize,
+    pub(super) dropped: usize,
+}
+
+struct PersonRelationshipMergeRow {
+    id: String,
+    from_person_id: String,
+    to_person_id: String,
+    kind: String,
+    direction: String,
+    strength: Option<i64>,
+    confidence: Option<f64>,
+    started_on: Option<String>,
+    ended_on: Option<String>,
+    notes: Option<String>,
+    evidence_ref_id: Option<String>,
+    source_id: Option<String>,
+}
+
+fn canonical_relationship_endpoints(from: String, to: String, direction: &str) -> (String, String) {
+    if direction == "undirected" && from > to {
+        (to, from)
+    } else {
+        (from, to)
+    }
+}
+
+fn load_person_relationships_for(
+    conn: &Connection,
+    person_id: &str,
+) -> Result<Vec<PersonRelationshipMergeRow>, CliError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, from_person_id, to_person_id, kind, direction, strength,
+                confidence, started_on, ended_on, notes, evidence_ref_id, source_id
+         FROM person_relationships
+         WHERE from_person_id = ?1 OR to_person_id = ?1
+         ORDER BY created_at ASC, id ASC",
+    )?;
+    let rows = stmt.query_map(params![person_id], |row| {
+        Ok(PersonRelationshipMergeRow {
+            id: row.get(0)?,
+            from_person_id: row.get(1)?,
+            to_person_id: row.get(2)?,
+            kind: row.get(3)?,
+            direction: row.get(4)?,
+            strength: row.get(5)?,
+            confidence: row.get(6)?,
+            started_on: row.get(7)?,
+            ended_on: row.get(8)?,
+            notes: row.get(9)?,
+            evidence_ref_id: row.get(10)?,
+            source_id: row.get(11)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// Dry-run estimate for migrating `person_relationships` from `from_person_id`
+/// onto `to_person_id`: counts moved rows, deduplicated merges, and dropped
+/// self-loops.
+pub(super) fn plan_person_relationships(
+    conn: &Connection,
+    from_person_id: &str,
+    to_person_id: &str,
+) -> Result<PersonRelationshipMergeStats, CliError> {
+    let target_rows = load_person_relationships_for(conn, to_person_id)?;
+    let mut existing_keys: HashSet<(String, String, String)> = target_rows
+        .into_iter()
+        .filter(|row| row.from_person_id != from_person_id && row.to_person_id != from_person_id)
+        .map(|row| {
+            let (f, t) = canonical_relationship_endpoints(
+                row.from_person_id,
+                row.to_person_id,
+                &row.direction,
+            );
+            (f, t, row.kind)
+        })
+        .collect();
+
+    let source_rows = load_person_relationships_for(conn, from_person_id)?;
+    let mut stats = PersonRelationshipMergeStats::default();
+    for row in source_rows {
+        let remapped_from = if row.from_person_id == from_person_id {
+            to_person_id.to_string()
+        } else {
+            row.from_person_id
+        };
+        let remapped_to = if row.to_person_id == from_person_id {
+            to_person_id.to_string()
+        } else {
+            row.to_person_id
+        };
+        if remapped_from == remapped_to {
+            stats.dropped += 1;
+            continue;
+        }
+        let (new_from, new_to) =
+            canonical_relationship_endpoints(remapped_from, remapped_to, &row.direction);
+        let key = (new_from, new_to, row.kind);
+        if existing_keys.contains(&key) {
+            stats.merged += 1;
+        } else {
+            existing_keys.insert(key);
+            stats.moved += 1;
+        }
+    }
+    Ok(stats)
+}
+
+/// Migrate `person_relationships` referencing `from_person_id` onto
+/// `to_person_id`: drop self-loops, re-canonicalize undirected endpoints so
+/// `from_person_id < to_person_id`, and merge duplicate `(from, to, kind)` rows
+/// onto the target keeping the strongest signal and non-blank notes.
+pub(super) fn move_person_relationships(
+    conn: &Connection,
+    from_person_id: &str,
+    to_person_id: &str,
+) -> Result<PersonRelationshipMergeStats, CliError> {
+    let source_rows = load_person_relationships_for(conn, from_person_id)?;
+    let mut stats = PersonRelationshipMergeStats::default();
+
+    for row in source_rows {
+        let remapped_from = if row.from_person_id == from_person_id {
+            to_person_id.to_string()
+        } else {
+            row.from_person_id
+        };
+        let remapped_to = if row.to_person_id == from_person_id {
+            to_person_id.to_string()
+        } else {
+            row.to_person_id
+        };
+        if remapped_from == remapped_to {
+            stats.dropped += conn.execute(
+                "DELETE FROM person_relationships WHERE id = ?1",
+                params![&row.id],
+            )?;
+            continue;
+        }
+
+        let (new_from, new_to) =
+            canonical_relationship_endpoints(remapped_from, remapped_to, &row.direction);
+
+        let existing: Option<PersonRelationshipMergeRow> = conn
+            .query_row(
+                "SELECT id, from_person_id, to_person_id, kind, direction, strength,
+                        confidence, started_on, ended_on, notes, evidence_ref_id, source_id
+                 FROM person_relationships
+                 WHERE id <> ?4
+                   AND kind = ?3
+                   AND (
+                     (from_person_id = ?1 AND to_person_id = ?2)
+                     OR (?5 = 'undirected' AND direction = 'undirected' AND from_person_id = ?2 AND to_person_id = ?1)
+                   )
+                 LIMIT 1",
+                params![&new_from, &new_to, &row.kind, &row.id, &row.direction],
+                |r| {
+                    Ok(PersonRelationshipMergeRow {
+                        id: r.get(0)?,
+                        from_person_id: r.get(1)?,
+                        to_person_id: r.get(2)?,
+                        kind: r.get(3)?,
+                        direction: r.get(4)?,
+                        strength: r.get(5)?,
+                        confidence: r.get(6)?,
+                        started_on: r.get(7)?,
+                        ended_on: r.get(8)?,
+                        notes: r.get(9)?,
+                        evidence_ref_id: r.get(10)?,
+                        source_id: r.get(11)?,
+                    })
+                },
+            )
+            .optional()?;
+
+        if let Some(target_row) = existing {
+            let default_str = crate::commands::add::default_strength_for_kind(&row.kind);
+            let target_eff = target_row.strength.unwrap_or(default_str);
+            let source_eff = row.strength.unwrap_or(default_str);
+            let merged_strength = if target_eff > source_eff {
+                target_row.strength
+            } else if source_eff > target_eff {
+                row.strength
+            } else {
+                target_row.strength.or(row.strength)
+            };
+            let merged_confidence = match (target_row.confidence, row.confidence) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
+            };
+            let merged_started_on = match (
+                normalize_optional(target_row.started_on.as_deref()),
+                normalize_optional(row.started_on.as_deref()),
+            ) {
+                (Some(a), Some(b)) => Some(if a <= b { a } else { b }),
+                (a, b) => a.or(b),
+            };
+            // If either row is still active (ended_on is None), keep the merged row active.
+            let merged_ended_on = match (
+                normalize_optional(target_row.ended_on.as_deref()),
+                normalize_optional(row.ended_on.as_deref()),
+            ) {
+                (Some(a), Some(b)) => Some(if a >= b { a } else { b }),
+                _ => None,
+            };
+            let merged_notes = normalize_optional(target_row.notes.as_deref())
+                .or_else(|| normalize_optional(row.notes.as_deref()));
+            let merged_evidence = target_row.evidence_ref_id.or(row.evidence_ref_id);
+            let merged_source = target_row.source_id.or(row.source_id);
+
+            conn.execute(
+                "UPDATE person_relationships
+                 SET strength = ?2,
+                     confidence = ?3,
+                     started_on = ?4,
+                     ended_on = ?5,
+                     notes = ?6,
+                     evidence_ref_id = ?7,
+                     source_id = ?8,
+                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 WHERE id = ?1",
+                params![
+                    &target_row.id,
+                    merged_strength,
+                    merged_confidence,
+                    merged_started_on.as_deref(),
+                    merged_ended_on.as_deref(),
+                    merged_notes.as_deref(),
+                    merged_evidence.as_deref(),
+                    merged_source.as_deref(),
+                ],
+            )?;
+            stats.merged += conn.execute(
+                "DELETE FROM person_relationships WHERE id = ?1",
+                params![&row.id],
+            )?;
+        } else {
+            stats.moved += conn.execute(
+                "UPDATE person_relationships
+                 SET from_person_id = ?2,
+                     to_person_id = ?3,
+                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 WHERE id = ?1",
+                params![&row.id, &new_from, &new_to],
+            )?;
+        }
+    }
+
+    Ok(stats)
 }
 
 /// Move affiliations onto the target, preserving at most one `is_current` and

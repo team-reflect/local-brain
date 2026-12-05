@@ -55,6 +55,24 @@ impl AddPersonFromEmailArgs {
     }
 }
 
+impl AddRelationshipArgs {
+    pub fn to_command(&self) -> add::AddRelationshipArgs<'_> {
+        add::AddRelationshipArgs {
+            from: &self.from,
+            to: &self.to,
+            kind: &self.kind,
+            direction: self.direction.as_deref(),
+            strength: self.strength,
+            confidence: self.confidence,
+            started_on: self.started_on.as_deref(),
+            ended_on: self.ended_on.as_deref(),
+            notes: self.notes.as_deref(),
+            source_slug: self.source.as_deref(),
+            evidence: self.evidence.as_deref(),
+        }
+    }
+}
+
 impl AddAssetArgs {
     pub fn to_command(&self) -> Result<add::AddAssetArgs<'_>, CliError> {
         Ok(add::AddAssetArgs {
@@ -475,6 +493,8 @@ impl UnlinkArgs {
             left: &self.left,
             right: &self.right,
             reason: &self.reason,
+            kind: self.kind.as_deref(),
+            relationship_id: self.relationship_id.as_deref(),
         }
     }
 }
@@ -577,6 +597,17 @@ impl GetRecordsArgs {
             records: self.records.iter().map(String::as_str).collect(),
             chunk_ids: self.chunk_ids.iter().map(String::as_str).collect(),
             max_chars_per_record: self.max_chars_per_record,
+        }
+    }
+}
+
+impl IntroArgs {
+    pub fn to_command(&self) -> read::IntroArgs<'_> {
+        read::IntroArgs {
+            target: &self.target,
+            kind: self.kind.as_deref(),
+            max_hops: self.max_hops,
+            limit: self.limit,
         }
     }
 }

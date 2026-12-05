@@ -1,10 +1,13 @@
 import type { QueryClient } from '@tanstack/react-query'
 import type {
+  IntroPathOptions,
+  IntroTarget,
   ListInteractionsOptions,
   ListPeopleOptions,
   ListProjectSummariesOptions,
   ListRecentInteractionsOptions,
   ListTasksOptions,
+  PersonConnectionsOptions,
   RecordPreviewKind,
 } from '@local-brain/core'
 
@@ -27,6 +30,24 @@ export const queryKeys = {
   personPhones: (id: string) => ['person', id, 'phones'] as const,
   personAffiliations: (id: string) => ['person', id, 'affiliations'] as const,
   personLinks: (id: string) => ['person', id, 'links'] as const,
+  personRelationships: (personId?: string) =>
+    personId === undefined
+      ? (['person-relationships'] as const)
+      : (['person-relationships', personId] as const),
+  personConnections: (personId?: string, options?: PersonConnectionsOptions) =>
+    personId === undefined
+      ? (['person-connections'] as const)
+      : options === undefined
+        ? (['person-connections', personId] as const)
+        : (['person-connections', personId, options] as const),
+  introPaths: (target?: IntroTarget | null, options?: IntroPathOptions) =>
+    target === undefined
+      ? (['intro-paths'] as const)
+      : target === null
+        ? (['intro-paths', null] as const)
+        : options === undefined
+          ? (['intro-paths', target.kind, target.id] as const)
+          : (['intro-paths', target.kind, target.id, options] as const),
 
   organizations: () => ['organizations'] as const,
   organization: (id: string) => ['organization', id] as const,
@@ -124,6 +145,9 @@ const BRAIN_RECORD_ROOT_KEYS: ReadonlyArray<readonly [string]> = [
   ['self'],
   ['people'],
   ['person'],
+  ['person-relationships'],
+  ['person-connections'],
+  ['intro-paths'],
   ['organizations'],
   ['organization'],
   ['projects'],

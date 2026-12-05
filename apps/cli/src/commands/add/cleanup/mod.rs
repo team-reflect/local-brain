@@ -71,6 +71,8 @@ pub struct UnlinkArgs<'a> {
     pub left: &'a str,
     pub right: &'a str,
     pub reason: &'a str,
+    pub kind: Option<&'a str>,
+    pub relationship_id: Option<&'a str>,
 }
 
 pub struct PersonRenameArgs<'a> {

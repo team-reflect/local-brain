@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
-import type { Graph } from '@local-brain/core'
+import type { Graph, IntroPathResult, IntroTarget } from '@local-brain/core'
 import { InspectorSheetProvider } from '../../components/inspector-sheet'
 import { getProjectColor } from '../../lib/project-colors'
 import { renderWithProviders } from '../../test/utils'
@@ -13,8 +13,8 @@ const BASE_GRAPH: Graph = {
   selfId: 'self',
   nodes: [
     { id: 'self', kind: 'self', label: 'You' },
-    { id: 'p1', kind: 'person', label: 'Ada Lovelace' },
-    { id: 'p2', kind: 'person', label: 'Grace Hopper' },
+    { id: 'p1', kind: 'person', label: 'Ada Lovelace', relationshipStrength: 5 },
+    { id: 'p2', kind: 'person', label: 'Grace Hopper', relationshipStrength: 2 },
     { id: 'org1', kind: 'organization', label: 'Analytical Engines' },
     { id: 'org-orphan', kind: 'organization', label: 'Unlinked Corp' },
     { id: 'proj1', kind: 'project', label: 'Picardo Launch' },
@@ -30,13 +30,33 @@ const BASE_GRAPH: Graph = {
     { source: 'proj1', target: 'task1', kind: 'task' },
     { source: 'p1', target: 'm1', kind: 'memory' },
     { source: 'self', target: 'p1', kind: 'interaction', weight: 3, interactionId: 'int1' },
+    {
+      source: 'p1',
+      target: 'p2',
+      kind: 'relationship',
+      relationshipId: 'rel1',
+      relationshipKind: 'colleague',
+      direction: 'undirected',
+      strength: 4,
+    },
   ],
 }
 
 let activeMockGraph: Graph = BASE_GRAPH
+let activeIntroResult: IntroPathResult | undefined = undefined
+const useIntroPathsSpy = vi.fn()
 
 vi.mock('../../lib/queries', () => ({
   useGraph: () => ({ data: activeMockGraph, isLoading: false, isError: false, error: null, refetch: vi.fn() }),
+  useIntroPaths: (target: IntroTarget | null, options?: unknown) => {
+    useIntroPathsSpy(target, options)
+    return {
+      data: target ? activeIntroResult : undefined,
+      isLoading: false,
+      isError: false,
+      error: null,
+    }
+  },
 }))
 
 vi.mock('./graph-layout', async (importOriginal) => {
@@ -51,6 +71,8 @@ const layoutGraphMock = vi.mocked(layoutGraph)
 
 beforeEach(() => {
   activeMockGraph = BASE_GRAPH
+  activeIntroResult = undefined
+  useIntroPathsSpy.mockClear()
   layoutGraphMock.mockClear()
 })
 
@@ -233,16 +255,21 @@ describe('GraphSurface (Living Graph 2.0)', () => {
 
     fireEvent.pointerEnter(adaNode)
 
-    // Ada (hovered) and Analytical Engines (1-hop neighbor) stay un-dimmed; Grace & Picardo dim.
+    // Ada (hovered), Analytical Engines, and Grace (connected via explicit relationship) stay un-dimmed; Picardo dims.
     expect(adaNode.getAttribute('data-dimmed')).toBe('false')
     expect(orgNode?.getAttribute('data-dimmed')).toBe('false')
-    expect(graceNode?.getAttribute('data-dimmed')).toBe('true')
-    expect(graceNode?.getAttribute('opacity')).toBe('0.14')
+    expect(graceNode?.getAttribute('data-dimmed')).toBe('false')
     expect(projNode?.getAttribute('data-dimmed')).toBe('true')
+    expect(projNode?.getAttribute('opacity')).toBe('0.14')
+
+    // Hover metadata displays relationship strength for person nodes.
+    const metaPill = screen.getByTestId('graph-node-meta')
+    expect(metaPill.textContent).toContain('Ada Lovelace')
+    expect(metaPill.textContent).toContain('5/5')
 
     fireEvent.pointerLeave(adaNode)
-    expect(graceNode?.getAttribute('data-dimmed')).toBe('false')
-    expect(graceNode?.getAttribute('opacity')).toBe('1')
+    expect(projNode?.getAttribute('data-dimmed')).toBe('false')
+    expect(projNode?.getAttribute('opacity')).toBe('1')
   })
 
   it('opens the slide-over inspector on node click without resetting pan or zoom', async () => {
@@ -391,5 +418,142 @@ describe('GraphSurface (Living Graph 2.0)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }))
     expect(await screen.findByText('Ada Lovelace')).toBeDefined()
+  })
+
+  it('shows explicit relationship edges by default, toggles them, and filters people by min strength', async () => {
+    const { container } = renderGraphWithInspector()
+    await findGraphSvg()
+
+    // Explicit relationship edge is visible by default.
+    expect(container.querySelectorAll('[data-edge-kind="relationship"]').length).toBe(1)
+    const connectionsToggle = screen.getByRole('button', { name: 'Connections' })
+    expect(connectionsToggle.getAttribute('aria-pressed')).toBe('true')
+
+    // Toggling Connections off hides explicit relationship edges.
+    fireEvent.click(connectionsToggle)
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-edge-kind="relationship"]').length).toBe(0)
+    })
+
+    // Strength filter 4+ keeps Ada (5) and You (self), hiding Grace (2).
+    fireEvent.click(screen.getByRole('button', { name: 'Strength 4 or higher' }))
+    await findGraphSvg()
+    await waitFor(() => {
+      expect(screen.getByText('Ada Lovelace')).toBeDefined()
+      expect(screen.queryByText('Grace Hopper')).toBeNull()
+    })
+    expect(screen.getByText('You')).toBeDefined()
+
+    // Returning to All restores Grace Hopper.
+    fireEvent.click(screen.getByRole('button', { name: 'All strengths' }))
+    expect(await screen.findByText('Grace Hopper')).toBeDefined()
+  })
+
+  it('highlights intro paths on the canvas and renders the floating intro card in Find intro mode', async () => {
+    activeIntroResult = {
+      selfId: 'self',
+      target: { kind: 'person', id: 'p2', name: 'Grace Hopper', found: true },
+      paths: [
+        {
+          hops: [
+            {
+              fromPersonId: 'self',
+              toPersonId: 'p1',
+              fromName: 'You',
+              toName: 'Ada Lovelace',
+              score: 90,
+              strength: 5,
+              summary: 'Close friend · 4 shared meetings',
+              explicitKinds: ['close_friend'],
+              sharedInteractionCount: 4,
+              smallGroupInteractionCount: 4,
+              latestInteractionId: 'int1',
+              latestInteractionTitle: 'Coffee catchup',
+              sharedOrganizations: [],
+              sharedProjects: [],
+            },
+            {
+              fromPersonId: 'p1',
+              toPersonId: 'p2',
+              fromName: 'Ada Lovelace',
+              toName: 'Grace Hopper',
+              score: 75,
+              strength: 4,
+              summary: 'Colleague',
+              explicitKinds: ['colleague'],
+              sharedInteractionCount: 0,
+              smallGroupInteractionCount: 0,
+              latestInteractionId: null,
+              latestInteractionTitle: null,
+              sharedOrganizations: [],
+              sharedProjects: [],
+            },
+          ],
+          nodeIds: ['self', 'p1', 'p2'],
+          connectors: [
+            {
+              id: 'p1',
+              name: 'Ada Lovelace',
+              headline: 'Mathematician',
+              relationshipStrength: 5,
+            },
+          ],
+          targetPerson: {
+            id: 'p2',
+            name: 'Grace Hopper',
+            headline: 'Compiler pioneer',
+            relationshipStrength: 2,
+          },
+          targetAffiliation: null,
+          hopCount: 2,
+          overallScore: 68,
+          strength: 4,
+          isDirect: false,
+          summary: 'Via Ada Lovelace → Grace Hopper',
+        },
+      ],
+    }
+
+    const { container } = renderGraphWithInspector()
+    await findGraphSvg()
+
+    // Filter to 4+ first so Grace Hopper (strength 2) is hidden before intro mode preserves her.
+    fireEvent.click(screen.getByRole('button', { name: 'Strength 4 or higher' }))
+    await waitFor(() => {
+      expect(screen.getByText('Ada Lovelace')).toBeDefined()
+      expect(screen.queryByText('Grace Hopper')).toBeNull()
+    })
+
+    // Open Find intro popover and choose Grace Hopper.
+    fireEvent.click(screen.getByRole('button', { name: 'Find intro' }))
+    const targetOption = await screen.findByRole('option', { name: /Grace Hopper/ })
+    fireEvent.click(targetOption)
+
+    expect(useIntroPathsSpy).toHaveBeenCalledWith(
+      { kind: 'person', id: 'p2' },
+      { maxHops: 2, limit: 5 },
+    )
+
+    // Floating intro card displays path chain and hop evidence.
+    const introCard = await screen.findByTestId('graph-intro-card')
+    expect(introCard.textContent).toContain('Grace Hopper')
+    expect(introCard.textContent).toContain('Ada Lovelace')
+    expect(introCard.textContent).toContain('Close friend · 4 shared meetings')
+
+    // Intro path nodes (You, Ada, Grace) are preserved & highlighted; non-path nodes (Picardo) dim.
+    await waitFor(() => {
+      const graceNode = container.querySelector('[data-node-id="p2"]')
+      const adaNode = container.querySelector('[data-node-id="p1"]')
+      const projNode = container.querySelector('[data-node-id="proj1"]')
+      expect(graceNode?.getAttribute('data-intro-path')).toBe('true')
+      expect(graceNode?.getAttribute('data-dimmed')).toBe('false')
+      expect(adaNode?.getAttribute('data-intro-path')).toBe('true')
+      expect(projNode?.getAttribute('data-dimmed')).toBe('true')
+      expect(container.querySelectorAll('[data-intro-edge="true"]').length).toBe(2)
+    })
+
+    // Clicking clear exits intro mode and removes card.
+    fireEvent.click(screen.getByRole('button', { name: 'Clear intro path' }))
+    expect(screen.queryByTestId('graph-intro-card')).toBeNull()
   })
 })

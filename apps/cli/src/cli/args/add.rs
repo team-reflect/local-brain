@@ -8,6 +8,8 @@ pub enum AddCommand {
     Person(AddPersonArgs),
     /// Safely add a person from an untrusted email/display-name pair.
     PersonFromEmail(AddPersonFromEmailArgs),
+    /// Add or update an explicit person-to-person relationship.
+    Relationship(AddRelationshipArgs),
     /// Add a binary asset file.
     Asset(AddAssetArgs),
     /// Add a reference document.
@@ -192,6 +194,43 @@ pub struct AddPersonFromEmailArgs {
     /// Mark this organization as the person's current employer.
     #[arg(long)]
     pub current: bool,
+}
+
+#[derive(Parser)]
+pub struct AddRelationshipArgs {
+    /// Source person (`person:<id>`, ID, email, name, or `self`). Directed kinds: introduced_by (introduced -> introducer), reports_to (subordinate -> manager), advisor (advisor -> advisee), investor (investor -> founder), mentor (mentor -> mentee).
+    #[arg(long)]
+    pub from: String,
+    /// Target person (`person:<id>`, ID, email, name, or `self`).
+    #[arg(long)]
+    pub to: String,
+    /// Relationship kind (normalized lowercase snake_case, e.g. close_friend, friend, spouse, partner, family, cofounder, colleague, former_coworker, classmate, neighbor, advisor, investor, mentor, reports_to, introduced_by, knows).
+    #[arg(long)]
+    pub kind: String,
+    /// undirected | directed (defaults to directed for introduced_by/reports_to/mentor/advisor/investor, else undirected).
+    #[arg(long)]
+    pub direction: Option<String>,
+    /// Optional closeness strength (1..5).
+    #[arg(long)]
+    pub strength: Option<i64>,
+    /// Optional confidence score (0.0..1.0).
+    #[arg(long)]
+    pub confidence: Option<f64>,
+    /// Optional relationship start date (YYYY-MM-DD).
+    #[arg(long)]
+    pub started_on: Option<String>,
+    /// Optional relationship end date (YYYY-MM-DD).
+    #[arg(long)]
+    pub ended_on: Option<String>,
+    /// Optional free-text notes about how they know each other.
+    #[arg(long)]
+    pub notes: Option<String>,
+    /// Optional upstream source slug.
+    #[arg(long)]
+    pub source: Option<String>,
+    /// Optional evidence reference (`record_type:id`, `record_type:id#chunk`, `record_type:id~quote`, or `chunk:id`).
+    #[arg(long)]
+    pub evidence: Option<String>,
 }
 
 #[derive(Parser)]

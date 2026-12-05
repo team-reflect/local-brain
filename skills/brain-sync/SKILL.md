@@ -206,6 +206,27 @@ durable, high-signal intelligence — avoid noisy or speculative entries:
     --memory-kind <kind>
   ```
 
+- **Explicit relationships (friend graph enrichment):** Actively mine newly
+  ingested emails, meeting notes, and messages for explicit relationship cues:
+  - Warm intros (`"introducing you to"`, `"cc'ing"`, `"connect you with"`,
+    `"met through"`) → `--kind introduced_by` with `--from <introduced-person> --to <introducer>` (e.g., if Bob introduced Alice to you, record `--from "Alice" --to "Bob" --kind introduced_by`).
+  - Advisory, investing, mentoring, and reporting roles (all directed):
+    `advisor` (`--from <advisor> --to <advisee>`), `investor` (`--from <investor> --to <founder>`),
+    `mentor` (`--from <mentor> --to <mentee>`), `reports_to` (`--from <subordinate> --to <manager>`).
+  - Close social, family, or founding ties (undirected): `close_friend`, `friend`,
+    `spouse`, `partner`, `family`, `cofounder`, `colleague`, `former_coworker`,
+    `classmate`, `neighbor`.
+  - Record each confirmed link with `--evidence` pointing to the supporting
+    interaction or document quote (never fabricate relationships from a single
+    cold/broadcast thread):
+
+  ```bash
+  brain --brain "$BRAIN_ROOT" --json add relationship \
+    --from <person> --to <person> --kind <kind> \
+    [--strength 1..5] [--notes "<brief context>"] \
+    --evidence interaction:<id>~"<short distinctive quote>"
+  ```
+
 ### 3. Reconcile Open Tasks and 30-Day Stale Hygiene
 
 Follow the bundled `brain-task-review` skill to reconcile the full active

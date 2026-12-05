@@ -455,6 +455,14 @@ brain --brain "$BRAIN_ROOT" --json affiliate --person <person-id> --org <org-id>
   --seniority "<level>" --current --primary
 ```
 
+Explicit person-to-person relationships (when clear evidence confirms friends,
+family, cofounders, colleagues, advisors, or introducers):
+
+```bash
+brain --brain "$BRAIN_ROOT" --json add relationship --from <person> --to <person> \
+  --kind <kind> [--strength 1..5] [--notes "<text>"] [--evidence <record:id|chunk:id>]
+```
+
 Avoid speculative bios. Weak evidence can still support a weak headline such as
 `Picardo contact from Gmail correspondence`.
 
@@ -639,6 +647,14 @@ For each confident enrichment:
 - add or refresh a source-keyed fact for the specific claim;
 - update summaries, headlines, relationship facts, contact handles, tags,
   organization affiliations, and public-profile facts through the CLI;
+- record explicit person-to-person connections (`brain add relationship ...
+  --evidence ...`) whenever correspondence, notes, extracted facts, or transcripts
+  confirm close friends, family, cofounders, colleagues, advisors, investors,
+  mentors, or warm introducers (`introduced_by`) — high-yield discovery queries
+  include existing relationship/CRM notes and `extracted_facts`, `"<>"` / `"intro"`
+  email subjects, `"cofounder"`, `"advisor"`, `"investor"`, and family terms
+  (`"wife"`, `"husband"`, `"partner"`, `"brother"`, `"sister"`, `"mother"`), using
+  the directed conventions in `skills/brain/SKILL.md`;
 - store small public/manual evidence documents when the claim comes from outside
   already-imported source records;
 - finalize new evidence documents with narrow waivers when they are pure

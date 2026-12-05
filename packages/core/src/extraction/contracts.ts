@@ -85,6 +85,20 @@ export const extractedAffiliationSchema = z.object({
 })
 export type ExtractedAffiliation = z.infer<typeof extractedAffiliationSchema>
 
+export const extractedRelationshipSchema = z.object({
+  fromPersonRef: ref,
+  toPersonRef: ref,
+  kind: z.string().min(1),
+  direction: z.enum(['undirected', 'directed']).nullish(),
+  strength: z.number().int().min(1).max(5).nullish(),
+  startedOn: z.string().nullish(),
+  endedOn: z.string().nullish(),
+  notes: z.string().nullish(),
+  evidence: z.array(evidenceRefSchema).default([]),
+  confidence,
+})
+export type ExtractedRelationship = z.infer<typeof extractedRelationshipSchema>
+
 export const extractedProjectSchema = z.object({
   ref,
   name: z.string().min(1),
@@ -138,6 +152,7 @@ export const extractionResultSchema = z.object({
   people: z.array(extractedPersonSchema).default([]),
   organizations: z.array(extractedOrganizationSchema).default([]),
   affiliations: z.array(extractedAffiliationSchema).default([]),
+  relationships: z.array(extractedRelationshipSchema).default([]),
   projects: z.array(extractedProjectSchema).default([]),
   tasks: z.array(extractedTaskSchema).default([]),
   memories: z.array(extractedMemorySchema).default([]),
@@ -193,6 +208,15 @@ export function validateExtraction(result: ExtractionResult): string[] {
     requireType(affiliation.personRef, 'person', 'affiliation.personRef')
     requireRef(affiliation.organizationRef, 'affiliation')
     requireType(affiliation.organizationRef, 'organization', 'affiliation.organizationRef')
+  }
+  for (const relationship of result.relationships) {
+    requireRef(relationship.fromPersonRef, 'relationship')
+    requireType(relationship.fromPersonRef, 'person', 'relationship.fromPersonRef')
+    requireRef(relationship.toPersonRef, 'relationship')
+    requireType(relationship.toPersonRef, 'person', 'relationship.toPersonRef')
+    if (relationship.fromPersonRef === relationship.toPersonRef) {
+      problems.push(`relationship cannot connect "${relationship.fromPersonRef}" to itself`)
+    }
   }
   for (const task of result.tasks) {
     requireRef(task.projectRef, `task "${task.ref}"`)

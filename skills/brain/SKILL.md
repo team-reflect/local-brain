@@ -95,6 +95,7 @@ brain --json brief set --text-file brief.md
 brain --json maintenance health
 brain --json tasks plan-day --limit 25
 brain --json graph --center self
+brain --json intro "Sarah Lin" [--kind person|organization] [--max-hops 2] [--limit 10]
 brain mcp
 ```
 
@@ -130,7 +131,8 @@ exposing `brain_retrieve` (with `person`, `project`, and `maxPerRecord`),
 `brain_get_records`, `brain_search`, `brain_show` (ID or name lookup),
 `brain_today`, `brain_calendar`, `brain_brief_get`, `brain_health`,
 `brain_tasks_list`, `brain_tasks_add`, `brain_tasks_update`,
-`brain_tasks_complete`, `brain_remember`, and the `brain://today`,
+`brain_tasks_complete`, `brain_remember`, `brain_intro_paths`,
+`brain_add_relationship`, and the `brain://today`,
 `brain://projects`, and `brain://health` resources. When `--brain` and
 `$BRAIN_ROOT` are unset, `brain mcp` resolves the active brain from
 `~/.agents/skills/brain/brains.json`.
@@ -300,6 +302,46 @@ Use `brain suggest organization` when an org is weakly inferred from one email
 signature or ambiguous domain. Use `brain affiliate --person <id> --org <id>
 --title <title> --department <dept> --role-family <family> --seniority <level>
 --current --primary` for existing records.
+
+### Relationships And Warm Intros
+
+Record explicit person-to-person links (friends, family, cofounders, colleagues,
+advisors, investors, introducers) with `brain add relationship`, and query
+ranked warm-intro paths to a person or organization with `brain intro`:
+
+```bash
+# Record explicit relationships (ID, email, name, or `self`)
+brain --json add relationship --from self --to "Maya Chen" --kind close_friend \
+  --notes "College friend and trusted advisor"
+brain --json add relationship --from "Maya Chen" --to "Sarah Lin" --kind cofounder \
+  --strength 5 --started-on 2022-03-01 --evidence interaction:<id>~"cofounders"
+brain --json add relationship --from "Maya Chen" --to "Sarah Lin" --kind introduced_by
+
+# Find direct contacts and 2-hop/3-hop warm intro paths
+brain --json intro "Sarah Lin" --max-hops 2 --limit 10
+brain --json intro "Stripe" --kind organization --max-hops 2
+
+# Remove a mistaken person-to-person relationship (pass --kind or --relationship-id if multiple exist)
+brain --json unlink person:<id-a> person:<id-b> --kind colleague --reason "incorrect relationship link"
+```
+
+Undirected kinds (`close_friend`, `friend`, `spouse`, `partner`, `family`,
+`cofounder`, `colleague`, `former_coworker`, `classmate`, `neighbor`, `knows`)
+are canonicalized and upserted on `(from, to, kind)`. Default strengths when
+`--strength` is omitted: `5` (`spouse`, `partner`, `family`, `close_friend`),
+`4` (`cofounder`, `friend`), `2` (`knows`), and `3` for all other kinds.
+
+Directed kinds default to `--direction directed` with the following `--from` → `--to` conventions:
+
+| Kind | `--from` | `--to` | Example |
+| --- | --- | --- | --- |
+| `introduced_by` | person introduced | introducer | `"Bob introduced Alice"` → `--from "Alice" --to "Bob" --kind introduced_by` |
+| `reports_to` | subordinate | manager | `--from "Alice" --to "Manager" --kind reports_to` |
+| `advisor` | advisor | advisee | `"Will advises me"` → `--from "Will" --to self --kind advisor` |
+| `investor` | investor | founder / recipient | `"Josh invested in me"` → `--from "Josh" --to self --kind investor` |
+| `mentor` | mentor | mentee | `"Maya mentors Sarah"` → `--from "Maya" --to "Sarah" --kind mentor` |
+
+Over MCP, use `brain_add_relationship` and `brain_intro_paths`. `brain show person self` and `brain unlink person:self person:<id>` also accept `self`.
 
 ### Cleanup And Dedupe
 

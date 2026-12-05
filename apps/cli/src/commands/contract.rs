@@ -137,7 +137,12 @@ fn contract_commands_read() -> Value {
         },
         "show": {
             "usage": "brain --json show <person|organization|project|task|asset> <id-or-name>",
-            "returns": "core typed fields for one visible/top-level record. For person, organization, and project, accepts exact ID or case-insensitive name/prefix/substring lookup. This is not the universal agent grounding path.",
+            "returns": "core typed fields for one visible/top-level record (including explicit person relationships on `show person`). For person, organization, and project, accepts exact ID or case-insensitive name/prefix/substring lookup. This is not the universal agent grounding path.",
+        },
+        "intro": {
+            "usage": "brain --json intro <target> [--kind person|organization] [--max-hops 2] [--limit 10]",
+            "returns": "ranked warm-intro paths from self to a target person or organization (`selfId`, `target`, `maxHops`, `count`, `paths` with hop-by-hop tie strength scores and evidence).",
+            "use": "Find direct contacts and 2-hop/3-hop warm introductions using explicit person relationships, small-group interactions, shared organizations, and shared projects.",
         },
     })
 }
@@ -151,6 +156,10 @@ fn contract_commands_write() -> Value {
         "addPersonFromEmail": {
             "usage": "brain --json add person-from-email --full-name <display> --email <email> --source gmail --external-id <message-id>",
             "purpose": "Safely create people from untrusted sender/display-name pairs; machine senders are skipped with reasonCodes.",
+        },
+        "addRelationship": {
+            "usage": "brain --json add relationship --from <person> --to <person> --kind <kind> [--direction undirected|directed] [--strength 1..5] [--confidence 0..1] [--started-on YYYY-MM-DD] [--ended-on YYYY-MM-DD] [--notes <text>] [--source <slug>] [--evidence <record:id|chunk:id>]",
+            "purpose": "Record or upsert an explicit durable person-to-person relationship (e.g. close_friend, friend, spouse, partner, family, cofounder, colleague, former_coworker, classmate, neighbor, advisor, investor, mentor, reports_to, introduced_by, knows). Undirected pairs are canonicalized (`from < to`) and upserted on `(from, to, kind)`. Directed conventions: introduced_by (introduced -> introducer), reports_to (subordinate -> manager), advisor (advisor -> advisee), investor (investor -> founder), mentor (mentor -> mentee).",
         },
         "addDocument": {
             "usage": "brain --json add document --title <title> (--text <text>|--text-file <path|->) [--source <slug> --external-kind <kind> --external-id <id>] [--original-path <path>] [--original-url <url>] [--link kind:id...]",
@@ -254,8 +263,8 @@ fn contract_commands_cleanup() -> Value {
             "purpose": "Soft-archive mistaken person, organization, interaction, or document records and write archive provenance. Organization archive blocks while current active affiliations remain; interaction/document archive also cleans chunk embeddings/vectors.",
         },
         "unlink": {
-            "usage": "brain --json unlink <kind:id> <kind:id> --reason <text>",
-            "purpose": "Remove a typed relationship, such as a mistaken person-organization affiliation or wrong person/document/task/project link.",
+            "usage": "brain --json unlink <kind:id> <kind:id> --reason <text> [--kind <relationship-kind>] [--relationship-id <id>]",
+            "purpose": "Remove a typed relationship, such as a mistaken person-person relationship (pass --kind or --relationship-id when multiple relationships exist between the pair), person-organization affiliation, or wrong person/document/task/project link.",
         },
         "personMaintenance": {
             "usage": "brain --json person rename <id> --full-name <name> | brain --json person email add|remove <id> --email <email> | brain --json person phone add|remove <id> --phone <phone>",
@@ -365,7 +374,7 @@ fn contract_commands_intelligence() -> Value {
         },
         "graph": {
             "usage": "brain --json graph --center self",
-            "returns": "typed user-centered graph nodes and edges",
+            "returns": "typed user-centered graph nodes (with `relationshipStrength` on person nodes) and edges (including explicit `relationship` edges from `person_relationships` and non-broadcast interaction edges)",
         },
     })
 }
