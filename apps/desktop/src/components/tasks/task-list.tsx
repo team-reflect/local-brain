@@ -21,6 +21,7 @@ export interface TaskListItem {
 interface TaskListProps<T extends TaskListItem> {
   tasks: readonly T[]
   completingIds?: ReadonlySet<string> | undefined
+  completingStatuses?: ReadonlyMap<string, string> | undefined
   exitOnComplete?: boolean | undefined
   onOpen?: (task: T) => void
   onUnlink?: (task: T) => void
@@ -30,14 +31,21 @@ function TaskMetadata({
   task,
   today,
   dimmed = false,
+  preserveActive = false,
+  preCompletionStatus,
 }: {
   task: TaskListItem
   today: string
   dimmed?: boolean
+  preserveActive?: boolean
+  preCompletionStatus?: string | undefined
 }): ReactNode {
-  const completed = isTerminalTaskStatus(task.status)
+  const completed = isTerminalTaskStatus(task.status) && !preserveActive
   const due = formatRelativeDueDate(task.dueAt, today, completed)
   const scheduledDate = task.scheduledFor?.slice(0, 10) ?? null
+  const displayedStatus = preserveActive && preCompletionStatus ? preCompletionStatus : task.status
+  const showStatusBadge =
+    displayedStatus !== 'open' && !(preserveActive && isTerminalTaskStatus(displayedStatus))
 
   return (
     <span
@@ -64,7 +72,7 @@ function TaskMetadata({
           Scheduled {scheduledDate}
         </span>
       ) : null}
-      {task.status !== 'open' ? <StatusBadge status={task.status} /> : null}
+      {showStatusBadge ? <StatusBadge status={displayedStatus} /> : null}
     </span>
   )
 }
@@ -103,6 +111,7 @@ export function ProjectDotSlot({
 export function TaskList<T extends TaskListItem>({
   tasks,
   completingIds,
+  completingStatuses,
   exitOnComplete = false,
   onOpen,
   onUnlink,
@@ -155,7 +164,13 @@ export function TaskList<T extends TaskListItem>({
                   {task.title}
                 </span>
               </span>
-              <TaskMetadata task={task} today={today} dimmed={isCompleting} />
+              <TaskMetadata
+                task={task}
+                today={today}
+                dimmed={isCompleting}
+                preserveActive={isCompleting && exitOnComplete}
+                preCompletionStatus={completingStatuses?.get(task.id)}
+              />
             </button>
             {onUnlink ? (
               <button

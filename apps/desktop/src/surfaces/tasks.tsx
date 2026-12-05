@@ -171,6 +171,7 @@ function TasksSurfaceContent({ initialView }: { initialView?: TaskRouteView | un
     today,
     projectNamesById,
     completingIds,
+    completingSnapshots,
     exitOnComplete: isExitingView,
     actionPending: setStatus.isPending || snoozeTask.isPending,
     onOpenTask: (task: Task) => openInspector({ kind: 'task', id: task.id }),
