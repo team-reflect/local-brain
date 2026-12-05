@@ -280,4 +280,55 @@ describe('person participant auto-relink (real SQLite)', () => {
     expect((await getPerson(personId))?.lastInteractionAt).toBe('2026-03-03T08:00:00Z')
     expect(await updatePerson('missing-id', { primaryEmail: 'nobody@example.com' })).toBe(0)
   })
+
+  it('prefers an existing canonical row when a NULL-normalized duplicate shares the same interaction and role', async () => {
+    await db
+      .insertInto('interactions')
+      .values({ id: 'int-dup-role', kind: 'email', title: 'Same role', occurredAt: '2026-03-04T09:00:00Z' })
+      .execute()
+
+    // Older row has NULL normalized_handle; newer row already holds the canonical normalized_handle
+    // for the exact same (interaction_id, role). Updating the older row first would violate
+    // idx_interaction_participants_handle_role.
+    await db
+      .insertInto('interactionParticipants')
+      .values([
+        {
+          id: 'ip-a-older-raw',
+          interactionId: 'int-dup-role',
+          personId: null,
+          displayName: 'Sam',
+          handle: 'Sam@Example.com',
+          normalizedHandle: null,
+          role: 'from',
+          createdAt: '2026-03-04T09:00:00Z',
+        },
+        {
+          id: 'ip-b-canonical',
+          interactionId: 'int-dup-role',
+          personId: null,
+          displayName: 'Sam',
+          handle: 'sam@example.com',
+          normalizedHandle: 'sam@example.com',
+          role: 'from',
+          createdAt: '2026-03-04T09:01:00Z',
+        },
+      ])
+      .execute()
+
+    const samId = await createPerson({
+      fullName: 'Sam',
+      primaryEmail: 'sam@example.com',
+    })
+
+    const remaining = await db
+      .selectFrom('interactionParticipants')
+      .select(['id', 'personId', 'normalizedHandle'])
+      .where('interactionId', '=', 'int-dup-role')
+      .execute()
+    expect(remaining).toEqual([
+      { id: 'ip-b-canonical', personId: samId, normalizedHandle: 'sam@example.com' },
+    ])
+    expect((await getPerson(samId))?.lastInteractionAt).toBe('2026-03-04T09:00:00Z')
+  })
 })

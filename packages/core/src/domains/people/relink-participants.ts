@@ -29,6 +29,7 @@ interface MatchedParticipantRow {
   handle: string | null
   normalized: string
   rawHandle: string
+  isCanonical: boolean
 }
 
 const SQLITE_IN_CHUNK_SIZE = 400
@@ -196,7 +197,7 @@ export async function planUnresolvedParticipantRelink(
     if (await isEmailOwnedByOther(readDb, personId, entry.normalized)) continue
     const rows = await readDb
       .selectFrom('interactionParticipants')
-      .select(['id', 'interactionId', 'handle'])
+      .select(['id', 'interactionId', 'handle', 'normalizedHandle'])
       .where('personId', 'is', null)
       .where((eb) =>
         eb.or([
@@ -219,6 +220,7 @@ export async function planUnresolvedParticipantRelink(
           handle: row.handle,
           normalized: entry.normalized,
           rawHandle: entry.raw,
+          isCanonical: row.normalizedHandle === entry.normalized,
         })
       }
     }
@@ -253,6 +255,7 @@ export async function planUnresolvedParticipantRelink(
         handle: row.handle,
         normalized: entry.normalized,
         rawHandle: entry.raw,
+        isCanonical: true,
       })
     }
 
@@ -294,6 +297,7 @@ export async function planUnresolvedParticipantRelink(
         handle: row.handle,
         normalized: entry.normalized,
         rawHandle: entry.raw,
+        isCanonical: false,
       })
     }
   }
@@ -328,8 +332,15 @@ export async function planUnresolvedParticipantRelink(
       continue
     }
 
-    const [keep, ...duplicates] = rows
+    // Prefer an already-canonical row as survivor so updating `normalizedHandle`
+    // can never collide with a sibling canonical row on `idx_interaction_participants_handle_role`.
+    const keepIndex = Math.max(
+      0,
+      rows.findIndex((row) => row.isCanonical),
+    )
+    const keep = rows[keepIndex]
     if (!keep) continue
+    const duplicates = rows.filter((_, index) => index !== keepIndex)
     const nextHandle = trimToNull(keep.handle) ?? keep.rawHandle
     statements.push(
       db
@@ -349,7 +360,16 @@ export async function planUnresolvedParticipantRelink(
         db
           .deleteFrom('interactionParticipants')
           .where('id', '=', dup.id)
-          .where('personId', 'is', null),
+          .where('personId', 'is', null)
+          .where((eb) =>
+            eb.exists(
+              db
+                .selectFrom('interactionParticipants')
+                .select('id')
+                .where('id', '=', keep.id)
+                .where('personId', '=', personId),
+            ),
+          ),
       )
       mergedRows += 1
     }
