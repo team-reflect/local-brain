@@ -1,9 +1,8 @@
 import { sql, type Compilable } from 'kysely'
 import { db, dbForDatabase } from '../../db/client'
-import { batch } from '../../db/commands'
 import type { DatabaseIdentity } from '../../db/identity'
+import { nowIso } from '../../db/time'
 import { isValidEmail, normalizeEmail, normalizePhone, trimToNull } from '../../text/normalize'
-import { recomputeRelationshipIntelligence } from '../relationships/recompute'
 
 /** Handles to retroactively match against unresolved `interaction_participants`. */
 export interface RelinkParticipantsInput {
@@ -11,8 +10,9 @@ export interface RelinkParticipantsInput {
   phones?: readonly (string | null | undefined)[]
 }
 
-/** Counts of unresolved participant rows linked or deduplicated. */
-export interface RelinkParticipantsResult {
+/** Planned SQL statements and counts for unresolved participant relinking. */
+export interface PlannedParticipantRelink {
+  statements: Compilable[]
   updatedRows: number
   mergedRows: number
 }
@@ -31,6 +31,20 @@ interface MatchedParticipantRow {
   rawHandle: string
 }
 
+const SQLITE_IN_CHUNK_SIZE = 400
+
+/**
+ * Only treat strings containing no letters and only phone punctuation + digits
+ * (plus optional surrounding quotes from legacy imports) as phone-shaped so
+ * alphanumeric account IDs containing digits never collide with phone numbers.
+ */
+function isPhoneShaped(raw: string | null | undefined): boolean {
+  if (!raw) return false
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) return false
+  return /^['"\s+()\-./0-9]+$/.test(trimmed) && normalizePhone(trimmed) !== null
+}
+
 function collectHandles(input: RelinkParticipantsInput): NormalizedHandleEntry[] {
   const entries: NormalizedHandleEntry[] = []
   const seen = new Set<string>()
@@ -47,7 +61,7 @@ function collectHandles(input: RelinkParticipantsInput): NormalizedHandleEntry[]
 
   for (const rawPhone of input.phones ?? []) {
     const trimmed = trimToNull(rawPhone)
-    const normalized = normalizePhone(trimmed)
+    const normalized = isPhoneShaped(trimmed) ? normalizePhone(trimmed) : null
     if (!trimmed || !normalized) continue
     const key = `phone:${normalized}`
     if (seen.has(key)) continue
@@ -108,26 +122,69 @@ async function isPhoneOwnedByOther(
     .where('id', '!=', personId)
     .where('primaryPhone', 'is not', null)
     .execute()
-  return otherPrimaryPhones.some((row) => normalizePhone(row.primaryPhone) === normalizedPhone)
+  return otherPrimaryPhones.some(
+    (row) => isPhoneShaped(row.primaryPhone) && normalizePhone(row.primaryPhone) === normalizedPhone,
+  )
+}
+
+async function findAlreadyLinkedInteractions(
+  readDb: ReturnType<typeof dbForDatabase>,
+  personId: string,
+  interactionIds: readonly string[],
+): Promise<Set<string>> {
+  const linked = new Set<string>()
+  for (let start = 0; start < interactionIds.length; start += SQLITE_IN_CHUNK_SIZE) {
+    const chunk = interactionIds.slice(start, start + SQLITE_IN_CHUNK_SIZE)
+    const rows = await readDb
+      .selectFrom('interactionParticipants')
+      .select('interactionId')
+      .where('personId', '=', personId)
+      .where('interactionId', 'in', chunk)
+      .execute()
+    for (const row of rows) {
+      linked.add(row.interactionId)
+    }
+  }
+  return linked
+}
+
+function recomputePersonRecencyStatement(personId: string, asOf: string): Compilable {
+  return db
+    .updateTable('people')
+    .set({
+      lastInteractionAt: sql<string | null>`(
+        SELECT MAX(i.occurred_at)
+        FROM interactions i
+        JOIN interaction_participants ip ON ip.interaction_id = i.id
+        WHERE ip.person_id = people.id
+          AND i.archived_at IS NULL
+          AND i.occurred_at IS NOT NULL
+          AND i.occurred_at <= ${asOf}
+      )`,
+      updatedAt: asOf,
+    })
+    .where('id', '=', personId)
+    .where('isSelf', '=', 0)
+    .where('archivedAt', 'is', null)
 }
 
 /**
- * Retroactively link unresolved (`person_id IS NULL`) `interaction_participants`
- * rows matching a person's email or phone handles, then recompute
- * `people.last_interaction_at` when any rows were linked.
+ * Plan statements that retroactively link unresolved (`person_id IS NULL`)
+ * `interaction_participants` rows matching a person's email or phone handles
+ * and refresh `people.last_interaction_at` inside the caller's atomic batch.
  *
- * Mirrors the Rust CLI `relink_participants_for_handle` helper: skips any
- * handle already owned by another active person, deduplicates multiple
- * unresolved rows for the same interaction, and never steals rows already
- * linked to another person.
+ * Mirrors the Rust CLI `relink_participants_for_handle` helper: skips handles
+ * owned by another active person, guards every mutation with `person_id IS NULL`,
+ * deduplicates multiple unresolved rows per interaction, and never steals rows
+ * already linked to another person.
  */
-export async function relinkUnresolvedParticipantsForPerson(
+export async function planUnresolvedParticipantRelink(
   personId: string,
   input: RelinkParticipantsInput,
   identity: DatabaseIdentity,
-): Promise<RelinkParticipantsResult> {
+): Promise<PlannedParticipantRelink> {
   const handles = collectHandles(input)
-  if (handles.length === 0) return { updatedRows: 0, mergedRows: 0 }
+  if (handles.length === 0) return { statements: [], updatedRows: 0, mergedRows: 0 }
 
   const readDb = dbForDatabase(identity)
   const matchedByRowId = new Map<string, MatchedParticipantRow>()
@@ -141,7 +198,15 @@ export async function relinkUnresolvedParticipantsForPerson(
       .selectFrom('interactionParticipants')
       .select(['id', 'interactionId', 'handle'])
       .where('personId', 'is', null)
-      .where('normalizedHandle', '=', entry.normalized)
+      .where((eb) =>
+        eb.or([
+          eb('normalizedHandle', '=', entry.normalized),
+          eb.and([
+            eb('normalizedHandle', 'is', null),
+            sql<boolean>`lower(trim(handle)) = ${entry.normalized}`,
+          ]),
+        ]),
+      )
       .orderBy('interactionId')
       .orderBy('createdAt')
       .orderBy('id')
@@ -167,18 +232,59 @@ export async function relinkUnresolvedParticipantsForPerson(
 
   if (ownedPhones.length > 0) {
     const phoneByNormalized = new Map(ownedPhones.map((entry) => [entry.normalized, entry]))
-    const candidateRows = await readDb
+    const normalizedPhones = [...phoneByNormalized.keys()]
+
+    // 1. Direct indexed match on already-normalized digit handles.
+    const exactRows = await readDb
       .selectFrom('interactionParticipants')
       .select(['id', 'interactionId', 'handle', 'normalizedHandle'])
       .where('personId', 'is', null)
-      .where('normalizedHandle', 'is not', null)
-      .where('normalizedHandle', 'not like', '%@%')
+      .where('normalizedHandle', 'in', normalizedPhones)
       .orderBy('interactionId')
       .orderBy('createdAt')
       .orderBy('id')
       .execute()
-    for (const row of candidateRows) {
-      const normalized = normalizePhone(row.normalizedHandle)
+    for (const row of exactRows) {
+      const entry = row.normalizedHandle ? phoneByNormalized.get(row.normalizedHandle) : undefined
+      if (!entry || matchedByRowId.has(row.id)) continue
+      matchedByRowId.set(row.id, {
+        id: row.id,
+        interactionId: row.interactionId,
+        handle: row.handle,
+        normalized: entry.normalized,
+        rawHandle: entry.raw,
+      })
+    }
+
+    // 2. Fallback scan restricted to legacy non-digit formatted phone handles or
+    //    rows whose normalized_handle is NULL (never transferring normalized
+    //    unrelated phones or emails into JavaScript).
+    const legacyRows = await readDb
+      .selectFrom('interactionParticipants')
+      .select(['id', 'interactionId', 'handle', 'normalizedHandle'])
+      .where('personId', 'is', null)
+      .where((eb) =>
+        eb.or([
+          eb.and([
+            eb('normalizedHandle', 'is not', null),
+            eb('normalizedHandle', 'not like', '%@%'),
+            sql<boolean>`normalized_handle GLOB '*[^0-9]*'`,
+          ]),
+          eb.and([
+            eb('normalizedHandle', 'is', null),
+            eb('handle', 'is not', null),
+            eb('handle', 'not like', '%@%'),
+          ]),
+        ]),
+      )
+      .orderBy('interactionId')
+      .orderBy('createdAt')
+      .orderBy('id')
+      .execute()
+    for (const row of legacyRows) {
+      const candidate = row.normalizedHandle ?? row.handle
+      if (!isPhoneShaped(candidate)) continue
+      const normalized = normalizePhone(candidate)
       if (!normalized) continue
       const entry = phoneByNormalized.get(normalized)
       if (!entry || matchedByRowId.has(row.id)) continue
@@ -192,7 +298,7 @@ export async function relinkUnresolvedParticipantsForPerson(
     }
   }
 
-  if (matchedByRowId.size === 0) return { updatedRows: 0, mergedRows: 0 }
+  if (matchedByRowId.size === 0) return { statements: [], updatedRows: 0, mergedRows: 0 }
 
   const byInteraction = new Map<string, MatchedParticipantRow[]>()
   for (const row of matchedByRowId.values()) {
@@ -202,13 +308,7 @@ export async function relinkUnresolvedParticipantsForPerson(
   }
 
   const interactionIds = [...byInteraction.keys()]
-  const alreadyLinkedRows = await readDb
-    .selectFrom('interactionParticipants')
-    .select('interactionId')
-    .where('personId', '=', personId)
-    .where('interactionId', 'in', interactionIds)
-    .execute()
-  const alreadyLinked = new Set(alreadyLinkedRows.map((row) => row.interactionId))
+  const alreadyLinked = await findAlreadyLinkedInteractions(readDb, personId, interactionIds)
 
   const statements: Compilable[] = []
   let updatedRows = 0
@@ -217,7 +317,12 @@ export async function relinkUnresolvedParticipantsForPerson(
   for (const [interactionId, rows] of byInteraction) {
     if (alreadyLinked.has(interactionId)) {
       for (const row of rows) {
-        statements.push(db.deleteFrom('interactionParticipants').where('id', '=', row.id))
+        statements.push(
+          db
+            .deleteFrom('interactionParticipants')
+            .where('id', '=', row.id)
+            .where('personId', 'is', null),
+        )
         mergedRows += 1
       }
       continue
@@ -234,22 +339,25 @@ export async function relinkUnresolvedParticipantsForPerson(
           handle: nextHandle,
           normalizedHandle: keep.normalized,
         })
-        .where('id', '=', keep.id),
+        .where('id', '=', keep.id)
+        .where('personId', 'is', null),
     )
     updatedRows += 1
 
     for (const dup of duplicates) {
-      statements.push(db.deleteFrom('interactionParticipants').where('id', '=', dup.id))
+      statements.push(
+        db
+          .deleteFrom('interactionParticipants')
+          .where('id', '=', dup.id)
+          .where('personId', 'is', null),
+      )
       mergedRows += 1
     }
   }
 
-  if (statements.length > 0) {
-    await batch(statements, identity)
-  }
   if (updatedRows > 0) {
-    await recomputeRelationshipIntelligence(personId, { databaseIdentity: identity })
+    statements.push(recomputePersonRecencyStatement(personId, nowIso()))
   }
 
-  return { updatedRows, mergedRows }
+  return { statements, updatedRows, mergedRows }
 }
