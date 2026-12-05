@@ -49,7 +49,9 @@ export function sortActiveProjectTasks(
     const bSched = b.scheduledFor?.slice(0, 10) ?? null
     if (aSched !== bSched) return aSched ? (bSched ? aSched.localeCompare(bSched) : -1) : 1
     const prioDiff = (b.priority ?? -1) - (a.priority ?? -1)
-    return prioDiff !== 0 ? prioDiff : a.title.localeCompare(b.title)
+    if (prioDiff !== 0) return prioDiff
+    const titleDiff = a.title.localeCompare(b.title)
+    return titleDiff !== 0 ? titleDiff : a.id.localeCompare(b.id)
   })
 }
 

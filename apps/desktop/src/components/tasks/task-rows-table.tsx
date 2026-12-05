@@ -16,6 +16,7 @@ import { cn } from '../../lib/utils'
 import { StatusBadge } from '../badge'
 import { Button } from '../button'
 import { TaskCompletionControl } from '../task-completion-control'
+import type { CompletingTaskSnapshot } from '../task-completion-feedback'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -38,6 +39,7 @@ export interface TaskRowsTableProps {
   today: string
   projectNamesById: ReadonlyMap<string, string>
   completingIds?: ReadonlySet<string> | undefined
+  completingSnapshots?: ReadonlyMap<string, CompletingTaskSnapshot> | undefined
   exitOnComplete?: boolean | undefined
   showStatusColumn: boolean
   dateColumnMode: 'due' | 'updated'
@@ -60,6 +62,7 @@ export function TaskRowsTable({
   today,
   projectNamesById,
   completingIds,
+  completingSnapshots,
   exitOnComplete = false,
   showStatusColumn,
   dateColumnMode,
@@ -89,12 +92,14 @@ export function TaskRowsTable({
         {tasks.map((task) => {
           const isCompleting = Boolean(completingIds?.has(task.id))
           const isTerminal = isTerminalTaskStatus(task.status) || isCompleting
+          const isExiting = isCompleting && exitOnComplete
+          const displayedUpdatedAt = completingSnapshots?.get(task.id)?.updatedAt ?? task.updatedAt
           const projectName =
             task.projectName ??
             (task.projectId ? (projectNamesById.get(task.projectId) ?? null) : null)
           const projectColor = projectName ? getProjectColor(projectName) : null
           const notePreview = firstLinePreview(task.description)
-          const due = formatRelativeDueDate(task.dueAt, today, isTerminal)
+          const due = formatRelativeDueDate(task.dueAt, today, isTerminal && !isExiting)
 
           return (
             <tr
@@ -187,7 +192,7 @@ export function TaskRowsTable({
               >
                 {dateColumnMode === 'updated' ? (
                   <span className="tabular-nums font-mono text-[11px] text-muted-foreground">
-                    {task.updatedAt.slice(0, 10)}
+                    {displayedUpdatedAt.slice(0, 10)}
                   </span>
                 ) : due ? (
                   <span
@@ -214,7 +219,7 @@ export function TaskRowsTable({
                 onClick={(event) => event.stopPropagation()}
               >
                 <div className="flex items-center justify-end gap-0.5 opacity-60 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-                  {!isTerminal ? (
+                  {!isTerminal || isExiting ? (
                     <>
                       <Button
                         variant="ghost"
@@ -222,7 +227,7 @@ export function TaskRowsTable({
                         className="h-7 gap-1 px-1.5 font-mono text-[11px] text-muted-foreground hover:text-foreground"
                         aria-label={`Snooze ${task.title} +7d`}
                         title="Snooze +7d"
-                        disabled={actionPending}
+                        disabled={actionPending || isExiting}
                         onClick={() => onSnooze(task)}
                       >
                         <CalendarPlus aria-hidden className="size-3.5" />
@@ -234,7 +239,7 @@ export function TaskRowsTable({
                         className="size-7 px-0 text-muted-foreground hover:text-destructive"
                         aria-label={`Cancel ${task.title}`}
                         title="Cancel task"
-                        disabled={actionPending}
+                        disabled={actionPending || isExiting}
                         onClick={() => onSetStatus(task.id, 'cancelled')}
                       >
                         <XCircle aria-hidden className="size-3.5" />

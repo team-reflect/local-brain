@@ -199,3 +199,71 @@ export function TaskCompletionFeedback(): ReactNode {
 export function useTaskCompletionFeedback(): TaskCompletionFeedbackContextValue | null {
   return useContext(TaskCompletionFeedbackContext)
 }
+
+/**
+ * Reorder `items` to match `stableIds` while any displayed item is completing,
+ * ensuring checked-off rows never jump or change list order before exiting.
+ */
+export function pinCompletingOrder<T extends { id: string }>(
+  items: readonly T[],
+  stableIds: readonly string[],
+  completingIds?: ReadonlySet<string>,
+): T[] {
+  if (!completingIds || completingIds.size === 0 || stableIds.length === 0) {
+    return [...items]
+  }
+  const hasCompleting = items.some((item) => completingIds.has(item.id))
+  if (!hasCompleting) return [...items]
+
+  const byId = new Map<string, T>()
+  for (const item of items) byId.set(item.id, item)
+
+  const ordered: T[] = []
+  const placed = new Set<string>()
+  for (const id of stableIds) {
+    const item = byId.get(id)
+    if (!item) continue
+    ordered.push(item)
+    placed.add(id)
+  }
+  for (const item of items) {
+    if (!placed.has(item.id)) {
+      ordered.push(item)
+    }
+  }
+  return ordered
+}
+
+/**
+ * Freeze a task list's rendered row order while any visible row is in its
+ * completion linger window so optimistic updates or refetches never cause
+ * completing rows to jump before exiting.
+ */
+export function usePinnedCompletingOrder<T extends { id: string }>(
+  items: readonly T[],
+  completingIds?: ReadonlySet<string>,
+): readonly T[] {
+  const hasCompleting = Boolean(
+    completingIds && completingIds.size > 0 && items.some((item) => completingIds.has(item.id)),
+  )
+  const [stableIds, setStableIds] = useState<readonly string[]>(() => items.map((item) => item.id))
+
+  useEffect(() => {
+    if (hasCompleting) return
+    const nextIds = items.map((item) => item.id)
+    setStableIds((current) => {
+      if (
+        current.length === nextIds.length &&
+        current.every((id, index) => id === nextIds[index])
+      ) {
+        return current
+      }
+      return nextIds
+    })
+  }, [hasCompleting, items])
+
+  return useMemo(
+    () => (hasCompleting ? pinCompletingOrder(items, stableIds, completingIds) : items),
+    [completingIds, hasCompleting, items, stableIds],
+  )
+}

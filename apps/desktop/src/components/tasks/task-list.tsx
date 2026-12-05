@@ -30,12 +30,14 @@ function TaskMetadata({
   task,
   today,
   dimmed = false,
+  preserveActive = false,
 }: {
   task: TaskListItem
   today: string
   dimmed?: boolean
+  preserveActive?: boolean
 }): ReactNode {
-  const completed = isTerminalTaskStatus(task.status)
+  const completed = isTerminalTaskStatus(task.status) && !preserveActive
   const due = formatRelativeDueDate(task.dueAt, today, completed)
   const scheduledDate = task.scheduledFor?.slice(0, 10) ?? null
 
@@ -64,7 +66,7 @@ function TaskMetadata({
           Scheduled {scheduledDate}
         </span>
       ) : null}
-      {task.status !== 'open' ? <StatusBadge status={task.status} /> : null}
+      {task.status !== 'open' && !preserveActive ? <StatusBadge status={task.status} /> : null}
     </span>
   )
 }
@@ -155,7 +157,12 @@ export function TaskList<T extends TaskListItem>({
                   {task.title}
                 </span>
               </span>
-              <TaskMetadata task={task} today={today} dimmed={isCompleting} />
+              <TaskMetadata
+                task={task}
+                today={today}
+                dimmed={isCompleting}
+                preserveActive={isCompleting && exitOnComplete}
+              />
             </button>
             {onUnlink ? (
               <button

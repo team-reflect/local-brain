@@ -17,6 +17,7 @@ import { QueryError } from '../components/query-error'
 import {
   TaskCompletionFeedback,
   TaskCompletionFeedbackProvider,
+  usePinnedCompletingOrder,
   useTaskCompletionFeedback,
 } from '../components/task-completion-feedback'
 import { TaskCreateDialog } from '../components/task-create-dialog'
@@ -47,6 +48,7 @@ import {
 
 const STALE_CANCEL_REASON = 'Cleared stale backlog (>30d)'
 const SNOOZE_DAYS = 7
+const EMPTY_TASKS: readonly Task[] = []
 
 /** The Tasks surface: high-signal triage, smart active bucketing, and slide-over inspection. */
 export function TasksSurface({ initialView }: { initialView?: TaskRouteView | undefined }): ReactNode {
@@ -140,6 +142,12 @@ function TasksSurfaceContent({ initialView }: { initialView?: TaskRouteView | un
     [completingSnapshots, today, view, visibleTasks],
   )
 
+  const pinnedDueSoon = usePinnedCompletingOrder(activeBuckets?.dueSoon ?? EMPTY_TASKS, completingIds)
+  const pinnedUpcoming = usePinnedCompletingOrder(activeBuckets?.upcoming ?? EMPTY_TASKS, completingIds)
+  const pinnedNoDueDate = usePinnedCompletingOrder(activeBuckets?.noDueDate ?? EMPTY_TASKS, completingIds)
+  const pinnedOverdue = usePinnedCompletingOrder(activeBuckets?.overdue ?? EMPTY_TASKS, completingIds)
+  const pinnedVisibleTasks = usePinnedCompletingOrder(visibleTasks, completingIds)
+
   const overdueCount =
     activeBuckets && completingIds && completingIds.size > 0
       ? activeBuckets.overdue.filter((task) => !completingIds.has(task.id)).length
@@ -171,6 +179,7 @@ function TasksSurfaceContent({ initialView }: { initialView?: TaskRouteView | un
     today,
     projectNamesById,
     completingIds,
+    completingSnapshots,
     exitOnComplete: isExitingView,
     actionPending: setStatus.isPending || snoozeTask.isPending,
     onOpenTask: (task: Task) => openInspector({ kind: 'task', id: task.id }),
@@ -242,16 +251,16 @@ function TasksSurfaceContent({ initialView }: { initialView?: TaskRouteView | un
           {tasks.isError ? (
             <QueryError title="Could not refresh tasks" error={tasks.error} onRetry={() => void tasks.refetch()} />
           ) : null}
-          {activeBuckets.dueSoon.length > 0 ? (
-            <TaskBucketSection title="Due Soon & This Week" tasks={activeBuckets.dueSoon} showStatusColumn={false} dateColumnMode="due" {...sharedTableProps} />
+          {pinnedDueSoon.length > 0 ? (
+            <TaskBucketSection title="Due Soon & This Week" tasks={pinnedDueSoon} showStatusColumn={false} dateColumnMode="due" {...sharedTableProps} />
           ) : null}
-          {activeBuckets.upcoming.length > 0 ? (
-            <TaskBucketSection title="Upcoming" tasks={activeBuckets.upcoming} showStatusColumn={false} dateColumnMode="due" {...sharedTableProps} />
+          {pinnedUpcoming.length > 0 ? (
+            <TaskBucketSection title="Upcoming" tasks={pinnedUpcoming} showStatusColumn={false} dateColumnMode="due" {...sharedTableProps} />
           ) : null}
-          {activeBuckets.noDueDate.length > 0 ? (
-            <TaskBucketSection title="No Due Date" tasks={activeBuckets.noDueDate} showStatusColumn={false} dateColumnMode="due" {...sharedTableProps} />
+          {pinnedNoDueDate.length > 0 ? (
+            <TaskBucketSection title="No Due Date" tasks={pinnedNoDueDate} showStatusColumn={false} dateColumnMode="due" {...sharedTableProps} />
           ) : null}
-          {activeBuckets.overdue.length > 0 ? (
+          {pinnedOverdue.length > 0 ? (
             <TaskBucketSection
               title={`Overdue Backlog (${overdueCount})`}
               tone="danger"
@@ -267,7 +276,7 @@ function TasksSurfaceContent({ initialView }: { initialView?: TaskRouteView | un
                   Triage stale
                 </button>
               )}
-              tasks={activeBuckets.overdue}
+              tasks={pinnedOverdue}
               showStatusColumn={false}
               dateColumnMode="due"
               {...sharedTableProps}
@@ -281,7 +290,7 @@ function TasksSurfaceContent({ initialView }: { initialView?: TaskRouteView | un
           ) : null}
           <div className="min-h-0 flex-1 overflow-auto overscroll-contain">
             <TaskRowsTable
-              tasks={visibleTasks}
+              tasks={pinnedVisibleTasks}
               showStatusColumn={view === 'all'}
               dateColumnMode={view === 'stale' ? 'updated' : 'due'}
               {...sharedTableProps}

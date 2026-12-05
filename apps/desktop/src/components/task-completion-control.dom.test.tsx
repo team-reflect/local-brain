@@ -15,6 +15,7 @@ import { installFakeBridge, renderWithProviders } from '../test/utils'
 import { TaskCompletionControl } from './task-completion-control'
 import {
   COMPLETION_EXIT_LINGER_MS,
+  pinCompletingOrder,
   TaskCompletionFeedback,
   TaskCompletionFeedbackProvider,
   useTaskCompletionFeedback,
@@ -400,5 +401,30 @@ describe('TaskCompletionControl motion, spinner, rollback, and sound', () => {
       </TaskCompletionFeedbackProvider>,
     )
     expect(screen.getByRole('button', { name: '+1 more active task' })).toBeDefined()
+  })
+
+  it('pins completing items in their pre-completion slots even when incoming items reorder', () => {
+    const a = { id: 'a' }
+    const b = { id: 'b' }
+    const c = { id: 'c' }
+    const d = { id: 'd' }
+    const e = { id: 'e' }
+
+    // Worst-case jump: completing item 'c' arrives at index 0 ahead of 'a' and 'b'.
+    expect(
+      pinCompletingOrder([c, a, b, d], ['a', 'b', 'c', 'd'], new Set(['c'])).map((item) => item.id),
+    ).toEqual(['a', 'b', 'c', 'd'])
+
+    // Rapid second completion ('a' + 'c') keeps all surviving items pinned and appends newcomers at the end.
+    expect(
+      pinCompletingOrder([c, a, d, b, e], ['a', 'b', 'c', 'd'], new Set(['a', 'c'])).map(
+        (item) => item.id,
+      ),
+    ).toEqual(['a', 'b', 'c', 'd', 'e'])
+
+    // Once no visible item is completing, incoming sorted order takes effect immediately.
+    expect(
+      pinCompletingOrder([d, b, a], ['a', 'b', 'c', 'd'], new Set(['c'])).map((item) => item.id),
+    ).toEqual(['d', 'b', 'a'])
   })
 })

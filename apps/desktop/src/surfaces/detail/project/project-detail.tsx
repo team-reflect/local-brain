@@ -8,6 +8,7 @@ import { MemoryList } from '../../../components/memory-list'
 import {
   TaskCompletionFeedback,
   TaskCompletionFeedbackProvider,
+  usePinnedCompletingOrder,
   useTaskCompletionFeedback,
 } from '../../../components/task-completion-feedback'
 import { TaskCreateDialog } from '../../../components/task-create-dialog'
@@ -100,6 +101,8 @@ function ProjectDetailContent({ id }: { id: string }): ReactNode {
     }
   }, [completingStatuses, links.data?.interactions, links.data?.tasks, sessionActiveIds, today])
 
+  const pinnedActiveTasks = usePinnedCompletingOrder(activeTasks, completingIds)
+
   const people = links.data?.people ?? []
   const organizations = links.data?.organizations ?? []
   const documents = links.data?.documents ?? []
@@ -129,7 +132,7 @@ function ProjectDetailContent({ id }: { id: string }): ReactNode {
           >
             <div className="flex min-w-0 flex-col gap-6">
               <ProjectActiveTasksCard
-                tasks={activeTasks}
+                tasks={pinnedActiveTasks}
                 today={today}
                 referenceYear={referenceYear}
                 completingIds={completingIds}

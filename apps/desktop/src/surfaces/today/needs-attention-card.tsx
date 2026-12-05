@@ -82,7 +82,7 @@ export function NeedsAttentionCard(props: NeedsAttentionCardProps): ReactNode {
                 const isCompleting = Boolean(props.completingIds?.has(task.id))
                 const isCompleted = task.status === 'done' || isCompleting
                 const projectName = resolveProjectName(task, props.projectNames)
-                const due = formatRelativeDueDate(task.dueAt, props.today, isCompleted)
+                const due = formatRelativeDueDate(task.dueAt, props.today, isCompleted && !isCompleting)
                 return (
                   <li
                     key={task.id}
