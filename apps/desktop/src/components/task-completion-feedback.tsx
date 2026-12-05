@@ -238,32 +238,44 @@ export function pinCompletingOrder<T extends { id: string }>(
  * Freeze a task list's rendered row order while any visible row is in its
  * completion linger window so optimistic updates or refetches never cause
  * completing rows to jump before exiting.
+ *
+ * Pass `resetKey` when the list's identity or filter criteria can change
+ * (for example, Tasks view or project filter) so the new list starts in its
+ * own sorted order instead of inheriting the previous view's snapshot.
  */
 export function usePinnedCompletingOrder<T extends { id: string }>(
   items: readonly T[],
   completingIds?: ReadonlySet<string>,
+  resetKey?: string,
 ): readonly T[] {
   const hasCompleting = Boolean(
     completingIds && completingIds.size > 0 && items.some((item) => completingIds.has(item.id)),
   )
-  const [stableIds, setStableIds] = useState<readonly string[]>(() => items.map((item) => item.id))
+  const [snapshot, setSnapshot] = useState<{
+    key: string | undefined
+    ids: readonly string[]
+  }>(() => ({ key: resetKey, ids: items.map((item) => item.id) }))
+
+  const sameScope = snapshot.key === resetKey
+  const ordered = useMemo(
+    () =>
+      hasCompleting && sameScope ? pinCompletingOrder(items, snapshot.ids, completingIds) : items,
+    [completingIds, hasCompleting, items, sameScope, snapshot.ids],
+  )
 
   useEffect(() => {
-    if (hasCompleting) return
-    const nextIds = items.map((item) => item.id)
-    setStableIds((current) => {
+    const nextIds = ordered.map((item) => item.id)
+    setSnapshot((current) => {
       if (
-        current.length === nextIds.length &&
-        current.every((id, index) => id === nextIds[index])
+        current.key === resetKey &&
+        current.ids.length === nextIds.length &&
+        current.ids.every((id, index) => id === nextIds[index])
       ) {
         return current
       }
-      return nextIds
+      return { key: resetKey, ids: nextIds }
     })
-  }, [hasCompleting, items])
+  }, [ordered, resetKey])
 
-  return useMemo(
-    () => (hasCompleting ? pinCompletingOrder(items, stableIds, completingIds) : items),
-    [completingIds, hasCompleting, items, stableIds],
-  )
+  return ordered
 }

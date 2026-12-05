@@ -142,11 +142,28 @@ function TasksSurfaceContent({ initialView }: { initialView?: TaskRouteView | un
     [completingSnapshots, today, view, visibleTasks],
   )
 
-  const pinnedDueSoon = usePinnedCompletingOrder(activeBuckets?.dueSoon ?? EMPTY_TASKS, completingIds)
-  const pinnedUpcoming = usePinnedCompletingOrder(activeBuckets?.upcoming ?? EMPTY_TASKS, completingIds)
-  const pinnedNoDueDate = usePinnedCompletingOrder(activeBuckets?.noDueDate ?? EMPTY_TASKS, completingIds)
-  const pinnedOverdue = usePinnedCompletingOrder(activeBuckets?.overdue ?? EMPTY_TASKS, completingIds)
-  const pinnedVisibleTasks = usePinnedCompletingOrder(visibleTasks, completingIds)
+  const pinScope = `${view}:${projectFilter}`
+  const pinnedDueSoon = usePinnedCompletingOrder(
+    activeBuckets?.dueSoon ?? EMPTY_TASKS,
+    completingIds,
+    pinScope,
+  )
+  const pinnedUpcoming = usePinnedCompletingOrder(
+    activeBuckets?.upcoming ?? EMPTY_TASKS,
+    completingIds,
+    pinScope,
+  )
+  const pinnedNoDueDate = usePinnedCompletingOrder(
+    activeBuckets?.noDueDate ?? EMPTY_TASKS,
+    completingIds,
+    pinScope,
+  )
+  const pinnedOverdue = usePinnedCompletingOrder(
+    activeBuckets?.overdue ?? EMPTY_TASKS,
+    completingIds,
+    pinScope,
+  )
+  const pinnedVisibleTasks = usePinnedCompletingOrder(visibleTasks, completingIds, pinScope)
 
   const overdueCount =
     activeBuckets && completingIds && completingIds.size > 0
