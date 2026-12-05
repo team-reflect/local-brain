@@ -209,10 +209,13 @@ durable, high-signal intelligence — avoid noisy or speculative entries:
 - **Explicit relationships (friend graph enrichment):** Actively mine newly
   ingested emails, meeting notes, and messages for explicit relationship cues:
   - Warm intros (`"introducing you to"`, `"cc'ing"`, `"connect you with"`,
-    `"met through"`) → `--kind introduced_by` (`--from <introduced-person> --to <introducer>` or `--from self --to <introducer>` as evidenced).
-  - Close social, family, or founding ties (`close_friend`, `friend`, `spouse`,
-    `partner`, `family`, `cofounder`, `classmate`, `neighbor`) and advisory/reporting
-    roles (`advisor`, `investor`, `mentor`, `reports_to`, `colleague`, `former_coworker`).
+    `"met through"`) → `--kind introduced_by` with `--from <introduced-person> --to <introducer>` (e.g., if Bob introduced Alice to you, record `--from "Alice" --to "Bob" --kind introduced_by`).
+  - Advisory, investing, mentoring, and reporting roles (all directed):
+    `advisor` (`--from <advisor> --to <advisee>`), `investor` (`--from <investor> --to <founder>`),
+    `mentor` (`--from <mentor> --to <mentee>`), `reports_to` (`--from <subordinate> --to <manager>`).
+  - Close social, family, or founding ties (undirected): `close_friend`, `friend`,
+    `spouse`, `partner`, `family`, `cofounder`, `colleague`, `former_coworker`,
+    `classmate`, `neighbor`.
   - Record each confirmed link with `--evidence` pointing to the supporting
     interaction or document quote (never fabricate relationships from a single
     cold/broadcast thread):

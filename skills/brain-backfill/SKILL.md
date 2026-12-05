@@ -648,11 +648,13 @@ For each confident enrichment:
 - update summaries, headlines, relationship facts, contact handles, tags,
   organization affiliations, and public-profile facts through the CLI;
 - record explicit person-to-person connections (`brain add relationship ...
-  --evidence ...`) whenever correspondence, notes, or transcripts confirm
-  close friends, family, cofounders, colleagues, advisors, investors, mentors,
-  or warm introducers (`introduced_by`) — prioritize recurring 1:1/small-group
-  participants and intro threads so warm-intro pathfinding (`brain intro`)
-  has high-signal explicit ties;
+  --evidence ...`) whenever correspondence, notes, extracted facts, or transcripts
+  confirm close friends, family, cofounders, colleagues, advisors, investors,
+  mentors, or warm introducers (`introduced_by`) — high-yield discovery queries
+  include existing relationship/CRM notes and `extracted_facts`, `"<>"` / `"intro"`
+  email subjects, `"cofounder"`, `"advisor"`, `"investor"`, and family terms
+  (`"wife"`, `"husband"`, `"partner"`, `"brother"`, `"sister"`, `"mother"`), using
+  the directed conventions in `skills/brain/SKILL.md`;
 - store small public/manual evidence documents when the claim comes from outside
   already-imported source records;
 - finalize new evidence documents with narrow waivers when they are pure

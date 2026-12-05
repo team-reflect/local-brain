@@ -493,6 +493,8 @@ impl UnlinkArgs {
             left: &self.left,
             right: &self.right,
             reason: &self.reason,
+            kind: self.kind.as_deref(),
+            relationship_id: self.relationship_id.as_deref(),
         }
     }
 }

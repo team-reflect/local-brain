@@ -181,6 +181,12 @@ pub struct UnlinkArgs {
     pub right: String,
     #[arg(long)]
     pub reason: String,
+    /// Optional relationship kind to disambiguate when unlinking two people with multiple relationships.
+    #[arg(long)]
+    pub kind: Option<String>,
+    /// Optional exact person_relationships.id to disambiguate when unlinking two people.
+    #[arg(long)]
+    pub relationship_id: Option<String>,
 }
 
 #[derive(Parser)]

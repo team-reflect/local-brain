@@ -64,6 +64,63 @@ pub(crate) fn default_strength_for_kind(kind: &str) -> i64 {
     }
 }
 
+/// Validate an ISO calendar date (`YYYY-MM-DD`) including leap-year bounds.
+fn validate_iso_date(raw: &str, flag: &str) -> Result<String, CliError> {
+    let trimmed = raw.trim();
+    let bytes = trimmed.as_bytes();
+    let valid_shape = bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes[0..4].iter().all(u8::is_ascii_digit)
+        && bytes[5..7].iter().all(u8::is_ascii_digit)
+        && bytes[8..10].iter().all(u8::is_ascii_digit);
+    if !valid_shape {
+        return Err(CliError::Runtime(format!(
+            "{flag} must be a valid YYYY-MM-DD date (got '{trimmed}')"
+        )));
+    }
+    let year: u32 = trimmed[0..4].parse().unwrap_or(0);
+    let month: u32 = trimmed[5..7].parse().unwrap_or(0);
+    let day: u32 = trimmed[8..10].parse().unwrap_or(0);
+    let leap = (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400);
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if leap {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    };
+    if day < 1 || day > max_day {
+        return Err(CliError::Runtime(format!(
+            "{flag} must be a valid calendar date in YYYY-MM-DD format (got '{trimmed}')"
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Delete a relationship-owned `evidence_refs` row when no `person_relationships`
+/// row references it anymore.
+pub(crate) fn cleanup_orphan_relationship_evidence(
+    conn: &Connection,
+    evidence_ref_id: &str,
+) -> Result<(), CliError> {
+    conn.execute(
+        "DELETE FROM evidence_refs
+         WHERE id = ?1
+           AND note LIKE 'relationship:%'
+           AND NOT EXISTS (
+             SELECT 1 FROM person_relationships WHERE evidence_ref_id = ?1
+           )",
+        params![evidence_ref_id],
+    )?;
+    Ok(())
+}
+
 fn normalize_direction(raw: Option<&str>, kind: &str) -> Result<&'static str, CliError> {
     match normalize_optional(raw) {
         None => Ok(default_direction_for_kind(kind)),
@@ -316,8 +373,23 @@ fn resolve_evidence_ref_id(
         )));
     };
 
-    let evidence_id = new_id();
     let note = format!("relationship:{kind}:{to_person_id}");
+    if let Some(existing_id) = conn
+        .query_row(
+            "SELECT id FROM evidence_refs
+             WHERE subject_type = 'person'
+               AND subject_id = ?1
+               AND chunk_id = ?2
+               AND note = ?3
+             LIMIT 1",
+            params![from_person_id, &chunk_id, &note],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+    {
+        return Ok(Some(existing_id));
+    }
+    let evidence_id = new_id();
     conn.execute(
         "INSERT INTO evidence_refs (id, subject_type, subject_id, chunk_id, note)
          VALUES (?1, 'person', ?2, ?3, ?4)",
@@ -365,8 +437,21 @@ pub fn add_relationship_value(
     }
 
     let explicit_direction = normalize_optional(args.direction).is_some();
-    let started_on = normalize_optional(args.started_on);
-    let ended_on = normalize_optional(args.ended_on);
+    let started_on = match normalize_optional(args.started_on) {
+        Some(raw) => Some(validate_iso_date(&raw, "--started-on")?),
+        None => None,
+    };
+    let ended_on = match normalize_optional(args.ended_on) {
+        Some(raw) => Some(validate_iso_date(&raw, "--ended-on")?),
+        None => None,
+    };
+    if let (Some(s), Some(e)) = (started_on.as_deref(), ended_on.as_deref()) {
+        if e < s {
+            return Err(CliError::Runtime(format!(
+                "--ended-on ({e}) cannot be earlier than --started-on ({s})"
+            )));
+        }
+    }
     let notes = normalize_optional(args.notes);
 
     let tx = conn.transaction()?;
@@ -386,17 +471,46 @@ pub fn add_relationship_value(
         };
 
     let resolved_source_id = source_id(&tx, args.source_slug)?;
-    let evidence_ref_id =
-        resolve_evidence_ref_id(&tx, args.evidence, &from_person_id, &to_person_id, &kind)?;
 
-    let existing: Option<(String, String, String, String)> = tx
+    struct ExistingRelationshipRow {
+        id: String,
+        from_person_id: String,
+        to_person_id: String,
+        direction: String,
+        strength: Option<i64>,
+        confidence: Option<f64>,
+        started_on: Option<String>,
+        ended_on: Option<String>,
+        notes: Option<String>,
+        evidence_ref_id: Option<String>,
+        source_id: Option<String>,
+    }
+
+    let map_existing = |row: &rusqlite::Row<'_>| -> rusqlite::Result<ExistingRelationshipRow> {
+        Ok(ExistingRelationshipRow {
+            id: row.get(0)?,
+            from_person_id: row.get(1)?,
+            to_person_id: row.get(2)?,
+            direction: row.get(3)?,
+            strength: row.get(4)?,
+            confidence: row.get(5)?,
+            started_on: row.get(6)?,
+            ended_on: row.get(7)?,
+            notes: row.get(8)?,
+            evidence_ref_id: row.get(9)?,
+            source_id: row.get(10)?,
+        })
+    };
+
+    let existing: Option<ExistingRelationshipRow> = tx
         .query_row(
-            "SELECT id, from_person_id, to_person_id, direction
+            "SELECT id, from_person_id, to_person_id, direction, strength, confidence,
+                    started_on, ended_on, notes, evidence_ref_id, source_id
              FROM person_relationships
              WHERE from_person_id = ?1 AND to_person_id = ?2 AND kind = ?3
              LIMIT 1",
             params![&from_person_id, &to_person_id, &kind],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            map_existing,
         )
         .optional()?;
 
@@ -408,7 +522,8 @@ pub fn add_relationship_value(
         Some(row) => Some(row),
         None if direction == "undirected" => tx
             .query_row(
-                "SELECT id, from_person_id, to_person_id, direction
+                "SELECT id, from_person_id, to_person_id, direction, strength, confidence,
+                        started_on, ended_on, notes, evidence_ref_id, source_id
                  FROM person_relationships
                  WHERE from_person_id = ?1
                    AND to_person_id = ?2
@@ -416,7 +531,7 @@ pub fn add_relationship_value(
                    AND direction = 'undirected'
                  LIMIT 1",
                 params![&to_person_id, &from_person_id, &kind],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                map_existing,
             )
             .optional()?,
         None if !explicit_direction => {
@@ -426,7 +541,8 @@ pub fn add_relationship_value(
                 (&resolved_to, &resolved_from)
             };
             tx.query_row(
-                "SELECT id, from_person_id, to_person_id, direction
+                "SELECT id, from_person_id, to_person_id, direction, strength, confidence,
+                        started_on, ended_on, notes, evidence_ref_id, source_id
                  FROM person_relationships
                  WHERE kind = ?3
                    AND direction = 'undirected'
@@ -436,19 +552,19 @@ pub fn add_relationship_value(
                    )
                  LIMIT 1",
                 params![canon_from, canon_to, &kind],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                map_existing,
             )
             .optional()?
         }
         None => None,
     };
 
-    let (id, created) = match existing {
-        Some((id, existing_from, existing_to, existing_direction)) => {
+    let (id, created, updated) = match existing {
+        Some(prev) => {
             let effective_direction = if explicit_direction {
                 direction
             } else {
-                existing_direction.as_str()
+                prev.direction.as_str()
             };
             if effective_direction == "undirected" {
                 if resolved_from <= resolved_to {
@@ -459,40 +575,83 @@ pub fn add_relationship_value(
                     to_person_id = resolved_from;
                 }
             } else if !explicit_direction {
-                from_person_id = existing_from;
-                to_person_id = existing_to;
+                from_person_id = prev.from_person_id.clone();
+                to_person_id = prev.to_person_id.clone();
             }
-            tx.execute(
-                "UPDATE person_relationships
-                 SET from_person_id = ?2,
-                     to_person_id = ?3,
-                     direction = ?4,
-                     strength = COALESCE(?5, strength),
-                     confidence = COALESCE(?6, confidence),
-                     started_on = COALESCE(?7, started_on),
-                     ended_on = COALESCE(?8, ended_on),
-                     notes = COALESCE(?9, notes),
-                     evidence_ref_id = COALESCE(?10, evidence_ref_id),
-                     source_id = COALESCE(?11, source_id),
-                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                 WHERE id = ?1",
-                params![
-                    &id,
-                    &from_person_id,
-                    &to_person_id,
-                    effective_direction,
-                    args.strength,
-                    args.confidence,
-                    started_on.as_deref(),
-                    ended_on.as_deref(),
-                    notes.as_deref(),
-                    evidence_ref_id.as_deref(),
-                    resolved_source_id.as_deref(),
-                ],
-            )?;
-            (id, false)
+            let evidence_ref_id =
+                resolve_evidence_ref_id(&tx, args.evidence, &from_person_id, &to_person_id, &kind)?;
+            let next_strength = args.strength.or(prev.strength);
+            let next_confidence = args.confidence.or(prev.confidence);
+            let next_started_on = started_on.as_deref().or(prev.started_on.as_deref());
+            let next_ended_on = ended_on.as_deref().or(prev.ended_on.as_deref());
+            if let (Some(s), Some(e)) = (next_started_on, next_ended_on) {
+                if e < s {
+                    return Err(CliError::Runtime(format!(
+                        "--ended-on ({e}) cannot be earlier than --started-on ({s})"
+                    )));
+                }
+            }
+            let next_notes = notes.as_deref().or(prev.notes.as_deref());
+            let next_evidence_ref_id = evidence_ref_id
+                .as_deref()
+                .or(prev.evidence_ref_id.as_deref());
+            let next_source_id = resolved_source_id.as_deref().or(prev.source_id.as_deref());
+
+            let unchanged = from_person_id == prev.from_person_id
+                && to_person_id == prev.to_person_id
+                && effective_direction == prev.direction
+                && next_strength == prev.strength
+                && next_confidence == prev.confidence
+                && next_started_on == prev.started_on.as_deref()
+                && next_ended_on == prev.ended_on.as_deref()
+                && next_notes == prev.notes.as_deref()
+                && next_evidence_ref_id == prev.evidence_ref_id.as_deref()
+                && next_source_id == prev.source_id.as_deref();
+
+            if unchanged {
+                (prev.id, false, false)
+            } else {
+                tx.execute(
+                    "UPDATE person_relationships
+                     SET from_person_id = ?2,
+                         to_person_id = ?3,
+                         direction = ?4,
+                         strength = ?5,
+                         confidence = ?6,
+                         started_on = ?7,
+                         ended_on = ?8,
+                         notes = ?9,
+                         evidence_ref_id = ?10,
+                         source_id = ?11,
+                         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                     WHERE id = ?1",
+                    params![
+                        &prev.id,
+                        &from_person_id,
+                        &to_person_id,
+                        effective_direction,
+                        next_strength,
+                        next_confidence,
+                        next_started_on,
+                        next_ended_on,
+                        next_notes,
+                        next_evidence_ref_id,
+                        next_source_id,
+                    ],
+                )?;
+                if let (Some(old_ev), Some(new_ev)) =
+                    (prev.evidence_ref_id.as_deref(), next_evidence_ref_id)
+                {
+                    if old_ev != new_ev {
+                        cleanup_orphan_relationship_evidence(&tx, old_ev)?;
+                    }
+                }
+                (prev.id, false, true)
+            }
         }
         None => {
+            let evidence_ref_id =
+                resolve_evidence_ref_id(&tx, args.evidence, &from_person_id, &to_person_id, &kind)?;
             let id = new_id();
             tx.execute(
                 "INSERT INTO person_relationships
@@ -514,7 +673,7 @@ pub fn add_relationship_value(
                     resolved_source_id.as_deref(),
                 ],
             )?;
-            (id, true)
+            (id, true, false)
         }
     };
 
@@ -549,7 +708,7 @@ pub fn add_relationship_value(
                 "kind": "relationship",
                 "id": row.get::<_, String>(0)?,
                 "created": created,
-                "updated": !created,
+                "updated": updated,
                 "fromPersonId": row.get::<_, String>(1)?,
                 "fromPersonName": row.get::<_, String>(2)?,
                 "toPersonId": row.get::<_, String>(3)?,
@@ -809,5 +968,210 @@ mod tests {
             },
         )
         .is_err());
+
+        // Rejects invalid dates and ended_on < started_on.
+        assert!(add_relationship_value(
+            &mut conn,
+            AddRelationshipArgs {
+                from: &alice,
+                to: &bob,
+                kind: "friend",
+                direction: None,
+                strength: None,
+                confidence: None,
+                started_on: Some("not-a-date"),
+                ended_on: None,
+                notes: None,
+                source_slug: None,
+                evidence: None,
+            },
+        )
+        .is_err());
+        assert!(add_relationship_value(
+            &mut conn,
+            AddRelationshipArgs {
+                from: &alice,
+                to: &bob,
+                kind: "friend",
+                direction: None,
+                strength: None,
+                confidence: None,
+                started_on: Some("2026-02-30"),
+                ended_on: None,
+                notes: None,
+                source_slug: None,
+                evidence: None,
+            },
+        )
+        .is_err());
+        assert!(add_relationship_value(
+            &mut conn,
+            AddRelationshipArgs {
+                from: &alice,
+                to: &bob,
+                kind: "friend",
+                direction: None,
+                strength: None,
+                confidence: None,
+                started_on: Some("2026-10-01"),
+                ended_on: Some("2025-01-01"),
+                notes: None,
+                source_slug: None,
+                evidence: None,
+            },
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn idempotent_reruns_dedupe_evidence_and_unlink_disambiguates_and_cleans_orphans() {
+        use super::super::cleanup::{unlink_records, UnlinkArgs};
+
+        let mut conn = brain_schema::open_in_memory().unwrap();
+        let (_, alice, bob) = seed_people(&conn);
+        conn.execute(
+            "INSERT INTO interactions (id, kind, title, occurred_at) VALUES ('int-1', 'email', 'Intro', '2026-06-10T10:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO content_chunks (id, record_type, record_id, chunk_index, text)
+             VALUES ('chk-1', 'interaction', 'int-1', 0, 'Alice and Bob are close friends'),
+                    ('chk-2', 'interaction', 'int-1', 1, 'Alice and Bob also worked together')",
+            [],
+        )
+        .unwrap();
+
+        let first = add_relationship_value(
+            &mut conn,
+            AddRelationshipArgs {
+                from: &alice,
+                to: &bob,
+                kind: "friend",
+                direction: None,
+                strength: Some(4),
+                confidence: None,
+                started_on: Some("2024-01-01"),
+                ended_on: None,
+                notes: Some("Met at conference"),
+                source_slug: None,
+                evidence: Some("chunk:chk-1"),
+            },
+        )
+        .unwrap();
+        assert_eq!(first["created"], true);
+        assert_eq!(first["updated"], false);
+
+        // Identical rerun must be a no-op (`updated: false`) and not duplicate evidence_refs.
+        let rerun = add_relationship_value(
+            &mut conn,
+            AddRelationshipArgs {
+                from: &alice,
+                to: &bob,
+                kind: "friend",
+                direction: None,
+                strength: Some(4),
+                confidence: None,
+                started_on: Some("2024-01-01"),
+                ended_on: None,
+                notes: Some("Met at conference"),
+                source_slug: None,
+                evidence: Some("chunk:chk-1"),
+            },
+        )
+        .unwrap();
+        assert_eq!(rerun["created"], false);
+        assert_eq!(rerun["updated"], false);
+        assert_eq!(rerun["evidenceRefId"], first["evidenceRefId"]);
+        let ev_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM evidence_refs", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(ev_count, 1);
+
+        // Replacing evidence removes the orphaned prior relationship evidence_refs row.
+        let replaced = add_relationship_value(
+            &mut conn,
+            AddRelationshipArgs {
+                from: &alice,
+                to: &bob,
+                kind: "friend",
+                direction: None,
+                strength: None,
+                confidence: None,
+                started_on: None,
+                ended_on: None,
+                notes: None,
+                source_slug: None,
+                evidence: Some("chunk:chk-2"),
+            },
+        )
+        .unwrap();
+        assert_eq!(replaced["updated"], true);
+        assert_ne!(replaced["evidenceRefId"], first["evidenceRefId"]);
+        let ev_count_after_replace: i64 = conn
+            .query_row("SELECT COUNT(*) FROM evidence_refs", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(ev_count_after_replace, 1);
+
+        // Add a second relationship kind between the same pair.
+        let second = add_relationship_value(
+            &mut conn,
+            AddRelationshipArgs {
+                from: &alice,
+                to: &bob,
+                kind: "colleague",
+                direction: None,
+                strength: Some(3),
+                confidence: None,
+                started_on: None,
+                ended_on: None,
+                notes: None,
+                source_slug: None,
+                evidence: Some("chunk:chk-1"),
+            },
+        )
+        .unwrap();
+        assert_eq!(second["created"], true);
+
+        // Ambiguous unlink without --kind or --relationship-id must fail cleanly with flag hint.
+        let left_ref = format!("person:{alice}");
+        let right_ref = format!("person:{bob}");
+        let err = unlink_records(
+            &mut conn,
+            true,
+            UnlinkArgs {
+                left: &left_ref,
+                right: &right_ref,
+                reason: "ambiguous test",
+                kind: None,
+                relationship_id: None,
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("--kind"));
+
+        // Unlinking with --kind removes only `colleague` and cleans up its evidence_refs row.
+        unlink_records(
+            &mut conn,
+            true,
+            UnlinkArgs {
+                left: &left_ref,
+                right: &right_ref,
+                reason: "remove colleague",
+                kind: Some("colleague"),
+                relationship_id: None,
+            },
+        )
+        .unwrap();
+        let remaining_rels: i64 = conn
+            .query_row("SELECT COUNT(*) FROM person_relationships", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let remaining_evs: i64 = conn
+            .query_row("SELECT COUNT(*) FROM evidence_refs", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(remaining_rels, 1);
+        assert_eq!(remaining_evs, 1);
     }
 }

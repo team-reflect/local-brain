@@ -198,13 +198,13 @@ pub struct AddPersonFromEmailArgs {
 
 #[derive(Parser)]
 pub struct AddRelationshipArgs {
-    /// Source person (ID, email, name, or `self`).
+    /// Source person (`person:<id>`, ID, email, name, or `self`). Directed kinds: introduced_by (introduced -> introducer), reports_to (subordinate -> manager), advisor (advisor -> advisee), investor (investor -> founder), mentor (mentor -> mentee).
     #[arg(long)]
     pub from: String,
-    /// Target person (ID, email, name, or `self`).
+    /// Target person (`person:<id>`, ID, email, name, or `self`).
     #[arg(long)]
     pub to: String,
-    /// Relationship kind (normalized lowercase snake_case, e.g. close_friend, friend, cofounder, colleague, introduced_by).
+    /// Relationship kind (normalized lowercase snake_case, e.g. close_friend, friend, spouse, partner, family, cofounder, colleague, former_coworker, classmate, neighbor, advisor, investor, mentor, reports_to, introduced_by, knows).
     #[arg(long)]
     pub kind: String,
     /// undirected | directed (defaults to directed for introduced_by/reports_to/mentor/advisor/investor, else undirected).

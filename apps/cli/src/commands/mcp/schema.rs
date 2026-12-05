@@ -269,18 +269,18 @@ pub(super) fn tool_definitions() -> Value {
         },
         {
             "name": "brain_add_relationship",
-            "description": "Record or update an explicit person-to-person relationship (e.g. close_friend, friend, spouse, partner, family, cofounder, colleague, advisor, investor, mentor, reports_to, introduced_by, knows).",
+            "description": "Record or update an explicit person-to-person relationship (e.g. close_friend, friend, spouse, partner, family, cofounder, colleague, former_coworker, advisor, investor, mentor, reports_to, introduced_by, knows). Directed conventions: introduced_by (introduced -> introducer), reports_to (subordinate -> manager), advisor (advisor -> advisee), investor (investor -> founder), mentor (mentor -> mentee).",
             "inputSchema": {
                 "type": "object",
                 "required": ["from", "to", "kind"],
                 "properties": {
                     "from": {
                         "type": "string",
-                        "description": "Source person (ID, email, name, or 'self')."
+                        "description": "Source person (person:<id>, ID, email, name, or 'self')."
                     },
                     "to": {
                         "type": "string",
-                        "description": "Target person (ID, email, name, or 'self')."
+                        "description": "Target person (person:<id>, ID, email, name, or 'self')."
                     },
                     "kind": {
                         "type": "string",

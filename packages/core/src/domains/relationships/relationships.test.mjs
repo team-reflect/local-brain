@@ -167,14 +167,14 @@ describe('warm-intro pathfinding & person connections (real SQLite)', () => {
     await upsertPersonRelationship({ fromPersonId: 'self', toPersonId: 'bridge-balanced', kind: 'close_friend' })
     await upsertPersonRelationship({ fromPersonId: 'bridge-balanced', toPersonId: 'target', kind: 'friend' })
 
-    // Lopsided 2-hop: self <-> bridge-weak (close_friend + 1:1 -> 100) <-> target (1 old 6-person meeting -> 2)
+    // Lopsided 2-hop: self <-> bridge-weak (close_friend + 1:1 -> 100) <-> target (1 recent 6-person meeting -> 6)
     await upsertPersonRelationship({ fromPersonId: 'self', toPersonId: 'bridge-weak', kind: 'close_friend' })
     await insertInteraction('i-self-weak', '1:1', '2026-06-15T12:00:00.000Z', ['self', 'bridge-weak'])
     await insertPerson('extra-1', 'Extra 1')
     await insertPerson('extra-2', 'Extra 2')
     await insertPerson('extra-3', 'Extra 3')
     await insertPerson('extra-4', 'Extra 4')
-    await insertInteraction('i-weak-target', 'Old group sync', '2024-01-01T12:00:00.000Z', [
+    await insertInteraction('i-weak-target', 'Recent group sync', '2026-06-01T12:00:00.000Z', [
       'bridge-weak',
       'target',
       'extra-1',

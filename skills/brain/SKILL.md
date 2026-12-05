@@ -321,15 +321,27 @@ brain --json add relationship --from "Maya Chen" --to "Sarah Lin" --kind introdu
 brain --json intro "Sarah Lin" --max-hops 2 --limit 10
 brain --json intro "Stripe" --kind organization --max-hops 2
 
-# Remove a mistaken person-to-person relationship
-brain --json unlink person:<id-a> person:<id-b> --reason "incorrect relationship link"
+# Remove a mistaken person-to-person relationship (pass --kind or --relationship-id if multiple exist)
+brain --json unlink person:<id-a> person:<id-b> --kind colleague --reason "incorrect relationship link"
 ```
 
 Undirected kinds (`close_friend`, `friend`, `spouse`, `partner`, `family`,
-`cofounder`, `colleague`, `classmate`, `neighbor`, `knows`) are canonicalized
-and upserted on `(from, to, kind)`; `introduced_by`, `reports_to`, `mentor`,
-`advisor`, and `investor` default to `--direction directed`. Over MCP, use
-`brain_add_relationship` and `brain_intro_paths`.
+`cofounder`, `colleague`, `former_coworker`, `classmate`, `neighbor`, `knows`)
+are canonicalized and upserted on `(from, to, kind)`. Default strengths when
+`--strength` is omitted: `5` (`spouse`, `partner`, `family`, `close_friend`),
+`4` (`cofounder`, `friend`), `2` (`knows`), and `3` for all other kinds.
+
+Directed kinds default to `--direction directed` with the following `--from` → `--to` conventions:
+
+| Kind | `--from` | `--to` | Example |
+| --- | --- | --- | --- |
+| `introduced_by` | person introduced | introducer | `"Bob introduced Alice"` → `--from "Alice" --to "Bob" --kind introduced_by` |
+| `reports_to` | subordinate | manager | `--from "Alice" --to "Manager" --kind reports_to` |
+| `advisor` | advisor | advisee | `"Will advises me"` → `--from "Will" --to self --kind advisor` |
+| `investor` | investor | founder / recipient | `"Josh invested in me"` → `--from "Josh" --to self --kind investor` |
+| `mentor` | mentor | mentee | `"Maya mentors Sarah"` → `--from "Maya" --to "Sarah" --kind mentor` |
+
+Over MCP, use `brain_add_relationship` and `brain_intro_paths`. `brain show person self` and `brain unlink person:self person:<id>` also accept `self`.
 
 ### Cleanup And Dedupe
 

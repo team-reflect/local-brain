@@ -1,7 +1,10 @@
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::json;
 
 use super::super::identity::{insert_record_provenance, RecordProvenanceWrite};
+use super::super::relationship::{
+    cleanup_orphan_relationship_evidence, normalize_relationship_kind,
+};
 use super::super::text::normalize_optional;
 use super::{sync_person_current_affiliation, UnlinkArgs};
 use crate::commands::compute_last_interaction_at;
@@ -289,42 +292,83 @@ fn unlink_asset(
 }
 
 /// Remove an explicit person-to-person relationship row between two people.
-/// If multiple relationship rows exist between the pair (e.g. both `cofounder`
-/// and `friend`), fail safely instead of deleting every kind at once.
+/// When multiple relationship rows exist between the pair (e.g. both `cofounder`
+/// and `friend`), disambiguate with `--kind` or `--relationship-id` instead of
+/// deleting every kind at once.
 fn unlink_person_relationship(
     conn: &Connection,
     left_id: &str,
     right_id: &str,
+    kind_filter: Option<&str>,
+    relationship_id_filter: Option<&str>,
 ) -> Result<usize, CliError> {
+    let normalized_kind = match normalize_optional(kind_filter) {
+        Some(raw) => Some(normalize_relationship_kind(&raw)?),
+        None => None,
+    };
+    let rel_id_filter = normalize_optional(relationship_id_filter);
+
     let mut stmt = conn.prepare(
-        "SELECT id, kind, direction
+        "SELECT id, kind, direction, evidence_ref_id
          FROM person_relationships
          WHERE (from_person_id = ?1 AND to_person_id = ?2)
             OR (from_person_id = ?2 AND to_person_id = ?1)
          ORDER BY kind ASC, id ASC",
     )?;
-    let matches: Vec<(String, String, String)> = stmt
+    let all_matches: Vec<(String, String, String, Option<String>)> = stmt
         .query_map(params![left_id, right_id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })?
         .collect::<Result<Vec<_>, _>>()?;
+
+    let matches: Vec<(String, String, String, Option<String>)> = all_matches
+        .into_iter()
+        .filter(|(id, kind, _, _)| {
+            let id_ok = rel_id_filter.as_deref().is_none_or(|want| id == want);
+            let kind_ok = normalized_kind.as_deref().is_none_or(|want| kind == want);
+            id_ok && kind_ok
+        })
+        .collect();
+
     if matches.len() > 1 {
         let summary = matches
             .iter()
-            .map(|(id, kind, dir)| format!("{kind} ({dir}, id={id})"))
+            .map(|(id, kind, dir, _)| format!("{kind} ({dir}, id={id})"))
             .collect::<Vec<_>>()
             .join(", ");
         return Err(CliError::Runtime(format!(
-            "multiple relationships exist between person:{left_id} and person:{right_id} ({summary}); disambiguate before removing"
+            "multiple relationships exist between person:{left_id} and person:{right_id} ({summary}); pass --kind <kind> or --relationship-id <id>"
         )));
     }
-    let Some((id, _, _)) = matches.first() else {
+    let Some((id, _, _, evidence_ref_id)) = matches.first() else {
         return Ok(0);
     };
-    Ok(conn.execute(
+    let changed = conn.execute(
         "DELETE FROM person_relationships WHERE id = ?1",
         params![id],
-    )?)
+    )?;
+    if changed > 0 {
+        if let Some(ev_id) = evidence_ref_id.as_deref() {
+            cleanup_orphan_relationship_evidence(conn, ev_id)?;
+        }
+    }
+    Ok(changed)
+}
+
+fn resolve_person_self_ref(conn: &Connection, kind: &str, id: String) -> Result<String, CliError> {
+    if kind == "person" && id.eq_ignore_ascii_case("self") {
+        return conn
+            .query_row(
+                "SELECT id FROM people WHERE is_self = 1 AND archived_at IS NULL LIMIT 1",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .ok_or_else(|| {
+                CliError::NotFound("self person not found (run `brain self set ...`)".into())
+            });
+    }
+    Ok(id)
 }
 
 /// Remove a single typed link between two records, identified as `kind:id`. The
@@ -338,8 +382,19 @@ pub fn unlink_records(
 ) -> Result<(), CliError> {
     let reason = normalize_optional(Some(args.reason))
         .ok_or_else(|| CliError::Runtime("--reason cannot be blank".into()))?;
-    let (left_kind, left_id) = parse_record_ref(args.left, "left record")?;
-    let (right_kind, right_id) = parse_record_ref(args.right, "right record")?;
+    let (left_kind, raw_left_id) = parse_record_ref(args.left, "left record")?;
+    let (right_kind, raw_right_id) = parse_record_ref(args.right, "right record")?;
+    let left_id = resolve_person_self_ref(conn, &left_kind, raw_left_id)?;
+    let right_id = resolve_person_self_ref(conn, &right_kind, raw_right_id)?;
+    if !(left_kind == "person" && right_kind == "person")
+        && (normalize_optional(args.kind).is_some()
+            || normalize_optional(args.relationship_id).is_some())
+    {
+        return Err(CliError::Runtime(
+            "--kind and --relationship-id are only supported when unlinking two person records"
+                .into(),
+        ));
+    }
     require_record(conn, &left_kind, &left_id)?;
     require_record(conn, &right_kind, &right_id)?;
     let left = (left_kind.as_str(), left_id.as_str());
@@ -348,7 +403,7 @@ pub fn unlink_records(
     let changed = if left_kind == "asset" || right_kind == "asset" {
         unlink_asset(&tx, left, right)?
     } else if left_kind == "person" && right_kind == "person" {
-        unlink_person_relationship(&tx, left.1, right.1)?
+        unlink_person_relationship(&tx, left.1, right.1, args.kind, args.relationship_id)?
     } else {
         let key = relation_key(&left_kind, &right_kind);
         match LINK_SPECS.iter().find(|(spec_key, _)| *spec_key == key) {

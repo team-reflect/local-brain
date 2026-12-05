@@ -419,8 +419,11 @@ direct contacts and 2-hop/3-hop warm introductions across explicit
 `>20` participants), shared organizations, and shared projects. `brain graph`
 includes `relationshipStrength` on person nodes and explicit `relationship`
 edges, and `brain show person` includes the person's `relationships` list.
-Use `brain unlink person:<id-a> person:<id-b> --reason "..."` to remove a
-mistaken relationship.
+Use `brain unlink person:<id-a> person:<id-b> --reason "..." [--kind <kind>] [--relationship-id <id>]`
+to remove a mistaken relationship (disambiguate with `--kind` or `--relationship-id`
+when multiple relationships exist between the pair). Directed kinds follow:
+`introduced_by` (`introduced -> introducer`), `reports_to` (`subordinate -> manager`),
+`advisor` (`advisor -> advisee`), `investor` (`investor -> founder`), and `mentor` (`mentor -> mentee`).
 
 Clean up a mistaken import or duplicate shell:
 

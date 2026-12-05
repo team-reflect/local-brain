@@ -21,6 +21,15 @@ pub(crate) fn resolve_person_id_for_show(
     if key.is_empty() {
         return Ok(None);
     }
+    if key.eq_ignore_ascii_case("self") {
+        return Ok(conn
+            .query_row(
+                "SELECT id FROM people WHERE is_self = 1 AND archived_at IS NULL LIMIT 1",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?);
+    }
     if let Some(id) = conn
         .query_row(
             "SELECT id FROM people WHERE id = ?1 LIMIT 1",
@@ -372,7 +381,9 @@ fn fetch_person_relationships(conn: &Connection, person_id: &str) -> Result<Vec<
                 pr.confidence,
                 pr.started_on,
                 pr.ended_on,
-                pr.notes
+                pr.notes,
+                pr.evidence_ref_id,
+                pr.source_id
          FROM person_relationships pr
          JOIN people other
            ON other.id = CASE
@@ -414,6 +425,8 @@ fn fetch_person_relationships(conn: &Connection, person_id: &str) -> Result<Vec<
                 "startedOn": row.get::<_, Option<String>>(9)?,
                 "endedOn": ended_on,
                 "notes": row.get::<_, Option<String>>(11)?,
+                "evidenceRefId": row.get::<_, Option<String>>(12)?,
+                "sourceId": row.get::<_, Option<String>>(13)?,
             });
             Ok((is_ended, effective_strength, other_name, id, value))
         })?

@@ -10,13 +10,15 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
-use super::show::{resolve_organization_id_for_show, resolve_person_id_for_show};
+use super::query::like_prefix_lower;
 use crate::commands::add::{default_strength_for_kind, resolve_active_person_id};
+use crate::commands::to_like_pattern_lower;
 use crate::error::CliError;
 use crate::output::print_json;
 
 const MAX_GROUP_INTERACTION_PARTICIPANTS: usize = 20;
 const MAX_SHARED_GROUP_CLIQUE_SIZE: usize = 100;
+const MIN_MULTI_HOP_EDGE_SCORE: i64 = 5;
 const DEFAULT_MAX_HOPS: usize = 2;
 const MAX_ALLOWED_HOPS: usize = 3;
 const DEFAULT_LIMIT: usize = 10;
@@ -248,13 +250,19 @@ fn finalize_tie_edge(signals: &PairSignals, self_strength_floor: Option<i64>) ->
     shared_projects.dedup();
 
     let mut reasons: Vec<String> = Vec::new();
-    if let Some((primary_kind, (is_active, _))) = explicit_kind_entries.first() {
-        let label = humanize_kind(primary_kind);
-        if *is_active {
-            reasons.push(label);
-        } else {
-            reasons.push(format!("{label} (past)"));
-        }
+    let active_kinds: Vec<String> = explicit_kind_entries
+        .iter()
+        .filter(|(_, (is_active, _))| *is_active)
+        .take(2)
+        .map(|(k, _)| humanize_kind(k))
+        .collect();
+    if !active_kinds.is_empty() {
+        reasons.extend(active_kinds);
+    } else if let Some((primary_kind, _)) = explicit_kind_entries.first() {
+        reasons.push(format!(
+            "Former {}",
+            humanize_kind(primary_kind).to_lowercase()
+        ));
     }
     if signals.small_group_interaction_count > 0 {
         let n = signals.small_group_interaction_count;
@@ -325,6 +333,133 @@ fn score_3_hop(h1: f64, h2: f64, h3: f64, target_weight: f64) -> i64 {
     (0.65 * blended * target_weight).round() as i64
 }
 
+fn format_ambiguous_candidates(
+    kind_label: &str,
+    prefix: &str,
+    hint: &str,
+    raw: &str,
+    matches: &[(String, String)],
+) -> CliError {
+    let summary = matches
+        .iter()
+        .take(6)
+        .map(|(id, name)| format!("{name} ({prefix}:{id})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let suffix = if matches.len() > 6 {
+        format!(", and {} more", matches.len() - 6)
+    } else {
+        String::new()
+    };
+    CliError::Runtime(format!(
+        "ambiguous {kind_label} reference '{raw}' matched multiple records: {summary}{suffix}; specify by {hint}"
+    ))
+}
+
+fn find_active_org_matches(
+    conn: &Connection,
+    raw: &str,
+    explicit_prefix: bool,
+) -> Result<Option<String>, CliError> {
+    let key = raw
+        .strip_prefix("organization:")
+        .or_else(|| raw.strip_prefix("org:"))
+        .map(str::trim)
+        .unwrap_or_else(|| raw.trim());
+    if key.is_empty() {
+        return Err(CliError::Runtime(format!(
+            "invalid organization reference '{raw}' (empty id)"
+        )));
+    }
+    if let Some(id) = conn
+        .query_row(
+            "SELECT id FROM organizations WHERE id = ?1 AND archived_at IS NULL LIMIT 1",
+            params![key],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+    {
+        return Ok(Some(id));
+    }
+    if explicit_prefix {
+        return Ok(None);
+    }
+
+    let lower = key.to_lowercase();
+    let mut exact_stmt = conn.prepare(
+        "SELECT id, name
+         FROM organizations
+         WHERE archived_at IS NULL
+           AND (lower(name) = ?1 OR lower(COALESCE(domain, '')) = ?1)
+         ORDER BY name ASC, id ASC",
+    )?;
+    let exact: Vec<(String, String)> = exact_stmt
+        .query_map(params![&lower], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<Vec<_>, _>>()?;
+    if exact.len() == 1 {
+        return Ok(Some(exact[0].0.clone()));
+    }
+    if exact.len() > 1 {
+        return Err(format_ambiguous_candidates(
+            "organization",
+            "organization",
+            "organization:<id> or domain",
+            raw,
+            &exact,
+        ));
+    }
+
+    if let Some(prefix) = like_prefix_lower(key) {
+        let mut stmt = conn.prepare(
+            "SELECT id, name
+             FROM organizations
+             WHERE archived_at IS NULL AND lower(name) LIKE ?1 ESCAPE '\\'
+             ORDER BY name ASC, id ASC",
+        )?;
+        let rows: Vec<(String, String)> = stmt
+            .query_map(params![&prefix], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        if rows.len() == 1 {
+            return Ok(Some(rows[0].0.clone()));
+        }
+        if rows.len() > 1 {
+            return Err(format_ambiguous_candidates(
+                "organization",
+                "organization",
+                "organization:<id> or domain",
+                raw,
+                &rows,
+            ));
+        }
+    }
+
+    if let Some(like) = to_like_pattern_lower(key) {
+        let mut stmt = conn.prepare(
+            "SELECT id, name
+             FROM organizations
+             WHERE archived_at IS NULL AND lower(name) LIKE ?1 ESCAPE '\\'
+             ORDER BY name ASC, id ASC",
+        )?;
+        let rows: Vec<(String, String)> = stmt
+            .query_map(params![&like], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        if rows.len() == 1 {
+            return Ok(Some(rows[0].0.clone()));
+        }
+        if rows.len() > 1 {
+            return Err(format_ambiguous_candidates(
+                "organization",
+                "organization",
+                "organization:<id> or domain",
+                raw,
+                &rows,
+            ));
+        }
+    }
+
+    Ok(None)
+}
+
 fn resolve_active_org_id(conn: &Connection, raw: &str) -> Result<String, CliError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -332,29 +467,121 @@ fn resolve_active_org_id(conn: &Connection, raw: &str) -> Result<String, CliErro
             "organization reference cannot be blank".into(),
         ));
     }
-    let key = trimmed
-        .strip_prefix("organization:")
-        .or_else(|| trimmed.strip_prefix("org:"))
-        .map(str::trim)
-        .unwrap_or(trimmed);
-    if key.is_empty() {
-        return Err(CliError::Runtime(format!(
-            "invalid organization reference '{raw}' (empty id)"
-        )));
+    let explicit_prefix = trimmed.starts_with("organization:") || trimmed.starts_with("org:");
+    find_active_org_matches(conn, trimmed, explicit_prefix)?
+        .ok_or_else(|| CliError::NotFound(format!("organization '{raw}' not found")))
+}
+
+fn find_active_person_exact_for_intro(
+    conn: &Connection,
+    trimmed: &str,
+) -> Result<Option<String>, CliError> {
+    if let Some(id) = conn
+        .query_row(
+            "SELECT id FROM people WHERE id = ?1 AND archived_at IS NULL LIMIT 1",
+            params![trimmed],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+    {
+        return Ok(Some(id));
     }
-    if let Some(id) = resolve_organization_id_for_show(conn, key)? {
-        let active: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM organizations WHERE id = ?1 AND archived_at IS NULL)",
-            params![&id],
-            |row| row.get(0),
+    let lower = trimmed.to_lowercase();
+    let mut stmt = conn.prepare(
+        "SELECT p.id, p.full_name
+         FROM people p
+         WHERE p.archived_at IS NULL
+           AND p.is_self = 0
+           AND (
+             lower(p.full_name) = ?1
+             OR lower(COALESCE(p.preferred_name, '')) = ?1
+             OR lower(COALESCE(p.primary_email, '')) = ?1
+             OR EXISTS (
+               SELECT 1 FROM person_emails pe
+               WHERE pe.person_id = p.id AND pe.normalized_email = ?1
+             )
+           )
+         ORDER BY p.full_name ASC, p.id ASC",
+    )?;
+    let non_self: Vec<(String, String)> = stmt
+        .query_map(params![&lower], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<Vec<_>, _>>()?;
+    if non_self.len() == 1 {
+        return Ok(Some(non_self[0].0.clone()));
+    }
+    if non_self.len() > 1 {
+        return Err(format_ambiguous_candidates(
+            "person",
+            "person",
+            "person:<id> or email",
+            trimmed,
+            &non_self,
+        ));
+    }
+    Ok(None)
+}
+
+fn find_active_non_self_person_fuzzy(
+    conn: &Connection,
+    trimmed: &str,
+) -> Result<Option<String>, CliError> {
+    if let Some(prefix) = like_prefix_lower(trimmed) {
+        let mut stmt = conn.prepare(
+            "SELECT id, full_name
+             FROM people
+             WHERE archived_at IS NULL
+               AND is_self = 0
+               AND (
+                 lower(full_name) LIKE ?1 ESCAPE '\\'
+                 OR lower(COALESCE(preferred_name, '')) LIKE ?1 ESCAPE '\\'
+               )
+             ORDER BY full_name ASC, id ASC",
         )?;
-        if active {
-            return Ok(id);
+        let rows: Vec<(String, String)> = stmt
+            .query_map(params![&prefix], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        if rows.len() == 1 {
+            return Ok(Some(rows[0].0.clone()));
+        }
+        if rows.len() > 1 {
+            return Err(format_ambiguous_candidates(
+                "person",
+                "person",
+                "person:<id> or email",
+                trimmed,
+                &rows,
+            ));
         }
     }
-    Err(CliError::NotFound(format!(
-        "organization '{raw}' not found"
-    )))
+    if let Some(like) = to_like_pattern_lower(trimmed) {
+        let mut stmt = conn.prepare(
+            "SELECT id, full_name
+             FROM people
+             WHERE archived_at IS NULL
+               AND is_self = 0
+               AND (
+                 lower(full_name) LIKE ?1 ESCAPE '\\'
+                 OR lower(COALESCE(preferred_name, '')) LIKE ?1 ESCAPE '\\'
+               )
+             ORDER BY full_name ASC, id ASC",
+        )?;
+        let rows: Vec<(String, String)> = stmt
+            .query_map(params![&like], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        if rows.len() == 1 {
+            return Ok(Some(rows[0].0.clone()));
+        }
+        if rows.len() > 1 {
+            return Err(format_ambiguous_candidates(
+                "person",
+                "person",
+                "person:<id> or email",
+                trimmed,
+                &rows,
+            ));
+        }
+    }
+    Ok(None)
 }
 
 fn resolve_target(
@@ -378,6 +605,12 @@ fn resolve_target(
         None => None,
     };
 
+    if trimmed.eq_ignore_ascii_case("self") && normalized_kind != Some("organization") {
+        return Err(CliError::Runtime(
+            "cannot find intro paths to self; specify another person or organization".into(),
+        ));
+    }
+
     let (kind, id) = if let Some(kind) = normalized_kind {
         match kind {
             "person" => (
@@ -399,95 +632,36 @@ fn resolve_target(
             "organization".to_string(),
             resolve_active_org_id(conn, trimmed)?,
         )
+    } else if let Some(pid) = find_active_person_exact_for_intro(conn, trimmed)? {
+        ("person".to_string(), pid)
+    } else if let Some(oid) = find_active_org_matches(conn, trimmed, false)? {
+        ("organization".to_string(), oid)
+    } else if let Some(pid) = find_active_non_self_person_fuzzy(conn, trimmed)? {
+        ("person".to_string(), pid)
     } else {
-        // Auto-resolve: prefer exact active ID/name/email/domain matches first
-        // (person before org), then prefix/substring (person before org).
         let lower = trimmed.to_lowercase();
-        let exact_person: Option<String> = conn
-            .query_row(
-                "SELECT p.id
-                 FROM people p
-                 WHERE p.archived_at IS NULL
-                   AND (
-                     p.id = ?1
-                     OR lower(p.full_name) = ?2
-                     OR lower(COALESCE(p.preferred_name, '')) = ?2
-                     OR lower(COALESCE(p.primary_email, '')) = ?2
-                     OR EXISTS (
-                       SELECT 1 FROM person_emails pe
-                       WHERE pe.person_id = p.id AND pe.normalized_email = ?2
-                     )
-                   )
-                 ORDER BY (p.id = ?1) DESC,
-                          (lower(p.full_name) = ?2) DESC,
-                          COALESCE(p.last_interaction_at, p.updated_at) DESC,
-                          p.id ASC
-                 LIMIT 1",
-                params![trimmed, &lower],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if let Some(pid) = exact_person {
-            ("person".to_string(), pid)
-        } else {
-            let exact_org: Option<String> = conn
-                .query_row(
-                    "SELECT id
-                     FROM organizations
-                     WHERE archived_at IS NULL
-                       AND (id = ?1 OR lower(name) = ?2 OR lower(COALESCE(domain, '')) = ?2)
-                     ORDER BY (id = ?1) DESC, (lower(name) = ?2) DESC, updated_at DESC, id ASC
-                     LIMIT 1",
-                    params![trimmed, &lower],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if let Some(oid) = exact_org {
-                ("organization".to_string(), oid)
-            } else {
-                let active_person = match resolve_person_id_for_show(conn, trimmed)? {
-                    Some(id) => {
-                        let active: bool = conn.query_row(
-                            "SELECT EXISTS(SELECT 1 FROM people WHERE id = ?1 AND archived_at IS NULL)",
-                            params![&id],
-                            |row| row.get(0),
-                        )?;
-                        if active {
-                            Some(id)
-                        } else {
-                            None
-                        }
-                    }
-                    None => None,
-                };
-                if let Some(pid) = active_person {
-                    ("person".to_string(), pid)
-                } else {
-                    let active_org = match resolve_organization_id_for_show(conn, trimmed)? {
-                        Some(id) => {
-                            let active: bool = conn.query_row(
-                                "SELECT EXISTS(SELECT 1 FROM organizations WHERE id = ?1 AND archived_at IS NULL)",
-                                params![&id],
-                                |row| row.get(0),
-                            )?;
-                            if active {
-                                Some(id)
-                            } else {
-                                None
-                            }
-                        }
-                        None => None,
-                    };
-                    if let Some(oid) = active_org {
-                        ("organization".to_string(), oid)
-                    } else {
-                        return Err(CliError::NotFound(format!(
-                            "could not find a person or organization matching '{trimmed}'"
-                        )));
-                    }
-                }
-            }
+        let matched_self: bool = conn.query_row(
+            "SELECT EXISTS(
+               SELECT 1 FROM people p
+               WHERE p.archived_at IS NULL
+                 AND p.is_self = 1
+                 AND (
+                   lower(p.full_name) = ?1
+                   OR lower(COALESCE(p.preferred_name, '')) = ?1
+                   OR lower(COALESCE(p.primary_email, '')) = ?1
+                 )
+             )",
+            params![&lower],
+            |row| row.get(0),
+        )?;
+        if matched_self {
+            return Err(CliError::Runtime(
+                "cannot find intro paths to self; specify another person or organization".into(),
+            ));
         }
+        return Err(CliError::NotFound(format!(
+            "could not find a person or organization matching '{trimmed}'"
+        )));
     };
 
     let name: String = if kind == "person" {
@@ -1157,7 +1331,12 @@ fn intro_paths_as_of(
             args.max_hops
         )));
     }
-    let limit = args.limit.clamp(1, MAX_LIMIT);
+    if args.limit == 0 {
+        return Err(CliError::Runtime(
+            "--limit must be at least 1 (got 0)".into(),
+        ));
+    }
+    let limit = args.limit.min(MAX_LIMIT);
 
     let (target_kind, target_id, target_name) = resolve_target(conn, args.target, args.kind)?;
     let focus_person_id = (target_kind == "person").then_some(target_id.as_str());
@@ -1289,26 +1468,42 @@ fn intro_paths_as_of(
     };
 
     let self_neighbors = adj.get(sid.as_str()).map(Vec::as_slice).unwrap_or(&[]);
+    let dedupe_per_target = target_kind == "organization";
 
     for target_entry in &targets {
         let tid = target_entry.person_id.as_str();
         let w = target_entry.weight;
+        let mut per_person_collector = BoundedRankedPaths {
+            items: Vec::with_capacity(2),
+            limit: 1,
+        };
+        let active_collector = if dedupe_per_target {
+            &mut per_person_collector
+        } else {
+            &mut collector
+        };
 
         // 1-hop (direct).
         if let Some(h1) = edge_score(&sid, tid) {
             let overall = score_1_hop(h1 as f64, w);
-            collector.consider(overall, &[sid.as_str(), tid], &target_entry.affiliation);
+            active_collector.consider(overall, &[sid.as_str(), tid], &target_entry.affiliation);
         }
 
         // 2-hop (one connector).
         if args.max_hops >= 2 {
             for &(mid, h1) in self_neighbors {
+                if h1 < MIN_MULTI_HOP_EDGE_SCORE {
+                    break;
+                }
                 if mid == tid {
                     continue;
                 }
                 if let Some(h2) = edge_score(mid, tid) {
+                    if h2 < MIN_MULTI_HOP_EDGE_SCORE {
+                        continue;
+                    }
                     let overall = score_2_hop(h1 as f64, h2 as f64, w);
-                    collector.consider(
+                    active_collector.consider(
                         overall,
                         &[sid.as_str(), mid, tid],
                         &target_entry.affiliation,
@@ -1324,6 +1519,9 @@ fn intro_paths_as_of(
             let mut max_h3: i64 = 0;
             if let Some(list) = adj.get(tid) {
                 for &(n, s) in list {
+                    if s < MIN_MULTI_HOP_EDGE_SCORE {
+                        break;
+                    }
                     if n != sid.as_str() {
                         target_neighbors.insert(n, s);
                         if s > max_h3 {
@@ -1334,21 +1532,27 @@ fn intro_paths_as_of(
             }
             if max_h3 > 0 {
                 for &(m1, h1) in self_neighbors {
+                    if h1 < MIN_MULTI_HOP_EDGE_SCORE {
+                        break;
+                    }
                     if m1 == tid {
                         continue;
                     }
                     if score_3_hop(h1 as f64, 100.0, max_h3 as f64, w)
-                        < collector.min_score_for_three_hop()
+                        < active_collector.min_score_for_three_hop()
                     {
                         break;
                     }
                     let m1_neighbors = adj.get(m1).map(Vec::as_slice).unwrap_or(&[]);
                     for &(m2, h2) in m1_neighbors {
+                        if h2 < MIN_MULTI_HOP_EDGE_SCORE {
+                            break;
+                        }
                         if m2 == sid || m2 == m1 || m2 == tid {
                             continue;
                         }
                         if score_3_hop(h1 as f64, h2 as f64, max_h3 as f64, w)
-                            < collector.min_score_for_three_hop()
+                            < active_collector.min_score_for_three_hop()
                         {
                             break;
                         }
@@ -1356,13 +1560,20 @@ fn intro_paths_as_of(
                             continue;
                         };
                         let overall = score_3_hop(h1 as f64, h2 as f64, h3 as f64, w);
-                        collector.consider(
+                        active_collector.consider(
                             overall,
                             &[sid.as_str(), m1, m2, tid],
                             &target_entry.affiliation,
                         );
                     }
                 }
+            }
+        }
+
+        if dedupe_per_target {
+            if let Some(best) = per_person_collector.items.into_iter().next() {
+                let hop_refs: Vec<&str> = best.node_ids.iter().map(String::as_str).collect();
+                collector.consider(best.overall_score, &hop_refs, &best.target_affiliation);
             }
         }
     }
@@ -1858,5 +2069,91 @@ mod tests {
             paths[0]["hops"][1]["sharedOrganizations"],
             json!(["MegaCorp"])
         );
+    }
+
+    #[test]
+    fn intro_rejects_ambiguous_targets_self_and_zero_limit_and_dedupes_org_targets() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        seed_basic_people(&conn);
+        conn.execute_batch(
+            "INSERT INTO people (id, full_name, is_self) VALUES
+               ('p-alex-2', 'Alex Baldwin', 0),
+               ('p-alex-3', 'Alex Gold', 0);
+             INSERT INTO organizations (id, name) VALUES ('org-goodwin', 'Goodwin');
+             INSERT INTO affiliations (id, person_id, organization_id, is_current) VALUES
+               ('a1', 'p-maya', 'org-goodwin', 1),
+               ('a2', 'p-sarah', 'org-goodwin', 1);
+             INSERT INTO person_relationships (id, from_person_id, to_person_id, kind, direction, strength) VALUES
+               ('r1', 'p-maya', 'p-self', 'close_friend', 'undirected', 5),
+               ('r2', 'p-maya', 'p-self', 'cofounder', 'undirected', 4),
+               ('r3', 'p-maya', 'p-sarah', 'friend', 'undirected', 4),
+               ('r4', 'p-dan', 'p-self', 'friend', 'undirected', 4),
+               ('r5', 'p-dan', 'p-maya', 'friend', 'undirected', 4);",
+        )
+        .unwrap();
+
+        // Ambiguous fuzzy name must fail with candidate IDs rather than resolving to self.
+        let ambig = intro_paths_as_of(
+            &conn,
+            IntroArgs {
+                target: "Alex",
+                kind: None,
+                max_hops: 2,
+                limit: 5,
+            },
+            "2026-06-20T00:00:00Z",
+        )
+        .unwrap_err();
+        assert!(ambig.to_string().contains("ambiguous"));
+        assert!(ambig.to_string().contains("p-alex-2"));
+
+        // `self` is explicitly rejected.
+        let self_err = intro_paths_as_of(
+            &conn,
+            IntroArgs {
+                target: "self",
+                kind: None,
+                max_hops: 2,
+                limit: 5,
+            },
+            "2026-06-20T00:00:00Z",
+        )
+        .unwrap_err();
+        assert!(self_err.to_string().contains("self"));
+
+        // `--limit 0` is rejected.
+        let limit_err = intro_paths_as_of(
+            &conn,
+            IntroArgs {
+                target: "p-sarah",
+                kind: Some("person"),
+                max_hops: 2,
+                limit: 0,
+            },
+            "2026-06-20T00:00:00Z",
+        )
+        .unwrap_err();
+        assert!(limit_err.to_string().contains("--limit"));
+
+        // Org intro deduplicates per distinct target person (no redundant 2-hop to Maya when direct exists)
+        // and includes up to 2 explicit kinds in hop summary.
+        let org_res = intro_paths_as_of(
+            &conn,
+            IntroArgs {
+                target: "Goodwin",
+                kind: Some("organization"),
+                max_hops: 2,
+                limit: 5,
+            },
+            "2026-06-20T00:00:00Z",
+        )
+        .unwrap();
+        let paths = org_res["paths"].as_array().unwrap();
+        assert_eq!(paths.len(), 2);
+        assert_eq!(paths[0]["targetPerson"]["id"], "p-maya");
+        assert_eq!(paths[0]["isDirect"], true);
+        let summary = paths[0]["hops"][0]["summary"].as_str().unwrap();
+        assert!(summary.contains("Close friend") && summary.contains("Cofounder"));
+        assert_eq!(paths[1]["targetPerson"]["id"], "p-sarah");
     }
 }
