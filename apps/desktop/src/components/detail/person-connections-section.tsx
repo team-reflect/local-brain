@@ -15,7 +15,6 @@ import {
   useUpsertPersonRelationship,
 } from '../../lib/queries'
 import { controlClass, metaText, sectionLabel } from '../../lib/ui'
-import { cn } from '../../lib/utils'
 import { Badge } from '../badge'
 import { Button } from '../button'
 import { Section } from '../section'
@@ -167,6 +166,7 @@ export function PersonConnectionsSection({
   }
 
   const defaultKindStrength = defaultStrengthForKind(kind)
+  const previewStrength = strengthInput === '' ? defaultKindStrength : Number(strengthInput)
 
   return (
     <Section
@@ -192,9 +192,16 @@ export function PersonConnectionsSection({
         <form
           onSubmit={(event) => void handleSubmit(event)}
           aria-label="Add connection"
-          className="flex flex-col gap-2.5 rounded-lg border border-border/80 bg-secondary/35 p-3"
+          className="lb-card-elevated flex flex-col gap-3 rounded-xl p-3.5"
         >
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-foreground">
+              {personName ? `Connect ${personName} with…` : 'New connection'}
+            </span>
+            <StrengthMeter strength={previewStrength} showLabel />
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <label className="flex flex-col gap-1">
               <span className={sectionLabel}>Person</span>
               <NativeSelect
@@ -232,9 +239,9 @@ export function PersonConnectionsSection({
             </label>
           </div>
 
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
             <label className="flex flex-col gap-1">
-              <span className={sectionLabel}>Strength (optional)</span>
+              <span className={sectionLabel}>Strength</span>
               <NativeSelect
                 aria-label="Strength"
                 value={strengthInput}
@@ -251,7 +258,7 @@ export function PersonConnectionsSection({
             </label>
 
             <label className="flex flex-col gap-1 sm:col-span-2">
-              <span className={sectionLabel}>Notes (optional)</span>
+              <span className={sectionLabel}>Notes</span>
               <input
                 type="text"
                 aria-label="Connection notes"
@@ -333,13 +340,16 @@ export function PersonConnectionsSection({
             const kindLabel = formatRelationshipKindLabel(rel.kind)
             const isDeleting = remove.isPending && remove.variables === rel.id
             return (
-              <li key={rel.id} className="flex items-start justify-between gap-3 py-2">
+              <li
+                key={rel.id}
+                className="group flex items-start justify-between gap-3 py-2.5"
+              >
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => onOpenPerson(rel.otherPersonId)}
-                      className="cursor-pointer truncate text-left text-sm font-medium text-foreground underline-offset-2 hover:text-primary hover:underline"
+                      className="cursor-pointer truncate text-left text-[13px] font-medium text-foreground underline-offset-2 hover:text-primary hover:underline"
                     >
                       {rel.otherPersonName}
                     </button>
@@ -348,10 +358,9 @@ export function PersonConnectionsSection({
                       <span
                         title={direction.title}
                         aria-label={direction.label}
-                        className={cn(metaText, 'inline-flex items-center gap-0.5')}
+                        className="inline-flex size-5 items-center justify-center rounded-full border border-border/70 bg-foreground/[0.03] text-muted-foreground"
                       >
                         {direction.icon}
-                        <span>{direction.label.toLowerCase()}</span>
                       </span>
                     ) : null}
                     {isMutual ? <Badge tone="neutral">Mutual</Badge> : null}
@@ -374,7 +383,7 @@ export function PersonConnectionsSection({
                     disabled={isDeleting}
                     aria-label={`Remove ${kindLabel} connection with ${rel.otherPersonName}`}
                     title="Remove connection"
-                    className="inline-flex size-6 cursor-default select-none items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-40"
+                    className="inline-flex size-6 cursor-default select-none items-center justify-center rounded-md text-muted-foreground opacity-40 transition-[color,background-color,opacity] group-hover:opacity-100 hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 disabled:opacity-30"
                   >
                     <Trash2 aria-hidden className="size-3.5" />
                   </button>
@@ -386,27 +395,32 @@ export function PersonConnectionsSection({
       ) : null}
 
       {inferredConnections.length > 0 ? (
-        <div className="flex flex-col gap-1.5 pt-1">
+        <div className="flex flex-col gap-1.5 pt-2">
           <p className={sectionLabel}>Inferred &amp; mutual connections</p>
           <ul
             aria-label="Inferred and mutual connections"
             className="divide-y divide-border/70 border-y border-border/70"
           >
             {inferredConnections.map((connection) => (
-              <li key={connection.personId} className="flex items-start justify-between gap-3 py-2">
+              <li
+                key={connection.personId}
+                className="flex items-start justify-between gap-3 py-2.5"
+              >
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => onOpenPerson(connection.personId)}
-                      className="cursor-pointer truncate text-left text-sm text-foreground underline-offset-2 hover:text-primary hover:underline"
+                      className="cursor-pointer truncate text-left text-[13px] font-medium text-foreground underline-offset-2 hover:text-primary hover:underline"
                     >
                       {connection.name}
                     </button>
-                    {connection.isMutualWithSelf ? <Badge tone="accent">Mutual</Badge> : null}
+                    {connection.isMutualWithSelf ? <Badge tone="neutral">Mutual</Badge> : null}
                   </div>
                   {connection.summary ? (
-                    <p className={cn(metaText, 'mt-0.5 truncate')}>{connection.summary}</p>
+                    <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                      {connection.summary}
+                    </p>
                   ) : null}
                 </div>
                 <div className="shrink-0 pt-0.5">

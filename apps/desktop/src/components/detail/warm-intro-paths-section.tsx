@@ -2,8 +2,6 @@ import type { ReactNode } from 'react'
 import type { IntroPath, IntroTarget } from '@local-brain/core'
 import { ArrowRight } from 'lucide-react'
 import { useIntroPaths } from '../../lib/queries'
-import { metaText } from '../../lib/ui'
-import { cn } from '../../lib/utils'
 import { Badge } from '../badge'
 import { Section } from '../section'
 import { StrengthMeter } from './strength-meter'
@@ -27,15 +25,20 @@ function renderPathHeader(
           <button
             type="button"
             onClick={() => onOpenPerson(path.targetPerson.id)}
-            className="cursor-pointer truncate text-left text-sm font-medium text-foreground underline-offset-2 hover:text-primary hover:underline"
+            className="cursor-pointer truncate text-left text-[13px] font-medium text-foreground underline-offset-2 hover:text-primary hover:underline"
           >
             {path.targetPerson.name}
           </button>
         ) : (
-          <span className="text-sm font-medium text-foreground">Direct connection</span>
+          <span className="text-[13px] font-medium text-foreground">Direct connection</span>
         )}
         {path.targetAffiliation?.title ? (
-          <span className="text-xs text-muted-foreground">{path.targetAffiliation.title}</span>
+          <>
+            <span aria-hidden className="text-muted-foreground/50">
+              ·
+            </span>
+            <span className="text-xs text-muted-foreground">{path.targetAffiliation.title}</span>
+          </>
         ) : null}
         {path.targetAffiliation ? (
           <Badge tone={path.targetAffiliation.isCurrent ? 'accent' : 'neutral'}>
@@ -47,11 +50,11 @@ function renderPathHeader(
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-1 text-sm">
+    <div className="flex flex-wrap items-center gap-1 text-[13px]">
       <span className="text-muted-foreground">You</span>
       {path.connectors.map((connector) => (
         <span key={connector.id} className="inline-flex items-center gap-1">
-          <ArrowRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+          <ArrowRight aria-hidden className="size-3 shrink-0 text-muted-foreground/60" />
           <button
             type="button"
             onClick={() => onOpenPerson(connector.id)}
@@ -61,7 +64,7 @@ function renderPathHeader(
           </button>
         </span>
       ))}
-      <ArrowRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+      <ArrowRight aria-hidden className="size-3 shrink-0 text-muted-foreground/60" />
       {targetKind === 'organization' ? (
         <button
           type="button"
@@ -74,7 +77,12 @@ function renderPathHeader(
         <span className="truncate font-medium text-foreground">{path.targetPerson.name}</span>
       )}
       {path.targetAffiliation?.title ? (
-        <span className="ml-1 text-xs text-muted-foreground">{path.targetAffiliation.title}</span>
+        <>
+          <span aria-hidden className="text-muted-foreground/50">
+            ·
+          </span>
+          <span className="text-xs text-muted-foreground">{path.targetAffiliation.title}</span>
+        </>
       ) : null}
       {path.targetAffiliation ? (
         <Badge tone={path.targetAffiliation.isCurrent ? 'accent' : 'neutral'}>
@@ -120,23 +128,29 @@ export function WarmIntroPathsSection({
         className="divide-y divide-border/70 border-y border-border/70"
       >
         {paths.map((path) => (
-          <li key={path.nodeIds.join('->')} className="flex items-start justify-between gap-3 py-2.5">
+          <li
+            key={path.nodeIds.join('->')}
+            className="flex items-start justify-between gap-3 py-3 transition-colors"
+          >
             <div className="min-w-0 flex-1">
               {renderPathHeader(path, target.kind, onOpenPerson)}
               {path.hops.length === 1 ? (
                 path.hops[0]?.summary ? (
-                  <p className={cn(metaText, 'mt-1')}>{path.hops[0].summary}</p>
+                  <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                    {path.hops[0].summary}
+                  </p>
                 ) : null
               ) : (
-                <ol className="mt-1 flex flex-col gap-0.5">
+                <ol className="mt-1.5 ml-1 flex flex-col gap-1 border-l border-border/80 pl-2.5">
                   {path.hops.map((hop, index) => (
-                    <li key={`${hop.fromPersonId}-${hop.toPersonId}`} className={metaText}>
-                      <span>
+                    <li
+                      key={`${hop.fromPersonId}-${hop.toPersonId}`}
+                      className="text-xs leading-relaxed text-muted-foreground"
+                    >
+                      <span className="font-medium text-foreground/80">
                         {index === 0 ? 'You' : hop.fromName} → {hop.toName}
                       </span>
-                      {hop.summary ? (
-                        <span className="text-muted-foreground/85">: {hop.summary}</span>
-                      ) : null}
+                      {hop.summary ? <span> · {hop.summary}</span> : null}
                     </li>
                   ))}
                 </ol>

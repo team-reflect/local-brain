@@ -1,9 +1,8 @@
 import type { ReactNode } from 'react'
-import type { IntroPath, IntroPathResult, IntroTarget } from '@local-brain/core'
+import type { IntroPathResult, IntroTarget } from '@local-brain/core'
 import { ArrowRight, Route as RouteIcon, X } from 'lucide-react'
 import { Badge } from '../../components/badge'
 import { StrengthMeter } from '../../components/detail/strength-meter'
-import { metaText } from '../../lib/ui'
 import { cn } from '../../lib/utils'
 
 export interface GraphIntroCardProps {
@@ -17,13 +16,6 @@ export interface GraphIntroCardProps {
   onSelectPath: (index: number) => void
   onOpenPerson: (personId: string) => void
   onClear: () => void
-}
-
-function summarizeHopEvidence(path: IntroPath): string {
-  const parts = path.hops
-    .map((hop) => hop.summary.trim())
-    .filter((summary) => summary.length > 0)
-  return parts.join(' · ')
 }
 
 /** Floating glass card over the graph canvas listing ranked warm-intro paths to the chosen target. */
@@ -46,9 +38,9 @@ export function GraphIntroCard({
     <aside
       aria-label="Warm intro paths"
       data-testid="graph-intro-card"
-      className="lb-glass-popover absolute right-3 top-3 z-20 flex max-h-[calc(100%-6rem)] w-80 max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-xl"
+      className="lb-glass-popover absolute right-3 top-3 z-20 flex max-h-[calc(100%-6rem)] w-[21rem] max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-xl"
     >
-      <div className="flex items-start justify-between gap-2 border-b border-border/70 px-3 py-2.5">
+      <div className="flex items-start justify-between gap-2 border-b border-border/70 px-3.5 py-2.5">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <RouteIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
@@ -56,6 +48,11 @@ export function GraphIntroCard({
               Warm intro
             </span>
             <Badge tone="neutral">{target.kind === 'organization' ? 'Organization' : 'Person'}</Badge>
+            {paths.length > 0 ? (
+              <span className="ml-auto font-mono text-[10px] text-muted-foreground tabular-nums">
+                {paths.length} {paths.length === 1 ? 'path' : 'paths'}
+              </span>
+            ) : null}
           </div>
           <p className="mt-0.5 truncate text-sm font-semibold tracking-tight text-foreground">
             {result?.target.name ?? targetLabel}
@@ -87,55 +84,53 @@ export function GraphIntroCard({
           <ul className="flex flex-col gap-1">
             {paths.map((path, index) => {
               const active = index === selectedPathIndex
-              const evidence = summarizeHopEvidence(path)
               return (
                 <li
                   key={path.nodeIds.join('->')}
                   className={cn(
-                    'flex flex-col gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors',
+                    'relative flex flex-col gap-1.5 rounded-lg border px-2.5 py-2 text-left transition-colors',
                     active
-                      ? 'border-primary/35 bg-accent/55'
+                      ? 'border-primary/40 bg-accent/55 shadow-[inset_2px_0_0_hsl(var(--primary))]'
                       : 'border-transparent hover:bg-foreground/[0.04]',
                   )}
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    aria-pressed={active}
+                    aria-label={`Highlight intro path ${index + 1} on graph`}
+                    title={active ? 'Highlighted on graph' : 'Highlight path on graph'}
+                    onClick={() => onSelectPath(index)}
+                    className="absolute inset-0 cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  />
+                  <div className="pointer-events-none relative flex items-start justify-between gap-2">
                     <div className="flex min-w-0 flex-wrap items-center gap-1 text-xs font-medium text-foreground">
                       <span className="text-muted-foreground">You</span>
                       {path.connectors.map((connector) => (
                         <span key={connector.id} className="inline-flex items-center gap-1">
-                          <ArrowRight aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                          <ArrowRight aria-hidden className="size-3 shrink-0 text-muted-foreground/60" />
                           <button
                             type="button"
                             onClick={() => onOpenPerson(connector.id)}
-                            className="cursor-pointer truncate text-foreground underline-offset-2 hover:text-primary hover:underline"
+                            className="pointer-events-auto relative z-10 cursor-pointer truncate text-foreground underline-offset-2 hover:text-primary hover:underline"
                           >
                             {connector.name}
                           </button>
                         </span>
                       ))}
-                      <ArrowRight aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                      <ArrowRight aria-hidden className="size-3 shrink-0 text-muted-foreground/60" />
                       <button
                         type="button"
                         onClick={() => onOpenPerson(path.targetPerson.id)}
-                        className="cursor-pointer truncate text-foreground underline-offset-2 hover:text-primary hover:underline"
+                        className="pointer-events-auto relative z-10 cursor-pointer truncate text-foreground underline-offset-2 hover:text-primary hover:underline"
                       >
                         {path.targetPerson.name}
                       </button>
                     </div>
-                    <button
-                      type="button"
-                      aria-pressed={active}
-                      aria-label={`Highlight intro path ${index + 1} on graph`}
-                      title={active ? 'Highlighted on graph' : 'Highlight path on graph'}
-                      onClick={() => onSelectPath(index)}
-                      className="inline-flex shrink-0 cursor-default items-center rounded px-1 py-0.5 hover:bg-foreground/[0.06]"
-                    >
-                      <StrengthMeter strength={path.strength} className="shrink-0" />
-                    </button>
+                    <StrengthMeter strength={path.strength} showLabel className="shrink-0 pt-0.5" />
                   </div>
 
                   {path.targetAffiliation ? (
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="pointer-events-none relative flex flex-wrap items-center gap-1.5">
                       {path.targetAffiliation.title ? (
                         <span className="truncate text-[11px] text-muted-foreground">
                           {path.targetAffiliation.title}
@@ -147,11 +142,28 @@ export function GraphIntroCard({
                     </div>
                   ) : null}
 
-                  {evidence ? (
-                    <p className={cn(metaText, 'line-clamp-2 text-[10px] leading-snug')}>
-                      {evidence}
-                    </p>
-                  ) : null}
+                  {path.hops.length === 1 ? (
+                    path.hops[0]?.summary ? (
+                      <p className="pointer-events-none relative text-[11px] leading-snug text-muted-foreground">
+                        {path.hops[0].summary}
+                      </p>
+                    ) : null
+                  ) : (
+                    <ol className="pointer-events-none relative ml-0.5 flex flex-col gap-0.5 border-l border-border/80 pl-2">
+                      {path.hops.map((hop, hopIndex) => (
+                        <li
+                          key={`${hop.fromPersonId}-${hop.toPersonId}`}
+                          className="text-[11px] leading-snug text-muted-foreground"
+                        >
+                          <span className="font-medium text-foreground/75">
+                            {hopIndex === 0 ? 'You' : hop.fromName.split(' ')[0]} →{' '}
+                            {hop.toName.split(' ')[0]}
+                          </span>
+                          {hop.summary ? <span> · {hop.summary}</span> : null}
+                        </li>
+                      ))}
+                    </ol>
+                  )}
                 </li>
               )
             })}

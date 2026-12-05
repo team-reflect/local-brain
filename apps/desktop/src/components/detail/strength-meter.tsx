@@ -28,7 +28,7 @@ export function StrengthMeter({
             aria-hidden
             className={cn(
               'inline-block size-1.5 rounded-full transition-colors',
-              index < level ? 'bg-primary' : 'bg-border',
+              index < level ? 'bg-primary' : 'bg-foreground/15',
             )}
           />
         ))}

@@ -91,9 +91,10 @@ export function GraphCanvas({
     () => new Map(layout.nodes.map((node) => [node.id, node])),
     [layout.nodes],
   )
-  const introEdgeKeys = useMemo(() => {
+  const primaryIntroEdgeKeys = useMemo(() => {
     const keys = new Set<string>()
     for (const edge of introPathEdges) {
+      if (!edge.isPrimary) continue
       const [a, b] =
         edge.sourceId < edge.targetId
           ? [edge.sourceId, edge.targetId]
@@ -102,6 +103,20 @@ export function GraphCanvas({
     }
     return keys
   }, [introPathEdges])
+  const primaryIntroNodeIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const edge of introPathEdges) {
+      if (edge.isPrimary) {
+        ids.add(edge.sourceId)
+        ids.add(edge.targetId)
+      }
+    }
+    return ids
+  }, [introPathEdges])
+  const orderedIntroEdges = useMemo(
+    () => [...introPathEdges].sort((a, b) => Number(a.isPrimary) - Number(b.isPrimary)),
+    [introPathEdges],
+  )
   const introModeActive = introPathNodeIds !== null && introPathNodeIds.size > 0
   const dimBackgroundEdges = hoveredNodeId !== null || introModeActive
 
@@ -174,11 +189,11 @@ export function GraphCanvas({
                 edge.source.id < edge.target.id
                   ? [edge.source.id, edge.target.id]
                   : [edge.target.id, edge.source.id]
-              const inIntroPath =
+              const inPrimaryIntroPath =
                 introModeActive &&
                 hoveredNodeId === null &&
-                introEdgeKeys.has(`${pairA}\u0000${pairB}`)
-              const dimmed = dimBackgroundEdges && !incidentToHover && !inIntroPath
+                primaryIntroEdgeKeys.has(`${pairA}\u0000${pairB}`)
+              const dimmed = dimBackgroundEdges && !incidentToHover && !inPrimaryIntroPath
               const kindLabel = edge.relationshipKind
                 ? formatRelationshipKindLabel(edge.relationshipKind)
                 : 'Connection'
@@ -214,7 +229,7 @@ export function GraphCanvas({
                   strokeOpacity={
                     dimmed
                       ? DIMMED_OPACITY
-                      : incidentToHover || inIntroPath
+                      : incidentToHover || inPrimaryIntroPath
                         ? 0.95
                         : relationshipEdgeOpacity(edge.strength) * (edge.endedOn ? 0.7 : 1)
                   }
@@ -230,33 +245,36 @@ export function GraphCanvas({
             })}
         </g>
 
-        {/* Active warm-intro path highlight overlay */}
-        {introPathEdges.length > 0 ? (
+        {/* Active warm-intro path highlight overlay (alternates dashed underneath, primary solid on top) */}
+        {orderedIntroEdges.length > 0 ? (
           <g data-testid="graph-intro-path-layer" pointerEvents="none">
-            {introPathEdges.map((edge) => {
+            {orderedIntroEdges.map((edge) => {
               const source = nodeById.get(edge.sourceId)
               const target = nodeById.get(edge.targetId)
               if (!source || !target) return null
               return (
                 <g key={`intro-${edge.sourceId}-${edge.targetId}`} data-intro-edge="true">
+                  {edge.isPrimary ? (
+                    <line
+                      x1={source.x}
+                      y1={source.y}
+                      x2={target.x}
+                      y2={target.y}
+                      stroke="hsl(var(--primary))"
+                      strokeWidth={8}
+                      strokeOpacity={0.22}
+                      strokeLinecap="round"
+                    />
+                  ) : null}
                   <line
                     x1={source.x}
                     y1={source.y}
                     x2={target.x}
                     y2={target.y}
                     stroke="hsl(var(--primary))"
-                    strokeWidth={edge.isPrimary ? 7 : 4.5}
-                    strokeOpacity={edge.isPrimary ? 0.18 : 0.08}
-                    strokeLinecap="round"
-                  />
-                  <line
-                    x1={source.x}
-                    y1={source.y}
-                    x2={target.x}
-                    y2={target.y}
-                    stroke="hsl(var(--primary))"
-                    strokeWidth={edge.isPrimary ? 2.75 : 1.75}
-                    strokeOpacity={edge.isPrimary ? 0.95 : 0.5}
+                    strokeWidth={edge.isPrimary ? 2.75 : 1.5}
+                    strokeOpacity={edge.isPrimary ? 1 : 0.45}
+                    strokeDasharray={edge.isPrimary ? undefined : '4 4'}
                     strokeLinecap="round"
                   />
                 </g>
@@ -348,6 +366,9 @@ export function GraphCanvas({
             const isSelected = node.id === selectedNodeId
             const isHovered = node.id === hoveredNodeId
             const inIntroPath = introPathNodeIds !== null && introPathNodeIds.has(node.id)
+            const inPrimaryIntroPath =
+              inIntroPath && (primaryIntroNodeIds.size === 0 || primaryIntroNodeIds.has(node.id))
+            const isAlternateIntroNode = inIntroPath && !inPrimaryIntroPath && hoveredNodeId === null
             const inSpotlight = spotlightNodes === null || spotlightNodes.has(node.id)
             const dimmed = !inSpotlight
             const accent = nodeAccentColor(node)
@@ -364,7 +385,7 @@ export function GraphCanvas({
               <g
                 key={node.id}
                 transform={`translate(${node.x} ${node.y})`}
-                opacity={dimmed ? DIMMED_OPACITY : 1}
+                opacity={dimmed ? DIMMED_OPACITY : isAlternateIntroNode ? 0.72 : 1}
                 data-dimmed={dimmed ? 'true' : 'false'}
                 data-intro-path={inIntroPath ? 'true' : 'false'}
                 data-node-id={node.id}
@@ -392,14 +413,14 @@ export function GraphCanvas({
                   />
                 ) : null}
 
-                {inIntroPath && node.kind !== 'self' ? (
+                {inPrimaryIntroPath && node.kind !== 'self' ? (
                   <circle
                     r={node.radius + 5.5}
                     fill="hsl(var(--primary))"
-                    fillOpacity={0.14}
+                    fillOpacity={0.16}
                     stroke="hsl(var(--primary))"
-                    strokeOpacity={0.75}
-                    strokeWidth={1.75}
+                    strokeOpacity={0.9}
+                    strokeWidth={2}
                     pointerEvents="none"
                   />
                 ) : null}

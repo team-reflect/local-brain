@@ -147,7 +147,7 @@ export function GraphControlDock({
     >
       <div className="lb-glass-popover pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1 rounded-2xl px-2 py-1.5">
         {/* Quick Focus Search */}
-        <div className="relative flex w-44 shrink-0 items-center">
+        <div className="relative flex w-36 shrink-0 items-center">
           <Search
             aria-hidden
             className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"
@@ -166,7 +166,7 @@ export function GraphControlDock({
               window.setTimeout(() => setSearchFocused(false), 120)
             }}
             onKeyDown={handleSearchKeyDown}
-            placeholder="Focus person, org, or project…"
+            placeholder="Focus node…"
             aria-label="Focus person, org, or project"
             className="lb-glass-input h-7 w-full rounded-lg pl-8 pr-6 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/20"
           />
@@ -298,10 +298,15 @@ export function GraphControlDock({
         {/* Minimum person relationship strength filter */}
         {presentSet.has('person') ? (
           <div
-            className="lb-segmented-track inline-flex items-center gap-0.5 rounded-full p-0.5"
+            className="lb-segmented-track inline-flex items-center gap-0.5 rounded-full p-0.5 pl-1.5"
             role="group"
             aria-label="Minimum relationship strength"
+            title="Filter people by minimum connection strength"
           >
+            <span
+              aria-hidden
+              className="mr-0.5 inline-block size-1.5 shrink-0 rounded-full bg-primary/85"
+            />
             {STRENGTH_FILTER_OPTIONS.map((option) => {
               const active = minStrength === option.value
               return (
@@ -310,9 +315,10 @@ export function GraphControlDock({
                   type="button"
                   aria-pressed={active}
                   aria-label={option.ariaLabel}
+                  title={option.ariaLabel}
                   onClick={() => onChangeMinStrength(option.value)}
                   className={cn(
-                    'lb-segmented-item h-6 rounded-full px-2 font-mono text-[10px] font-medium',
+                    'lb-segmented-item h-6 rounded-full px-1.5 font-mono text-[10px] font-medium',
                     active && 'lb-segmented-item-active text-foreground',
                   )}
                 >
@@ -331,9 +337,11 @@ export function GraphControlDock({
           onClearTarget={onClearIntroTarget}
         />
 
+        <span aria-hidden className="mx-0.5 hidden h-4 w-px bg-border/70 xl:inline-block" />
+
         {/* Zoom controls */}
         <div
-          className="flex items-center gap-0.5 border-l border-border/70 pl-1.5"
+          className="flex items-center gap-0.5"
           role="group"
           aria-label="Graph zoom controls"
         >
@@ -348,7 +356,7 @@ export function GraphControlDock({
           </button>
           <span
             aria-hidden
-            className="tabular-nums min-w-[2.6rem] text-center font-mono text-[10px] text-muted-foreground select-none"
+            className="tabular-nums min-w-[2.4rem] text-center font-mono text-[10px] text-muted-foreground select-none"
           >
             {Math.round(zoomScale * 100)}%
           </span>
@@ -366,7 +374,7 @@ export function GraphControlDock({
             onClick={onFit}
             aria-label="Fit graph"
             title="Fit graph"
-            className="inline-flex h-7 cursor-default select-none items-center gap-1 rounded-md px-2 text-[11px] font-medium text-muted-foreground transition-[color,background-color,transform] duration-100 hover:bg-foreground/[0.06] hover:text-foreground active:scale-[0.985]"
+            className="inline-flex h-7 cursor-default select-none items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground transition-[color,background-color,transform] duration-100 hover:bg-foreground/[0.06] hover:text-foreground active:scale-[0.985]"
           >
             <Maximize2 aria-hidden className="size-3" />
             <span>Fit</span>
@@ -399,7 +407,7 @@ function FilterPill({
       aria-label={ariaLabel}
       onClick={onClick}
       className={cn(
-        'inline-flex h-7 cursor-default select-none items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.985]',
+        'inline-flex h-7 cursor-default select-none items-center gap-1.5 rounded-full border px-2 text-[11px] font-medium transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.985]',
         active
           ? 'border-border/80 bg-foreground/[0.08] text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]'
           : 'border-transparent bg-transparent text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground',
