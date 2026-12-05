@@ -6,7 +6,6 @@ import { SuggestionsList } from '../../components/suggestions-list'
 import {
   TaskCompletionFeedback,
   TaskCompletionFeedbackProvider,
-  usePinnedCompletingOrder,
   useTaskCompletionFeedback,
 } from '../../components/task-completion-feedback'
 import { UpcomingSchedule } from '../../components/upcoming-schedule'
@@ -85,7 +84,6 @@ function TodaySurfaceContent(): ReactNode {
     () => selectNeedsAttentionTasks(allTasks, today, NEEDS_ATTENTION_LIMIT, completingSnapshots),
     [allTasks, completingSnapshots, today],
   )
-  const pinnedNeedsAttentionItems = usePinnedCompletingOrder(needsAttention.items, completingIds)
   const waitingTasks = taskGroups.waiting
   const hasAnyActiveTasks = needsAttention.totalCount > 0 || waitingTasks.length > 0
 
@@ -166,7 +164,7 @@ function TodaySurfaceContent(): ReactNode {
           <TaskCompletionFeedback />
 
           <NeedsAttentionCard
-            tasks={pinnedNeedsAttentionItems}
+            tasks={needsAttention.items}
             totalCount={needsAttention.totalCount}
             hasAnyActiveTasks={hasAnyActiveTasks}
             today={today}

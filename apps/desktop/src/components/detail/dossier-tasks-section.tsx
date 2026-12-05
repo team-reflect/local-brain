@@ -5,7 +5,6 @@ import { Section } from '../section'
 import {
   TaskCompletionFeedback,
   TaskCompletionFeedbackProvider,
-  usePinnedCompletingOrder,
   useTaskCompletionFeedback,
 } from '../task-completion-feedback'
 import { TaskList } from '../tasks'
@@ -42,19 +41,18 @@ function DossierTasksSectionContent({
   const activeTasks = tasks.filter(
     (task) => isOpenTaskStatus(task.status) || Boolean(completingIds?.has(task.id)),
   )
-  const pinnedActiveTasks = usePinnedCompletingOrder(activeTasks, completingIds)
   const completedTasks = tasks.filter(
     (task) => !isOpenTaskStatus(task.status) && !completingIds?.has(task.id),
   )
 
   return (
-    <Section title={pinnedActiveTasks.length > 0 ? title : 'Tasks'}>
+    <Section title={activeTasks.length > 0 ? title : 'Tasks'}>
       <div className="flex flex-col gap-2">
         <TaskCompletionFeedback />
 
-        {pinnedActiveTasks.length > 0 ? (
+        {activeTasks.length > 0 ? (
           <TaskList
-            tasks={pinnedActiveTasks}
+            tasks={activeTasks}
             completingIds={completingIds}
             completingStatuses={completingStatuses}
             exitOnComplete

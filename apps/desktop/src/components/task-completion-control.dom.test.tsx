@@ -16,10 +16,8 @@ import { TaskCompletionControl } from './task-completion-control'
 import { TaskList } from './tasks'
 import {
   COMPLETION_EXIT_LINGER_MS,
-  pinCompletingOrder,
   TaskCompletionFeedback,
   TaskCompletionFeedbackProvider,
-  usePinnedCompletingOrder,
   useTaskCompletionFeedback,
 } from './task-completion-feedback'
 
@@ -405,31 +403,6 @@ describe('TaskCompletionControl motion, spinner, rollback, and sound', () => {
     expect(screen.getByRole('button', { name: '+1 more active task' })).toBeDefined()
   })
 
-  it('pins completing items in their pre-completion slots even when incoming items reorder', () => {
-    const a = { id: 'a' }
-    const b = { id: 'b' }
-    const c = { id: 'c' }
-    const d = { id: 'd' }
-    const e = { id: 'e' }
-
-    // Worst-case jump: completing item 'c' arrives at index 0 ahead of 'a' and 'b'.
-    expect(
-      pinCompletingOrder([c, a, b, d], ['a', 'b', 'c', 'd'], new Set(['c'])).map((item) => item.id),
-    ).toEqual(['a', 'b', 'c', 'd'])
-
-    // Rapid second completion ('a' + 'c') keeps all surviving items pinned and appends newcomers at the end.
-    expect(
-      pinCompletingOrder([c, a, d, b, e], ['a', 'b', 'c', 'd'], new Set(['a', 'c'])).map(
-        (item) => item.id,
-      ),
-    ).toEqual(['a', 'b', 'c', 'd', 'e'])
-
-    // Once no visible item is completing, incoming sorted order takes effect immediately.
-    expect(
-      pinCompletingOrder([d, b, a], ['a', 'b', 'c', 'd'], new Set(['c'])).map((item) => item.id),
-    ).toEqual(['d', 'b', 'a'])
-  })
-
   it('preserves pre-completion waiting badges while suppressing done badges on exiting TaskList rows', () => {
     installFakeBridge()
     renderWithProviders(
@@ -453,55 +426,5 @@ describe('TaskCompletionControl motion, spinner, rollback, and sound', () => {
 
     expect(screen.getByText('Waiting')).toBeDefined()
     expect(screen.queryByText('Done')).toBeNull()
-  })
-
-  it('records newly displayed rows during overlapping completions and resets pinned order on resetKey changes', () => {
-    function PinnedProbe({
-      items,
-      completingIds,
-      resetKey,
-    }: {
-      items: readonly { id: string }[]
-      completingIds: ReadonlySet<string>
-      resetKey: string
-    }): ReactNode {
-      const pinned = usePinnedCompletingOrder(items, completingIds, resetKey)
-      return <div data-testid="pinned-ids">{pinned.map((item) => item.id).join(',')}</div>
-    }
-
-    const { rerender } = renderWithProviders(
-      <PinnedProbe items={[{ id: 'a' }, { id: 'b' }]} completingIds={new Set()} resetKey="stale:all" />,
-    )
-    expect(screen.getByTestId('pinned-ids').textContent).toBe('a,b')
-
-    // Start completing 'a', while two new rows 'c' and 'd' enter the list.
-    rerender(
-      <PinnedProbe
-        items={[{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }]}
-        completingIds={new Set(['a'])}
-        resetKey="stale:all"
-      />,
-    )
-    expect(screen.getByTestId('pinned-ids').textContent).toBe('a,b,c,d')
-
-    // Check off 'd' before 'a' finishes; incoming sort moves 'd' ahead of 'c', but pinned order holds.
-    rerender(
-      <PinnedProbe
-        items={[{ id: 'd' }, { id: 'a' }, { id: 'b' }, { id: 'c' }]}
-        completingIds={new Set(['a', 'd'])}
-        resetKey="stale:all"
-      />,
-    )
-    expect(screen.getByTestId('pinned-ids').textContent).toBe('a,b,c,d')
-
-    // Switching view/filter via resetKey immediately adopts the destination view's own order.
-    rerender(
-      <PinnedProbe
-        items={[{ id: 'z' }, { id: 'd' }, { id: 'a' }]}
-        completingIds={new Set(['a', 'd'])}
-        resetKey="all:all"
-      />,
-    )
-    expect(screen.getByTestId('pinned-ids').textContent).toBe('z,d,a')
   })
 })
