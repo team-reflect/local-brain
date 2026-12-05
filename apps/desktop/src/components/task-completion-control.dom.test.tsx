@@ -13,6 +13,7 @@ import {
 } from '../test/task-completion-fixtures'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
 import { TaskCompletionControl } from './task-completion-control'
+import { TaskList } from './tasks'
 import {
   COMPLETION_EXIT_LINGER_MS,
   pinCompletingOrder,
@@ -426,5 +427,30 @@ describe('TaskCompletionControl motion, spinner, rollback, and sound', () => {
     expect(
       pinCompletingOrder([d, b, a], ['a', 'b', 'c', 'd'], new Set(['c'])).map((item) => item.id),
     ).toEqual(['d', 'b', 'a'])
+  })
+
+  it('preserves pre-completion waiting badges while suppressing done badges on exiting TaskList rows', () => {
+    installFakeBridge()
+    renderWithProviders(
+      <TaskCompletionFeedbackProvider>
+        <TaskList
+          tasks={[
+            { id: 't-wait', title: 'Waiting task', status: 'done' },
+            { id: 't-open', title: 'Open task', status: 'done' },
+          ]}
+          completingIds={new Set(['t-wait', 't-open'])}
+          completingStatuses={
+            new Map([
+              ['t-wait', 'waiting'],
+              ['t-open', 'open'],
+            ])
+          }
+          exitOnComplete
+        />
+      </TaskCompletionFeedbackProvider>,
+    )
+
+    expect(screen.getByText('Waiting')).toBeDefined()
+    expect(screen.queryByText('Done')).toBeNull()
   })
 })

@@ -30,7 +30,7 @@ import { ProjectLinkedRow, ProjectSectionCard } from './project-section-card'
 /** Action-first 2-column Project Detail workspace (adapts to single-column inside InspectorSheet). */
 export function ProjectDetail({ id }: { id: string }): ReactNode {
   return (
-    <TaskCompletionFeedbackProvider>
+    <TaskCompletionFeedbackProvider key={id}>
       <ProjectDetailContent id={id} />
     </TaskCompletionFeedbackProvider>
   )

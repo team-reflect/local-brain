@@ -37,6 +37,7 @@ function DossierTasksSectionContent({
   const [showCompleted, setShowCompleted] = useState(false)
   const feedback = useTaskCompletionFeedback()
   const completingIds = feedback?.completingIds
+  const completingStatuses = feedback?.completingStatuses
 
   const activeTasks = tasks.filter(
     (task) => isOpenTaskStatus(task.status) || Boolean(completingIds?.has(task.id)),
@@ -55,6 +56,7 @@ function DossierTasksSectionContent({
           <TaskList
             tasks={pinnedActiveTasks}
             completingIds={completingIds}
+            completingStatuses={completingStatuses}
             exitOnComplete
             {...(onOpenTask ? { onOpen: onOpenTask } : {})}
             {...(onUnlink ? { onUnlink } : {})}

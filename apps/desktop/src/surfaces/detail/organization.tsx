@@ -105,6 +105,7 @@ export function OrganizationDetail({ id }: { id: string }): ReactNode {
             {links.data ? (
               <>
                 <DossierTasksSection
+                  key={id}
                   tasks={links.data.tasks}
                   onUnlink={onUnlink}
                   onOpenTask={(task) => openInspector({ kind: 'task', id: task.id })}
