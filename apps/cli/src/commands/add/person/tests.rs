@@ -1269,3 +1269,175 @@ fn allow_duplicate_fork_does_not_set_owned_primary_email() {
         "alice@example.com must stay owned by exactly one person"
     );
 }
+
+#[test]
+fn add_person_relinks_unresolved_email_and_phone_participants_and_updates_recency() {
+    let mut conn = brain_schema::open_in_memory().unwrap();
+    conn.execute_batch(
+        "INSERT INTO people (id, full_name, primary_email) VALUES ('p-other', 'Other Person', 'other@example.com');
+         INSERT INTO interactions (id, kind, title, occurred_at) VALUES
+           ('int-email', 'email', 'Seed thread', '2026-01-10T12:00:00Z'),
+           ('int-phone', 'message', 'Text thread', '2026-02-15T18:30:00Z'),
+           ('int-both',  'email', 'Both handles', '2026-01-20T09:00:00Z'),
+           ('int-owned', 'email', 'Already linked', '2026-03-01T10:00:00Z');
+         INSERT INTO interaction_participants (id, interaction_id, person_id, handle, normalized_handle, display_name, role) VALUES
+           ('ip-1', 'int-email', NULL, 'ryan@weekend.fund', 'ryan@weekend.fund', 'Ryan', 'from'),
+           ('ip-2', 'int-phone', NULL, '+1 (541) 337-5742', '+15413375742', 'Ryan', 'from'),
+           ('ip-3', 'int-both',  NULL, 'ryan@weekend.fund', 'ryan@weekend.fund', 'Ryan', 'from'),
+           ('ip-4', 'int-both',  NULL, '+15413375742', '15413375742', 'Ryan', 'to'),
+           ('ip-5', 'int-owned', 'p-other', 'ryan@weekend.fund', 'ryan@weekend.fund', 'Other', 'from');",
+    )
+    .unwrap();
+
+    add_person(
+        &mut conn,
+        true,
+        person_args(
+            "Ryan Hoover",
+            vec!["Ryan@Weekend.Fund"],
+            vec!["+1 541-337-5742"],
+            None,
+        ),
+    )
+    .unwrap();
+    let ryan_id = single_person_id(&conn, "Ryan Hoover");
+
+    let linked_interactions: Vec<String> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT interaction_id FROM interaction_participants
+                 WHERE person_id = ?1 ORDER BY interaction_id",
+            )
+            .unwrap();
+        stmt.query_map(params![ryan_id], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    assert_eq!(
+        linked_interactions,
+        vec!["int-both", "int-email", "int-phone"]
+    );
+
+    // The interaction with both handles deduplicated down to one participant row for Ryan.
+    let int_both_rows: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM interaction_participants WHERE interaction_id = 'int-both'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(int_both_rows, 1);
+
+    // Existing row linked to p-other was never stolen.
+    let owned_person: Option<String> = conn
+        .query_row(
+            "SELECT person_id FROM interaction_participants WHERE id = 'ip-5'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(owned_person.as_deref(), Some("p-other"));
+
+    let last_interaction_at: Option<String> = conn
+        .query_row(
+            "SELECT last_interaction_at FROM people WHERE id = ?1",
+            params![ryan_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(last_interaction_at.as_deref(), Some("2026-02-15T18:30:00Z"));
+}
+
+#[test]
+fn person_handle_add_relinks_unresolved_participants_and_skips_other_owners() {
+    use crate::commands::add::cleanup::contacts::{person_email_add, person_phone_add};
+    use crate::commands::add::cleanup::PersonContactArgs;
+
+    let mut conn = brain_schema::open_in_memory().unwrap();
+    add_person(
+        &mut conn,
+        true,
+        person_args("Chris Howard", vec![], vec![], None),
+    )
+    .unwrap();
+    let chris_id = single_person_id(&conn, "Chris Howard");
+    add_person(
+        &mut conn,
+        true,
+        person_args("Phone Owner", vec![], vec!["+1 555-123-4567"], None),
+    )
+    .unwrap();
+
+    conn.execute_batch(
+        "INSERT INTO interactions (id, kind, title, occurred_at) VALUES
+           ('int-c1', 'email', 'Pre-seed', '2026-03-10T12:00:00Z'),
+           ('int-c2', 'message', 'SMS', '2026-03-12T15:00:00Z'),
+           ('int-p1', 'message', 'Owned phone', '2026-03-14T15:00:00Z');
+         INSERT INTO interaction_participants (id, interaction_id, person_id, handle, normalized_handle, role) VALUES
+           ('ip-c1', 'int-c1', NULL, 'chris@ritualcapital.com', 'chris@ritualcapital.com', 'from'),
+           ('ip-c2', 'int-c2', NULL, '+14155550199', '14155550199', 'from'),
+           ('ip-p1', 'int-p1', NULL, '+15551234567', '15551234567', 'from');",
+    )
+    .unwrap();
+
+    person_email_add(
+        &mut conn,
+        true,
+        PersonContactArgs {
+            person_id: &chris_id,
+            value: "chris@ritualcapital.com",
+        },
+    )
+    .unwrap();
+    person_phone_add(
+        &mut conn,
+        true,
+        PersonContactArgs {
+            person_id: &chris_id,
+            value: "+1 (415) 555-0199",
+        },
+    )
+    .unwrap();
+
+    // A forced duplicate adding a phone already owned by Phone Owner must not relink ip-p1.
+    add_person(
+        &mut conn,
+        true,
+        AddPersonArgs {
+            allow_duplicate: true,
+            ..person_args("Phone Copy", vec![], vec!["+1 555-123-4567"], None)
+        },
+    )
+    .unwrap();
+
+    let chris_linked: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM interaction_participants WHERE person_id = ?1",
+            params![chris_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(chris_linked, 2);
+
+    let last_at: Option<String> = conn
+        .query_row(
+            "SELECT last_interaction_at FROM people WHERE id = ?1",
+            params![chris_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(last_at.as_deref(), Some("2026-03-12T15:00:00Z"));
+
+    let ip_p1_person: Option<String> = conn
+        .query_row(
+            "SELECT person_id FROM interaction_participants WHERE id = 'ip-p1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        ip_p1_person, None,
+        "owned phone handle must not be relinked onto a forced duplicate"
+    );
+}

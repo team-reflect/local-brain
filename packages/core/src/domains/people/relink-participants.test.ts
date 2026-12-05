@@ -1,0 +1,221 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { db } from '../../db/client'
+import { getPerson } from './getters'
+import { upsertSelfProfile } from './self'
+import { createPerson, updatePerson } from './setters'
+
+interface SqliteDatabaseHandle {
+  close: () => void
+}
+
+interface SqliteHarnessModule {
+  freshDatabase: () => SqliteDatabaseHandle
+  installSqliteBridge: (database: SqliteDatabaseHandle) => void
+}
+
+async function loadSqliteHarness(): Promise<SqliteHarnessModule> {
+  const harnessPath: string = '../../db/sqlite-harness.mjs'
+  return (await import(/* @vite-ignore */ harnessPath)) as SqliteHarnessModule
+}
+
+describe('person participant auto-relink (real SQLite)', () => {
+  let database: SqliteDatabaseHandle | undefined
+
+  beforeEach(async () => {
+    const { freshDatabase, installSqliteBridge } = await loadSqliteHarness()
+    database = freshDatabase()
+    installSqliteBridge(database)
+  })
+
+  afterEach(() => {
+    database?.close()
+    database = undefined
+  })
+
+  it('createPerson relinks unresolved email and phone participants, dedupes per interaction, and updates recency', async () => {
+    const otherId = await createPerson({ fullName: 'Other Owner', primaryEmail: 'other@example.com' })
+
+    await db
+      .insertInto('interactions')
+      .values([
+        { id: 'int-email', kind: 'email', title: 'Email thread', occurredAt: '2026-01-10T12:00:00Z' },
+        { id: 'int-phone', kind: 'message', title: 'SMS thread', occurredAt: '2026-02-15T18:30:00Z' },
+        { id: 'int-both', kind: 'email', title: 'Dual handle', occurredAt: '2026-01-20T09:00:00Z' },
+        { id: 'int-owned', kind: 'email', title: 'Already owned', occurredAt: '2026-03-01T10:00:00Z' },
+      ])
+      .execute()
+
+    await db
+      .insertInto('interactionParticipants')
+      .values([
+        {
+          id: 'ip-1',
+          interactionId: 'int-email',
+          personId: null,
+          handle: 'ryan@weekend.fund',
+          normalizedHandle: 'ryan@weekend.fund',
+          role: 'from',
+        },
+        {
+          id: 'ip-2',
+          interactionId: 'int-phone',
+          personId: null,
+          handle: '+1 (541) 337-5742',
+          normalizedHandle: '+15413375742',
+          role: 'from',
+        },
+        {
+          id: 'ip-3',
+          interactionId: 'int-both',
+          personId: null,
+          handle: 'ryan@weekend.fund',
+          normalizedHandle: 'ryan@weekend.fund',
+          role: 'from',
+        },
+        {
+          id: 'ip-4',
+          interactionId: 'int-both',
+          personId: null,
+          handle: '+15413375742',
+          normalizedHandle: '15413375742',
+          role: 'to',
+        },
+        {
+          id: 'ip-5',
+          interactionId: 'int-owned',
+          personId: otherId,
+          handle: 'ryan@weekend.fund',
+          normalizedHandle: 'ryan@weekend.fund',
+          role: 'from',
+        },
+      ])
+      .execute()
+
+    const ryanId = await createPerson({
+      fullName: 'Ryan Hoover',
+      primaryEmail: 'Ryan@Weekend.Fund',
+      primaryPhone: '+1 (541) 337-5742',
+    })
+
+    const linked = await db
+      .selectFrom('interactionParticipants')
+      .select(['interactionId', 'personId'])
+      .where('personId', '=', ryanId)
+      .orderBy('interactionId')
+      .execute()
+    expect(linked.map((row) => row.interactionId)).toEqual(['int-both', 'int-email', 'int-phone'])
+
+    const intBothCount = await db
+      .selectFrom('interactionParticipants')
+      .select('id')
+      .where('interactionId', '=', 'int-both')
+      .execute()
+    expect(intBothCount).toHaveLength(1)
+
+    const ownedRow = await db
+      .selectFrom('interactionParticipants')
+      .select('personId')
+      .where('id', '=', 'ip-5')
+      .executeTakeFirst()
+    expect(ownedRow?.personId).toBe(otherId)
+
+    const ryan = await getPerson(ryanId)
+    expect(ryan?.lastInteractionAt).toBe('2026-02-15T18:30:00Z')
+  })
+
+  it('updatePerson relinks unresolved participants when adding primaryEmail or primaryPhone and skips owned handles', async () => {
+    await createPerson({ fullName: 'Existing Owner', primaryEmail: 'taken@example.com' })
+    const chrisId = await createPerson({ fullName: 'Chris Howard' })
+
+    await db
+      .insertInto('interactions')
+      .values([
+        { id: 'int-1', kind: 'email', title: 'Intro', occurredAt: '2026-03-10T10:00:00Z' },
+        { id: 'int-2', kind: 'message', title: 'Ping', occurredAt: '2026-03-12T11:00:00Z' },
+        { id: 'int-taken', kind: 'email', title: 'Taken', occurredAt: '2026-03-15T11:00:00Z' },
+      ])
+      .execute()
+
+    await db
+      .insertInto('interactionParticipants')
+      .values([
+        {
+          id: 'ip-1',
+          interactionId: 'int-1',
+          personId: null,
+          handle: 'chris@ritualcapital.com',
+          normalizedHandle: 'chris@ritualcapital.com',
+          role: 'from',
+        },
+        {
+          id: 'ip-2',
+          interactionId: 'int-2',
+          personId: null,
+          handle: '+14155550199',
+          normalizedHandle: '14155550199',
+          role: 'from',
+        },
+        {
+          id: 'ip-taken',
+          interactionId: 'int-taken',
+          personId: null,
+          handle: 'taken@example.com',
+          normalizedHandle: 'taken@example.com',
+          role: 'from',
+        },
+      ])
+      .execute()
+
+    await updatePerson(chrisId, { primaryEmail: 'chris@ritualcapital.com' })
+    expect((await getPerson(chrisId))?.lastInteractionAt).toBe('2026-03-10T10:00:00Z')
+
+    await updatePerson(chrisId, { headline: 'Investor', primaryPhone: '+1 (415) 555-0199' })
+    expect((await getPerson(chrisId))?.lastInteractionAt).toBe('2026-03-12T11:00:00Z')
+
+    // Adding an email owned by another active person must not steal unresolved rows.
+    const bystanderId = await createPerson({ fullName: 'Bystander', primaryEmail: 'taken@example.com' })
+    const takenRow = await db
+      .selectFrom('interactionParticipants')
+      .select('personId')
+      .where('id', '=', 'ip-taken')
+      .executeTakeFirst()
+    expect(takenRow?.personId).toBeNull()
+    expect((await getPerson(bystanderId))?.lastInteractionAt).toBeNull()
+  })
+
+  it('upsertSelfProfile relinks unresolved self email participants without setting self lastInteractionAt', async () => {
+    await db
+      .insertInto('interactions')
+      .values({ id: 'int-self', kind: 'email', title: 'Sent', occurredAt: '2026-03-01T08:00:00Z' })
+      .execute()
+    await db
+      .insertInto('interactionParticipants')
+      .values({
+        id: 'ip-self',
+        interactionId: 'int-self',
+        personId: null,
+        handle: 'alex@maccaw.org',
+        normalizedHandle: 'alex@maccaw.org',
+        role: 'from',
+      })
+      .execute()
+
+    const selfId = await upsertSelfProfile({
+      fullName: 'Alex MacCaw',
+      emails: ['alex@maccaw.org'],
+    })
+
+    const row = await db
+      .selectFrom('interactionParticipants')
+      .select('personId')
+      .where('id', '=', 'ip-self')
+      .executeTakeFirst()
+    expect(row?.personId).toBe(selfId)
+    const rawSelf = await db
+      .selectFrom('people')
+      .select('lastInteractionAt')
+      .where('id', '=', selfId)
+      .executeTakeFirst()
+    expect(rawSelf?.lastInteractionAt).toBeNull()
+  })
+})

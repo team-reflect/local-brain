@@ -31,6 +31,26 @@ export function normalizeEmail(email: string | null | undefined): string | null 
   return trimmed.length > 0 ? trimmed : null
 }
 
+/** Minimal structural email check matching the Rust CLI `valid_email` helper. */
+export function isValidEmail(email: string): boolean {
+  const atIndex = email.indexOf('@')
+  if (atIndex <= 0 || atIndex !== email.lastIndexOf('@')) return false
+  if (/\s/.test(email)) return false
+  const local = email.slice(0, atIndex).trim()
+  const domain = email.slice(atIndex + 1).trim()
+  return local.length > 0 && domain.length > 0 && domain.includes('.')
+}
+
+/**
+ * Reduce a phone number to its ASCII digits, collapsing empty to `null`.
+ * Matches the Rust CLI `normalize_phone` helper so handle comparisons agree.
+ */
+export function normalizePhone(phone: string | null | undefined): string | null {
+  if (!phone) return null
+  const digits = phone.replace(/[^0-9]/g, '')
+  return digits.length > 0 ? digits : null
+}
+
 /** Normalize a domain (strip scheme, leading `www.`, trailing slash, lowercase). */
 export function normalizeDomain(domain: string | null | undefined): string | null {
   if (!domain) return null
