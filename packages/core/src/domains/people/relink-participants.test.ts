@@ -218,4 +218,66 @@ describe('person participant auto-relink (real SQLite)', () => {
       .executeTakeFirst()
     expect(rawSelf?.lastInteractionAt).toBeNull()
   })
+
+  it('ignores non-phone alphanumeric handles and falls back to raw handle when normalized_handle is null', async () => {
+    await db
+      .insertInto('interactions')
+      .values([
+        { id: 'int-alnum', kind: 'message', title: 'Account ID', occurredAt: '2026-03-01T08:00:00Z' },
+        { id: 'int-raw-email', kind: 'email', title: 'Raw email', occurredAt: '2026-03-02T08:00:00Z' },
+        { id: 'int-raw-phone', kind: 'message', title: 'Raw phone', occurredAt: '2026-03-03T08:00:00Z' },
+      ])
+      .execute()
+
+    await db
+      .insertInto('interactionParticipants')
+      .values([
+        {
+          id: 'ip-alnum',
+          interactionId: 'int-alnum',
+          personId: null,
+          handle: 'acct15413375742',
+          normalizedHandle: 'acct15413375742',
+          role: 'from',
+        },
+        {
+          id: 'ip-raw-email',
+          interactionId: 'int-raw-email',
+          personId: null,
+          displayName: 'Raw User',
+          handle: '  Raw.User@Example.COM  ',
+          normalizedHandle: null,
+          role: 'from',
+        },
+        {
+          id: 'ip-raw-phone',
+          interactionId: 'int-raw-phone',
+          personId: null,
+          displayName: 'Raw User',
+          handle: '+1 (541) 337-5742',
+          normalizedHandle: null,
+          role: 'from',
+        },
+      ])
+      .execute()
+
+    const personId = await createPerson({
+      fullName: 'Raw Handle Person',
+      primaryEmail: 'raw.user@example.com',
+      primaryPhone: '+1 541-337-5742',
+    })
+
+    const rows = await db
+      .selectFrom('interactionParticipants')
+      .select(['id', 'personId'])
+      .orderBy('id')
+      .execute()
+    expect(rows).toEqual([
+      { id: 'ip-alnum', personId: null },
+      { id: 'ip-raw-email', personId },
+      { id: 'ip-raw-phone', personId },
+    ])
+    expect((await getPerson(personId))?.lastInteractionAt).toBe('2026-03-03T08:00:00Z')
+    expect(await updatePerson('missing-id', { primaryEmail: 'nobody@example.com' })).toBe(0)
+  })
 })

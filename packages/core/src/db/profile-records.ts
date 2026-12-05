@@ -11,7 +11,7 @@ import {
   type NewPerson,
   type PersonPatch,
 } from '../domains/people/validators'
-import { relinkUnresolvedParticipantsForPerson } from '../domains/people/relink-participants'
+import { planUnresolvedParticipantRelink } from '../domains/people/relink-participants'
 import { contentChunkProjection } from '../ingest/content-projection'
 import {
   ORGANIZATION_PROFILE_COLUMNS,
@@ -93,14 +93,15 @@ export async function createPersonProfileRecord(
   const clean = validateNewPerson(input)
   const identity = expectedIdentity ?? (await activeDatabaseIdentity())
   const planned = await planPersonInsert(clean, identity)
-  await batch(planned.statements, identity)
-  if (planned.clean.primaryEmail || planned.clean.primaryPhone) {
-    await relinkUnresolvedParticipantsForPerson(
-      planned.id,
-      { emails: [planned.clean.primaryEmail], phones: [planned.clean.primaryPhone] },
-      identity,
-    )
-  }
+  const relink =
+    planned.clean.primaryEmail || planned.clean.primaryPhone
+      ? await planUnresolvedParticipantRelink(
+          planned.id,
+          { emails: [planned.clean.primaryEmail], phones: [planned.clean.primaryPhone] },
+          identity,
+        )
+      : null
+  await batch([...planned.statements, ...(relink?.statements ?? [])], identity)
   return planned.id
 }
 
@@ -173,33 +174,44 @@ export async function updatePersonProfileRecord(
   const clean = validatePersonPatch(patch)
   const changesProfile = PERSON_PROFILE_COLUMNS.some((column) => clean[column] !== undefined)
   const hasHandlePatch = Boolean(clean.primaryEmail || clean.primaryPhone)
-  if (!changesProfile) {
-    const affected = await updateRecord('people', id, clean, expectedIdentity)
-    if (affected > 0 && hasHandlePatch) {
-      const identity = expectedIdentity ?? (await activeDatabaseIdentity())
-      await relinkUnresolvedParticipantsForPerson(
-        id,
-        { emails: [clean.primaryEmail], phones: [clean.primaryPhone] },
-        identity,
-      )
-    }
-    return affected
+  if (!changesProfile && !hasHandlePatch) {
+    return updateRecord('people', id, clean, expectedIdentity)
   }
 
   const identity = expectedIdentity ?? (await activeDatabaseIdentity())
-  const planned = await planPersonUpdate(id, clean, identity)
-  if (!planned) return 0
+  if (!changesProfile) {
+    const existing = await dbForDatabase(identity)
+      .selectFrom('people')
+      .select('id')
+      .where('id', '=', id)
+      .executeTakeFirst()
+    if (!existing) return 0
 
-  const [affected] = await batch(planned.statements, identity)
-  const updated = affected ?? 0
-  if (updated > 0 && hasHandlePatch) {
-    await relinkUnresolvedParticipantsForPerson(
+    const updateStatement = db
+      .updateTable('people')
+      .set({ ...clean, updatedAt: nowIso() })
+      .where('id', '=', id)
+    const relink = await planUnresolvedParticipantRelink(
       id,
       { emails: [clean.primaryEmail], phones: [clean.primaryPhone] },
       identity,
     )
+    const [affected] = await batch([updateStatement, ...relink.statements], identity)
+    return affected ?? 0
   }
-  return updated
+
+  const planned = await planPersonUpdate(id, clean, identity)
+  if (!planned) return 0
+
+  const relink = hasHandlePatch
+    ? await planUnresolvedParticipantRelink(
+        id,
+        { emails: [clean.primaryEmail], phones: [clean.primaryPhone] },
+        identity,
+      )
+    : null
+  const [affected] = await batch([...planned.statements, ...(relink?.statements ?? [])], identity)
+  return affected ?? 0
 }
 
 /**
