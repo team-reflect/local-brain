@@ -56,7 +56,7 @@ function firstLinePreview(description: string | null | undefined): string | null
   return firstLine.length > 0 ? firstLine : null
 }
 
-/** High-signal Tasks table with Project color pills, relative due dates, and hover triage actions. */
+/** Tasks table with project subtitles, relative due dates, and hover triage actions. */
 export function TaskRowsTable({
   tasks,
   today,
@@ -75,10 +75,9 @@ export function TaskRowsTable({
   return (
     <table className="w-full table-fixed border-collapse text-sm">
       <thead>
-        <tr className="border-b border-border/80 bg-secondary/25 text-left">
+        <tr className="border-b border-border/70 text-left">
           <th className="w-10 py-2 pr-0 pl-3" aria-label="Complete" />
           <th className={cn('px-3 py-2', sectionLabel)}>Task</th>
-          <th className={cn('w-36 px-3 py-2', sectionLabel)}>Project</th>
           {showStatusColumn ? (
             <th className={cn('w-28 px-3 py-2', sectionLabel)}>Status</th>
           ) : null}
@@ -136,6 +135,12 @@ export function TaskRowsTable({
                   >
                     {task.title}
                   </span>
+                  {projectName && projectColor ? (
+                    <span className="mt-1 inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', projectColor.dot)} />
+                      <span className="truncate">{projectName}</span>
+                    </span>
+                  ) : null}
                   {notePreview ? (
                     <span
                       className={cn(
@@ -147,30 +152,6 @@ export function TaskRowsTable({
                     </span>
                   ) : null}
                 </div>
-              </td>
-
-              <td
-                className={cn(
-                  'w-36 px-3 py-2.5 align-middle transition-opacity duration-200',
-                  isCompleting && 'opacity-60',
-                )}
-              >
-                {projectName && projectColor ? (
-                  <span
-                    className={cn(
-                      'inline-flex max-w-32 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium leading-tight',
-                      projectColor.badge,
-                    )}
-                  >
-                    <span
-                      aria-hidden
-                      className={cn('size-1.5 shrink-0 rounded-full', projectColor.dot)}
-                    />
-                    <span className="truncate">{projectName}</span>
-                  </span>
-                ) : (
-                  <span className="text-xs text-muted-foreground/40">—</span>
-                )}
               </td>
 
               {showStatusColumn ? (
@@ -218,7 +199,7 @@ export function TaskRowsTable({
                 className="w-28 px-3 py-2.5 text-right align-middle"
                 onClick={(event) => event.stopPropagation()}
               >
-                <div className="flex items-center justify-end gap-0.5 opacity-60 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                <div className="flex items-center justify-end gap-0.5 opacity-50 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
                   {!isTerminal || isExiting ? (
                     <>
                       <Button

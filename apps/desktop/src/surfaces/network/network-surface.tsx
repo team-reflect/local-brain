@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { PeopleSort } from '@local-brain/core'
 import { useInspector } from '../../components/inspector-sheet'
-import { PageHead } from '../../components/page-head'
+import { WorkspaceToolbar } from '../../components/workspace-toolbar'
+import { SegmentedTrack } from '../../components/segmented-track'
 import { cn } from '../../lib/utils'
 import { useRouter } from '../../routing/router'
 import { GraphSurface } from '../graph'
@@ -24,10 +25,7 @@ function NetworkSegmentedTabs({
   onSelect: (tab: NetworkTab) => void
 }): ReactNode {
   return (
-    <nav
-      aria-label="Network"
-      className="inline-flex items-center rounded-lg border border-border bg-secondary/70 p-0.5"
-    >
+    <SegmentedTrack label="Network" role="navigation">
       {TABS.map((option) => {
         const active = tab === option.key
         return (
@@ -37,9 +35,9 @@ function NetworkSegmentedTabs({
             onClick={() => onSelect(option.key)}
             aria-current={active ? 'page' : undefined}
             className={cn(
-              'rounded-md px-3 py-1 text-xs font-medium transition-colors',
+              'lb-segmented-item px-3 py-1 text-[13px] font-medium',
               active
-                ? 'bg-card text-foreground shadow-2xs'
+                ? 'lb-segmented-item-active'
                 : 'text-muted-foreground hover:text-foreground',
             )}
           >
@@ -47,7 +45,7 @@ function NetworkSegmentedTabs({
           </button>
         )
       })}
-    </nav>
+    </SegmentedTrack>
   )
 }
 
@@ -70,10 +68,9 @@ export function NetworkSurface({
   return (
     <>
       <div className="flex h-full min-h-0 w-full flex-col gap-4">
-        <PageHead
-          eyebrow="Workspace"
+        <WorkspaceToolbar
           title="Network"
-          actions={
+          controls={
             <NetworkSegmentedTabs
               tab={tab}
               onSelect={(nextTab) => navigate({ kind: 'network', tab: nextTab })}
@@ -90,6 +87,8 @@ export function NetworkSurface({
           </div>
         ) : (
           <NetworkDirectory
+            key={tab}
+            showPreview={!detail}
             tab={tab}
             filterText={filterText}
             onFilterTextChange={setFilterText}

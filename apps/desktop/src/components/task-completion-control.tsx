@@ -199,7 +199,7 @@ export function TaskCompletionControl({
           aria-busy={mutation.isPending}
           aria-describedby={mutationError ? errorId : undefined}
           className={cn(
-            "lb-task-checkbox peer relative flex size-4 shrink-0 items-center justify-center rounded-full border-[1.5px] text-primary-foreground outline-none before:content-[''] before:absolute before:-inset-1.5 before:rounded-full focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:shadow-[inset_0_1px_0_hsl(0_0%_100%/0.28),0_1px_2px_hsl(var(--primary)/0.25)] dark:data-[state=checked]:shadow-[inset_0_1px_0_hsl(0_0%_100%/0.22),0_0_8px_hsl(var(--primary)/0.30)]",
+            "lb-task-checkbox peer relative flex size-4 shrink-0 items-center justify-center rounded-full border-[1.5px] text-primary-foreground outline-none before:content-[''] before:absolute before:-inset-1.5 before:rounded-full focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed data-[state=checked]:border-primary data-[state=checked]:bg-primary",
             disabled ? 'disabled:opacity-50' : 'disabled:opacity-100',
             mutation.isPending &&
               showPendingSpinner &&

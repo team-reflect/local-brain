@@ -75,14 +75,14 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
   }
 
   return (
-    <div className={cn('px-2.5 pb-2', className)}>
+    <div className={className}>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button
             type="button"
             aria-label={`Sync health: ${pillLabel}`}
             data-health-state={attention.needsAttention ? 'attention' : 'healthy'}
-            className="flex h-8 w-full cursor-default select-none items-center gap-2 rounded-md px-2 text-left text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground data-[state=open]:bg-foreground/[0.07] data-[state=open]:text-foreground"
+            className="flex h-9 w-full cursor-default select-none items-center gap-4 rounded-xl pr-[15px] pl-5 text-left text-[13px] text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground data-[state=open]:bg-foreground/[0.07] data-[state=open]:text-foreground"
           >
             <span
               aria-hidden
@@ -93,7 +93,7 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
                   : 'bg-emerald-500 dark:bg-emerald-400',
               )}
             />
-            <span className="min-w-0 flex-1 truncate font-medium tabular-nums">
+            <span className="min-w-0 flex-1 truncate font-[450] tabular-nums">
               {pillLabel}
             </span>
             <ChevronUp

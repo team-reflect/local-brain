@@ -24,7 +24,7 @@ import {
   selectNeedsAttentionTasks,
   timeOfDayGreeting,
 } from '../../lib/task-utils'
-import { sectionLabel } from '../../lib/ui'
+import { WorkspaceToolbar } from '../../components/workspace-toolbar'
 import { useRouter } from '../../routing/router'
 import { NeedsAttentionCard } from './needs-attention-card'
 import { QuickAskBar } from './quick-ask-bar'
@@ -36,8 +36,8 @@ const NEEDS_ATTENTION_LIMIT = 8
 const WAITING_LIMIT = 5
 const RECENT_INTERACTIONS_LIMIT = 6
 
-function todayLabel(): string {
-  return new Date().toLocaleDateString(undefined, {
+function todayLabel(date: Date): string {
+  return date.toLocaleDateString(undefined, {
     weekday: 'long',
     month: 'long',
     day: 'numeric',
@@ -118,27 +118,25 @@ function TodaySurfaceContent(): ReactNode {
     today,
   ])
 
+  const date = new Date()
   return (
     <div className="mx-auto flex w-full max-w-[1260px] flex-col gap-6">
-      <header className="flex flex-col gap-4 border-b border-border/70 pb-4 md:flex-row md:items-end md:justify-between">
-        <div className="min-w-0">
-          <p className={sectionLabel}>{todayLabel()}</p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-[-0.02em] text-balance text-foreground">
-            {greeting}
-          </h1>
-        </div>
-
-        <QuickAskBar
-          onAsk={(query) => navigate({ kind: 'chat', initialQuery: query })}
-        />
-      </header>
-
+      <WorkspaceToolbar
+        title={greeting}
+        subtitle={todayLabel(date)}
+        leading={
+          <div aria-hidden className="lb-day-tile flex shrink-0 flex-col items-center justify-center rounded-xl leading-none">
+            <span className="text-[10px] font-semibold text-primary uppercase">
+              {date.toLocaleDateString(undefined, { weekday: 'short' })}
+            </span>
+            <span className="text-2xl leading-6 tracking-tight">{date.getDate()}</span>
+          </div>
+        }
+      />
       <SetupChecklistCard />
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.55fr)_minmax(300px,1fr)]">
-        <div className="flex min-w-0 flex-col gap-6">
-          <UpcomingSchedule />
-
+      <div className="lb-today grid gap-6">
+        <div className="flex min-w-0 flex-col">
           <DailyBriefPanel
             note={dailyBrief.data ?? null}
             loading={dailyBrief.isPending || (dailyBrief.isFetching && dailyBrief.data == null)}
@@ -154,12 +152,16 @@ function TodaySurfaceContent(): ReactNode {
             onConfigure={() => navigate({ kind: 'settings', section: 'ai-providers' })}
           />
 
+          <QuickAskBar onAsk={(query) => navigate({ kind: 'chat', initialQuery: query })} />
+          <div className="mt-6 border-t border-border/75 pt-6">
+            <UpcomingSchedule />
+          </div>
           <SuggestionsList />
         </div>
 
         <aside
           aria-label="Action rail"
-          className="flex min-w-0 flex-col gap-5 lg:sticky lg:top-0 lg:self-start"
+          className="flex min-w-0 flex-col gap-6"
         >
           <TaskCompletionFeedback />
 

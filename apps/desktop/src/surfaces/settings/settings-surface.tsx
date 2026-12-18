@@ -38,7 +38,7 @@ export function SettingsSurface({ section }: { section: string | undefined }): R
     <div
       ref={rootRef}
       aria-label="Settings"
-      className="mx-auto grid max-w-5xl grid-cols-[11rem_minmax(0,1fr)] gap-x-8 pb-10"
+      className="mx-auto grid max-w-5xl grid-cols-[9rem_minmax(0,1fr)] gap-x-3 min-[1100px]:grid-cols-[11rem_minmax(0,1fr)] min-[1100px]:gap-x-8 pb-10"
     >
       <SettingsNavigator
         initialSection={validSection}

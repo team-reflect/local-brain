@@ -24,6 +24,8 @@ import {
   getTaskLinks,
   listExternalIdentitySummariesForRecord,
   listInteractionParticipants,
+  listInteractionParticipantNames,
+  listTaskAssignees,
   listInteractions,
   listOrganizationProfiles,
   listOrganizations,
@@ -288,6 +290,24 @@ export function useInteraction(id: string) {
   return useQuery({
     queryKey: queryKeys.interaction(id),
     queryFn: () => getInteraction(id).then((i) => i ?? null),
+  })
+}
+
+/** Fetch only the assignees in the visible waiting list, in one query. */
+export function useTaskAssignees(ids: readonly string[]) {
+  return useQuery({
+    queryKey: queryKeys.taskAssignees(ids),
+    queryFn: () => listTaskAssignees(ids),
+    enabled: ids.length > 0,
+  })
+}
+
+/** Fetch contact names for a batch of recent activity rows. */
+export function useActivityParticipants(ids: readonly string[]) {
+  return useQuery({
+    queryKey: queryKeys.activityParticipants(ids),
+    queryFn: () => listInteractionParticipantNames(ids),
+    enabled: ids.length > 0,
   })
 }
 

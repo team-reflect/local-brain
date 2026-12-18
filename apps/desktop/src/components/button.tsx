@@ -5,18 +5,18 @@ type ButtonVariant = 'primary' | 'secondary' | 'outline' | 'ghost' | 'destructiv
 type ButtonSize = 'sm' | 'md'
 
 const BASE =
-  'inline-flex cursor-default select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium leading-none transition-[color,background-color,border-color,transform,box-shadow] duration-100 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50'
+  'inline-flex cursor-default select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-full font-medium leading-none transition-[color,background-color,border-color,transform,box-shadow] duration-100 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50'
 
 const VARIANT: Record<ButtonVariant, string> = {
   primary:
-    'bg-primary text-primary-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_1px_2px_rgba(0,0,0,0.12)] hover:bg-primary/92 hover:brightness-[1.04]',
+    'bg-primary text-primary-foreground hover:bg-primary/92',
   secondary:
     'border border-primary/15 bg-accent/80 text-accent-foreground hover:bg-accent',
   outline:
-    'border border-border/80 bg-card/70 text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:bg-secondary/80',
+    'border border-border bg-card text-foreground hover:bg-secondary/80',
   ghost: 'text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground',
   destructive:
-    'bg-destructive text-destructive-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_1px_2px_rgba(0,0,0,0.12)] hover:bg-destructive/90',
+    'bg-destructive text-destructive-foreground hover:bg-destructive/90',
 }
 
 const SIZE: Record<ButtonSize, string> = {
@@ -30,7 +30,7 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   children?: ReactNode
 }
 
-/** The Reflect button: a single indigo solid action plus calm grey/outline/ghost siblings. */
+/** Shared pill button for primary actions and their quieter alternatives. */
 export function Button({
   variant = 'outline',
   size = 'md',

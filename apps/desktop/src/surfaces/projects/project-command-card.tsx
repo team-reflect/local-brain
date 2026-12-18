@@ -44,17 +44,11 @@ export function ProjectCommandCard({
   return (
     <article
       className={cn(
-        'lb-card-elevated group relative flex min-w-0 flex-col overflow-hidden rounded-xl transition-all duration-150',
-        'hover:-translate-y-0.5 hover:border-foreground/20 hover:shadow-md focus-within:ring-2 focus-within:ring-ring/40',
+        'lb-card-elevated group relative flex min-w-0 flex-col overflow-hidden rounded-2xl transition-colors duration-150',
+        'hover:bg-secondary/50 hover:border-foreground/20 focus-within:ring-2 focus-within:ring-ring/40',
         archived && 'opacity-80',
       )}
     >
-      <div
-        aria-hidden
-        className="h-[3px] w-full shrink-0 opacity-85 transition-opacity group-hover:opacity-100"
-        style={{ backgroundColor: color.hex }}
-      />
-
       <div className="flex flex-1 flex-col gap-3 p-4">
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">

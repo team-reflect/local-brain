@@ -81,17 +81,18 @@ export function BrainSwitcher(): ReactNode {
   }
 
   return (
-    <div className="window-drag-control min-w-0 flex-1">
+    <div className="min-w-0">
       <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
           <button
             type="button"
+            title={activeBrain ? `Switch brain (${activeBrain.name})` : 'Switch brain'}
             aria-busy={busy}
             aria-describedby={feedback ? feedbackId : undefined}
-            className="flex h-9 w-full cursor-default select-none items-center gap-2.5 rounded-md px-2 text-left transition-colors hover:bg-foreground/[0.06] data-[state=open]:bg-foreground/[0.07]"
+            className="flex h-11 w-full cursor-default select-none items-center gap-3.5 rounded-xl pr-3.5 pl-[18px] text-left transition-colors hover:bg-foreground/[0.06] data-[state=open]:bg-foreground/[0.07]"
           >
-            <BrainSwatch color={activeBrain?.color} className="size-[18px]" />
-            <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
+            <BrainSwatch color={activeBrain?.color} className="size-3 rounded-[3.5px]" />
+            <span className="min-w-0 flex-1 truncate text-[13px] font-[560] text-foreground">
               {activeBrain?.name ?? 'Local Brain'}
             </span>
             <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
@@ -100,8 +101,9 @@ export function BrainSwitcher(): ReactNode {
         <DropdownMenuContent
           aria-label="Switch brain"
           side="top"
-          sideOffset={4}
-          className="lb-glass-popover w-auto min-w-56 max-w-72"
+          align="start"
+          sideOffset={6}
+          className="lb-glass-popover w-auto min-w-56 max-w-72 rounded-2xl p-1.5"
         >
           {menuOpen ? feedback : null}
           {others.map((brain) => (
@@ -115,13 +117,13 @@ export function BrainSwitcher(): ReactNode {
               title={brain.rootPath}
               className={ITEM_CLASS}
             >
-              <BrainSwatch color={brain.color} className="size-3.5" />
+              <BrainSwatch color={brain.color} className="size-[11px] rounded-[3px]" />
               <span className="min-w-0 flex-1 truncate">{brain.name}</span>
             </DropdownMenuItem>
           ))}
           {activeBrain ? (
             <DropdownMenuItem disabled={busy} title={activeBrain.rootPath} className={ITEM_CLASS}>
-              <BrainSwatch color={activeBrain.color} className="size-3.5" />
+              <BrainSwatch color={activeBrain.color} className="size-[11px] rounded-[3px]" />
               <span className="min-w-0 flex-1 truncate">{activeBrain.name}</span>
               <Check className="size-3.5 shrink-0 text-primary" />
             </DropdownMenuItem>

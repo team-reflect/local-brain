@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { InspectorSheetProvider } from '../components/inspector-sheet'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
@@ -197,6 +197,53 @@ describe('NetworkSurface', () => {
     fireEvent.click(screen.getByText('Alice Vance'))
     expect(await screen.findByTestId('inspector-person')).toBeDefined()
     expect(screen.getByText('Person dossier p-alice')).toBeDefined()
+  })
+
+  it('previews a selection in a wide directory and opens the inspector for that record', async () => {
+    const OriginalObserver = globalThis.ResizeObserver
+    class WideDirectory extends OriginalObserver {
+      constructor(private readonly onResize: ResizeObserverCallback) {
+        super(onResize)
+      }
+
+      override observe(element: Element): void {
+        if (element.getAttribute('data-testid') === 'network-list-layout') {
+          this.onResize([{
+            target: element,
+            contentRect: element.getBoundingClientRect(),
+            borderBoxSize: [],
+            contentBoxSize: [],
+            devicePixelContentBoxSize: [],
+          }], this)
+        }
+      }
+    }
+    vi.stubGlobal('ResizeObserver', WideDirectory)
+    try {
+      installFakeBridge({
+        query: (sql, params) => {
+          if (!sql.includes('from "people"')) return []
+          const match = PEOPLE_ROWS.find((row) => params.includes(row.id))
+          return match ? [match] : PEOPLE_ROWS
+        },
+      })
+      const { unmount } = renderWithProviders(
+        <InspectorSheetProvider renderers={{ person: (id) => <div>Inspector {id}</div> }}>
+          <NetworkSurface tab="people" />
+        </InspectorSheetProvider>,
+      )
+      const list = within(await screen.findByRole('table'))
+      expect(list.getByText('Alice Vance').closest('[aria-current]')).toBeTruthy()
+      fireEvent.click(list.getByText('Aadil Razvi'))
+      expect(list.getByText('Aadil Razvi').closest('[aria-current]')).toBeTruthy()
+      const preview = within(screen.getByRole('region', { name: 'Selected record' }))
+      expect(await preview.findByRole('heading', { name: 'Aadil Razvi' })).toBeDefined()
+      fireEvent.click(preview.getByRole('button', { name: 'Open inspector' }))
+      expect(await screen.findByText('Inspector p-aadil')).toBeDefined()
+      unmount()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('shows organization headlines, domain pills, quick filter, and opens inspector on row click', async () => {

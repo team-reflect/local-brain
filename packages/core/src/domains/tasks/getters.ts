@@ -66,12 +66,14 @@ export function getTask(id: string): Promise<Task | undefined> {
   return db.selectFrom('tasks').selectAll().where('id', '=', id).executeTakeFirst()
 }
 
-/** Assignees (role='assignee') for a single task, ordered by name. */
-export function listTaskAssignees(taskId: string): Promise<TaskAssignee[]> {
+/** Assignees for a task or a batch of visible tasks, ordered by name. */
+export async function listTaskAssignees(taskId: string | readonly string[]): Promise<TaskAssignee[]> {
+  const ids = typeof taskId === 'string' ? [taskId] : taskId
+  if (!ids.length) return []
   return db
     .selectFrom('taskPeople')
     .innerJoin('people', 'people.id', 'taskPeople.personId')
-    .where('taskPeople.taskId', '=', taskId)
+    .where('taskPeople.taskId', 'in', ids)
     .where('taskPeople.role', '=', TASK_PERSON_ROLE_ASSIGNEE)
     .where('people.archivedAt', 'is', null)
     .orderBy('people.fullName', 'asc')

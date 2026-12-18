@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight, FolderClosed, FolderOpen, Plus } from 'lucide-react'
+import { ChevronDown, ChevronRight, Plus } from 'lucide-react'
 import type { Project } from '@local-brain/core'
 import { getProjectColor } from '../lib/project-colors'
 import { useProjects } from '../lib/queries'
@@ -32,7 +32,6 @@ export function SidebarProjects({
   const [createOpen, setCreateOpen] = useState(false)
   const open = controlledOpen ?? uncontrolledOpen
   const active = activeSection === 'projects'
-  const ProjectsIcon = open ? FolderOpen : FolderClosed
   const ExpandIcon = open ? ChevronDown : ChevronRight
 
   function toggleOpen(): void {
@@ -49,22 +48,17 @@ export function SidebarProjects({
 
   return (
     <section aria-label="Projects" className="flex flex-col gap-1">
-      <div
-        className={cn(
-          'flex select-none items-center gap-0.5 rounded-md transition-colors',
-          active
-            ? 'lb-nav-active text-foreground'
-            : 'text-[hsl(var(--lb-ink-2))] hover:bg-foreground/[0.05] hover:text-foreground',
-        )}
-      >
+      <div className="flex items-center px-1.5 text-muted-foreground">
         <button
           type="button"
           onClick={() => navigate({ kind: 'projects' })}
           aria-current={route.kind === 'projects' ? 'page' : active ? 'location' : undefined}
-          className="flex min-w-0 flex-1 cursor-default select-none items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] font-medium"
+          className={cn(
+            'h-7 rounded-lg pl-1.5 text-[13px] font-semibold hover:text-foreground',
+            route.kind === 'projects' && 'text-primary',
+          )}
         >
-          <ProjectsIcon className={cn('size-4 shrink-0', active ? 'text-primary' : 'text-muted-foreground')} />
-          <span className="min-w-0 flex-1 truncate">Projects</span>
+          Projects
         </button>
         <button
           type="button"
@@ -80,14 +74,14 @@ export function SidebarProjects({
           onClick={() => setCreateOpen(true)}
           aria-label="Create project"
           title="Create project"
-          className="mr-1 inline-flex size-6 shrink-0 cursor-default select-none items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground"
+          className="ml-auto inline-flex size-7 shrink-0 cursor-default select-none items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground"
         >
-          <Plus className="size-3.5" />
+          <Plus className="size-4" />
         </button>
       </div>
 
       {open ? (
-        <div className="ml-3 flex flex-col gap-0.5 border-l border-sidebar-divider pl-2">
+        <div className="flex flex-col gap-0.5">
           {projects.isLoading ? (
             <div className="px-2 py-1.5 text-xs text-muted-foreground">Loading projects</div>
           ) : null}
@@ -102,26 +96,19 @@ export function SidebarProjects({
                 onClick={() => openProject(project)}
                 aria-current={projectActive ? 'page' : undefined}
                 className={cn(
-                  'flex h-7 min-w-0 cursor-default select-none items-center gap-2 rounded-md px-2 text-left text-xs transition-colors',
-                  projectActive
-                    ? 'lb-nav-active font-medium text-foreground'
-                    : 'text-[hsl(var(--lb-ink-2))] hover:bg-foreground/[0.05] hover:text-foreground',
+                  'lb-nav-row lb-project-row',
+                  projectActive && 'lb-nav-active',
                 )}
               >
                 <span
                   aria-hidden
-                  className={cn('size-2 shrink-0 rounded-full', color.dot)}
+                  className={cn('mx-1.5 size-2 shrink-0 rounded-full', color.dot)}
                 />
                 <span className="min-w-0 flex-1 truncate">{project.name}</span>
                 {openCount > 0 ? (
                   <span
                     aria-label={`${openCount} open ${openCount === 1 ? 'task' : 'tasks'}`}
-                    className={cn(
-                      'shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums',
-                      projectActive
-                        ? 'bg-foreground/[0.08] text-foreground'
-                        : 'bg-foreground/[0.05] text-muted-foreground',
-                    )}
+                    className="text-[13px] font-normal text-muted-foreground tabular-nums"
                   >
                     {openCount}
                   </span>

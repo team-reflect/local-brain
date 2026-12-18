@@ -42,6 +42,20 @@ function renderComposer(overrides: Partial<ChatComposerProps> = {}) {
 }
 
 describe('ChatComposer', () => {
+  it('passes files from the image picker to the attachment handler without submitting', () => {
+    const onAttachImages = vi.fn()
+    const { container, onSubmit } = renderComposer({ onAttachImages })
+    const picker = container.querySelector<HTMLInputElement>('input[type="file"]')
+    if (!picker) throw new Error('Missing image picker')
+    const open = vi.spyOn(picker, 'click')
+    fireEvent.click(screen.getByRole('button', { name: 'Attach images' }))
+    expect(open).toHaveBeenCalledOnce()
+    const image = new File(['image'], 'receipt.png', { type: 'image/png' })
+    fireEvent.change(picker, { target: { files: [image] } })
+    expect(onAttachImages).toHaveBeenCalledWith([image])
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
   it('submits on Enter when draft has text', () => {
     const { onSubmit } = renderComposer({ draft: 'Summarize yesterday' })
     const textarea = screen.getByLabelText('Chat message')

@@ -3,25 +3,24 @@ import { settingsSectionDomId, settingsSectionTitle, type SettingsSectionId } fr
 
 interface SettingsSectionProps {
   /**
-   * Which {@link SETTINGS_SECTIONS} entry this card renders. Supplies the
+   * Which {@link SETTINGS_SECTIONS} entry this section renders. Supplies the
    * heading text and the DOM anchor the sticky navigator jumps to.
    */
   id: SettingsSectionId
-  /** The card's rows, separated by hairline dividers. */
+  /** The section's rows, separated by hairline dividers. */
   children: ReactNode
 }
 
 /**
- * The settings page idiom (Reflect's): a small section heading over a bordered
- * card whose rows are separated by hairline dividers. Every card is registered
- * in the sections registry so the navigator can list and target it.
+ * A registered heading and a group of rows separated by fine dividers. The
+ * navigator uses the section id to scroll the main pane.
  */
 export function SettingsSection({ id, children }: SettingsSectionProps): ReactNode {
   const title = settingsSectionTitle(id)
   return (
     <section id={settingsSectionDomId(id)} aria-label={title} className="scroll-mt-6">
-      <h2 className="px-1 text-[13px] font-semibold text-foreground">{title}</h2>
-      <div className="mt-2 divide-y divide-border overflow-hidden rounded-lg border border-border bg-card shadow-sm">
+      <h2 className="px-4 text-lg tracking-tight font-semibold text-foreground">{title}</h2>
+      <div className="mt-2 divide-y divide-border/75">
         {children}
       </div>
     </section>

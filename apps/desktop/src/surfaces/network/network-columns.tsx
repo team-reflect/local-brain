@@ -10,7 +10,7 @@ export const ORGANIZATION_COLUMNS: Column<Organization>[] = [
   {
     key: 'name',
     header: 'Name',
-    width: 'minmax(14rem, 1fr)',
+    width: 'minmax(11rem, 1fr)',
     render: (org) => (
       <div className="flex min-w-0 items-center gap-2.5">
         <InitialsAvatar name={org.name} size="sm" />
@@ -21,7 +21,7 @@ export const ORGANIZATION_COLUMNS: Column<Organization>[] = [
   {
     key: 'headline',
     header: 'Headline',
-    width: 'minmax(14rem, 1.35fr)',
+    width: 'minmax(9rem, 1.35fr)',
     render: (org) =>
       org.headline ? (
         <span className="block truncate text-muted-foreground">{org.headline}</span>
@@ -50,7 +50,7 @@ export const PEOPLE_COLUMNS: Column<Person>[] = [
   {
     key: 'name',
     header: 'Name',
-    width: 'minmax(14rem, 1fr)',
+    width: 'minmax(11rem, 1fr)',
     render: (person) => (
       <div className="flex min-w-0 items-center gap-2.5">
         <InitialsAvatar name={person.fullName} size="sm" />
@@ -62,7 +62,7 @@ export const PEOPLE_COLUMNS: Column<Person>[] = [
   {
     key: 'headline',
     header: 'Headline',
-    width: 'minmax(14rem, 1.3fr)',
+    width: 'minmax(9rem, 1.3fr)',
     render: (person) => {
       const headline = person.headline ?? person.currentTitle
       return headline ? (

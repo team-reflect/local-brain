@@ -112,7 +112,7 @@ function installTriageBridge({
 }
 
 describe('TasksSurface triage & filters', () => {
-  it('filters by Active, Waiting, Stale (>30d), Completed, and horizontal Project pills', async () => {
+  it('filters by Active, Waiting, Stale (>30d), Completed, and the project picker', async () => {
     installTriageBridge({
       projects: [projectRow('proj-house', 'House'), projectRow('proj-finance', 'Finance')],
       tasks: [
@@ -166,7 +166,7 @@ describe('TasksSurface triage & filters', () => {
     // Assignee column is removed; Status column is hidden outside All view.
     expect(screen.queryByRole('columnheader', { name: 'Assignee' })).toBeNull()
     expect(screen.queryByRole('columnheader', { name: 'Status' })).toBeNull()
-    expect(screen.getAllByRole('columnheader', { name: 'Project' }).length).toBeGreaterThan(0)
+    expect(screen.getByText('Book plumber').closest('td')?.textContent).toContain('House')
 
     fireEvent.click(screen.getByRole('button', { name: 'Waiting' }))
     expect(screen.getByText('Waiting on CPA quote')).not.toBeNull()
@@ -188,12 +188,16 @@ describe('TasksSurface triage & filters', () => {
     expect(screen.getByRole('columnheader', { name: 'Status' })).not.toBeNull()
 
     fireEvent.click(within(viewsGroup).getByRole('button', { name: 'Active' }))
-    const projectBar = screen.getByRole('group', { name: 'Filter by project' })
-    fireEvent.click(within(projectBar).getByRole('button', { name: 'House' }))
+    const picker = screen.getByRole('combobox', { name: 'Filter by project' })
+    fireEvent.change(picker, {
+      target: { value: within(picker).getByRole<HTMLOptionElement>('option', { name: 'House' }).value },
+    })
     expect(screen.getByText('Book plumber')).not.toBeNull()
     expect(screen.queryByText('Waiting on CPA quote')).toBeNull()
 
-    fireEvent.click(within(projectBar).getByRole('button', { name: 'No project' }))
+    fireEvent.change(picker, {
+      target: { value: within(picker).getByRole<HTMLOptionElement>('option', { name: 'No project' }).value },
+    })
     expect(screen.getByText('Organize garage shelves')).not.toBeNull()
     expect(screen.queryByText('Book plumber')).toBeNull()
   })

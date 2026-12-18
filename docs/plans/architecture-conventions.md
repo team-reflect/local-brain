@@ -327,15 +327,9 @@ recorded for rebuilds, and lexical fallback if unavailable or unsupported. See
 
 ## UI
 
-The sidebar top holds the **brain switcher** (the active brain's color swatch +
-name, opening a keyboard-navigable menu to switch, create, or open another brain,
-or jump to brain settings). Below it the navigation is:
-
-- Today
-- Tasks
-- Network
-- Projects
-- Settings
+Today, Ask, Tasks and Network appear above Projects in the sidebar. Settings
+sits beside the sidebar toggle and history arrows. The footer has separate
+controls for sync health and the active brain's keyboard-navigable switcher.
 
 Network contains Graph, People, and Organizations. Graph is the default Network tab.
 Documents and interactions appear in detail pages and search results, not as top-level
@@ -345,10 +339,9 @@ Graph is a derived visualization centered on the user's own `people` row. It sho
 use typed records and link tables as its input, not a separate generic graph-node
 storage model.
 
-Theme reusable primitives through `globals.css`. The visual direction is defined in
-[Design System](../design-system.md): the Reflect Open / Reflect Local design system —
-cool-grey tokens with a single indigo accent, dense tables, Inter typography (no serif),
-mono metadata, compact controls, a sunken sidebar, and token-derived graph chrome.
+Theme reusable primitives through `globals.css` and window layout through
+`shell.css`. Follow the [Design System](../design-system.md) for system type,
+royal blue accents, native vibrancy and solid fallbacks.
 
 ## Agent Access
 

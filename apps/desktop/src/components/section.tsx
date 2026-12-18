@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react'
-import { sectionLabel } from '../lib/ui'
 
 /** A titled content block used across surfaces and detail pages. */
 export function Section({
@@ -14,7 +13,7 @@ export function Section({
   return (
     <section className="flex flex-col gap-2">
       <div className="flex items-center justify-between">
-        <h2 className={sectionLabel}>{title}</h2>
+        <h2 className="text-[15px] font-semibold tracking-tight">{title}</h2>
         {action}
       </div>
       {children}

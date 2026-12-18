@@ -1,10 +1,7 @@
 # UI Direction
 
-Local Brain uses the **Reflect Open / Reflect Local design system**: calm, dense, and
-data-first, with cool greys, a single indigo accent, a fixed sunken left sidebar, and a
-quiet command/search trigger. The UI is a window into a brain mostly written and read by
-AI agents through the CLI and local skills. We translate Reflect's visual language, not
-its product model — this is a personal CRM and memory surface, not a note editor.
+Local Brain combines Reflect Open's keyboard navigation with a macOS window
+layout inspired by Rocket. Most data comes from agents using the local CLI.
 
 The UI should support quick browsing, correction, inspection, and demonstration. It is
 not the primary bulk-entry or reporting interface.
@@ -25,20 +22,10 @@ The chosen folder is the user's portable local brain root.
 
 ## Navigation
 
-Sidebar:
-
-```text
-+------------------------------------------------------+
-| Local Brain                                           |
-+----------------------+-------------------------------+
-| Today                |                               |
-| Tasks                |  Current view                 |
-| Network              |                               |
-| Projects             |                               |
-| Chat                 |                               |
-| Settings             |                               |
-+----------------------+-------------------------------+
-```
+`WindowControls` keeps the sidebar toggle, Settings and the paired history arrows
+together at the top left. The sidebar places Today, Ask, Tasks and Network above
+the project list. Search and the current view's controls share a toolbar above the
+reading pane on the same window material as the sidebar.
 
 Top-level sections:
 
@@ -47,7 +34,7 @@ Top-level sections:
 - **Tasks:** all open, waiting, scheduled, and completed tasks.
 - **Network:** graph, people, and organizations, with Graph as the default tab.
 - **Projects:** active, waiting, paused, done, and archived projects.
-- **Chat:** grounded chat over local records, with approval-gated write tools for
+- **Ask:** grounded chat over local records, with approval-gated write tools for
   core CRM updates.
 - **Settings:** about, the active brain's identity (name, color, location), forgetting
   the active brain from the local catalogue, AI CLI preferences (detected `claude` /
@@ -55,8 +42,8 @@ Top-level sections:
   semantic search.
 
 A **brain** is the top-level workspace: a user-selected folder containing the local
-SQLite database plus its app-managed assets directory. The sidebar
-top holds a **brain switcher** (swatch + active brain name) to switch, create, or
+SQLite database plus its app-managed assets directory. The sidebar footer separates sync health from
+the **brain switcher** (swatch and active brain name) to switch, create, or
 open another brain. Settings can forget the current brain from Local Brain's local
 catalogue without deleting its folder, database, assets, or support files. Do not
 confuse a *brain* (the container) with the Network
@@ -132,96 +119,25 @@ Settings
   - semantic search
 ```
 
-## Visual Style
+## Core screens
 
-- Fixed 260px sunken left sidebar with compact navigation; active rows use a grey wash
-  and an indigo icon. The brain switcher (swatch + active brain name) sits at the
-  sidebar top in the brand slot; a quiet ⌘K search trigger sits in the topbar.
-- Main surfaces favor dense tables, split panes, detail blocks, filters, and search on a
-  white content area over a faint cool field.
-- Use cards only for repeated summary items or modals, never as the default page layout;
-  no nested cards.
-- Keep density high enough for real work.
-- Restrained color (cool grey + one indigo accent), crisp Inter typography (no serif),
-  mono only for metadata and shortcuts, predictable 8px-based spacing.
-- Prefer visible data over explanatory copy.
-- Make it obvious what changed recently and which records support an AI-generated
-  report or todo list.
-- See the Graph note below; node and chrome colors derive from the same token palette.
-
-## Core Screens
-
-### Today
-
-```text
-+----------------------+----------------------------------------------+
-| Today                | Today                                        |
-| Tasks                | Search...                                    |
-| Network              +----------------------------------------------+
-| Projects             | Brief                                       |
-| Graph                |  [ ] Send proposal follow-up     Project A  |
-| Settings             |                                              |
-|                      | Relationship context                        |
-|                      |  Maya - waiting on contract comments        |
-|                      |  Jordan - mentioned in product sync         |
-|                      |                                              |
-|                      | Waiting                                      |
-|                      |  Waiting on Maya - contract comments         |
-|                      |                                              |
-|                      | Recent interactions                          |
-|                      |  9:30 AM  Call with Jordan                   |
-|                      |  Yesterday Email from Acme                   |
-+----------------------+----------------------------------------------+
-```
-
-### Network
-
-```text
-+----------------------+----------------------------------------------+
-| Today                | Network                                      |
-| Tasks                | [People] [Organizations]          Search... |
-| Network              +----------------------+-----------------------+
-| Projects             | Name                 | Profile               |
-| Settings             | Jordan Lee           | Product lead at Acme  |
-|                      | Acme Corp            |                       |
-|                      |                      | Tasks                 |
-|                      |                      | Interactions          |
-|                      |                      | Documents             |
-+----------------------+----------------------------------------------+
-```
-
-### Project Detail
-
-```text
-+----------------------+----------------------------------------------+
-| Today                | Project: Home renovation                     |
-| Tasks                | Status: active                              |
-| Network              +----------------------------------------------+
-| Projects             | Tasks | People | Interactions | Documents    |
-| Settings             | [ ] Confirm contractor schedule              |
-|                      | [ ] Choose bathroom tile                     |
-|                      |                                              |
-|                      | Recent interaction                           |
-|                      | Call with Alex - budget changed              |
-+----------------------+----------------------------------------------+
-```
-
-### Graph
-
-```text
-+----------------------+----------------------------------------------+
-| Today                | Graph                         Filter: All   |
-| Tasks                |                                              |
-| Network              |                 [Alex]                       |
-| Projects             |              /    |    \\                    |
-| Graph                |        Maya       Home Reno       Acme        |
-| Settings             |       /    \\         |          /  \\       |
-|                      | Budget 2x  Tile task   Jordan  Contract      |
-|                      |                                              |
-|                      | Selected: Home Reno                          |
-|                      | Tasks | People | Interactions | Documents    |
-+----------------------+----------------------------------------------+
-```
+- **Today** shows the greeting and date in the toolbar, then the brief, Ask
+  field and schedule alongside tasks needing attention, waiting tasks and recent
+  activity. Show initials for meeting attendees, task assignees and activity
+  participants when names are available. The columns stack when space is tight.
+- **Ask** groups history and new conversation controls beside search. The
+  composer supports image selection, paste and drop. Tool approvals and
+  citations stay in the conversation.
+- **Tasks** uses a segmented view selector and a project picker. The plus
+  button on Today and Tasks opens quick entry, with optional description,
+  status and dates under Details.
+- **Network** opens on Graph. People and Organizations show a virtualized
+  list and selected record side by side when space permits. Narrow windows
+  use a table with a slide-over inspector. The inspector remains available
+  from the preview, and deep links open the requested record.
+- **Projects** retains status filters, task counts and links to related records.
+- **Settings** keeps its section navigation and deep links. Appearance uses
+  radio groups for theme, window material and completion sound.
 
 ## Interaction Rules
 

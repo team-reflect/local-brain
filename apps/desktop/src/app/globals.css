@@ -1,15 +1,9 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
+@import './shell.css' layer(utilities);
 
 /* Dark variant keyed to the `.dark` scope set on <html> by the theme provider. */
 @custom-variant dark (&:where(.dark, .dark *));
-
-/* Controls inside the overlaid macOS title-bar drag strip must share the
-   strip's z-index so they win by tree order without jumping above overlays. */
-@utility window-drag-control {
-  position: relative;
-  z-index: 40;
-}
 
 @utility scrollbar-none {
   scrollbar-width: none;
@@ -31,47 +25,17 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ============================================================================
- * Native macOS Vibrancy & Frosted-Glass Material Utilities
- *
- * Each utility reads surface CSS variables that resolve to crisp opaque tokens
- * by default (and under `prefers-reduced-transparency: reduce`) and switch to
- * calibrated frosted tints when `html[data-translucent="true"]` is active.
- * ============================================================================ */
-
-@utility lb-sidebar-surface {
-  background-color: var(--lb-sidebar-surface-bg);
-  border-right: 1px solid var(--lb-sidebar-surface-border);
-}
-
-@utility lb-canvas-surface {
-  background-color: var(--lb-canvas-surface-bg);
-}
-
-@utility lb-topbar-surface {
-  background-color: var(--lb-topbar-surface-bg);
-  border-bottom: 1px solid var(--lb-topbar-surface-border);
-  -webkit-backdrop-filter: var(--lb-topbar-backdrop);
-  backdrop-filter: var(--lb-topbar-backdrop);
-}
 @utility lb-card-elevated {
-  background-color: var(--lb-card-surface-bg);
-  border: 1px solid var(--lb-card-surface-border);
-  box-shadow: var(--lb-card-shadow);
+  background-color: hsl(var(--card));
+  border: var(--hairline) solid hsl(var(--border));
 }
 
 @utility lb-empty-panel {
-  background-color: var(--lb-empty-panel-bg);
-  -webkit-backdrop-filter: var(--lb-empty-panel-backdrop);
-  backdrop-filter: var(--lb-empty-panel-backdrop);
-  box-shadow: var(--lb-empty-panel-shadow);
+  background-color: hsl(var(--secondary) / .5);
 }
 
 @utility lb-empty-medallion {
-  background-color: var(--lb-empty-medallion-bg);
-  -webkit-backdrop-filter: var(--lb-empty-medallion-backdrop);
-  backdrop-filter: var(--lb-empty-medallion-backdrop);
-  box-shadow: var(--lb-empty-medallion-shadow);
+  background-color: hsl(var(--card));
 }
 
 @utility lb-glass-popover {
@@ -83,54 +47,37 @@
 }
 
 @utility lb-glass-input {
-  background-color: var(--lb-input-surface-bg);
-  border: 1px solid var(--lb-input-surface-border);
-  box-shadow: var(--lb-input-shadow);
+  background-color: hsl(var(--secondary));
+  border: 1px solid transparent;
+  &:focus {
+    background-color: hsl(var(--background));
+  }
 }
 
 @utility lb-segmented-track {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 2px;
-  border-radius: 0.5rem;
-  background-color: var(--lb-segmented-track-bg);
-  border: 1px solid var(--lb-segmented-track-border);
+  padding: 3px;
+  border-radius: 999px;
+  background-color: hsl(var(--secondary));
 }
 
 @utility lb-segmented-item {
-  border-radius: calc(0.5rem - 2px);
+  border-radius: 999px;
   cursor: default;
   user-select: none;
-  -webkit-user-select: none;
-  transition:
-    color 120ms ease,
-    background-color 120ms ease,
-    box-shadow 120ms ease;
+  color: hsl(var(--muted-foreground));
+  transition: color 120ms, background-color 160ms;
 
-  &:not(.lb-segmented-item-active) {
-    color: hsl(var(--muted-foreground));
-  }
-
-  &:not(.lb-segmented-item-active):hover {
+  &:hover {
     color: hsl(var(--foreground));
   }
 }
 
 @utility lb-segmented-item-active {
-  border-radius: calc(0.5rem - 2px);
-  background-color: var(--lb-segmented-active-bg);
+  background-color: var(--lb-segment);
   color: hsl(var(--foreground));
-  cursor: default;
-  user-select: none;
-  -webkit-user-select: none;
-  box-shadow: var(--lb-segmented-active-shadow);
-}
-
-@utility lb-nav-active {
-  background-color: hsl(var(--lb-nav-active-bg));
-  color: hsl(var(--foreground));
-  box-shadow: inset 0 0 0 1px hsl(var(--lb-nav-active-ring));
 }
 
 @utility lb-window-rim {
@@ -387,284 +334,101 @@
   }
 }
 
-/*
- * Local Brain "Obsidian & Warm Paper" design-system tokens.
- *
- * Light mode uses Warm Editorial Paper (#FCFCFA canvas, #F7F6F3 sunken sidebar,
- * crisp white cards, warm hairline borders). Dark mode uses Neutral Obsidian
- * (#111113 canvas, #0D0D0F sunken sidebar, #18181B cards, neutral zinc borders)
- * with a crisp indigo primary accent.
- *
- * Values are HSL triplets consumed as `hsl(var(--token))`; the @theme block
- * maps them onto Tailwind color utilities and shadcn semantic roles.
- */
+/* A neutral page, one saturated accent and a lightly tinted window frame. */
 :root {
-  /* Warm Editorial Paper canvas & surfaces. */
-  --background: 40 20% 99%;
-  --foreground: 224 24% 12%;
-
+  --background: 0 0% 100%;
+  --foreground: 224 22% 12%;
   --card: 0 0% 100%;
-  --card-foreground: 224 24% 12%;
-
+  --card-foreground: var(--foreground);
   --popover: 0 0% 100%;
-  --popover-foreground: 224 24% 12%;
-
-  /* Indigo is the primary brand & solid-action accent. */
-  --primary: 243 75% 59%;
+  --popover-foreground: var(--foreground);
+  --primary: 220 84% 48%;
   --primary-foreground: 0 0% 100%;
-
-  /* Warm neutral wash for hovers, active rows, and segmented controls. */
-  --secondary: 40 12% 95%;
+  --secondary: 220 15% 95%;
   --secondary-foreground: 220 15% 26%;
-
-  --muted: 40 12% 95%;
-  --muted-foreground: 220 9% 44%;
-
-  /* Soft indigo tint for secondary/selected emphasis. */
-  --accent: 226 100% 94%;
-  --accent-foreground: 245 58% 51%;
-
-  --destructive: 0 72% 51%;
+  --muted: var(--secondary);
+  --muted-foreground: 219 11% 40%;
+  --accent: 219 100% 94%;
+  --accent-foreground: 220 80% 40%;
+  --destructive: 0 72% 48%;
   --destructive-foreground: 0 0% 100%;
-
-  --border: 36 12% 90%;
-  --input: 36 12% 88%;
-  --ring: 239 84% 67%;
-
-  --radius: 0.5rem;
-
-  /* Local Brain surface & semantic chrome aliases. */
-  --lb-ink-2: 220 12% 34%;
-  --lb-sidebar: 40 16% 96%;
-  --lb-surface-elevated: 0 0% 100%;
-  --lb-scrollbar-thumb: 36 10% 80%;
-  --lb-scrollbar-thumb-hover: 36 10% 66%;
-
-  /* Native glass & hairline tokens (Solid Light defaults). */
-  --lb-glass-border: 220 14% 12% / 0.08;
-  --lb-glass-divider: 220 14% 12% / 0.06;
-  --lb-specular-top: 0 0% 100% / 0.78;
-  --lb-popover-ring: 0 0% 100% / 0.65;
-  --lb-window-rim: 220 14% 12% / 0.08;
-  --lb-nav-active-bg: 40 12% 91% / 0.9;
-  --lb-nav-active-ring: 220 14% 12% / 0.06;
-
+  --border: 220 18% 89%;
+  --input: 220 15% 85%;
+  --ring: var(--primary);
+  --radius: .75rem;
+  --hairline: 1px;
+  --lb-ink-2: 218 16% 29%;
+  --lb-sidebar: 218 60% 96%;
   --lb-sidebar-surface-bg: hsl(var(--lb-sidebar));
-  --lb-sidebar-surface-border: hsl(var(--border));
-  --lb-sidebar-divider: hsl(var(--border) / 0.55);
-  --lb-canvas-surface-bg: hsl(var(--background));
-  --lb-topbar-surface-bg: hsl(var(--background));
-  --lb-topbar-surface-border: hsl(var(--border));
-  --lb-topbar-backdrop: none;
-  --lb-card-surface-bg: hsl(var(--card));
-  --lb-card-surface-border: hsl(var(--border));
-  --lb-card-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
-  --lb-empty-panel-bg: hsl(var(--card));
-  --lb-empty-panel-backdrop: none;
-  --lb-empty-panel-shadow: none;
-  --lb-empty-medallion-bg: hsl(var(--card));
-  --lb-empty-medallion-backdrop: none;
-  --lb-empty-medallion-shadow: 0 1px 3px rgb(0 0 0 / 0.05);
+  --lb-sidebar-divider: hsl(220 28% 16% / .08);
+  --lb-selection: hsl(0 0% 100% / .89);
+  --lb-toolbar-face: hsl(0 0% 100% / .44);
+  --lb-toolbar-edge: hsl(0 0% 100% / .94);
+  --lb-toolbar-text: hsl(218 23% 32%);
+  --lb-toolbar-track: hsl(219 43% 28% / .09);
+  --lb-control-shadow: 0 1px 1px #081f5010, 0 2px 4px -2px #13276323;
+  --lb-add: #155ef5;
+  --lb-add-hover: #0d54ea;
+  --lb-add-down: #0846d4;
+  --lb-field: hsl(var(--background));
+  --lb-segment: hsl(var(--card));
+  --lb-scrollbar-thumb: 220 10% 78%;
+  --lb-scrollbar-thumb-hover: 220 10% 62%;
+  --lb-window-rim: 220 14% 12% / .08;
   --lb-popover-surface-bg: hsl(var(--popover));
-  --lb-popover-surface-border: hsl(var(--border));
+  --lb-popover-surface-border: hsl(var(--foreground) / .1);
   --lb-popover-backdrop: none;
-  --lb-popover-shadow:
-    0 12px 32px rgb(0 0 0 / 0.12),
-    0 2px 6px rgb(0 0 0 / 0.06),
-    inset 0 0 0 1px hsl(var(--lb-popover-ring));
-  --lb-input-surface-bg: hsl(var(--card));
-  --lb-input-surface-border: hsl(var(--input));
-  --lb-input-shadow: inset 0 1px 2px rgb(0 0 0 / 0.04);
-  --lb-segmented-track-bg: hsl(var(--secondary));
-  --lb-segmented-track-border: hsl(var(--border) / 0.8);
-  --lb-segmented-active-bg: hsl(var(--card));
-  --lb-segmented-active-shadow:
-    0 1px 2px rgb(0 0 0 / 0.08),
-    inset 0 1px 0 hsl(var(--lb-specular-top));
+  --lb-popover-shadow: 0 12px 36px rgb(0 12 40 / .14), 0 2px 6px rgb(0 12 40 / .05);
 }
 
 .dark {
-  /* Neutral Obsidian canvas & surfaces (#111113 canvas, #0D0D0F sidebar, #18181B cards). */
-  --background: 240 6% 7%;
-  --foreground: 240 5% 96%;
-
-  --card: 240 5% 10%;
-  --card-foreground: 240 5% 96%;
-
-  --popover: 240 5% 11%;
-  --popover-foreground: 240 5% 96%;
-
-  /* Crisp indigo accent on dark surfaces. */
-  --primary: 239 84% 67%;
-  --primary-foreground: 0 0% 100%;
-
-  --secondary: 240 4% 14%;
-  --secondary-foreground: 240 5% 92%;
-
-  --muted: 240 4% 14%;
-  --muted-foreground: 240 5% 60%;
-
-  --accent: 243 45% 24%;
-  --accent-foreground: 239 90% 84%;
-
-  --destructive: 0 72% 58%;
-  --destructive-foreground: 0 0% 100%;
-
-  --border: 240 4% 16%;
-  --input: 240 4% 18%;
-  --ring: 239 84% 67%;
-
-  --lb-ink-2: 240 5% 74%;
-  --lb-sidebar: 240 7% 5.5%;
-  --lb-surface-elevated: 240 5% 12%;
-  --lb-scrollbar-thumb: 240 5% 26%;
-  --lb-scrollbar-thumb-hover: 240 5% 36%;
-
-  /* Native glass & hairline tokens (Solid Dark defaults). */
-  --lb-glass-border: 0 0% 100% / 0.09;
-  --lb-glass-divider: 0 0% 100% / 0.07;
-  --lb-specular-top: 0 0% 100% / 0.07;
-  --lb-popover-ring: 0 0% 100% / 0.1;
-  --lb-window-rim: 0 0% 100% / 0.1;
-  --lb-nav-active-bg: 240 4% 16% / 0.9;
-  --lb-nav-active-ring: 0 0% 100% / 0.07;
-
-  --lb-card-shadow:
-    0 1px 3px rgb(0 0 0 / 0.28),
-    inset 0 1px 0 hsl(var(--lb-specular-top));
-  --lb-popover-shadow:
-    0 18px 48px rgb(0 0 0 / 0.52),
-    0 4px 12px rgb(0 0 0 / 0.3),
-    inset 0 0 0 1px hsl(var(--lb-popover-ring));
-  --lb-input-shadow: inset 0 1px 2px rgb(0 0 0 / 0.26);
-  --lb-segmented-active-bg: hsl(var(--lb-surface-elevated));
-  --lb-segmented-active-shadow:
-    0 1px 2px rgb(0 0 0 / 0.34),
-    inset 0 1px 0 hsl(var(--lb-specular-top));
+  color-scheme: dark;
+  --background: 222 18% 12%;
+  --foreground: 220 18% 96%;
+  --card: 221 15% 16%;
+  --popover: 222 16% 17%;
+  --primary: 216 100% 74%;
+  --primary-foreground: 220 60% 12%;
+  --secondary: 222 13% 21%;
+  --secondary-foreground: 220 12% 90%;
+  --muted-foreground: 219 14% 71%;
+  --accent: 220 48% 28%;
+  --accent-foreground: 215 100% 84%;
+  --destructive: 0 69% 48%;
+  --border: 220 10% 25%;
+  --input: 220 10% 30%;
+  --lb-ink-2: 220 26% 88%;
+  --lb-sidebar: 222 33% 14%;
+  --lb-sidebar-divider: hsl(220 30% 96% / .1);
+  --lb-selection: hsl(0 0% 100% / .14);
+  --lb-toolbar-face: hsl(0 0% 100% / .085);
+  --lb-toolbar-edge: hsl(0 0% 100% / .32);
+  --lb-toolbar-text: hsl(218 30% 83%);
+  --lb-toolbar-track: hsl(227 71% 7% / .21);
+  --lb-control-shadow: 0 1px 1px #0002, 0 2px 5px -2px #0002;
+  --lb-field: hsl(var(--card));
+  --lb-segment: hsl(220 10% 33%);
+  --lb-scrollbar-thumb: 220 8% 32%;
+  --lb-scrollbar-thumb-hover: 220 8% 44%;
+  --lb-window-rim: 0 0% 100% / .1;
+  --lb-popover-shadow: 0 16px 40px rgb(0 0 0 / .4);
 }
 
-/* ============================================================================
- * Translucent Material Tier (macOS NSVisualEffectView Vibrancy)
- * ============================================================================ */
-
-html[data-translucent='true'] {
-  --lb-sidebar-surface-bg: hsl(var(--lb-sidebar) / 0.62);
-  --lb-sidebar-surface-border: hsl(var(--lb-glass-border));
-  --lb-sidebar-divider: hsl(var(--lb-glass-divider));
-  --lb-canvas-surface-bg: hsl(var(--background) / 0.84);
-  --lb-topbar-surface-bg: hsl(var(--background) / 0.72);
-  --lb-topbar-surface-border: hsl(var(--lb-glass-border));
-  --lb-topbar-backdrop: blur(16px) saturate(140%);
-  --lb-card-surface-bg: hsl(var(--card) / 0.78);
-  --lb-card-surface-border: hsl(var(--lb-glass-border));
-  --lb-card-shadow:
-    0 1px 3px rgb(0 0 0 / 0.05),
-    inset 0 1px 0 hsl(var(--lb-specular-top));
-  --lb-empty-panel-bg: hsl(var(--card) / 0.45);
-  --lb-empty-panel-backdrop: blur(4px);
-  --lb-empty-panel-shadow: inset 0 1px 0 hsl(0 0% 100% / 0.35);
-  --lb-empty-medallion-bg: hsl(var(--card) / 0.65);
-  --lb-empty-medallion-backdrop: blur(8px);
-  --lb-empty-medallion-shadow:
-    inset 0 1px 0 hsl(0 0% 100% / 0.45),
-    0 2px 8px rgb(0 0 0 / 0.06);
-  --lb-popover-surface-bg: hsl(var(--popover) / 0.86);
-  --lb-popover-surface-border: hsl(var(--lb-glass-border));
-  --lb-popover-backdrop: blur(24px) saturate(160%);
-  --lb-input-surface-bg: hsl(var(--card) / 0.68);
-  --lb-input-surface-border: hsl(var(--lb-glass-border));
-  --lb-input-shadow:
-    inset 0 1px 2px rgb(0 0 0 / 0.04),
-    inset 0 0 0 1px hsl(0 0% 100% / 0.35);
-  --lb-segmented-track-bg: hsl(220 14% 12% / 0.055);
-  --lb-segmented-track-border: hsl(var(--lb-glass-border));
-  --lb-segmented-active-bg: hsl(var(--card) / 0.9);
-  --lb-nav-active-bg: 220 14% 12% / 0.07;
+@media (min-resolution: 2dppx), (-webkit-min-device-pixel-ratio: 2) {
+  :root { --hairline: .5px; }
 }
 
-html.dark[data-translucent='true'] {
-  --lb-sidebar-surface-bg: hsl(var(--lb-sidebar) / 0.56);
-  --lb-sidebar-surface-border: hsl(var(--lb-glass-border));
-  --lb-sidebar-divider: hsl(var(--lb-glass-divider));
-  --lb-canvas-surface-bg: hsl(var(--background) / 0.78);
-  --lb-topbar-surface-bg: hsl(var(--background) / 0.62);
-  --lb-topbar-surface-border: hsl(var(--lb-glass-border));
-  --lb-topbar-backdrop: blur(16px) saturate(140%);
-  --lb-card-surface-bg: hsl(var(--card) / 0.72);
-  --lb-card-surface-border: hsl(var(--lb-glass-border));
-  --lb-card-shadow:
-    0 2px 6px rgb(0 0 0 / 0.28),
-    inset 0 1px 0 hsl(var(--lb-specular-top));
-  --lb-empty-panel-bg: hsl(var(--card) / 0.45);
-  --lb-empty-panel-backdrop: blur(4px);
-  --lb-empty-panel-shadow: inset 0 1px 0 hsl(0 0% 100% / 0.06);
-  --lb-empty-medallion-bg: hsl(var(--card) / 0.65);
-  --lb-empty-medallion-backdrop: blur(8px);
-  --lb-empty-medallion-shadow:
-    inset 0 1px 0 hsl(0 0% 100% / 0.12),
-    0 2px 8px rgb(0 0 0 / 0.18);
-  --lb-popover-surface-bg: hsl(var(--popover) / 0.86);
-  --lb-popover-surface-border: hsl(var(--lb-glass-border));
-  --lb-popover-backdrop: blur(24px) saturate(160%);
-  --lb-input-surface-bg: hsl(var(--card) / 0.58);
-  --lb-input-surface-border: hsl(var(--lb-glass-border));
-  --lb-input-shadow:
-    inset 0 1px 2px rgb(0 0 0 / 0.32),
-    inset 0 1px 0 hsl(0 0% 100% / 0.04);
-  --lb-segmented-track-bg: hsl(0 0% 100% / 0.055);
-  --lb-segmented-track-border: hsl(var(--lb-glass-border));
-  --lb-segmented-active-bg: hsl(0 0% 100% / 0.12);
-  --lb-nav-active-bg: 0 0% 100% / 0.09;
+/* Only the frame and floating overlays sample the native material. */
+@media not (prefers-reduced-transparency: reduce) {
+  html[data-translucent='true'] {
+    --lb-sidebar-surface-bg: linear-gradient(140deg, hsl(var(--lb-sidebar) / .78), hsl(var(--lb-sidebar) / .58));
+    --lb-popover-surface-bg: hsl(var(--popover) / .89);
+    --lb-popover-backdrop: blur(24px) saturate(150%);
+  }
 }
 
-/* Native macOS unfocused-window chrome dimming. */
 html[data-window-focused='false'] {
-  --lb-nav-active-bg: 220 14% 12% / 0.04;
-  --lb-nav-active-ring: 220 14% 12% / 0.035;
-}
-
-html.dark[data-window-focused='false'] {
-  --lb-nav-active-bg: 0 0% 100% / 0.05;
-  --lb-nav-active-ring: 0 0% 100% / 0.04;
-}
-
-/* Respect macOS "Reduce transparency" accessibility preference with full solid fallbacks. */
-@media (prefers-reduced-transparency: reduce) {
-  html[data-translucent='true'],
-  html.dark[data-translucent='true'] {
-    --lb-sidebar-surface-bg: hsl(var(--lb-sidebar));
-    --lb-sidebar-surface-border: hsl(var(--border));
-    --lb-sidebar-divider: hsl(var(--border) / 0.55);
-    --lb-canvas-surface-bg: hsl(var(--background));
-    --lb-topbar-surface-bg: hsl(var(--background));
-    --lb-topbar-surface-border: hsl(var(--border));
-    --lb-topbar-backdrop: none;
-    --lb-card-surface-bg: hsl(var(--card));
-    --lb-card-surface-border: hsl(var(--border));
-    --lb-empty-panel-bg: hsl(var(--card));
-    --lb-empty-panel-backdrop: none;
-    --lb-empty-panel-shadow: none;
-    --lb-empty-medallion-bg: hsl(var(--card));
-    --lb-empty-medallion-backdrop: none;
-    --lb-popover-surface-bg: hsl(var(--popover));
-    --lb-popover-surface-border: hsl(var(--border));
-    --lb-popover-backdrop: none;
-    --lb-input-surface-bg: hsl(var(--card));
-    --lb-input-surface-border: hsl(var(--input));
-    --lb-segmented-track-bg: hsl(var(--secondary));
-    --lb-segmented-track-border: hsl(var(--border) / 0.8);
-    --lb-segmented-active-bg: hsl(var(--card));
-  }
-
-  html.dark[data-translucent='true'] {
-    --lb-segmented-active-bg: hsl(var(--lb-surface-elevated));
-  }
-
-  [data-slot='drawer-overlay'],
-  [data-slot='dialog-overlay'] {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
+  --lb-selection: hsl(var(--foreground) / .06);
 }
 
 @theme inline {
@@ -742,7 +506,7 @@ html.dark[data-window-focused='false'] {
     background-color: hsl(var(--background));
     color: hsl(var(--foreground));
     font-family: var(--font-sans);
-    font-size: 13px;
+    font-size: 14px;
     line-height: 1.5;
     letter-spacing: -0.006em;
     cursor: default;

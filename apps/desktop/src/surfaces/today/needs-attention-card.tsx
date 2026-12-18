@@ -7,7 +7,6 @@ import { QueryError } from '../../components/query-error'
 import { TaskCompletionControl } from '../../components/task-completion-control'
 import { ProjectDotSlot } from '../../components/tasks'
 import { formatRelativeDueDate, isTerminalTaskStatus } from '../../lib/task-utils'
-import { sectionLabel } from '../../lib/ui'
 import { cn } from '../../lib/utils'
 import { DueDatePill } from './due-date-pill'
 
@@ -33,20 +32,17 @@ function resolveProjectName(task: Task, projectNames: ReadonlyMap<string, string
 
 /** High-signal active tasks card on the Today right-hand action rail. */
 export function NeedsAttentionCard(props: NeedsAttentionCardProps): ReactNode {
-  const hasAnyProject = props.tasks.some(
-    (task) => resolveProjectName(task, props.projectNames) !== null,
-  )
   const displayedActiveCount = props.tasks.filter((task) => !isTerminalTaskStatus(task.status)).length
   const hiddenActiveCount = props.totalCount - displayedActiveCount
 
   return (
     <section
       aria-label="Needs attention"
-      className="lb-card-elevated flex flex-col gap-2.5 rounded-xl p-4"
+      className="flex flex-col gap-2.5"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <h2 className={sectionLabel}>Needs attention</h2>
+          <h2>Needs attention</h2>
           {props.totalCount > 0 ? (
             <span className="lb-tabular select-none rounded-full border border-border/75 bg-secondary/75 px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
               {props.totalCount}
@@ -56,7 +52,7 @@ export function NeedsAttentionCard(props: NeedsAttentionCardProps): ReactNode {
         <button
           type="button"
           onClick={props.onViewAll}
-          className="inline-flex cursor-default select-none items-center gap-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+          className="inline-flex cursor-default select-none items-center gap-1 text-[13px] font-medium text-primary transition-colors hover:text-foreground"
         >
           <span>View all</span>
           <ArrowRight aria-hidden className="size-3" />
@@ -77,7 +73,7 @@ export function NeedsAttentionCard(props: NeedsAttentionCardProps): ReactNode {
             />
           ) : null}
           {props.tasks.length > 0 ? (
-            <ul className="flex flex-col gap-0.5">
+            <ul className="flex flex-col divide-y divide-border/75">
               {props.tasks.map((task) => {
                 const isCompleting = Boolean(props.completingIds?.has(task.id))
                 const isCompleted = task.status === 'done' || isCompleting
@@ -88,12 +84,13 @@ export function NeedsAttentionCard(props: NeedsAttentionCardProps): ReactNode {
                     key={task.id}
                     data-completing={isCompleting ? 'true' : undefined}
                     className={cn(
-                      'group flex min-h-8 items-start gap-2 rounded-lg px-1.5 py-1 transition-colors hover:bg-foreground/[0.045]',
+                      'group flex min-h-[62px] items-center gap-2.5 py-2.5 transition-colors hover:bg-foreground/[0.045]',
                       isCompleting && 'lb-row-completing-exit',
                     )}
                   >
-                    <span className="pt-0.5">
+                    <span className="inline-flex">
                       <TaskCompletionControl
+                        className="size-5"
                         id={task.id}
                         title={task.title}
                         status={task.status}
@@ -103,17 +100,12 @@ export function NeedsAttentionCard(props: NeedsAttentionCardProps): ReactNode {
                     <button
                       type="button"
                       onClick={() => props.onOpenTask(task.id)}
-                      className="flex min-w-0 flex-1 cursor-default select-none items-start justify-between gap-2 text-left focus-visible:outline-none"
+                      className="flex min-w-0 flex-1 cursor-default select-none items-center justify-between gap-2 text-left focus-visible:outline-none"
                     >
-                      <span className="flex min-w-0 items-start gap-1.5">
-                        <ProjectDotSlot
-                          projectName={projectName}
-                          reserveSlot={hasAnyProject}
-                          className="mt-[6px]"
-                        />
+                      <span className="flex min-w-0 flex-col gap-1">
                         <span
                           className={cn(
-                            'line-clamp-2 text-[13px] leading-snug line-through transition-[color,text-decoration-color,opacity] duration-[220ms] ease-[cubic-bezier(0.23,1,0.32,1)]',
+                            'line-clamp-2 text-[15px] font-medium leading-snug line-through transition-[color,text-decoration-color,opacity] duration-[220ms] ease-[cubic-bezier(0.23,1,0.32,1)]',
                             isCompleted
                               ? 'text-muted-foreground decoration-current/70'
                               : 'text-foreground decoration-transparent',
@@ -121,6 +113,12 @@ export function NeedsAttentionCard(props: NeedsAttentionCardProps): ReactNode {
                         >
                           {task.title}
                         </span>
+                        {projectName ? (
+                          <span className="flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground">
+                            <ProjectDotSlot projectName={projectName} reserveSlot />
+                            <span className="truncate">{projectName}</span>
+                          </span>
+                        ) : null}
                       </span>
                       {due ? (
                         <span

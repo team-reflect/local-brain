@@ -1,14 +1,9 @@
 # Design System
 
-Local Brain pairs the **Obsidian & Warm Paper** token palette with a **native
-macOS frosted-glass vibrancy material system** built on Reflect Open's compact
-workspace layout. The desktop app should feel calm, dense, and truly native on
-macOS: a translucent sunken sidebar over real `NSVisualEffectView` vibrancy, a
-unified macOS toolbar with a full-width drag region, frosted cards with
-specular hairline edges, crisp SF Pro typography, and a single indigo accent.
-
-We adapt Reflect's **visual discipline**, not its product model. Local Brain
-stays a local-first personal CRM and memory surface — it is not a note editor.
+Local Brain uses system typography and a single royal blue accent. On macOS
+the desktop background shows through the toolbar and sidebar. An inset
+opaque reading pane keeps long text, tables and form controls legible in both
+light and dark mode.
 
 ## Reference Sources
 
@@ -29,7 +24,7 @@ Historical porting notes live in
 Core qualities:
 
 - **Native macOS craft:** SF Pro system typography, `NSVisualEffectView` window
-  vibrancy, unified `48px` toolbar chrome, `select-none` + `cursor-default` on
+  vibrancy, a unified 82-point toolbar (72 in compact windows), `select-none` + `cursor-default` on
   UI chrome, subtle inactive-window dimming, and no stray browser context menus.
 - **Operational:** quick to scan, useful for inspection, correction, navigation.
 - **Dense:** compact rows, small quiet labels, tabular mono metadata, little
@@ -37,8 +32,8 @@ Core qualities:
 - **Calm:** tiered translucency that lets desktop wallpaper tone breathe softly
   through without sacrificing text contrast, backed by crisp hairline borders
   and solid fallbacks.
-- **Focused accent:** indigo is the only saturated color, reserved for the brand
-  mark, primary actions, focus rings, active-nav icons, and citations.
+- **Focused accent:** royal blue marks primary actions, focus, the selected navigation
+  icon and citations. Project swatches and status dots keep their own colors.
 - **Demonstrable:** Graph and detail pages make the brain legible quickly.
 - **Agent-aware:** recent changes, citations, and reports are easy to inspect.
 
@@ -61,111 +56,26 @@ inside the app.
 The design system themes components through CSS variables and shared material
 utilities in `globals.css`, not by forking per-component color overrides.
 
-## Theme Tokens ("Obsidian & Warm Paper")
+## Theme and material
 
-Tokens live in `apps/desktop/src/app/globals.css` as HSL triplets consumed via
-`hsl(var(--token))`, mapped onto Tailwind/shadcn roles in `@theme inline`.
-`ThemeProvider` controls both theme (`system` | `light` | `dark`, persisted
-under `appearance.theme`) and window translucency (`appearance.translucent`,
-defaulting to translucent on macOS desktop) and syncs both to the native window
-via `setWindowAppearance`.
+`apps/desktop/src/app/globals.css` defines the semantic HSL tokens and maps
+them to Tailwind and shadcn. `app/shell.css` defines window layout, control
+sizes, interaction states and compact widths. Keep these files authoritative
+for color values.
 
-### Light Mode — Warm Editorial Paper (`:root`)
+`ThemeProvider` stores the theme (System, Light or Dark) and window material
+(Translucent or Solid) and synchronizes both with Tauri. The translucent
+frame gets its background from the existing macOS `NSVisualEffectView`.
+Solid mode and Reduce Transparency use opaque surfaces. Floating overlays
+use backdrop blur. Toolbar groups and the active sidebar row use a fine rim
+and a shallow shadow. Keep the blue Add button flat with a white, unscaled
+plus so its edges stay crisp when pressed.
 
-```css
-:root {
-  --background: 40 20% 99%;    /* #FCFCFA warm editorial canvas */
-  --foreground: 224 24% 12%;   /* deep ink */
-
-  --card: 0 0% 100%;           /* crisp white card surface */
-  --card-foreground: 224 24% 12%;
-  --popover: 0 0% 100%;
-  --popover-foreground: 224 24% 12%;
-
-  --primary: 243 75% 59%;      /* indigo-600 — primary brand & action */
-  --primary-foreground: 0 0% 100%;
-
-  --secondary: 40 12% 95%;     /* warm neutral wash */
-  --secondary-foreground: 220 15% 26%;
-  --muted: 40 12% 95%;
-  --muted-foreground: 220 9% 44%;
-
-  --accent: 226 100% 94%;      /* soft indigo selection tint */
-  --accent-foreground: 245 58% 51%;
-
-  --destructive: 0 72% 51%;
-  --destructive-foreground: 0 0% 100%;
-
-  --border: 36 12% 90%;        /* warm hairline border */
-  --input: 36 12% 88%;
-  --ring: 239 84% 67%;         /* indigo focus ring */
-
-  --radius: 0.5rem;            /* 8px house radius (sm 4 / md 6 / lg 8 / xl 12) */
-
-  --lb-sidebar: 40 16% 96%;    /* #F7F6F3 sunken sidebar */
-  --lb-glass-border: 220 14% 12% / 0.08;
-  --lb-specular-top: 0 0% 100% / 0.78;
-}
-```
-
-### Dark Mode — Neutral Obsidian (`.dark`)
-
-```css
-.dark {
-  --background: 240 6% 7%;     /* #111113 neutral obsidian canvas */
-  --foreground: 240 5% 96%;
-
-  --card: 240 5% 10%;          /* #18181B elevated card */
-  --popover: 240 5% 11%;
-
-  --primary: 239 84% 67%;      /* crisp indigo accent */
-  --secondary: 240 4% 14%;
-  --muted: 240 4% 14%;
-  --muted-foreground: 240 5% 60%;
-
-  --accent: 243 45% 24%;
-  --accent-foreground: 239 90% 84%;
-
-  --border: 240 4% 16%;        /* neutral zinc hairline */
-  --input: 240 4% 18%;
-
-  --lb-sidebar: 240 7% 5.5%;   /* #0D0D0F sunken sidebar */
-  --lb-glass-border: 0 0% 100% / 0.09;
-  --lb-specular-top: 0 0% 100% / 0.07;
-}
-```
-
-### Native macOS Vibrancy & Tiered Translucency
-
-When `html[data-translucent="true"]` is set (and the OS does not request
-`prefers-reduced-transparency: reduce`), `html, body` become transparent so
-native macOS `NSVisualEffectView` vibrancy breathes softly through the window
-in calibrated tiers:
-
-| Layer | Utility class | Dark tint | Light tint | Treatment |
-| --- | --- | --- | --- | --- |
-| Sidebar | `lb-sidebar-surface` | `56%` `--lb-sidebar` | `62%` `--lb-sidebar` | Whisper-thin right hairline (`--lb-glass-border`) |
-| Main canvas | `lb-canvas-surface` | `78%` `--background` | `84%` `--background` | High-readability workspace field |
-| Unified topbar | `lb-topbar-surface` | `62%` `--background` | `72%` `--background` | `blur(16px) saturate(140%)` + hairline bottom divider |
-| Cards | `lb-card-elevated` | `72%` `--card` | `78%` `--card` | Luminous hairline border + top specular edge (`inset 0 1px 0`) |
-| Floating overlays | `lb-glass-popover` | `86%` `--popover` | `86%` `--popover` | `blur(24px) saturate(160%)` + `1px` specular ring + macOS shadow |
-| Inputs & composers | `lb-glass-input` | `58%` `--card` | `68%` `--card` | Recessed inner shadow + luminous hairline border |
-| Segmented controls | `lb-segmented-track`, `lb-segmented-item`, `lb-segmented-item-active` | translucent track + crisp pill | translucent track + crisp pill | macOS `NSSegmentedControl` proportions & elevation |
-| Sidebar active row | `lb-nav-active` | `9%` white highlight | `7%` ink highlight | Specular inner ring; softens when `data-window-focused="false"` |
-| Window edge | `lb-window-rim` | `10%` white `1px` inset | `8%` ink `1px` inset | Delicate specular frame around desktop window |
-
-Users can switch between **Translucent** and **Solid** at any time in
-**Settings → Appearance → Window appearance**. Both Solid mode and
-`@media (prefers-reduced-transparency: reduce)` fall back cleanly to 100%
-opaque tokens with `backdrop-filter: none`.
-
-### Accent Discipline
-
-Indigo is the sole saturated color. It appears in: the brand mark, primary
-buttons, focus rings, the active-nav icon, the soft `accent` tint
-(selected/secondary emphasis), and citation rules. Status badges use muted
-translucent emerald/amber/rose tints mapped once in `components/badge.tsx`. Do
-not introduce new palettes or per-screen status color switch statements.
+- Use `--primary` and `--primary-foreground` together for filled actions.
+- Use `--secondary` for search, input and segmented control backgrounds.
+- Use `--lb-selection` for the active sidebar row. Its glyph uses the accent.
+- Use `--hairline` for frame edges and the inset divider above the brain picker.
+  At 2× scale it occupies a single physical pixel.
 
 ## Typography
 
@@ -182,7 +92,7 @@ serif**.
 
 Rules:
 
-- Body defaults to `13px` / `1.5` line height with `-0.006em` tracking and
+- Body defaults to `14px` / `1.5` line height with `-0.006em` tracking and
   `-webkit-font-smoothing: antialiased`.
 - Titles use sans **semibold** with tight tracking (`-0.02em`), never serif.
 - Section/field labels (`sectionLabel`) are small (`11px`), medium weight, calm
@@ -211,65 +121,42 @@ Installed at startup via `installNativeChromeBehaviors()` in
   selected, while native Copy/Paste/Look Up menus remain intact on text
   selections and editable fields.
 
-## Shape and Spacing
+## Layout and controls
 
-- Sidebar: `216px` (`lb-sidebar-surface`), collapsible via `⌘\` (`Mod-\`) or the
-  toolbar toggle (`PanelLeft`), with traffic-light clearance when collapsed.
-- Topbar: `48px` (`h-12`, `lb-topbar-surface`), unified full-width drag region
-  (`WindowDragRegion`) with interactive controls tagged `window-drag-control`.
-- Dense row baseline ~`32px`; table rows compact with `px-3 py-2`.
-- Standalone toolbar, footer, and composer actions have generous hit areas while
-  icons remain compact. Never overlap neighboring hit targets.
-- House radius `8px` (`--radius`): buttons/inputs `rounded-md` (`6px`),
-  cards/tables `rounded-lg` (`8px`), overlays `rounded-xl` (`12px`), badges
-  `rounded-full`.
-- Prefer luminous hairline borders and subtle top specular edges over heavy
-  drop shadows; reserve deeper shadows for floating `lb-glass-popover` layers.
-
-## Layout Patterns
-
-### App Shell (`components/app-shell.tsx`)
-
-- Root shell applies `lb-window-rim` on macOS desktop.
-- `216px` frosted sidebar (`lb-sidebar-surface`): traffic-light clearance at top,
-  compact nav rows (`lb-nav-active` on the current route with an indigo icon),
-  projects list, and a pinned footer holding `UpdateNotice`, `SyncHealthPill`,
-  and `BrainSwitcher` next to Settings.
-- Unified `48px` topbar (`lb-topbar-surface`): sidebar toggle (`⌘\`), history
-  back/forward buttons, and a recessed frosted Search trigger (`lb-glass-input`)
-  with a `⌘K` keycap.
-- Main content column uses `lb-canvas-surface`, `px-7 py-6`.
-
-### Page Head (`components/page-head.tsx`)
-
-Quiet grey eyebrow + sans-semibold tight-tracking title + right-aligned actions
-above a subtle hairline bottom divider.
-
-### Lists and Tables (`components/data-list.tsx`)
-
-Glass-friendly `rounded-lg` frame, frosted sticky header (`backdrop-blur-md`),
-transparent rows so canvas translucency breathes cleanly, crisp hover wash,
-`cursor-default`. No zebra striping. Statuses render as `StatusBadge`;
-dates/counts/IDs use mono; missing values render as `—` in muted text.
-
-### Detail Pages
-
-`PageHead` + `DetailFields` (`140px` label grid) + spaced `Section` blocks of
-related records — never nested cards. Status fields render as a `StatusBadge`.
-Citations use a left indigo rule.
+- The sidebar is 262–299 points wide on larger windows and 224 on smaller
+  ones. The top row reserves the macOS window controls, followed by the
+  sidebar toggle, a separate Settings button and a Back/Forward pair. These
+  controls remain mounted when the sidebar closes.
+- The sidebar starts with Today, Ask, Tasks and Network. Projects has separate
+  buttons for navigation, disclosure and creation. Sync status has its own
+  row above the brain picker. The picker shows a 12-point swatch, one line of
+  text and the menu chevrons. Match the 13-point sync label and use the
+  brain's saved color.
+- `WorkspaceToolbar` places each surface's title and controls in the shell via
+  React portals. The surface owns its local actions. Search stays between the
+  heading and trailing controls. Buttons keep their accessible names when
+  labels collapse at small widths.
+- Use `SegmentedTrack` for mutually exclusive filters. Allow clicks, dragging
+  and arrow keys. Keep native radio behavior in Settings.
+- Keep the toolbar above the inset scrolling pane. Preserve the router's focus
+  and scroll restoration, independent list scrolling, and the macOS drag area.
+- Use the standard `Button`, `Input`, `NativeSelect`, `Textarea` and Radix
+  primitives. Keep a visible keyboard focus ring and a generous target for
+  icon-only actions. Motion should affect the selection background, leaving
+  text in place. Respect Reduce Motion throughout.
 
 ### Graph
 
 User-centered node graph with a floating `lb-glass-popover` HUD control dock
-(`graph-dock.tsx`). Node colors come from a single cool palette (indigo self,
+(`graph-dock.tsx`). Node colors come from a single cool palette (blue self,
 blue/violet/emerald/cyan/etc.); edges and chrome use token colors.
 
 ## Components
 
 ### Button (`components/button.tsx`)
 
-Variants: `primary` (indigo solid with subtle top specular highlight),
-`secondary` (soft indigo), `outline` (glass-friendly hairline border), `ghost`
+Variants: `primary` (solid blue),
+`secondary` (soft blue), `outline` (glass-friendly hairline border), `ghost`
 (subtle translucent hover wash), `destructive`. Uses `cursor-default`,
 `select-none`, and subtle pointer-down scale feedback. Icon-only buttons need
 `aria-label`.
@@ -289,7 +176,7 @@ frosted backdrop scrims, and native macOS menu row hover/focus washes. Preserve
 ### Inputs
 
 Use `controlClass` from `lib/ui.ts` (built on `lb-glass-input`) with quiet
-`sectionLabel` field labels and indigo focus rings. Disabled fields use a muted
+`sectionLabel` field labels and blue focus rings. Disabled fields use a muted
 surface and reduced opacity.
 
 ### Interaction Feedback
@@ -315,7 +202,7 @@ surface and reduced opacity.
 ## Things to Avoid
 
 - Off-token palettes or opaque surface fills that break tiered translucency.
-- Serif type, uppercase-mono section labels, or metadata in non-mono.
+- Serif type, uppercase-mono section labels, or decorative type in metadata.
 - Large rounded cards, nested card stacks, decorative gradients/orbs, hero
   sections.
 - Custom buttons/badges/inputs when the primitives fit.

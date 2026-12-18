@@ -5,6 +5,7 @@ export {
   getInteraction,
   getInteractionEventDetail,
   listInteractionParticipants,
+  listInteractionParticipantNames,
   listInteractionParticipantRows,
   type Interaction,
   type InteractionTimeframe,

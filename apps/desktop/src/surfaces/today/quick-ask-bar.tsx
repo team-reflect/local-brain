@@ -1,9 +1,8 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { Sparkles } from 'lucide-react'
+import { ArrowUp, Sparkles } from 'lucide-react'
 import { Input } from '../../components/ui/input'
-import { keycapClass } from '../../lib/ui'
 
-/** Inline Ask input in the Today header that routes directly to Chat via typed `Route`. */
+/** Inline Ask input in the daily brief that routes directly to Chat via typed `Route`. */
 export function QuickAskBar({ onAsk }: { onAsk: (query: string) => void }): ReactNode {
   const [quickAsk, setQuickAsk] = useState('')
 
@@ -16,24 +15,24 @@ export function QuickAskBar({ onAsk }: { onAsk: (query: string) => void }): Reac
   }
 
   return (
-    <form onSubmit={handleSubmit} className="flex w-full items-center gap-2 md:max-w-md">
+    <form onSubmit={handleSubmit} className="mt-4 flex w-full items-center">
       <div className="relative flex min-w-0 flex-1 items-center">
-        <Sparkles aria-hidden className="pointer-events-none absolute left-3 size-3.5 text-primary/80" />
+        <Sparkles aria-hidden className="pointer-events-none absolute left-3.5 z-1 size-5 text-primary" />
         <Input
           type="text"
           value={quickAsk}
           onChange={(event) => setQuickAsk(event.currentTarget.value)}
           aria-label="Ask your brain"
-          placeholder="Ask your brain anything…"
-          className="lb-glass-input h-9 rounded-xl pr-9 pl-8 text-sm outline-none transition-[border-color,box-shadow,background-color]"
+          placeholder="Ask about your day…"
+          className="lb-compose-field h-[45px] rounded-full pr-11 pl-11 text-[15px]"
         />
         <button
           type="submit"
           aria-label="Ask"
           disabled={!quickAsk.trim()}
-          className="absolute right-2 inline-flex cursor-default select-none items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
+          className="absolute right-[7px] inline-flex size-[31px] items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors disabled:bg-secondary disabled:text-muted-foreground"
         >
-          <kbd className={keycapClass}>↵</kbd>
+          <ArrowUp aria-hidden size={17} />
         </button>
       </div>
     </form>

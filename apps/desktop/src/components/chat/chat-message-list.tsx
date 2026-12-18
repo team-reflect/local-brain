@@ -163,8 +163,8 @@ const ChatMessageRow = memo(function ChatMessageRow({
         <MessageContent className="items-end gap-2">
           <ChatUserAttachments parts={message.parts} />
           {textParts.length > 0 ? (
-            <Bubble variant="muted">
-              <BubbleContent className="select-text rounded-xl px-3.5 py-2.5 leading-6">
+            <Bubble variant="default">
+              <BubbleContent className="select-text rounded-[20px] rounded-br-md px-4 py-2.5 text-[15px] leading-6">
                 {textParts.map((part, index) => (
                   <span key={`${message.id}-text-${index}`} className="whitespace-pre-wrap">
                     {part.text}
@@ -181,8 +181,8 @@ const ChatMessageRow = memo(function ChatMessageRow({
   return (
     <Message>
       <MessageContent className="group/assistant-response">
-        <Bubble variant="ghost" className="max-w-full">
-          <BubbleContent className="flex w-full max-w-full flex-col gap-2">
+        <Bubble variant="muted" className="max-w-full">
+          <BubbleContent className="flex w-full max-w-full flex-col gap-2 rounded-[20px] rounded-bl-md px-4 py-2.5 text-[15px]">
             {message.parts.map((part, index) => {
               if (part.type === 'text') {
                 return part.text ? (

@@ -18,8 +18,8 @@ export const metaText = 'font-mono text-[11px] text-muted-foreground lb-tabular'
 
 /** Standard text input / textarea field over solid or translucent surfaces. */
 export const controlClass =
-  'lb-glass-input w-full min-w-0 rounded-md px-2.5 py-1.5 text-sm text-foreground outline-none transition-[border-color,box-shadow,background-color] duration-100 placeholder:text-muted-foreground/80 focus:border-ring focus:ring-2 focus:ring-ring/25 disabled:cursor-not-allowed disabled:bg-secondary/60 disabled:opacity-50'
+  'lb-glass-input w-full min-w-0 rounded-lg px-3 py-2 text-sm text-foreground outline-none transition-[border-color,box-shadow,background-color] duration-100 placeholder:text-muted-foreground/80 focus:border-ring focus:ring-2 focus:ring-ring/25 disabled:cursor-not-allowed disabled:bg-secondary/60 disabled:opacity-50'
 
 /** A monospace keyboard keycap (⌘K, ↩, etc.). */
 export const keycapClass =
-  'inline-flex h-[18px] min-w-[18px] select-none items-center justify-center rounded-sm border border-border/80 bg-foreground/[0.05] px-1 font-mono text-[10px] font-medium text-muted-foreground shadow-[inset_0_1px_0_hsl(var(--lb-specular-top))]'
+  'inline-flex h-[18px] min-w-[18px] select-none items-center justify-center rounded-sm border border-border/80 bg-foreground/[0.05] px-1 font-mono text-[10px] font-medium text-muted-foreground'

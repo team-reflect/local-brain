@@ -273,6 +273,8 @@ describe('05a extraction apply (real SQLite golden round-trip)', () => {
     // listTaskAssignees and listAllTaskAssignees helper
     const perTask = await listTaskAssignees(task.id)
     expect(perTask.map((a) => a.personName)).toEqual(['Dana Scully'])
+    expect(await listTaskAssignees([task.id, 'other'])).toEqual(perTask)
+    expect(await listTaskAssignees([])).toEqual([])
     const allAssignees = await listAllTaskAssignees()
     expect(allAssignees.map((a) => a.personName)).toEqual(['Dana Scully'])
   })
