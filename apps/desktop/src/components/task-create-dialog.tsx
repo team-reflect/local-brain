@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { AlertCircle } from 'lucide-react'
+import { AlertCircle, ChevronDown, Folder, X } from 'lucide-react'
 import { OPEN_TASK_STATUSES } from '@local-brain/core'
 import { useCreateTask, useProjects } from '../lib/queries'
 import { sectionLabel } from '../lib/ui'
-import { errorMessage } from '../lib/utils'
+import { cn, errorMessage } from '../lib/utils'
 import { Button } from './button'
 import { QueryError } from './query-error'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog'
@@ -16,6 +16,8 @@ interface TaskCreateDialogProps {
   onClose: () => void
   onCreated: (id: string) => void
   defaultProjectId?: string
+  /** Open beneath the toolbar with optional details collapsed. */
+  compact?: boolean
 }
 
 /** Create a task from the desktop without leaving the current working context. */
@@ -24,6 +26,7 @@ export function TaskCreateDialog({
   onClose,
   onCreated,
   defaultProjectId,
+  compact = false,
 }: TaskCreateDialogProps): ReactNode {
   const createTask = useCreateTask()
   const resetCreateTask = createTask.reset
@@ -92,7 +95,11 @@ export function TaskCreateDialog({
       }}
     >
       <DialogContent
-        className="w-[min(32rem,calc(100vw-2rem))]"
+        className={cn(
+          'overflow-y-auto rounded-[20px]',
+          compact ? 'my-0 w-[350px] origin-top-right' : 'w-[min(32rem,calc(100vw-2rem))]',
+        )}
+        overlayClassName={compact ? 'justify-end bg-transparent pt-[68px] pr-6 pb-5 backdrop-blur-none dark:bg-transparent' : ''}
         aria-describedby="new-task-description"
         onOpenAutoFocus={(event) => {
           event.preventDefault()
@@ -105,15 +112,29 @@ export function TaskCreateDialog({
           if (createTask.isPending) event.preventDefault()
         }}
       >
-        <DialogTitle className="border-b border-border px-4 py-2.5">New task</DialogTitle>
+        <div className="flex items-center justify-between px-4 pt-4">
+          <DialogTitle className="text-base">New task</DialogTitle>
+          {compact ? (
+            <button
+              aria-label="Cancel"
+              type="button"
+              disabled={createTask.isPending}
+              onClick={onClose}
+              className="grid size-6 place-items-center rounded-full bg-secondary text-muted-foreground hover:text-foreground"
+            >
+              <X aria-hidden size={15} />
+            </button>
+          ) : null}
+        </div>
         <DialogDescription id="new-task-description" className="sr-only">
           Create a task with optional workflow, project, and date details.
         </DialogDescription>
         <form onSubmit={submit} className="flex flex-col gap-4 p-4">
           <label className="flex flex-col gap-1.5">
-            <span className={sectionLabel}>Title</span>
+            <span className={compact ? 'sr-only' : sectionLabel}>Title</span>
             <Input
               ref={inputRef}
+              placeholder="Task title"
               value={title}
               onChange={(event) => {
                 setTitle(event.target.value)
@@ -123,30 +144,74 @@ export function TaskCreateDialog({
             />
           </label>
 
-          <label className="flex flex-col gap-1.5">
-            <span className={sectionLabel}>Description</span>
-            <Textarea
-              value={description}
-              onChange={(event) => setDescription(event.target.value)}
-              rows={3}
-              className="min-h-20 font-normal"
-            />
-          </label>
+          <details open={!compact} className="group">
+            <summary className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+              <ChevronDown aria-hidden className="size-3 -rotate-90 transition-transform group-open:rotate-0" />
+              Details
+            </summary>
+            <div className="mt-3 flex flex-col gap-3">
+              <label className="flex flex-col gap-1.5">
+                <span className={sectionLabel}>Description</span>
+                <Textarea
+                  value={description}
+                  onChange={(event) => setDescription(event.target.value)}
+                  rows={3}
+                  className="min-h-20 font-normal"
+                />
+              </label>
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="flex flex-col gap-1.5">
-              <span className={sectionLabel}>Status</span>
-              <NativeSelect value={status} onChange={(event) => setStatus(event.target.value)}>
-                {OPEN_TASK_STATUSES.map((option) => (
-                  <option key={option} value={option}>
-                    {statusLabel(option)}
-                  </option>
-                ))}
-              </NativeSelect>
-            </label>
-            <label className="flex flex-col gap-1.5">
-              <span className={sectionLabel}>Project</span>
+              <div className={cn('grid gap-3', !compact && 'sm:grid-cols-3')}>
+                <label className="flex flex-col gap-1.5">
+                  <span className={sectionLabel}>Status</span>
+                  <NativeSelect value={status} onChange={(event) => setStatus(event.target.value)}>
+                    {OPEN_TASK_STATUSES.map((option) => (
+                      <option key={option} value={option}>
+                        {statusLabel(option)}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </label>
+
+                <label className="flex flex-col gap-1.5">
+                  <span className={sectionLabel}>Due</span>
+                  <Input type="date" value={dueAt} onChange={(event) => setDueAt(event.target.value)} />
+                </label>
+                <label className="flex flex-col gap-1.5">
+                  <span className={sectionLabel}>Scheduled</span>
+                  <Input
+                    type="date"
+                    value={scheduledFor}
+                    onChange={(event) => setScheduledFor(event.target.value)}
+                  />
+                </label>
+              </div>
+            </div>
+          </details>
+
+          {!projectsReady && projects.isPending ? (
+            <p role="status" className="text-xs text-muted-foreground">
+              Loading projects…
+            </p>
+          ) : projects.isError ? (
+            <QueryError
+              title={projectsReady ? 'Could not refresh projects' : 'Could not load projects'}
+              error={projects.error}
+              onRetry={() => void projects.refetch()}
+            />
+          ) : null}
+
+          {displayedError ? (
+            <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
+              <AlertCircle aria-hidden className="size-3.5" />
+              {displayedError}
+            </p>
+          ) : null}
+
+          <div className="flex items-center gap-2">
+            <label className="relative min-w-0 flex-1">
+              <span className="sr-only">Project</span>
               <NativeSelect
+                className="cursor-default truncate bg-transparent py-1.5 pl-7 text-[13px] hover:bg-secondary"
                 value={selectedProjectId}
                 disabled={!projectsReady}
                 aria-invalid={projects.isError && !projectsReady ? true : undefined}
@@ -165,47 +230,13 @@ export function TaskCreateDialog({
                   </option>
                 ))}
               </NativeSelect>
+              <Folder aria-hidden className="pointer-events-none absolute top-1/2 left-1 size-4 -translate-y-1/2" />
             </label>
-          </div>
-
-          {!projectsReady && projects.isPending ? (
-            <p role="status" className="text-xs text-muted-foreground">
-              Loading projects…
-            </p>
-          ) : projects.isError ? (
-            <QueryError
-              title={projectsReady ? 'Could not refresh projects' : 'Could not load projects'}
-              error={projects.error}
-              onRetry={() => void projects.refetch()}
-            />
-          ) : null}
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="flex flex-col gap-1.5">
-              <span className={sectionLabel}>Due</span>
-              <Input type="date" value={dueAt} onChange={(event) => setDueAt(event.target.value)} />
-            </label>
-            <label className="flex flex-col gap-1.5">
-              <span className={sectionLabel}>Scheduled</span>
-              <Input
-                type="date"
-                value={scheduledFor}
-                onChange={(event) => setScheduledFor(event.target.value)}
-              />
-            </label>
-          </div>
-
-          {displayedError ? (
-            <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
-              <AlertCircle aria-hidden className="size-3.5" />
-              {displayedError}
-            </p>
-          ) : null}
-
-          <div className="flex justify-end gap-2 pt-1">
-            <Button variant="ghost" onClick={onClose} disabled={createTask.isPending}>
-              Cancel
-            </Button>
+            {!compact ? (
+              <Button variant="ghost" onClick={onClose} disabled={createTask.isPending}>
+                Cancel
+              </Button>
+            ) : null}
             <Button
               variant="primary"
               type="submit"

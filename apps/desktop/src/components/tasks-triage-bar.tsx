@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from 'react'
-import { XCircle } from 'lucide-react'
+import { ListFilter, XCircle } from 'lucide-react'
 import type { Project } from '@local-brain/core'
-import { getProjectColor } from '../lib/project-colors'
+import { NativeSelect } from './ui/native-select'
 import { cn } from '../lib/utils'
 import type { TaskRouteView } from '../routing/route'
+import { WorkspaceToolbar } from './workspace-toolbar'
 import { Button } from './button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog'
 
@@ -35,6 +36,7 @@ export type TasksSummaryState = 'loading' | 'error' | 'ready'
 
 /** Props for {@link TasksTriageBar}. */
 export interface TasksTriageBarProps {
+  onNewTask: () => void
   /** Currently selected task view pill. */
   view: TaskView
   /** Called when the user selects another view pill. */
@@ -43,7 +45,7 @@ export interface TasksTriageBarProps {
   projectFilter: string
   /** Called when the user picks a different project filter. */
   onProjectFilterChange: (projectFilter: string) => void
-  /** Projects offered in the horizontal project filter bar. */
+  /** Projects offered in the project filter. */
   projects: readonly Project[]
   /** Optional counts per view for subtle tab pills. */
   viewCounts?: Partial<Record<TaskView, number>>
@@ -59,10 +61,11 @@ export interface TasksTriageBarProps {
 
 /**
  * Filter bar and stale-task triage controls for the Tasks surface: segmented
- * view tabs, horizontal scrollable project filter pills with color dots, count
+ * view tabs, project picker, count
  * summary, stale (>30d) callout banner, and bulk confirmation dialog.
  */
 export function TasksTriageBar({
+  onNewTask,
   view,
   onViewChange,
   projectFilter,
@@ -79,12 +82,14 @@ export function TasksTriageBar({
 
   return (
     <>
-      <div className="flex flex-col gap-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <WorkspaceToolbar
+        title="Tasks"
+        onAdd={onNewTask}
+        controls={
           <div
             role="group"
             aria-label="Task views"
-            className="lb-segmented-track inline-flex flex-wrap items-center"
+            className="lb-segmented-track"
           >
             {TASK_VIEWS.map((option) => {
               const active = view === option.key
@@ -104,12 +109,7 @@ export function TasksTriageBar({
                   {count !== undefined && count > 0 ? (
                     <span
                       aria-hidden
-                      className={cn(
-                        'lb-tabular rounded-full border px-1.5 py-0.5 font-mono text-[10px] leading-none',
-                        active
-                          ? 'border-border/75 bg-secondary/80 text-foreground'
-                          : 'border-transparent bg-background/50 text-muted-foreground',
-                      )}
+                      className="lb-tabular hidden text-[11px] leading-none min-[1320px]:inline"
                     >
                       {count}
                     </span>
@@ -119,66 +119,30 @@ export function TasksTriageBar({
             })}
           </div>
 
-          <p className="lb-tabular select-none font-mono text-[11px] text-muted-foreground">
+        }
+      />
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-baseline gap-3">
+          <h2 className="text-lg font-semibold tracking-tight">{taskViewLabel(view)} tasks</h2>
+          <p className="lb-tabular text-xs text-muted-foreground">
             {formatTasksCountSummary(tasksState, visibleCount)}
           </p>
         </div>
-
         {projects.length > 0 ? (
-          <div
-            role="group"
-            aria-label="Filter by project"
-            className="scrollbar-none flex items-center gap-1.5 overflow-x-auto py-0.5"
-          >
-            <button
-              type="button"
-              aria-pressed={projectFilter === PROJECT_FILTER_ALL}
-              onClick={() => onProjectFilterChange(PROJECT_FILTER_ALL)}
-              className={cn(
-                'inline-flex h-7 shrink-0 cursor-default select-none items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.985]',
-                projectFilter === PROJECT_FILTER_ALL
-                  ? 'border-foreground/20 bg-foreground text-background shadow-2xs'
-                  : 'border-border/75 bg-card/55 text-muted-foreground backdrop-blur-xs hover:bg-foreground/[0.06] hover:text-foreground',
-              )}
+          <div className="relative max-w-[40%]">
+            <NativeSelect
+              aria-label="Filter by project"
+              value={projectFilter}
+              onChange={(event) => onProjectFilterChange(event.target.value)}
+              className="h-9 cursor-default truncate rounded-full py-0 pl-9 text-[13px]"
             >
-              All
-            </button>
-
-            {projects.map((project) => {
-              const active = projectFilter === project.id
-              const color = getProjectColor(project.name)
-              return (
-                <button
-                  key={project.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => onProjectFilterChange(project.id)}
-                  className={cn(
-                    'inline-flex h-7 shrink-0 cursor-default select-none items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.985]',
-                    active
-                      ? 'border-primary/35 bg-accent/80 text-accent-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
-                      : 'border-border/75 bg-card/55 text-muted-foreground backdrop-blur-xs hover:bg-foreground/[0.06] hover:text-foreground',
-                  )}
-                >
-                  <span aria-hidden className={cn('size-2 shrink-0 rounded-full', color.dot)} />
-                  <span>{project.name}</span>
-                </button>
-              )
-            })}
-
-            <button
-              type="button"
-              aria-pressed={projectFilter === PROJECT_FILTER_NONE}
-              onClick={() => onProjectFilterChange(PROJECT_FILTER_NONE)}
-              className={cn(
-                'inline-flex h-7 shrink-0 cursor-default select-none items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.985]',
-                projectFilter === PROJECT_FILTER_NONE
-                  ? 'border-primary/35 bg-accent/80 text-accent-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
-                  : 'border-border/75 bg-card/55 text-muted-foreground backdrop-blur-xs hover:bg-foreground/[0.06] hover:text-foreground',
-              )}
-            >
-              No project
-            </button>
+              <option value={PROJECT_FILTER_ALL}>All projects</option>
+              {projects.map((project) => (
+                <option key={project.id} value={project.id}>{project.name}</option>
+              ))}
+              <option value={PROJECT_FILTER_NONE}>No project</option>
+            </NativeSelect>
+            <ListFilter aria-hidden className="pointer-events-none absolute top-2.5 left-3 size-4" />
           </div>
         ) : null}
       </div>

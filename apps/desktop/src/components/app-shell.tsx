@@ -7,21 +7,10 @@ import {
   type ComponentType,
   type ReactNode,
 } from 'react'
-import {
-  CalendarDays,
-  ChevronLeft,
-  ChevronRight,
-  ListTodo,
-  PanelLeft,
-  Search,
-  Settings,
-  Sparkles,
-  Users,
-} from 'lucide-react'
+import { CalendarDays, CircleCheck, Plus, Search, Sparkles, UsersRound } from 'lucide-react'
 import { isOpenTaskStatus } from '@local-brain/core'
 import { useTasks } from '../lib/queries'
 import { cn } from '../lib/utils'
-import { keycapClass } from '../lib/ui'
 import { hasMacosTitleBarOverlay } from '../lib/window-chrome'
 import { useAppShortcuts } from '../lib/commands/use-shortcuts'
 import type { CommandContext } from '../lib/commands/types'
@@ -37,7 +26,9 @@ import { SidebarProjects } from './sidebar-projects'
 import { SyncHealthPill } from './sync-health-pill'
 import { TaskCreateDialog } from './task-create-dialog'
 import { UpdateNotice } from './update-notice'
+import { WindowControls } from './window-controls'
 import { WindowDragRegion } from './window-drag-region'
+import { ToolbarSlots } from './workspace-toolbar'
 
 interface NavItem {
   section: string
@@ -49,17 +40,19 @@ interface NavItem {
 const NAV: readonly NavItem[] = [
   { section: 'today', label: 'Today', icon: CalendarDays, route: { kind: 'today' } },
   { section: 'chat', label: 'Ask', icon: Sparkles, route: { kind: 'chat' } },
-  { section: 'tasks', label: 'Tasks', icon: ListTodo, route: { kind: 'tasks' } },
-  { section: 'network', label: 'Network', icon: Users, route: { kind: 'network', tab: 'graph' } },
+  { section: 'tasks', label: 'Tasks', icon: CircleCheck, route: { kind: 'tasks' } },
+  { section: 'network', label: 'Network', icon: UsersRound, route: { kind: 'network', tab: 'graph' } },
 ]
 
+const RECORD_TITLES: Partial<Record<Route['kind'], string>> = {
+  project: 'Project',
+  task: 'Task',
+  document: 'Document',
+  interaction: 'Interaction',
+  asset: 'Asset',
+}
+
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'layout.sidebarCollapsed'
-
-const TOOLBAR_ICON_BUTTON_CLASS =
-  'pointer-events-auto window-drag-control inline-flex size-8 cursor-default select-none items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground active:scale-[0.97] disabled:opacity-35 disabled:hover:bg-transparent disabled:active:scale-100'
-
-const SEARCH_TRIGGER_CLASS =
-  'lb-glass-input pointer-events-auto window-drag-control flex h-8 w-full cursor-default select-none items-center gap-2 rounded-lg px-2.5 text-xs text-muted-foreground transition-colors hover:text-foreground'
 
 function readSidebarCollapsed(): boolean {
   try {
@@ -91,8 +84,6 @@ function AppShellInner(): ReactNode {
     navigate,
     back,
     forward,
-    canBack,
-    canForward,
     entryKey,
     navigationType,
   } = useRouter()
@@ -103,6 +94,8 @@ function AppShellInner(): ReactNode {
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => readSidebarCollapsed())
   const [projectsOpen, setProjectsOpen] = useState(true)
   const mainRef = useRef<HTMLElement>(null)
+  const navRef = useRef<HTMLElement>(null)
+  const lastSelection = useRef<HTMLElement | null>(null)
   const previousEntryKeyRef = useRef(entryKey)
   const scrollPositionsRef = useRef(new Map<string, { left: number; top: number }>())
   const routeFocusReadyRef = useRef(false)
@@ -135,9 +128,19 @@ function AppShellInner(): ReactNode {
     [navigate, back, forward, openPalette, openTaskCreate, openOnboarding, toggleSidebar],
   )
   useAppShortcuts(context)
-  const settingsActive = activeSection === 'settings'
-  const settingsCurrent = routesEqual(route, { kind: 'settings' })
-  const needsTrafficLightClearance = sidebarCollapsed && hasMacosTitleBarOverlay
+  const [heading, setHeading] = useState<HTMLDivElement | null>(null)
+  const [actions, setActions] = useState<HTMLDivElement | null>(null)
+  const slots = useMemo(() => ({ heading, actions }), [heading, actions])
+
+  // Move the highlight only, leaving the row text and keyboard focus stationary.
+  useLayoutEffect(() => {
+    const next = navRef.current?.querySelector<HTMLElement>('.lb-nav-active') ?? null
+    const previous = lastSelection.current
+    lastSelection.current = next
+    if (!next || !previous?.isConnected || next === previous) return
+    const shift = previous.getBoundingClientRect().top - next.getBoundingClientRect().top
+    next.style.setProperty('--selection-from', Math.abs(shift) <= 240 ? `${shift}px` : '0px')
+  }, [route, sidebarCollapsed, projectsOpen])
 
   // The shell owns this route scroll container. Fresh entries start at the top;
   // browser Back/Forward restores the position previously held by that entry.
@@ -171,13 +174,16 @@ function AppShellInner(): ReactNode {
 
   return (
     <InspectorSheetProvider>
-      <div className={cn('relative flex h-full min-h-0', hasMacosTitleBarOverlay && 'lb-window-rim')}>
+      <div
+        className={cn('lb-shell', hasMacosTitleBarOverlay && 'lb-window-rim')}
+        data-collapsed={sidebarCollapsed}
+      >
         <WindowDragRegion />
+        <WindowControls collapsed={sidebarCollapsed} onToggle={toggleSidebar} />
         {!sidebarCollapsed ? (
-          <aside className="lb-sidebar-surface flex min-h-0 w-[216px] shrink-0 select-none flex-col pt-4">
-            <div aria-hidden className="h-8 shrink-0" />
-            <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 py-1">
-              <nav className="flex flex-col gap-0.5">
+          <aside className="lb-sidebar flex min-h-0 flex-col select-none">
+            <div className="scrollbar-none min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-1">
+              <nav ref={navRef} className="flex flex-col gap-0.5">
                 {NAV.map((item) => {
                   const Icon = item.icon
                   const active = item.section === activeSection
@@ -189,29 +195,14 @@ function AppShellInner(): ReactNode {
                       type="button"
                       onClick={() => navigate(item.route)}
                       aria-current={current ? 'page' : active ? 'location' : undefined}
-                      className={cn(
-                        'flex cursor-default select-none items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] font-medium transition-colors',
-                        active
-                          ? 'lb-nav-active text-foreground'
-                          : 'text-[hsl(var(--lb-ink-2))] hover:bg-foreground/[0.05] hover:text-foreground',
-                      )}
+                      className={cn('lb-nav-row', active && 'lb-nav-active')}
                     >
-                      <Icon
-                        className={cn(
-                          'size-4 shrink-0',
-                          active ? 'text-primary' : 'text-muted-foreground',
-                        )}
-                      />
+                      <Icon className="size-5 shrink-0" />
                       <span className="min-w-0 flex-1 truncate">{item.label}</span>
                       {count > 0 ? (
                         <span
                           aria-label={`${count} active ${count === 1 ? 'task' : 'tasks'}`}
-                          className={cn(
-                            'shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums',
-                            active
-                              ? 'bg-foreground/[0.08] text-foreground'
-                              : 'bg-foreground/[0.05] text-muted-foreground',
-                          )}
+                          className="text-[13px] font-normal text-muted-foreground tabular-nums"
                         >
                           {count}
                         </span>
@@ -219,7 +210,7 @@ function AppShellInner(): ReactNode {
                     </button>
                   )
                 })}
-                <div className="mt-2 border-t border-sidebar-divider pt-2">
+                <div className="mt-4">
                   <SidebarProjects
                     activeSection={activeSection}
                     route={route}
@@ -230,103 +221,60 @@ function AppShellInner(): ReactNode {
                 </div>
               </nav>
             </div>
-            <div className="shrink-0 pt-1">
+            <footer className="shrink-0 px-3 pt-1 pb-2">
               <UpdateNotice />
               <SyncHealthPill />
-              <div className="flex items-start gap-1 border-t border-sidebar-divider px-2.5 py-2">
-                <BrainSwitcher />
-                <button
-                  type="button"
-                  onClick={() => navigate({ kind: 'settings' })}
-                  aria-label="Settings"
-                  aria-current={settingsCurrent ? 'page' : settingsActive ? 'location' : undefined}
-                  title="Settings"
-                  className={cn(
-                    'inline-flex size-9 shrink-0 cursor-default select-none items-center justify-center rounded-md text-muted-foreground transition-colors',
-                    settingsActive
-                      ? 'lb-nav-active text-foreground'
-                      : 'hover:bg-foreground/[0.06] hover:text-foreground',
-                  )}
-                >
-                  <Settings className={cn('size-4', settingsActive ? 'text-primary' : 'text-muted-foreground')} />
-                </button>
-              </div>
-            </div>
+              <hr className="lb-sidebar-divider" />
+              <BrainSwitcher />
+            </footer>
           </aside>
         ) : null}
 
-        <div className="lb-canvas-surface flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="lb-canvas-surface">
           <header
             data-tauri-drag-region={hasMacosTitleBarOverlay ? '' : undefined}
-            className={cn(
-              'lb-topbar-surface relative z-30 flex h-12 shrink-0 items-center justify-center transition-[padding] duration-150',
-              needsTrafficLightClearance
-                ? 'pl-[188px] pr-4 lg:px-[188px]'
-                : 'pl-[124px] pr-4 lg:px-[124px]',
-            )}
+            className="lb-topbar-surface"
           >
-            <div
-              className={cn(
-                'pointer-events-none absolute inset-y-0 left-0 z-40 flex items-center gap-0.5 transition-[padding] duration-150',
-                needsTrafficLightClearance ? 'pl-[76px]' : 'pl-3',
-              )}
+            <div ref={setHeading} className="contents" />
+            {route.kind === 'settings' ? (
+              <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
+            ) : null}
+            {RECORD_TITLES[route.kind] ? (
+              <span className="text-lg font-semibold">{RECORD_TITLES[route.kind]}</span>
+            ) : null}
+            <button
+              type="button"
+              onClick={openPalette}
+              aria-label="Search or run a command"
+              title="Search or run a command (⌘K)"
+              className="lb-search-trigger"
             >
-              <button
-                type="button"
-                onClick={toggleSidebar}
-                aria-label={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
-                aria-expanded={!sidebarCollapsed}
-                title="Toggle sidebar (⌘\)"
-                className={TOOLBAR_ICON_BUTTON_CLASS}
-              >
-                <PanelLeft className="size-4" />
+              <Search aria-hidden className="size-[18px] shrink-0" />
+              <span className="flex-1 text-left">Search</span>
+              <kbd className="font-sans text-xs">⌘K</kbd>
+            </button>
+            <div ref={setActions} className="contents" />
+            {route.kind === 'today' ? (
+              <button type="button" className="lb-toolbar-action" title="New task" aria-label="New task" onClick={openTaskCreate}>
+                <Plus aria-hidden size={22} />
               </button>
-              <button
-                type="button"
-                onClick={back}
-                disabled={!canBack}
-                aria-label="Back"
-                title="Back (⌘[)"
-                className={TOOLBAR_ICON_BUTTON_CLASS}
-              >
-                <ChevronLeft className="size-4" />
-              </button>
-              <button
-                type="button"
-                onClick={forward}
-                disabled={!canForward}
-                aria-label="Forward"
-                title="Forward (⌘])"
-                className={TOOLBAR_ICON_BUTTON_CLASS}
-              >
-                <ChevronRight className="size-4" />
-              </button>
-            </div>
-            <div className="pointer-events-none flex w-full max-w-[560px] items-center">
-              <button
-                type="button"
-                onClick={openPalette}
-                aria-label="Search or run a command"
-                className={SEARCH_TRIGGER_CLASS}
-              >
-                <Search className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="flex-1 truncate text-left">Search or ask anything…</span>
-                <kbd className={keycapClass}>⌘K</kbd>
-              </button>
-            </div>
+            ) : null}
           </header>
           <main
             ref={mainRef}
             tabIndex={-1}
             aria-label={`${activeSection} workspace`}
-            className="min-h-0 flex-1 overflow-y-auto px-7 py-6 focus:outline-none"
+            className="lb-workspace min-h-0 flex-1 overflow-y-auto focus:outline-none"
           >
-            <RouteContent route={route} />
+            <ToolbarSlots.Provider value={slots}>
+              <RouteContent route={route} />
+            </ToolbarSlots.Provider>
           </main>
         </div>
 
         <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} context={context} />
         <TaskCreateDialog
+          compact={route.kind === 'today' || route.kind === 'tasks'}
           open={taskCreateOpen}
           onClose={() => setTaskCreateOpen(false)}
           onCreated={(id) => navigate({ kind: 'task', id })}

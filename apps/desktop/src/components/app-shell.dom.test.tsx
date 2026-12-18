@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, type RenderResult } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within, type RenderResult } from '@testing-library/react'
 import type { BrainHealth, Task } from '@local-brain/core'
 import { registerAppCommands } from '../lib/commands/app-commands'
 import { resetCommands } from '../lib/commands/registry'
 import { UpdateProvider } from '../providers/update-provider'
 import type { Route } from '../routing/route'
+import { WorkspaceToolbar } from './workspace-toolbar'
 import { AppShell } from './app-shell'
 import { useInspector } from './inspector-sheet'
 import { useOnboardingModal } from '../providers/onboarding-modal'
@@ -187,6 +188,7 @@ vi.mock('./route-content', () => ({
         data-onboarding-open={String(onboarding.open)}
         data-onboarding-step={String(onboarding.step)}
       >
+        <WorkspaceToolbar title="Test route" controls={<button type="button">View options</button>} />
         <button type="button" onClick={() => onboarding.openOnboarding(3)}>
           Open onboarding step 3
         </button>
@@ -247,21 +249,35 @@ describe('AppShell', () => {
     expect(screen.getByRole('button', { name: 'Today' }).getAttribute('aria-current')).toBeNull()
   })
 
-  it('places history arrows in the main header beside search, not in the sidebar', () => {
+  it('keeps Settings separate and before Back and Forward, even with the sidebar hidden', () => {
     renderShell()
+    const controls = screen.getByRole('group', { name: 'Window controls' })
+    const history = within(controls).getByRole('group', { name: 'History' })
+    const settings = within(controls).getByRole('button', { name: 'Settings' })
+    const toggle = within(controls).getByRole('button', { name: 'Hide sidebar' })
+    expect(toggle.nextElementSibling).toBe(settings)
+    expect(settings.nextElementSibling).toBe(history)
+    expect(within(history).getAllByRole('button')).toEqual([
+      screen.getByRole('button', { name: 'Back' }),
+      screen.getByRole('button', { name: 'Forward' }),
+    ])
+    toggle.focus()
+    fireEvent.click(toggle)
+    expect(document.activeElement).toBe(toggle)
+    fireEvent.click(settings)
+    expect(routerMocks.navigate).toHaveBeenCalledWith({ kind: 'settings' })
+    fireEvent.click(within(history).getByRole('button', { name: 'Forward' }))
+    expect(routerMocks.forward).toHaveBeenCalledOnce()
+  })
 
-    const search = screen.getByRole('button', { name: 'Search or run a command' })
-    const back = screen.getByRole('button', { name: 'Back' })
-    const forward = screen.getByRole('button', { name: 'Forward' })
-    const sidebar = screen.getByRole('complementary')
-
-    expect(search.textContent).toContain('Search or ask anything…')
-    expect(search.closest('header')).toBeTruthy()
-    expect(back.closest('header')).toBe(search.closest('header'))
-    expect(forward.closest('header')).toBe(search.closest('header'))
-    expect(back.closest('aside')).not.toBe(sidebar)
-    expect(forward.closest('aside')).not.toBe(sidebar)
-    expect(back.parentElement?.className).toContain('absolute')
+  it('puts route controls, search and creation in one toolbar outside the scrolling main', () => {
+    renderShell()
+    const toolbar = screen.getByRole('banner')
+    expect(within(toolbar).getByRole('heading', { name: 'Test route' })).toBeDefined()
+    expect(within(toolbar).getByRole('button', { name: 'View options' })).toBeDefined()
+    expect(within(toolbar).getByRole('button', { name: 'Search or run a command' })).toBeDefined()
+    fireEvent.click(within(toolbar).getByRole('button', { name: 'New task' }))
+    expect(screen.getByRole('dialog')).toBeDefined()
   })
 
   it('renders the sync health pill in the sidebar footer and mounts InspectorSheetProvider', () => {
@@ -271,9 +287,11 @@ describe('AppShell', () => {
     const healthButton = screen.getByRole('button', { name: /Sync health: Synced today/ })
     const brainSwitcher = screen.getByTestId('brain-switcher')
     expect(healthButton.closest('aside')).toBe(sidebar)
-    expect(sidebar.className).toContain('pt-4')
-    expect(sidebar.className).not.toContain('py-4')
-    expect(brainSwitcher.parentElement?.className).toContain('py-2')
+    expect(within(sidebar).queryByRole('heading', { name: 'Local Brain' })).toBeNull()
+    expect(within(sidebar).queryByRole('button', { name: 'Settings' })).toBeNull()
+    const divider = within(sidebar).getByRole('separator')
+    expect(divider.previousElementSibling?.contains(healthButton)).toBe(true)
+    expect(divider.nextElementSibling).toBe(brainSwitcher)
     expect(screen.getByTestId('route-content').getAttribute('data-inspector-ready')).toBe('true')
   })
 
@@ -312,8 +330,7 @@ describe('AppShell', () => {
 
     const projects = screen.getByRole('button', { name: 'Projects' })
     const collapse = screen.getByRole('button', { name: 'Collapse projects' })
-    expect(projects.querySelectorAll('svg')).toHaveLength(1)
-    expect(projects.querySelector('svg')?.classList.contains('lucide-folder-open')).toBe(true)
+    expect(projects.nextElementSibling).toBe(collapse)
 
     const houseButton = screen.getByRole('button', { name: /House/ })
     expect(houseButton.textContent).toContain('1')
@@ -327,8 +344,7 @@ describe('AppShell', () => {
     fireEvent.click(collapse)
 
     expect(screen.getByRole('button', { name: 'Expand projects' }).getAttribute('aria-expanded')).toBe('false')
-    expect(projects.querySelectorAll('svg')).toHaveLength(1)
-    expect(projects.querySelector('svg')?.classList.contains('lucide-folder-closed')).toBe(true)
+    expect(projects.textContent).toBe('Projects')
     expect(screen.queryByRole('button', { name: /House/ })).toBeNull()
     expect(screen.getByRole('button', { name: 'Create project' })).toBeDefined()
   })
@@ -367,22 +383,6 @@ describe('AppShell', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show sidebar' }))
     expect(screen.getByRole('button', { name: 'Expand projects' }).getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByRole('button', { name: /House/ })).toBeNull()
-  })
-
-  it('uses translucency-aware sidebar divider hairlines instead of opaque dark border tokens', () => {
-    renderShell()
-
-    const projectsSection = screen.getByRole('region', { name: 'Projects' })
-    const projectsWrapper = projectsSection.parentElement
-    const houseButton = screen.getByRole('button', { name: /House/ })
-    const projectsTree = houseButton.parentElement
-    const footerRow = screen.getByTestId('brain-switcher').parentElement
-
-    for (const element of [projectsWrapper, projectsTree, footerRow]) {
-      expect(element).toBeTruthy()
-      expect(element?.className).toContain('border-sidebar-divider')
-      expect(element?.className).not.toMatch(/\bborder-border\b/)
-    }
   })
 
   it('toggles the sidebar with the ⌘\\ keyboard shortcut and restores persisted state', () => {

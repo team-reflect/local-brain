@@ -2,7 +2,6 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight, LoaderCircle, RefreshCw } from 'lucide-react'
 import type { DailyBriefNote } from '@local-brain/core'
 import { parseDailyBriefSections } from '../lib/brief-parser'
-import { sectionLabel } from '../lib/ui'
 import { cn } from '../lib/utils'
 import { Alert } from './alert'
 import { Button } from './button'
@@ -151,7 +150,7 @@ export function DailyBriefPanel({
         variant="ghost"
         disabled={disabled}
         onClick={onGenerate}
-        className="h-auto px-0 text-[11px] font-medium text-muted-foreground underline-offset-4 hover:bg-transparent hover:text-foreground hover:underline"
+        className="h-auto px-0 text-xs font-medium text-muted-foreground underline-offset-4 hover:bg-transparent hover:text-foreground hover:underline"
       >
         {generating ? <LoaderCircle aria-hidden className="size-3 animate-spin" /> : null}
         {!generating ? <RefreshCw aria-hidden className="size-3" /> : null}
@@ -164,7 +163,7 @@ export function DailyBriefPanel({
           variant="ghost"
           disabled={settingsLoading}
           onClick={onRetryDetection}
-          className="h-auto px-0 text-[11px] font-medium text-muted-foreground underline-offset-4 hover:bg-transparent hover:text-foreground hover:underline"
+          className="h-auto px-0 text-xs font-medium text-muted-foreground underline-offset-4 hover:bg-transparent hover:text-foreground hover:underline"
         >
           Retry AI check
         </Button>
@@ -175,7 +174,7 @@ export function DailyBriefPanel({
         variant="ghost"
         disabled={settingsLoading}
         onClick={onConfigure}
-        className="h-auto px-0 text-[11px] font-medium text-muted-foreground underline-offset-4 hover:bg-transparent hover:text-foreground hover:underline"
+        className="h-auto px-0 text-xs font-medium text-muted-foreground underline-offset-4 hover:bg-transparent hover:text-foreground hover:underline"
       >
         Configure AI
       </Button>
@@ -202,10 +201,10 @@ export function DailyBriefPanel({
   return (
     <section aria-label="Daily brief" className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className={sectionLabel}>Daily brief</h2>
-        <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+        <h2>Daily brief</h2>
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
           {briefTimestamp ? (
-            <span className="tabular-nums font-mono text-[10.5px] text-muted-foreground">
+            <span className="tabular-nums text-xs text-muted-foreground">
               Updated {formatGeneratedAt(briefTimestamp)}
             </span>
           ) : null}
@@ -220,8 +219,8 @@ export function DailyBriefPanel({
 
       <div
         className={cn(
-          'lb-card-elevated rounded-xl px-5 py-4',
-          !hasBrief && 'flex min-h-36 flex-col items-center justify-center gap-3 text-center',
+          'text-[15px] leading-relaxed',
+          !hasBrief && 'flex min-h-24 flex-col items-center justify-center gap-3 text-center',
         )}
       >
         {loadError ? (

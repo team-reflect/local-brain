@@ -4,7 +4,6 @@ import type { Interaction } from '@local-brain/core'
 import { Loading } from '../../components/loading'
 import { QueryError } from '../../components/query-error'
 import { formatRelativeTimestamp } from '../../lib/date-format'
-import { sectionLabel } from '../../lib/ui'
 
 export interface RecentActivityCardProps {
   interactions: readonly Interaction[]
@@ -35,9 +34,9 @@ export function RecentActivityCard(props: RecentActivityCardProps): ReactNode {
   return (
     <section
       aria-label="Recent activity"
-      className="lb-card-elevated flex flex-col gap-2 rounded-xl p-4"
+      className="flex flex-col gap-2"
     >
-      <h2 className={sectionLabel}>Recent activity</h2>
+      <h2>Recent activity</h2>
       {props.isError && !props.hasData ? (
         <QueryError
           title="Could not load recent activity"
@@ -56,22 +55,22 @@ export function RecentActivityCard(props: RecentActivityCardProps): ReactNode {
             />
           ) : null}
           {props.interactions.length > 0 ? (
-            <ul className="flex flex-col gap-0.5">
+            <ul className="flex flex-col divide-y divide-border/75">
               {props.interactions.map((interaction) => (
                 <li key={interaction.id}>
                   <button
                     type="button"
                     onClick={() => props.onOpenInteraction(interaction.id)}
-                    className="flex w-full cursor-default select-none items-center justify-between gap-2.5 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-foreground/[0.045]"
+                    className="flex w-full cursor-default select-none items-center justify-between gap-2.5 rounded-lg px-1 py-2.5 text-left transition-colors hover:bg-foreground/[0.045]"
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       <InteractionChannelIcon kind={interaction.kind} />
-                      <span className="truncate text-[13px] text-foreground">
+                      <span className="truncate text-sm text-foreground">
                         {interaction.title ?? interaction.kind}
                       </span>
                     </span>
                     {interaction.occurredAt ? (
-                      <span className="tabular-nums shrink-0 font-mono text-[10.5px] text-muted-foreground">
+                      <span className="tabular-nums shrink-0 font-mono text-[11px] text-muted-foreground">
                         {formatRelativeTimestamp(interaction.occurredAt)}
                       </span>
                     ) : null}

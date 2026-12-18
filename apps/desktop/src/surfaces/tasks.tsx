@@ -12,7 +12,6 @@ import { Button } from '../components/button'
 import { EmptyState } from '../components/empty-state'
 import { useInspector } from '../components/inspector-sheet'
 import { Loading } from '../components/loading'
-import { PageHead } from '../components/page-head'
 import { QueryError } from '../components/query-error'
 import {
   TaskCompletionFeedback,
@@ -183,18 +182,8 @@ function TasksSurfaceContent({ initialView }: { initialView?: TaskRouteView | un
 
   return (
     <div className="mx-auto flex h-full min-h-0 max-w-5xl flex-col gap-4">
-      <PageHead
-        eyebrow="Workspace"
-        title="Tasks"
-        actions={(
-          <Button variant="primary" onClick={() => setCreateOpen(true)}>
-            <Plus aria-hidden className="size-3.5" />
-            New task
-          </Button>
-        )}
-      />
-
       <TasksTriageBar
+        onNewTask={() => setCreateOpen(true)}
         view={view}
         onViewChange={handleViewChange}
         projectFilter={projectFilter}
@@ -292,6 +281,7 @@ function TasksSurfaceContent({ initialView }: { initialView?: TaskRouteView | un
       )}
 
       <TaskCreateDialog
+        compact
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         onCreated={(id) => openInspector({ kind: 'task', id })}

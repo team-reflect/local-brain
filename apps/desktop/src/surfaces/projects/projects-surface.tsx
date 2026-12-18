@@ -5,7 +5,7 @@ import { Button } from '../../components/button'
 import { EmptyState } from '../../components/empty-state'
 import { useInspector } from '../../components/inspector-sheet'
 import { Loading } from '../../components/loading'
-import { PageHead } from '../../components/page-head'
+import { WorkspaceToolbar } from '../../components/workspace-toolbar'
 import { ProjectCreateDialog } from '../../components/project-create-dialog'
 import { QueryError } from '../../components/query-error'
 import { useProjectSummaries } from '../../lib/queries'
@@ -73,46 +73,41 @@ export function ProjectsSurface(): ReactNode {
 
   return (
     <div className="mx-auto flex h-full min-h-0 max-w-5xl flex-col gap-5">
-      <PageHead
-        eyebrow="Workspace"
+      <WorkspaceToolbar
         title="Projects"
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              role="group"
-              aria-label="Filter projects by status"
-              className="inline-flex items-center rounded-lg border border-border bg-secondary/50 p-0.5"
-            >
-              {FILTER_OPTIONS.map((option) => {
-                const selected = filter === option.id
-                const count = counts[option.id]
-                return (
-                  <button
-                    key={option.id}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => setFilter(option.id)}
-                    className={cn(
-                      'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
-                      selected
-                        ? 'bg-card text-foreground shadow-xs'
-                        : 'text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    <span>{option.label}</span>
-                    {hasAnyProjects ? (
-                      <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
-                        {count}
-                      </span>
-                    ) : null}
-                  </button>
-                )
-              })}
-            </div>
-            <Button variant="primary" onClick={() => setCreateOpen(true)}>
-              <Plus aria-hidden className="size-3.5" />
-              New project
-            </Button>
+        onAdd={() => setCreateOpen(true)}
+        addLabel="New project"
+        controls={
+          <div
+            role="group"
+            aria-label="Filter projects by status"
+            className="lb-segmented-track"
+          >
+            {FILTER_OPTIONS.map((option) => {
+              const selected = filter === option.id
+              const count = counts[option.id]
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setFilter(option.id)}
+                  className={cn(
+                    'lb-segmented-item inline-flex items-center gap-1.5 px-2.5 py-1 text-[13px] font-medium',
+                    selected
+                      ? 'lb-segmented-item-active'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <span>{option.label}</span>
+                  {hasAnyProjects ? (
+                    <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
+                      {count}
+                    </span>
+                  ) : null}
+                </button>
+              )
+            })}
           </div>
         }
       />

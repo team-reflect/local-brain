@@ -47,6 +47,22 @@ function Harness({
 }
 
 describe('TaskCreateDialog', () => {
+  it('keeps the project picker visible and retains optional details in quick entry', async () => {
+    installFakeBridge({ query: (sql) => sql.includes('from "projects"') ? [PROJECT_ROW] : [] })
+    renderWithProviders(<TaskCreateDialog open compact onClose={() => {}} onCreated={() => {}} />)
+    const disclosure = screen.getByText('Details')
+    const details = disclosure.closest('details')
+    expect(details?.open).toBe(false)
+    expect(await screen.findByRole('option', { name: 'Launch' })).toBeDefined()
+    fireEvent.click(disclosure)
+    const description = screen.getByLabelText<HTMLTextAreaElement>('Description')
+    fireEvent.change(description, { target: { value: 'Keep these notes' } })
+    fireEvent.click(disclosure)
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Test' } })
+    fireEvent.click(disclosure)
+    expect(description.value).toBe('Keep these notes')
+  })
+
   it('creates a task with its workflow fields, reports the id, and closes', async () => {
     const calls: CapturedCall[] = []
     const onCreated = vi.fn<(id: string) => void>()

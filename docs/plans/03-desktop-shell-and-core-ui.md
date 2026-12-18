@@ -22,7 +22,7 @@ shared UI primitives, basic record detail pages.
   correction, inspection, and demo.
 - Shared UI should use shadcn components themed through `globals.css`, following
   [Design System](../design-system.md).
-- Sidebar sections are Today, Tasks, Network, Projects, Chat, and Settings.
+- Sidebar sections are Today, Ask, Tasks, Network and Projects. Settings is in the window toolbar.
 - Network has Graph, People, and Organizations tabs, with Graph as the default.
 - Documents and interactions are browsed inside related detail pages and through search or Chat.
 - Settings owns about, brain identity, active-brain forgetting, AI providers, and
@@ -45,8 +45,8 @@ shared UI primitives, basic record detail pages.
    - auto-open newest recent brain on launch
    - display cloud-folder warnings when the selected root is inside iCloud/Dropbox/Drive
 3. Build app layout:
-   - fixed sidebar
-   - top search/command field
+   - collapsible sidebar with independent sync health and brain picker rows
+   - shared route toolbar with search, filters and contextual actions
    - main content region
    - optional right-side detail pane
 4. Define typed routes:

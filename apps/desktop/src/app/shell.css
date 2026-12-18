@@ -1,0 +1,256 @@
+/* One window material behind an inset, opaque reading pane. */
+.lb-shell {
+  --rail: clamp(252px, 19vw, 260px);
+  --gutter: clamp(18px, 2.5vw, 40px);
+  --control: 36px;
+  --toolbar-height: 74px;
+  --ease: cubic-bezier(.2, .8, .25, 1);
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: 100%;
+  background: var(--lb-sidebar-surface-bg);
+  transition: grid-template-columns 240ms var(--ease);
+}
+
+.lb-shell[data-collapsed='true'] {
+  grid-template-columns: 0 minmax(0, 1fr);
+}
+
+.lb-sidebar {
+  width: var(--rail);
+  padding-top: var(--toolbar-height);
+}
+
+.lb-sidebar-divider {
+  margin: 4px 12px;
+  border: 0;
+  border-block-start: var(--hairline) solid var(--lb-sidebar-divider);
+}
+
+.lb-nav-row {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  position: relative;
+  isolation: isolate;
+  padding-inline: 12px;
+  gap: 10px;
+  text-align: left;
+  border-radius: 13px;
+  font-size: 15px;
+  font-weight: 460;
+  letter-spacing: -.016em;
+  transition: background-color 150ms, color 120ms;
+}
+
+.lb-nav-row > svg { color: hsl(var(--lb-ink-2)); }
+.lb-nav-row:hover:not(.lb-nav-active) { background: hsl(var(--foreground) / .05); }
+.lb-nav-active { font-weight: 560; }
+.lb-nav-active::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--lb-selection);
+  animation: lb-move-selection 220ms var(--ease);
+}
+
+@keyframes lb-move-selection {
+  from { transform: translateY(var(--selection-from, 0)); }
+}
+.lb-nav-active > svg { color: hsl(var(--primary)); }
+
+.lb-canvas-surface {
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 5px 5px 5px 0;
+  overflow: hidden;
+  border-radius: 23px;
+  background: hsl(var(--background));
+  outline: var(--hairline) solid hsl(var(--foreground) / .11);
+}
+
+.lb-topbar-surface {
+  position: relative;
+  z-index: 30;
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: var(--toolbar-height);
+  gap: 12px;
+  padding-inline: var(--gutter) 22px;
+  border-bottom: var(--hairline) solid hsl(var(--foreground) / .14);
+}
+
+.lb-workspace {
+  padding: 24px var(--gutter);
+  overscroll-behavior: contain;
+  container-type: inline-size;
+}
+
+/* Keep the same live buttons above the Tauri drag region during collapse. */
+.lb-window-controls {
+  position: absolute;
+  z-index: 40;
+  pointer-events: none;
+  inset: 5px auto auto 0;
+  width: var(--rail);
+  height: var(--toolbar-height);
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  padding-right: 12px;
+  gap: 7px;
+}
+
+.lb-window-controls > button,
+.lb-history,
+.lb-toolbar-action,
+.lb-search-trigger,
+.lb-action-group {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  align-items: center;
+  height: var(--control);
+  border-radius: 999px;
+  transition: background-color 120ms, color 120ms, transform 180ms var(--ease);
+}
+
+.lb-window-controls > button,
+.lb-history {
+  pointer-events: auto;
+  background: var(--lb-toolbar-face);
+  outline: var(--hairline) solid var(--lb-toolbar-edge);
+  outline-offset: calc(-1 * var(--hairline));
+}
+
+.lb-window-controls > button,
+.lb-toolbar-action { width: var(--control); }
+.lb-window-controls > button[aria-current] { color: hsl(var(--primary)); }
+.lb-history, .lb-action-group { padding-inline: 2px; }
+.lb-history button, .lb-action-group button {
+  display: grid;
+  place-items: center;
+  width: calc(var(--control) - 4px);
+  height: calc(var(--control) - 4px);
+  border-radius: 50%;
+  transition: background-color 120ms, transform 180ms var(--ease);
+}
+
+.lb-history button:disabled { opacity: .32; }
+.lb-toolbar-action, .lb-search-trigger, .lb-action-group { background: hsl(var(--secondary)); }
+.lb-history button:enabled:hover, .lb-action-group button:enabled:hover {
+  background: hsl(var(--foreground) / .07);
+}
+.lb-window-controls > button:hover { background: var(--lb-selection); }
+.lb-toolbar-action:hover, .lb-search-trigger:hover {
+  background: hsl(var(--foreground) / .09);
+  color: hsl(var(--foreground));
+}
+.lb-window-controls button:enabled:active, .lb-toolbar-action:active, .lb-action-group button:active {
+  transform: scale(.94);
+  transition-duration: 65ms;
+}
+.lb-window-controls > button:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 1px;
+}
+
+.lb-search-trigger {
+  margin-left: auto;
+  gap: 8px;
+  width: clamp(135px, 17vw, 236px);
+  padding-inline: 13px;
+  color: hsl(var(--muted-foreground));
+  font-size: 14px;
+}
+
+.lb-shell[data-collapsed='true'] .lb-canvas-surface { margin-left: 5px; }
+.lb-shell[data-collapsed='true'] .lb-topbar-surface { padding-left: var(--rail); }
+.lb-shell :is(button, .lb-nav-row) > svg.lucide { stroke-width: 1.7; }
+
+@media (max-width: 1150px) {
+  .lb-shell { --rail: 224px; --control: 32px; --gutter: 22px; }
+  .lb-window-controls { gap: 5px; padding-right: 10px; }
+  .lb-search-trigger { width: 135px; }
+}
+
+@media (max-width: 1000px) {
+  .lb-shell { --gutter: 18px; }
+  .lb-topbar-surface { gap: 8px; padding-right: 14px; }
+  .lb-search-trigger { width: var(--control); padding: 0; }
+  .lb-search-trigger :is(span, kbd) { display: none; }
+}
+
+@media (prefers-contrast: more) {
+  .lb-sidebar-divider { border-color: hsl(var(--muted-foreground)); }
+}
+
+.lb-today h2 {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -.025em;
+}
+
+@container (min-width: 760px) {
+  .lb-today { grid-template-columns: minmax(0, 1.12fr) minmax(320px, 1fr); }
+  .lb-today > aside {
+    border-left: var(--hairline) solid hsl(var(--border));
+    padding-left: 24px;
+  }
+}
+
+@media (max-width: 1150px) {
+  .lb-topbar-surface:has(.lb-segmented-track) .lb-search-trigger {
+    width: var(--control);
+    padding: 0;
+  }
+  .lb-topbar-surface:has(.lb-segmented-track) .lb-search-trigger :is(span, kbd) { display: none; }
+  .lb-topbar-surface .lb-segmented-item { padding-inline: 8px; }
+}
+
+/* The list and record share the pane on wide windows. Lists stay virtualized. */
+.lb-directory {
+  margin: -24px calc(-1 * var(--gutter));
+}
+
+.lb-directory > :first-child {
+  min-width: 270px;
+  padding: 18px 12px 0;
+  border-right: var(--hairline) solid hsl(var(--border));
+  background: hsl(var(--secondary) / .5);
+}
+
+.lb-directory [role='table'] {
+  border: none;
+  background: transparent;
+}
+
+.lb-directory [role='table'] > [role='rowgroup'] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+
+.lb-directory [aria-rowindex] {
+  border: none;
+  border-radius: 14px;
+  outline-offset: -2px;
+}
+
+.lb-directory [aria-rowindex]:has([aria-current]) { background: var(--lb-selection); }
+.lb-directory [role='cell'] { padding: 10px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .lb-shell, .lb-window-controls button, .lb-nav-row, .lb-toolbar-action { transition: none; }
+  .lb-nav-active::before { animation: none; }
+}

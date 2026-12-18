@@ -77,7 +77,7 @@ describe('BrainSwitcher', () => {
     installBrainBridge(captured)
     renderWithProviders(<BrainSwitcher />)
 
-    // The active brain's name anchors the sidebar brand slot.
+    // The active brain's name labels the footer control.
     await waitFor(() => expect(screen.getByText('My brain')).toBeDefined())
 
     // Opening the menu reveals the other brain; selecting it switches.

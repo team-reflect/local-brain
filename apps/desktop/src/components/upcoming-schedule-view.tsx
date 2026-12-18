@@ -1,6 +1,5 @@
 import { Fragment, useMemo, useState, type ReactNode } from 'react'
-import { AlertTriangle, Calendar, MapPin, Settings, Video } from 'lucide-react'
-import { sectionLabel } from '../lib/ui'
+import { AlertTriangle, MapPin, Settings, Video } from 'lucide-react'
 import { cn } from '../lib/utils'
 import { QueryError } from './query-error'
 import { CurrentTimeIndicator } from './schedule-time-indicator'
@@ -51,8 +50,7 @@ export function ScheduleFrame({
     <section aria-label="Upcoming schedule" className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <Calendar aria-hidden className="size-3.5 text-muted-foreground" />
-          <h2 className={sectionLabel}>Upcoming schedule</h2>
+          <h2>Upcoming schedule</h2>
           {eventCount > 0 ? (
             <span className="lb-tabular rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
               {eventCount}
@@ -72,7 +70,7 @@ export function ScheduleFrame({
           <div
             role="group"
             aria-label="Schedule horizon"
-            className="inline-flex items-center rounded-md border border-border bg-secondary/50 p-0.5"
+            className="lb-segmented-track"
           >
             {SCHEDULE_WINDOWS.map((option) => (
               <button
@@ -81,9 +79,9 @@ export function ScheduleFrame({
                 aria-pressed={days === option.value}
                 onClick={() => onDaysChange(option.value)}
                 className={cn(
-                  'lb-tabular rounded px-2 py-0.5 font-mono text-[11px] font-medium transition-colors',
+                  'lb-segmented-item lb-tabular px-2.5 py-1 text-xs font-medium',
                   days === option.value
-                    ? 'bg-card text-foreground shadow-2xs'
+                    ? 'lb-segmented-item-active'
                     : 'text-muted-foreground hover:text-foreground',
                 )}
               >
@@ -93,7 +91,7 @@ export function ScheduleFrame({
           </div>
         </div>
       </div>
-      <div className="lb-card-elevated rounded-xl">{children}</div>
+      <div>{children}</div>
     </section>
   )
 }
@@ -178,7 +176,7 @@ function ScheduleListBodyContent({
             : -1
 
           return (
-            <div key={group.dayKey} className="px-3.5 py-2.5">
+            <div key={group.dayKey} className="py-2.5">
               <div className="mb-1.5 flex items-center gap-2 px-1">
                 <span className="lb-tabular font-mono text-[10.5px] font-semibold tracking-wider text-muted-foreground">
                   {group.headerLabel}
@@ -241,7 +239,7 @@ function ScheduleListBodyContent({
                                   }
                                 />
                               ) : null}
-                              <span className="truncate text-[13px] font-medium text-foreground">
+                              <span className="truncate text-sm font-medium text-foreground">
                                 {item.title}
                               </span>
                               {isOngoing ? (
@@ -270,7 +268,7 @@ function ScheduleListBodyContent({
                               ) : null}
                             </div>
                             {item.location || item.secondaryLabel ? (
-                              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                                 {item.location ? (
                                   <span className="inline-flex min-w-0 items-center gap-1 truncate">
                                     <MapPin aria-hidden className="size-3 shrink-0 opacity-70" />

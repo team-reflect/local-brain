@@ -501,7 +501,7 @@ describe('TodaySurface command center layout & interactions', () => {
     expect(screen.getByText('Re: Texas Gas autopay confirmation')).not.toBeNull()
   })
 
-  it('aligns project-less task titles with dotted rows and top-aligns dots in Needs attention', async () => {
+  it('shows a project label beneath assigned tasks and leaves unassigned titles alone', async () => {
     const pastIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString()
 
     installFakeBridge({
@@ -561,9 +561,8 @@ describe('TodaySurface command center layout & interactions', () => {
 
     const unassignedRow = unassignedTitle.parentElement
     const houseRow = houseTitle.parentElement
-    expect(unassignedRow?.className).toContain('items-start')
-    expect(houseRow?.className).toContain('items-start')
-    expect(unassignedRow?.querySelector('[data-project-dot-spacer]')).not.toBeNull()
+    expect(unassignedRow?.textContent).toBe('Export Limitless data before December 1')
+    expect(houseRow?.lastElementChild?.textContent).toBe('House')
     expect(houseRow?.querySelector('[title="House"]')).not.toBeNull()
   })
 })

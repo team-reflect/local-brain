@@ -180,7 +180,7 @@ export function CommandPalette({
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? undefined : handleClose())}>
       <DialogContent
-        className="w-[92vw] max-w-[840px] rounded-2xl"
+        className="w-[92vw] max-w-[840px] rounded-[22px]"
         aria-label="Search records or run a command"
       >
         <VisuallyHidden.Root>
@@ -202,7 +202,7 @@ export function CommandPalette({
               onValueChange={handleQueryChange}
               onKeyDown={handleInputKeyDown}
               placeholder="Search records or run a command…"
-              className="py-3.5 text-[14px]"
+              className="py-4 text-base"
             />
             <kbd className={cn(keycapClass, 'shrink-0 select-none')}>
               {trimmed.length > 0 && !commandsOnly ? '⌘↵ Ask' : 'Esc'}
@@ -246,7 +246,7 @@ export function CommandPalette({
             </div>
           ) : null}
 
-          <div className="flex min-h-[360px] max-h-[460px] min-w-0">
+          <div className="flex min-h-[min(360px,50vh)] max-h-[min(460px,60vh)] min-w-0">
             <div className="flex min-h-0 min-w-0 flex-1 flex-col md:w-[54%] md:flex-none">
               {!commandsOnly && trimmed.length > 0 ? (
                 <div className="border-b border-border/60 p-1.5">
