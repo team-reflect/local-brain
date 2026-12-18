@@ -31,6 +31,7 @@ import {
   listDocuments,
   listCitationsForSubject,
   listInteractionParticipants,
+  listInteractionParticipantNames,
   listInteractions,
   listMemories,
   listMemoriesForRecord,
@@ -78,6 +79,11 @@ describe('core domain actions (real SQLite round-trip)', () => {
     )
     const participants = await listInteractionParticipants(interactionId)
     expect(participants.map((p) => p.id)).toEqual([personId])
+    expect(await listInteractionParticipantNames([interactionId])).toEqual([
+      { interactionId, personName: 'Ada Lovelace' },
+    ])
+    expect(await listInteractionParticipantNames(['other'])).toEqual([])
+    expect(await listInteractionParticipantNames([])).toEqual([])
   })
 
   it('completed and archived tasks drop out of the open list', async () => {

@@ -24,8 +24,8 @@ The chosen folder is the user's portable local brain root.
 
 `WindowControls` keeps the sidebar toggle, Settings and the paired history arrows
 together at the top left. The sidebar places Today, Ask, Tasks and Network above
-the project list. Search and the current view's controls share a toolbar in the
-reading pane.
+the project list. Search and the current view's controls share a toolbar above the
+reading pane on the same window material as the sidebar.
 
 Top-level sections:
 
@@ -123,7 +123,8 @@ Settings
 
 - **Today** shows the greeting and date in the toolbar, then the brief, Ask
   field and schedule alongside tasks needing attention, waiting tasks and recent
-  activity. The columns stack when space is tight.
+  activity. Show initials for meeting attendees, task assignees and activity
+  participants when names are available. The columns stack when space is tight.
 - **Ask** groups history and new conversation controls beside search. The
   composer supports image selection, paste and drop. Tool approvals and
   citations stay in the conversation.

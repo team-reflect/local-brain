@@ -62,6 +62,8 @@ export const queryKeys = {
   project: (id: string) => ['project', id] as const,
   projectLinks: (id: string) => ['project', id, 'links'] as const,
 
+  taskAssignees: (ids: readonly string[]) => ['people', 'task-assignees', ids] as const,
+  activityParticipants: (ids: readonly string[]) => ['people', 'interaction-participants', ids] as const,
   tasks: (options?: ListTasksOptions) =>
     options === undefined ? (['tasks'] as const) : (['tasks', options] as const),
   task: (id: string) => ['task', id] as const,

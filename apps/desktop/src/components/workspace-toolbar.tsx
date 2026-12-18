@@ -33,7 +33,7 @@ export function WorkspaceToolbar({
         {leading}
         <div className="min-w-0">
           <h1 className="truncate text-xl font-semibold tracking-tight">{title}</h1>
-          {subtitle ? <div className="truncate text-[13px] text-muted-foreground">{subtitle}</div> : null}
+          {subtitle ? <div className="lb-toolbar-subtitle truncate text-sm">{subtitle}</div> : null}
         </div>
       </div>
       {controls}
@@ -41,7 +41,7 @@ export function WorkspaceToolbar({
   )
   const trailing = onAdd ? (
     <button type="button" title={addLabel} aria-label={addLabel} onClick={onAdd} className="lb-toolbar-action">
-      <Plus aria-hidden size={22} />
+      <Plus aria-hidden size={24} />
     </button>
   ) : actions
 

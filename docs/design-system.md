@@ -1,7 +1,7 @@
 # Design System
 
 Local Brain uses system typography and a single royal blue accent. On macOS
-the desktop background shows through the window frame and sidebar. An inset
+the desktop background shows through the toolbar and sidebar. An inset
 opaque reading pane keeps long text, tables and form controls legible in both
 light and dark mode.
 
@@ -24,7 +24,7 @@ Historical porting notes live in
 Core qualities:
 
 - **Native macOS craft:** SF Pro system typography, `NSVisualEffectView` window
-  vibrancy, unified `74px` toolbar chrome, `select-none` + `cursor-default` on
+  vibrancy, a unified 82-point toolbar (72 in compact windows), `select-none` + `cursor-default` on
   UI chrome, subtle inactive-window dimming, and no stray browser context menus.
 - **Operational:** quick to scan, useful for inspection, correction, navigation.
 - **Dense:** compact rows, small quiet labels, tabular mono metadata, little
@@ -66,9 +66,10 @@ for color values.
 `ThemeProvider` stores the theme (System, Light or Dark) and window material
 (Translucent or Solid) and synchronizes both with Tauri. The translucent
 frame gets its background from the existing macOS `NSVisualEffectView`.
-Solid mode and Reduce Transparency use opaque surfaces. Only floating overlays
-use backdrop blur and a drop shadow. Buttons, inputs and selection highlights
-use a neutral fill or a fine border.
+Solid mode and Reduce Transparency use opaque surfaces. Floating overlays
+use backdrop blur. Toolbar groups and the active sidebar row use a fine rim
+and a shallow shadow. Keep the blue Add button flat with a white, unscaled
+plus so its edges stay crisp when pressed.
 
 - Use `--primary` and `--primary-foreground` together for filled actions.
 - Use `--secondary` for search, input and segmented control backgrounds.
@@ -122,19 +123,22 @@ Installed at startup via `installNativeChromeBehaviors()` in
 
 ## Layout and controls
 
-- The sidebar is 252–260 points wide on larger windows and 224 on smaller
+- The sidebar is 262–299 points wide on larger windows and 224 on smaller
   ones. The top row reserves the macOS window controls, followed by the
   sidebar toggle, a separate Settings button and a Back/Forward pair. These
   controls remain mounted when the sidebar closes.
 - The sidebar starts with Today, Ask, Tasks and Network. Projects has separate
   buttons for navigation, disclosure and creation. Sync status has its own
   row above the brain picker. The picker shows a 12-point swatch, one line of
-  text and the menu chevrons. Use the brain's saved color.
+  text and the menu chevrons. Match the 13-point sync label and use the
+  brain's saved color.
 - `WorkspaceToolbar` places each surface's title and controls in the shell via
   React portals. The surface owns its local actions. Search stays between the
   heading and trailing controls. Buttons keep their accessible names when
   labels collapse at small widths.
-- Keep the toolbar outside the scrolling content. Preserve the router's focus
+- Use `SegmentedTrack` for mutually exclusive filters. Allow clicks, dragging
+  and arrow keys. Keep native radio behavior in Settings.
+- Keep the toolbar above the inset scrolling pane. Preserve the router's focus
   and scroll restoration, independent list scrolling, and the macOS drag area.
 - Use the standard `Button`, `Input`, `NativeSelect`, `Textarea` and Radix
   primitives. Keep a visible keyboard focus ring and a generous target for

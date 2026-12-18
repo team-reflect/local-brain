@@ -46,8 +46,8 @@ shared UI primitives, basic record detail pages.
    - display cloud-folder warnings when the selected root is inside iCloud/Dropbox/Drive
 3. Build app layout:
    - collapsible sidebar with independent sync health and brain picker rows
-   - shared route toolbar with search, filters and contextual actions
-   - main content region
+   - shared route toolbar on the sidebar material with search, filters and contextual actions
+   - inset opaque content region
    - optional right-side detail pane
 4. Define typed routes:
    - `{ kind: 'today' }`

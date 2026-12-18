@@ -124,7 +124,7 @@ export interface DailyBriefPanelProps {
   onConfigure: () => void
 }
 
-/** Framed Morning Brief card with subtle `Updated … · Regenerate` header controls. */
+/** Daily brief with a timestamp and a compact regeneration button. */
 export function DailyBriefPanel({
   note,
   loading,
@@ -150,11 +150,12 @@ export function DailyBriefPanel({
         variant="ghost"
         disabled={disabled}
         onClick={onGenerate}
-        className="h-auto px-0 text-xs font-medium text-muted-foreground underline-offset-4 hover:bg-transparent hover:text-foreground hover:underline"
+        title={generating ? 'Generating' : 'Regenerate'}
+        className="size-7 rounded-full p-0 text-muted-foreground hover:text-foreground"
       >
         {generating ? <LoaderCircle aria-hidden className="size-3 animate-spin" /> : null}
         {!generating ? <RefreshCw aria-hidden className="size-3" /> : null}
-        {generating ? 'Generating' : 'Regenerate'}
+        <span className="sr-only">{generating ? 'Generating' : 'Regenerate'}</span>
       </Button>
     ) : detectionError ? (
       onRetryDetection ? (
@@ -208,18 +209,13 @@ export function DailyBriefPanel({
               Updated {formatGeneratedAt(briefTimestamp)}
             </span>
           ) : null}
-          {briefTimestamp && headerAction ? (
-            <span aria-hidden className="text-border">
-              ·
-            </span>
-          ) : null}
           {headerAction}
         </div>
       </div>
 
       <div
         className={cn(
-          'text-[15px] leading-relaxed',
+          'text-base leading-relaxed',
           !hasBrief && 'flex min-h-24 flex-col items-center justify-center gap-3 text-center',
         )}
       >

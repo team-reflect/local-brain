@@ -245,6 +245,10 @@ describe('UpcomingSchedule (live EventKit)', () => {
         makeNativeEvent({
           id: 'ev-today',
           title: 'Today Standup',
+          attendees: [
+            { name: 'Alex Test', email: null, isPerson: true, isCurrentUser: true, status: 'accepted' },
+            { name: 'Maya Chen', email: null, isPerson: true, isCurrentUser: false, status: 'accepted' },
+          ],
           startsAt: new Date(2026, 11, 1, 11, 0, 0, 0).getTime(),
           endsAt: new Date(2026, 11, 1, 11, 30, 0, 0).getTime(),
         }),
@@ -270,13 +274,14 @@ describe('UpcomingSchedule (live EventKit)', () => {
     )
 
     expect(await screen.findByText('Today Standup')).toBeDefined()
+    expect(screen.getByTitle('Maya Chen')).toBeDefined()
     expect(screen.queryByText('Tomorrow Sync')).toBeNull()
     expect(screen.queryByText('Next Week Planning')).toBeNull()
 
     const horizonGroup = screen.getByRole('group', { name: 'Schedule horizon' })
     const todayBtn = within(horizonGroup).getByRole('button', { name: 'Today' })
-    const weekBtn = within(horizonGroup).getByRole('button', { name: '7d' })
-    const twoWeekBtn = within(horizonGroup).getByRole('button', { name: '14d' })
+    const weekBtn = within(horizonGroup).getByRole('button', { name: '7 days' })
+    const twoWeekBtn = within(horizonGroup).getByRole('button', { name: '14 days' })
 
     expect(todayBtn.getAttribute('aria-pressed')).toBe('true')
     expect(weekBtn.getAttribute('aria-pressed')).toBe('false')
@@ -390,7 +395,7 @@ describe('UpcomingSchedule (live EventKit)', () => {
 
     const horizonGroup = screen.getByRole('group', { name: 'Schedule horizon' })
     const todayBtn = within(horizonGroup).getByRole('button', { name: 'Today' })
-    const weekBtn = within(horizonGroup).getByRole('button', { name: '7d' })
+    const weekBtn = within(horizonGroup).getByRole('button', { name: '7 days' })
 
     fireEvent.click(weekBtn)
     expect(await screen.findByText('Day 3 Event')).toBeDefined()

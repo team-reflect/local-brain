@@ -224,8 +224,8 @@ describe('UpcomingSchedule current-time indicator', () => {
       screen.getByText('Dentist Visit').closest('button')?.getAttribute('data-temporal-state'),
     ).toBe('ongoing')
 
-    // Expanding to 7d brings in Tomorrow, which never receives a current-time indicator or temporal state.
-    fireEvent.click(screen.getByRole('button', { name: '7d' }))
+    // Expanding to 7 days brings in Tomorrow, which never receives a current-time indicator or temporal state.
+    fireEvent.click(screen.getByRole('button', { name: '7 days' }))
     expect(await screen.findByText('Flight to NYC')).toBeDefined()
     expect(screen.getAllByTestId('current-time-indicator')).toHaveLength(1)
     expect(
@@ -273,7 +273,7 @@ describe('UpcomingSchedule current-time indicator', () => {
     expect(await screen.findByText('No events scheduled for today.')).toBeDefined()
     expect(screen.queryByTestId('current-time-indicator')).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: '7d' }))
+    fireEvent.click(screen.getByRole('button', { name: '7 days' }))
     expect(await screen.findByText('Tomorrow Kickoff')).toBeDefined()
     expect(screen.queryByTestId('current-time-indicator')).toBeNull()
   })

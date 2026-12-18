@@ -233,7 +233,7 @@ export function ChatComposer({
             </button>
           </>
         ) : null}
-        <div className="lb-glass-input relative min-w-0 flex-1 rounded-[22px] transition-colors focus-within:border-ring">
+        <div className="lb-compose-field relative min-w-0 flex-1 rounded-[22px] transition-colors">
           {attachments.length > 0 ? (
             <div
               aria-label="Attached images"

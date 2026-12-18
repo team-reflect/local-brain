@@ -212,6 +212,10 @@ function LiveUpcomingSchedule(props: {
             title: event.title,
             hasConflict: conflicts.has(event.occurrenceKey),
             dotColor: event.calendarColor,
+            attendees: event.attendees
+              .filter((person) => person.isPerson && !person.isCurrentUser)
+              .map((person) => person.personName || person.name || person.email || '')
+              .filter(Boolean),
             location: event.displayLocation,
             secondaryLabel: event.calendarTitle || null,
             hasVideo: Boolean(event.meetingUrl),
@@ -359,6 +363,8 @@ function LegacyUpcomingSchedule(props: {
             title: event.title ?? 'Untitled event',
             hasConflict: conflicts.has(event.id),
             location: event.venueName ?? event.location,
+            dotColor: projectColor?.hex ?? null,
+            attendees: event.people.map((person) => person.name).filter(Boolean),
             secondaryLabel: primaryProject?.name ?? null,
             secondaryDotClassName: projectColor?.dot ?? null,
             hasVideo: false,

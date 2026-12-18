@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react'
 import { Calendar, FileText, Mail, MessageSquare, Phone } from 'lucide-react'
 import type { Interaction } from '@local-brain/core'
+import { InitialsAvatar } from '../../components/detail-fields'
+import { useActivityParticipants } from '../../lib/queries'
 import { Loading } from '../../components/loading'
 import { QueryError } from '../../components/query-error'
 import { formatRelativeTimestamp } from '../../lib/date-format'
@@ -31,6 +33,7 @@ function InteractionChannelIcon({ kind }: { kind: string }): ReactNode {
 
 /** Recent past interactions card on the Today right-hand action rail. */
 export function RecentActivityCard(props: RecentActivityCardProps): ReactNode {
+  const participants = useActivityParticipants(props.interactions.map((interaction) => interaction.id))
   return (
     <section
       aria-label="Recent activity"
@@ -56,27 +59,41 @@ export function RecentActivityCard(props: RecentActivityCardProps): ReactNode {
           ) : null}
           {props.interactions.length > 0 ? (
             <ul className="flex flex-col divide-y divide-border/75">
-              {props.interactions.map((interaction) => (
-                <li key={interaction.id}>
-                  <button
-                    type="button"
-                    onClick={() => props.onOpenInteraction(interaction.id)}
-                    className="flex w-full cursor-default select-none items-center justify-between gap-2.5 rounded-lg px-1 py-2.5 text-left transition-colors hover:bg-foreground/[0.045]"
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <InteractionChannelIcon kind={interaction.kind} />
-                      <span className="truncate text-sm text-foreground">
-                        {interaction.title ?? interaction.kind}
+              {props.interactions.map((interaction) => {
+                const names = participants.data
+                  ?.filter((row) => row.interactionId === interaction.id)
+                  .map((row) => row.personName)
+                return (
+                  <li key={interaction.id}>
+                    <button
+                      type="button"
+                      onClick={() => props.onOpenInteraction(interaction.id)}
+                      className="flex w-full cursor-default select-none items-center justify-between gap-2.5 rounded-lg py-2.5 text-left transition-colors hover:bg-foreground/[0.045]"
+                    >
+                      {names?.[0] ? (
+                        <InitialsAvatar name={names[0]} className="size-9" />
+                      ) : (
+                        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-secondary">
+                          <InteractionChannelIcon kind={interaction.kind} />
+                        </span>
+                      )}
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        {names?.length ? (
+                          <span className="truncate text-[15px] font-medium">{names.join(', ')}</span>
+                        ) : null}
+                        <span className={names?.length ? 'truncate text-[13px] text-muted-foreground' : 'truncate text-sm'}>
+                          {interaction.title ?? interaction.kind}
+                        </span>
                       </span>
-                    </span>
-                    {interaction.occurredAt ? (
-                      <span className="tabular-nums shrink-0 font-mono text-[11px] text-muted-foreground">
-                        {formatRelativeTimestamp(interaction.occurredAt)}
-                      </span>
-                    ) : null}
-                  </button>
-                </li>
-              ))}
+                      {interaction.occurredAt ? (
+                        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                          {formatRelativeTimestamp(interaction.occurredAt)}
+                        </span>
+                      ) : null}
+                    </button>
+                  </li>
+                )
+              })}
             </ul>
           ) : (
             <p className="text-xs text-muted-foreground">No recent activity yet.</p>

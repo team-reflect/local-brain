@@ -9,6 +9,7 @@ import { WorkspaceToolbar } from '../../components/workspace-toolbar'
 import { ProjectCreateDialog } from '../../components/project-create-dialog'
 import { QueryError } from '../../components/query-error'
 import { useProjectSummaries } from '../../lib/queries'
+import { SegmentedTrack } from '../../components/segmented-track'
 import { cn } from '../../lib/utils'
 import { useRouter } from '../../routing/router'
 import { ProjectCommandCard } from './project-command-card'
@@ -78,11 +79,7 @@ export function ProjectsSurface(): ReactNode {
         onAdd={() => setCreateOpen(true)}
         addLabel="New project"
         controls={
-          <div
-            role="group"
-            aria-label="Filter projects by status"
-            className="lb-segmented-track"
-          >
+          <SegmentedTrack label="Filter projects by status">
             {FILTER_OPTIONS.map((option) => {
               const selected = filter === option.id
               const count = counts[option.id]
@@ -108,7 +105,7 @@ export function ProjectsSurface(): ReactNode {
                 </button>
               )
             })}
-          </div>
+          </SegmentedTrack>
         }
       />
 

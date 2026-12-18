@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { SegmentedTrack } from '../segmented-track'
 import { cn } from '../../lib/utils'
 
 /** A radio group with native keyboard selection and an inset focus ring. */
@@ -18,7 +19,7 @@ export function SettingsSegments<T extends boolean | string>({
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4">
       <span className="text-sm font-medium">{label}</span>
-      <div role="radiogroup" aria-label={label} className="lb-segmented-track">
+      <SegmentedTrack label={label} role="radiogroup">
         {options.map((option) => (
           <label
             key={option.label}
@@ -38,7 +39,7 @@ export function SettingsSegments<T extends boolean | string>({
             {option.label}
           </label>
         ))}
-      </div>
+      </SegmentedTrack>
     </div>
   )
 }

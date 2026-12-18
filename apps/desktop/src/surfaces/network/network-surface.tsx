@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { PeopleSort } from '@local-brain/core'
 import { useInspector } from '../../components/inspector-sheet'
 import { WorkspaceToolbar } from '../../components/workspace-toolbar'
+import { SegmentedTrack } from '../../components/segmented-track'
 import { cn } from '../../lib/utils'
 import { useRouter } from '../../routing/router'
 import { GraphSurface } from '../graph'
@@ -24,10 +25,7 @@ function NetworkSegmentedTabs({
   onSelect: (tab: NetworkTab) => void
 }): ReactNode {
   return (
-    <nav
-      aria-label="Network"
-      className="lb-segmented-track"
-    >
+    <SegmentedTrack label="Network" role="navigation">
       {TABS.map((option) => {
         const active = tab === option.key
         return (
@@ -47,7 +45,7 @@ function NetworkSegmentedTabs({
           </button>
         )
       })}
-    </nav>
+    </SegmentedTrack>
   )
 }
 

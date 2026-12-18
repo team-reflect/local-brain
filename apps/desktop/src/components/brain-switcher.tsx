@@ -89,10 +89,10 @@ export function BrainSwitcher(): ReactNode {
             title={activeBrain ? `Switch brain (${activeBrain.name})` : 'Switch brain'}
             aria-busy={busy}
             aria-describedby={feedback ? feedbackId : undefined}
-            className="flex h-11 w-full cursor-default select-none items-center gap-3.5 rounded-xl pr-3.5 pl-4 text-left transition-colors hover:bg-foreground/[0.06] data-[state=open]:bg-foreground/[0.07]"
+            className="flex h-11 w-full cursor-default select-none items-center gap-3.5 rounded-xl pr-3.5 pl-[18px] text-left transition-colors hover:bg-foreground/[0.06] data-[state=open]:bg-foreground/[0.07]"
           >
             <BrainSwatch color={activeBrain?.color} className="size-3 rounded-[3.5px]" />
-            <span className="min-w-0 flex-1 truncate text-[15px] font-[560] text-foreground">
+            <span className="min-w-0 flex-1 truncate text-[13px] font-[560] text-foreground">
               {activeBrain?.name ?? 'Local Brain'}
             </span>
             <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />

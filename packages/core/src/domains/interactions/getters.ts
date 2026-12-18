@@ -359,6 +359,26 @@ export async function getInteractionEventDetail(
   return eventDetail
 }
 
+/**
+ * Names for visible activity rows. Skip the user's own record and unresolved
+ * handles so a missing contact falls back to the activity channel.
+ */
+export async function listInteractionParticipantNames(
+  interactionIds: readonly string[],
+): Promise<Array<{ interactionId: string; personName: string }>> {
+  if (!interactionIds.length) return []
+  return db
+    .selectFrom('interactionParticipants')
+    .innerJoin('people', 'people.id', 'interactionParticipants.personId')
+    .select(['interactionParticipants.interactionId', 'people.fullName as personName'])
+    .where('interactionParticipants.interactionId', 'in', interactionIds)
+    .where('people.archivedAt', 'is', null)
+    .where('people.isSelf', '=', 0)
+    .distinct()
+    .orderBy('people.fullName', 'asc')
+    .execute()
+}
+
 /** The non-archived people linked to an interaction via `interaction_participants`. */
 export function listInteractionParticipants(
   interactionId: string,

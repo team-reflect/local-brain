@@ -361,9 +361,16 @@
   --lb-sidebar: 218 60% 96%;
   --lb-sidebar-surface-bg: hsl(var(--lb-sidebar));
   --lb-sidebar-divider: hsl(220 28% 16% / .08);
-  --lb-selection: hsl(0 0% 100% / .78);
-  --lb-toolbar-face: hsl(0 0% 100% / .64);
-  --lb-toolbar-edge: hsl(220 34% 18% / .14);
+  --lb-selection: hsl(0 0% 100% / .89);
+  --lb-toolbar-face: hsl(0 0% 100% / .44);
+  --lb-toolbar-edge: hsl(0 0% 100% / .94);
+  --lb-toolbar-text: hsl(218 23% 32%);
+  --lb-toolbar-track: hsl(219 43% 28% / .09);
+  --lb-control-shadow: 0 1px 1px #081f5010, 0 2px 4px -2px #13276323;
+  --lb-add: #155ef5;
+  --lb-add-hover: #0d54ea;
+  --lb-add-down: #0846d4;
+  --lb-field: hsl(var(--background));
   --lb-segment: hsl(var(--card));
   --lb-scrollbar-thumb: 220 10% 78%;
   --lb-scrollbar-thumb-hover: 220 10% 62%;
@@ -395,7 +402,11 @@
   --lb-sidebar-divider: hsl(220 30% 96% / .1);
   --lb-selection: hsl(0 0% 100% / .14);
   --lb-toolbar-face: hsl(0 0% 100% / .085);
-  --lb-toolbar-edge: hsl(0 0% 100% / .16);
+  --lb-toolbar-edge: hsl(0 0% 100% / .32);
+  --lb-toolbar-text: hsl(218 30% 83%);
+  --lb-toolbar-track: hsl(227 71% 7% / .21);
+  --lb-control-shadow: 0 1px 1px #0002, 0 2px 5px -2px #0002;
+  --lb-field: hsl(var(--card));
   --lb-segment: hsl(220 10% 33%);
   --lb-scrollbar-thumb: 220 8% 32%;
   --lb-scrollbar-thumb-hover: 220 8% 44%;
@@ -410,7 +421,7 @@
 /* Only the frame and floating overlays sample the native material. */
 @media not (prefers-reduced-transparency: reduce) {
   html[data-translucent='true'] {
-    --lb-sidebar-surface-bg: hsl(var(--lb-sidebar) / .69);
+    --lb-sidebar-surface-bg: linear-gradient(140deg, hsl(var(--lb-sidebar) / .78), hsl(var(--lb-sidebar) / .58));
     --lb-popover-surface-bg: hsl(var(--popover) / .89);
     --lb-popover-backdrop: blur(24px) saturate(150%);
   }

@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { ListFilter, XCircle } from 'lucide-react'
 import type { Project } from '@local-brain/core'
 import { NativeSelect } from './ui/native-select'
+import { SegmentedTrack } from './segmented-track'
 import { cn } from '../lib/utils'
 import type { TaskRouteView } from '../routing/route'
 import { WorkspaceToolbar } from './workspace-toolbar'
@@ -86,11 +87,7 @@ export function TasksTriageBar({
         title="Tasks"
         onAdd={onNewTask}
         controls={
-          <div
-            role="group"
-            aria-label="Task views"
-            className="lb-segmented-track"
-          >
+          <SegmentedTrack label="Task views">
             {TASK_VIEWS.map((option) => {
               const active = view === option.key
               const count = viewCounts?.[option.key]
@@ -101,7 +98,7 @@ export function TasksTriageBar({
                   onClick={() => onViewChange(option.key)}
                   aria-pressed={active}
                   className={cn(
-                    'lb-segmented-item inline-flex cursor-default select-none items-center gap-1.5 px-2.5 py-1 text-xs font-medium',
+                    'lb-segmented-item inline-flex cursor-default select-none items-center gap-1.5 px-2.5 py-1 text-[13px] font-medium',
                     active && 'lb-segmented-item-active',
                   )}
                 >
@@ -117,8 +114,7 @@ export function TasksTriageBar({
                 </button>
               )
             })}
-          </div>
-
+          </SegmentedTrack>
         }
       />
       <div className="flex items-center justify-between gap-2">

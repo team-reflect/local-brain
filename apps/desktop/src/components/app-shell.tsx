@@ -182,8 +182,8 @@ function AppShellInner(): ReactNode {
         <WindowControls collapsed={sidebarCollapsed} onToggle={toggleSidebar} />
         {!sidebarCollapsed ? (
           <aside className="lb-sidebar flex min-h-0 flex-col select-none">
-            <div className="scrollbar-none min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-1">
-              <nav ref={navRef} className="flex flex-col gap-0.5">
+            <div className="scrollbar-none min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5">
+              <nav ref={navRef} className="flex flex-col gap-[3px]">
                 {NAV.map((item) => {
                   const Icon = item.icon
                   const active = item.section === activeSection
@@ -221,7 +221,7 @@ function AppShellInner(): ReactNode {
                 </div>
               </nav>
             </div>
-            <footer className="shrink-0 px-3 pt-1 pb-2">
+            <footer className="shrink-0 px-3.5 pt-1 pb-2">
               <UpdateNotice />
               <SyncHealthPill />
               <hr className="lb-sidebar-divider" />
@@ -256,7 +256,7 @@ function AppShellInner(): ReactNode {
             <div ref={setActions} className="contents" />
             {route.kind === 'today' ? (
               <button type="button" className="lb-toolbar-action" title="New task" aria-label="New task" onClick={openTaskCreate}>
-                <Plus aria-hidden size={22} />
+                <Plus aria-hidden size={24} />
               </button>
             ) : null}
           </header>

@@ -1,6 +1,8 @@
 import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import { AlertTriangle, MapPin, Settings, Video } from 'lucide-react'
+import { SegmentedTrack } from './segmented-track'
 import { cn } from '../lib/utils'
+import { InitialsAvatar } from './detail-fields'
 import { QueryError } from './query-error'
 import { CurrentTimeIndicator } from './schedule-time-indicator'
 import {
@@ -14,8 +16,8 @@ export type ScheduleWindow = 1 | 7 | 14
 
 const SCHEDULE_WINDOWS: readonly { value: ScheduleWindow; label: string }[] = [
   { value: 1, label: 'Today' },
-  { value: 7, label: '7d' },
-  { value: 14, label: '14d' },
+  { value: 7, label: '7 days' },
+  { value: 14, label: '14 days' },
 ]
 
 const INITIAL_VISIBLE_DAYS = 3
@@ -26,6 +28,7 @@ export interface ScheduleRowItem extends ScheduleTimedItem {
   title: string
   hasConflict: boolean
   dotColor?: string | null
+  attendees?: readonly string[]
   location: string | null
   secondaryLabel: string | null
   secondaryDotClassName?: string | null
@@ -48,9 +51,9 @@ export function ScheduleFrame({
 }): ReactNode {
   return (
     <section aria-label="Upcoming schedule" className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <h2>Upcoming schedule</h2>
+          <h2>Schedule</h2>
           {eventCount > 0 ? (
             <span className="lb-tabular rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
               {eventCount}
@@ -67,11 +70,7 @@ export function ScheduleFrame({
           >
             <Settings aria-hidden className="size-3.5" />
           </button>
-          <div
-            role="group"
-            aria-label="Schedule horizon"
-            className="lb-segmented-track"
-          >
+          <SegmentedTrack label="Schedule horizon">
             {SCHEDULE_WINDOWS.map((option) => (
               <button
                 key={option.value}
@@ -79,7 +78,7 @@ export function ScheduleFrame({
                 aria-pressed={days === option.value}
                 onClick={() => onDaysChange(option.value)}
                 className={cn(
-                  'lb-segmented-item lb-tabular px-2.5 py-1 text-xs font-medium',
+                  'lb-segmented-item lb-tabular px-3 py-1 text-[13px] font-medium',
                   days === option.value
                     ? 'lb-segmented-item-active'
                     : 'text-muted-foreground hover:text-foreground',
@@ -88,7 +87,7 @@ export function ScheduleFrame({
                 {option.label}
               </button>
             ))}
-          </div>
+          </SegmentedTrack>
         </div>
       </div>
       <div>{children}</div>
@@ -213,7 +212,7 @@ function ScheduleListBodyContent({
                           onClick={item.onSelect}
                           data-temporal-state={isTodayGroup ? temporalState : undefined}
                           className={cn(
-                            'group flex w-full cursor-default select-none items-start gap-3 rounded-lg px-2 py-1.5 text-left transition-colors',
+                            'group flex min-h-[62px] w-full cursor-default select-none items-center gap-3 rounded-lg py-2 text-left transition-colors',
                             isOngoing
                               ? 'bg-primary/[0.06] hover:bg-primary/10'
                               : 'hover:bg-secondary/60',
@@ -222,24 +221,20 @@ function ScheduleListBodyContent({
                         >
                           <span
                             className={cn(
-                              'lb-tabular w-[68px] shrink-0 pt-0.5 font-mono text-[11px] font-medium',
-                              isOngoing ? 'text-primary' : 'text-muted-foreground',
+                              'lb-tabular w-[68px] shrink-0 text-right text-sm font-medium',
+                              isOngoing ? 'text-primary' : 'text-foreground',
                             )}
                           >
                             {item.timeLabel}
                           </span>
+                          <span
+                            aria-hidden
+                            className="h-9 w-1 shrink-0 rounded-full bg-primary/60"
+                            style={item.dotColor ? { backgroundColor: item.dotColor } : undefined}
+                          />
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              {item.dotColor !== undefined ? (
-                                <span
-                                  aria-hidden
-                                  className="size-2 shrink-0 rounded-full bg-muted-foreground/50 ring-1 ring-black/10 dark:ring-white/15"
-                                  style={
-                                    item.dotColor ? { backgroundColor: item.dotColor } : undefined
-                                  }
-                                />
-                              ) : null}
-                              <span className="truncate text-sm font-medium text-foreground">
+                              <span className="truncate text-[15px] font-medium text-foreground">
                                 {item.title}
                               </span>
                               {isOngoing ? (
@@ -268,7 +263,7 @@ function ScheduleListBodyContent({
                               ) : null}
                             </div>
                             {item.location || item.secondaryLabel ? (
-                              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
                                 {item.location ? (
                                   <span className="inline-flex min-w-0 items-center gap-1 truncate">
                                     <MapPin aria-hidden className="size-3 shrink-0 opacity-70" />
@@ -276,7 +271,7 @@ function ScheduleListBodyContent({
                                   </span>
                                 ) : null}
                                 {item.secondaryLabel ? (
-                                  <span className="inline-flex shrink-0 items-center gap-1 truncate opacity-85">
+                                  <span className="inline-flex min-w-0 items-center gap-1 truncate opacity-85">
                                     {item.secondaryDotClassName ? (
                                       <span
                                         aria-hidden
@@ -292,6 +287,18 @@ function ScheduleListBodyContent({
                               </div>
                             ) : null}
                           </div>
+                          {item.attendees?.length ? (
+                            <span className="lb-attendees -space-x-1.5" title={item.attendees.join(', ')}>
+                              {item.attendees.slice(0, 3).map((name, i) => (
+                                <InitialsAvatar
+                                  key={i}
+                                  name={name}
+                                  size="sm"
+                                  className="size-7 ring-2 ring-background"
+                                />
+                              ))}
+                            </span>
+                          ) : null}
                         </button>
                       </li>
                     </Fragment>

@@ -96,7 +96,7 @@ export function SidebarProjects({
                 onClick={() => openProject(project)}
                 aria-current={projectActive ? 'page' : undefined}
                 className={cn(
-                  'lb-nav-row text-sm',
+                  'lb-nav-row lb-project-row',
                   projectActive && 'lb-nav-active',
                 )}
               >

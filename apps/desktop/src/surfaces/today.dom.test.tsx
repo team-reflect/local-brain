@@ -363,6 +363,12 @@ describe('TodaySurface command center layout & interactions', () => {
         return undefined
       },
       query: (sql) => {
+        if (sql.includes('from "task_people"')) {
+          return [{ task_id: 't-wait', person_name: 'Jill White' }]
+        }
+        if (sql.includes('from "interaction_participants"') && sql.includes('distinct')) {
+          return [{ interaction_id: 'int-1', person_name: 'Ava Chen' }]
+        }
         if (isDailyBriefNoteQuery(sql)) return savedDailyBriefRows()
         if (sql.includes('left join "interaction_event_details"')) {
           return [
@@ -470,11 +476,13 @@ describe('TodaySurface command center layout & interactions', () => {
     expect(await screen.findByText('Architect Walkthrough')).not.toBeNull()
     expect(screen.getByText('Dentist Appointment')).not.toBeNull()
     expect(screen.getAllByText('Conflict')).toHaveLength(2)
+    expect(await screen.findByTitle('Jill White')).not.toBeNull()
+    expect(await screen.findByText('Ava Chen')).not.toBeNull()
 
     const horizonGroup = screen.getByRole('group', { name: 'Schedule horizon' })
     const toggleToday = within(horizonGroup).getByRole('button', { name: 'Today' })
-    const toggle7d = within(horizonGroup).getByRole('button', { name: '7d' })
-    const toggle14d = within(horizonGroup).getByRole('button', { name: '14d' })
+    const toggle7d = within(horizonGroup).getByRole('button', { name: '7 days' })
+    const toggle14d = within(horizonGroup).getByRole('button', { name: '14 days' })
 
     expect(toggleToday.getAttribute('aria-pressed')).toBe('true')
     expect(toggle7d.getAttribute('aria-pressed')).toBe('false')

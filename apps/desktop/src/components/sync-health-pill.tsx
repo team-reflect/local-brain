@@ -82,7 +82,7 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
             type="button"
             aria-label={`Sync health: ${pillLabel}`}
             data-health-state={attention.needsAttention ? 'attention' : 'healthy'}
-            className="flex h-9 w-full cursor-default select-none items-center gap-4 rounded-xl pr-[15px] pl-[18px] text-left text-[13px] text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground data-[state=open]:bg-foreground/[0.07] data-[state=open]:text-foreground"
+            className="flex h-9 w-full cursor-default select-none items-center gap-4 rounded-xl pr-[15px] pl-5 text-left text-[13px] text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground data-[state=open]:bg-foreground/[0.07] data-[state=open]:text-foreground"
           >
             <span
               aria-hidden

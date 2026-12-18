@@ -125,11 +125,11 @@ function TodaySurfaceContent(): ReactNode {
         title={greeting}
         subtitle={todayLabel(date)}
         leading={
-          <div aria-hidden className="flex size-10 shrink-0 flex-col items-center justify-center rounded-xl border border-border leading-none">
+          <div aria-hidden className="lb-day-tile flex shrink-0 flex-col items-center justify-center rounded-xl leading-none">
             <span className="text-[10px] font-semibold text-primary uppercase">
               {date.toLocaleDateString(undefined, { weekday: 'short' })}
             </span>
-            <span className="text-xl leading-5">{date.getDate()}</span>
+            <span className="text-2xl leading-6 tracking-tight">{date.getDate()}</span>
           </div>
         }
       />
@@ -153,7 +153,7 @@ function TodaySurfaceContent(): ReactNode {
           />
 
           <QuickAskBar onAsk={(query) => navigate({ kind: 'chat', initialQuery: query })} />
-          <div className="mt-6 border-t border-border pt-6">
+          <div className="mt-6 border-t border-border/75 pt-6">
             <UpcomingSchedule />
           </div>
           <SuggestionsList />
