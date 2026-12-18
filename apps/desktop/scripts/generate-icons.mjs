@@ -15,15 +15,13 @@ const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const appDir = path.resolve(scriptDir, "..");
 const sourcePath = path.resolve(appDir, "assets/app-icon-source.png");
 const processedPath = path.resolve(appDir, "assets/app-icon-processed.png");
+const readmeIconPath = path.resolve(appDir, "../../docs/images/app-icon.png");
 const tauriIconPath = path.resolve(appDir, "src-tauri/icons/icon.icns");
 const ictoolPath = "/Applications/Xcode.app/Contents/Applications/Icon Composer.app/Contents/Executables/ictool";
 const iconutilPath = "/usr/bin/iconutil";
 const sipsPath = "/usr/bin/sips";
 const isMac = process.platform === "darwin";
 const pnpmCommand = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
-const macFillGradient = "extended-srgb:0.05490,0.01176,0.25882,1.00000";
-const macShadowOpacity = 0;
-const macTranslucencyValue = 0;
 
 const macFinalSizes = [
   { finalSize: 16, renderSize: 14, names: ["icon_16x16.png"] },
@@ -72,8 +70,6 @@ function renderMacIcon(iconPackagePath, outputPath, size) {
     String(size),
     "--scale",
     "1",
-    "--light-angle",
-    "-45",
   ]);
 }
 
@@ -103,14 +99,23 @@ const macIconPath = path.join(tempDir, "icon.icns");
 try {
   mkdirSync(iconAssetsPath, { recursive: true });
   mkdirSync(iconsetPath, { recursive: true });
-  cpSync(sourcePath, path.join(iconAssetsPath, iconSourceName));
+  // Icon Composer positions the layer on a 1024-point canvas at its intrinsic size.
+  // Normalize only the temporary layer so larger source art keeps its framing.
+  runQuiet(sipsPath, [
+    "--resampleHeightWidth",
+    "1024",
+    "1024",
+    sourcePath,
+    "--out",
+    path.join(iconAssetsPath, iconSourceName),
+  ]);
 
   writeFileSync(
     path.join(iconPackagePath, "icon.json"),
     JSON.stringify(
       {
         fill: {
-          "automatic-gradient": macFillGradient,
+          solid: "srgb:0.04,0.1,0.42,1.0",
         },
         groups: [
           {
@@ -120,18 +125,13 @@ try {
                 name: "Local Brain",
               },
             ],
-            shadow: {
-              kind: "neutral",
-              opacity: macShadowOpacity,
-            },
-            translucency: {
-              enabled: true,
-              value: macTranslucencyValue,
-            },
+            lighting: "individual",
+            specular: true,
+            shadow: { kind: "layer-color", opacity: 0 },
+            translucency: { enabled: false, value: 0 },
           },
         ],
         "supported-platforms": {
-          circles: ["watchOS"],
           squares: "shared",
         },
       },
@@ -147,6 +147,10 @@ try {
 
     for (const name of names) {
       cpSync(renderedPath, path.join(iconsetPath, name));
+    }
+
+    if (finalSize === 256) {
+      cpSync(renderedPath, readmeIconPath);
     }
 
     if (finalSize === 1024) {

@@ -104,10 +104,8 @@ For Local Brain, a good source image usually has:
 - No baked rounded square, squircle, bevel, or Dock tile.
 - No drop shadow outside the artwork.
 - A central symbol that remains readable when scaled down.
-- A central mark using roughly 50-60% of the canvas unless the shape is extremely
-  compact.
-- A clear **internal subject safe zone**: important nodes, lobes, rings, glows, and
-  connecting edges should stay comfortably inside the central 65-70% of the square.
+- A centered mark that occupies roughly two thirds of the square. Keep the folds,
+  channels, and edge highlights inside the central 65-70% of the canvas.
 - Enough calm background/negative space that Apple's renderer can add margin without
   crushing the main idea.
 
@@ -115,20 +113,13 @@ This distinction matters: the **background** should be full-bleed, but the **mai
 glyph** should not be near the edges. Apple's Icon Composer rendering, safe-zone
 padding, rounded icon shape, and small-size scaling can visually crop or crowd
 important subject matter if the source art places the mark too far left, right, top,
-or bottom. For bilateral icons, such as the twin-cluster graph, the two halves should
-be treated as one combined centered symbol with visible breathing room on every side.
+or bottom. For a bilateral mark, treat the two halves as one centered
+symbol with breathing room on every side.
 
-For the current Local Brain direction, the strongest prompt theme has been:
-
-- Purple, indigo, and electric amethyst color system.
-- Glossy but restrained glass material.
-- A centered abstract brain made from two glass hemispheres.
-- Cortical fold arcs that still read as a simple graph.
-- A small number of luminous nodes embedded in the folds.
-- One clear cyan bridge across the central fissure.
-- Magenta and cyan highlights.
-- A dark, consistent full-bleed background with no large outer swirl or crescent.
-- Abstract memory/network semantics without becoming anatomical or medical.
+The selected **Aurora** design has two folded glass hemispheres on a deep royal
+blue field. A narrow vertical gap separates them. Each side runs from aqua and
+ultramarine at the top to violet and coral pink below. The open channels between
+folds keep the silhouette readable at Dock sizes.
 
 ## What Not To Generate
 
@@ -158,69 +149,35 @@ for an existing icon pipeline, not a finished rounded macOS icon.
 
 Subject: <specific symbol direction>
 
-Composition/framing: Full square filled edge to edge with deep violet/indigo luminous
-background. No black border, no outer frame, no transparent padding, no baked
-rounded-square container. The main glyph is centered and comfortably inset, occupying
-about 50-60% of the canvas. Keep all important nodes, lobes, rings, bridge strokes,
-and glow edges inside the central 65-70% safe zone, with generous luminous background
-margin on all sides. Readable at Dock size.
-
-Style/medium: Premium macOS-quality product icon source art, glossy glass, rich
-violet/indigo gradients, electric amethyst glow, cyan and magenta node highlights,
-crisp edges, elegant and simple.
-
-Constraints: Full-bleed square source image; no text; no letters; no watermark.
-
-Avoid: literal anatomical brain, skull, robot face, document/page symbol, busy dense
-mesh, finished rounded-square tile, black border.
+Fill the square to all four corners with deep royal blue. Center the mark and give
+it about two thirds of the width. Keep it readable at 32px. Use smooth colored
+glass with crisp edges and a few fine highlights. Leave out text, logos, frames,
+rounded corners, transparent margins, and drop shadows.
 ```
 
-### Current Brain-Style Prompt
+### Aurora variation
 
-The current selected direction came from this style of prompt:
+For a variation, use the full-bleed source as the reference and preserve the
+following details.
 
 ```text
-Use case: logo-brand
-Asset type: full-bleed square source artwork for a macOS/Tauri app icon, 1:1, no text.
-Primary request: Create a new Local Brain app icon concept that keeps the current
-purple glass graph style, but makes the central mark read more like an abstract
-brain. This is raw source artwork for the existing icon pipeline, not a finished
-rounded macOS icon.
-
-Subject: A centered abstract brain made from two translucent violet glass hemispheres.
-Each hemisphere has elegant cortical fold arcs that also behave like a small graph:
-4 to 5 luminous magenta nodes embedded along the folds, short clean connecting edges,
-and one bright cyan bridge across the center fissure. It should suggest a brain
-without becoming anatomical or medical.
-
-Composition/framing: Full square filled edge to edge with a dark, consistent
-violet-black background. Use `#0e0342` as the plain background color when editing or
-post-processing the selected source. No large outer swirl, no bright edge crescent, no
-black border, no outer frame, no transparent padding, no baked rounded-square
-container. Main brain-glyph centered and comfortably inset, occupying about 50-58% of
-the canvas. Keep all important lobes, folds, nodes, graph edges, bridge strokes, and
-glow edges inside the central 65-70% safe zone, with calm background margin on all
-sides. Readable at Dock size.
-
-Style/medium: Premium macOS Sonoma-quality product icon source art, glossy glass,
-rich violet/indigo gradients, electric amethyst glow, cyan and magenta node
-highlights, crisp edges, elegant and simple.
-
-Constraints: Keep it close to the Local Brain visual family: bilateral brain
-hemispheres, visible graph nodes, one clean cyan bridge, full-bleed source art.
-
-Avoid: text, letters, watermark, literal anatomical brain, medical illustration, skull,
-robot face, document/page symbol, busy dense mesh, finished rounded-square tile, black
-border, harsh edge crescent, visible background ring.
+Keep the symmetrical top view, the slim straight gap between the two halves, and
+the open blue channels in each fold. Match the original proportions and scale.
+Use luminous aqua on the upper folds and ultramarine on their turned edges.
+Let the lower lobes glow coral pink with violet reflections. Give both sides
+the same color transitions and fine warm highlights. Keep the ground deep royal
+blue with a subtle pool of cobalt behind the symbol. Leave the center gap clear
+of nodes and bridges.
 ```
 
 ## Current Generation Pipeline
 
 The script is `apps/desktop/scripts/generate-icons.mjs`.
 
-The current production source uses `#0e0342` for the plain full-bleed background. Keep
-the Icon Composer `automatic-gradient` fill in the script aligned with that color so
-the rounded macOS treatment does not introduce a mismatched backing color.
+Aurora's 1254 × 1254 PNG is the canonical source for Tauri. Icon Composer places
+layers at their intrinsic size on a 1024-point canvas. The script resizes only
+the temporary macOS layer to 1024 × 1024 so the composition keeps its original
+proportions and margins.
 
 At a high level:
 
@@ -233,7 +190,7 @@ src-tauri/icons/*              # cross-platform generated set
         |
         | 2. macOS only:
         |    create temp LocalBrain.icon package
-        |    copy source into LocalBrain.icon/Assets/
+        |    resize source into LocalBrain.icon/Assets/ with sips
         |    write icon.json
         |    render with ictool at smaller safe-zone sizes
         |    pad rendered images with sips
@@ -242,6 +199,7 @@ src-tauri/icons/*              # cross-platform generated set
         v
 src-tauri/icons/icon.icns      # Apple-rendered/padded macOS icon
 assets/app-icon-processed.png  # generated 1024px preview/master
+docs/images/app-icon.png       # padded 256px rendition for the README
 ```
 
 ### Phase 1: Tauri Generates Platform Icons
@@ -297,46 +255,11 @@ LocalBrain.icon/
 +-- icon.json
 ```
 
-The generated `icon.json` currently looks like this:
-
-```json
-{
-  "fill": {
-    "automatic-gradient": "extended-srgb:0.00000,0.53333,1.00000,0"
-  },
-  "groups": [
-    {
-      "layers": [
-        {
-          "image-name": "app-icon-source.png",
-          "name": "Local Brain"
-        }
-      ],
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0
-      },
-      "translucency": {
-        "enabled": true,
-        "value": 0
-      }
-    }
-  ],
-  "supported-platforms": {
-    "circles": ["watchOS"],
-    "squares": "shared"
-  }
-}
-```
-
-This is not a hand-authored design asset. It is a minimal generated document that
-lets Apple's renderer apply the macOS rounded mask and specular rim while avoiding
-extra fill, shadow, or translucency on top of the source image.
-
-The fill alpha, shadow opacity, and translucency value are intentionally set to zero
-for the current icon because the source artwork already carries the desired glass
-lighting. These values remove the extra blue material cast and reduce generated
-heaviness, but they do not fully control Icon Composer's visible rounded rim highlight.
+The [generation script](../apps/desktop/scripts/generate-icons.mjs) writes
+`icon.json` with a solid royal blue backing, individual lighting, and specular
+highlights. Shadow opacity is zero and translucency is disabled. The source
+already contains the color and lighting of the glass folds. Icon Composer adds
+the rounded mask and rim.
 
 ### macOS Safe-Zone Sizes
 
@@ -474,7 +397,8 @@ pnpm --filter @local-brain/desktop icons
 Expected effects:
 
 - `apps/desktop/assets/app-icon-source.png` remains the source.
-- `apps/desktop/assets/app-icon-processed.png` is regenerated.
+- On macOS the script also refreshes `apps/desktop/assets/app-icon-processed.png`
+  and the README image at `docs/images/app-icon.png`.
 - `apps/desktop/src-tauri/icons/*` is regenerated.
 - On macOS with Xcode/Icon Composer installed, `icon.icns` is replaced by the
   Apple-rendered/padded version.
@@ -618,6 +542,7 @@ For a selected production icon, commit:
 apps/desktop/assets/app-icon-source.png
 apps/desktop/assets/app-icon-processed.png
 apps/desktop/src-tauri/icons/**
+docs/images/app-icon.png
 ```
 
 Optionally commit:
@@ -672,15 +597,12 @@ Fix:
 
 Cause: the source artwork has a bright arc, crescent, or gradient line near the edge,
 or Icon Composer's rounded mask and specular lighting are visually too strong. The
-`automatic-gradient` alpha, shadow opacity, and translucency value can remove extra
-material cast, but they do not fully control the white rounded rim that Icon Composer
-adds.
+shadow and translucency settings do not fully control the rounded rim.
 
 Fix:
 
-- Keep the generated material values in `apps/desktop/scripts/generate-icons.mjs`
-  at zero unless there is a specific reason to reintroduce Icon Composer's fill,
-  shadow, or translucency.
+- Check that shadow opacity is zero and translucency is disabled in
+  `apps/desktop/scripts/generate-icons.mjs`.
 - If a source-art edge reads as a border, soften the edge highlight in
   `apps/desktop/assets/app-icon-source.png` while leaving the central mark unchanged.
 - If the rounded white rim itself still looks too strong, test a separate deterministic
@@ -759,7 +681,7 @@ Fix:
 
 Likely causes:
 
-- too many graph nodes
+- crowded folds or narrow channels
 - thin low-contrast edges
 - central mark too small
 - source art too dark
@@ -767,10 +689,9 @@ Likely causes:
 
 Fix the prompt:
 
-- reduce to 6-10 nodes total
-- use one strong bridge
-- thicken the primary graph edges
-- preserve cyan/magenta highlights
+- simplify the folds
+- widen the negative space between them
+- preserve the contrast between the aqua and coral highlights
 - keep the bilateral silhouette clear
 
 ### The Generated Icon Looks Too Similar To Another App
@@ -780,8 +701,7 @@ user asks for that direction. Still, avoid direct copies:
 
 - Do not copy Reflect's exact white connected-node sphere.
 - Keep Local Brain in a darker, more bilateral, local-memory direction.
-- Favor twin clusters, memory bridges, and purple glass lobes over a single
-  white-node globe.
+- Keep the folded glass silhouette and open center gap.
 
 ## Design Review Checklist
 
@@ -801,7 +721,7 @@ Before promoting a candidate:
 - Does the main mark leave enough calm full-bleed background area for Apple padding?
 - Does it look like Local Brain rather than generic AI?
 - Does it still feel good next to Reflect and other Dock icons?
-- Is the color palette close to the existing purple Local Brain scheme?
+- Do the aqua and coral folds stand out against the royal blue background?
 - Does it have one memorable idea rather than several competing ideas?
 
 Before opening a PR:
