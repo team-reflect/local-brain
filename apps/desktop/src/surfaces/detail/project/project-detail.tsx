@@ -108,8 +108,8 @@ function ProjectDetailContent({ id }: { id: string }): ReactNode {
       notFoundTitle="Project not found"
       errorTitle="Could not load this project"
       className={cn(
-        '@container mx-auto flex w-full max-w-5xl flex-col gap-[27px] pb-8',
-        inInspector && '[--control:34px]',
+        '@container mx-auto flex w-full max-w-5xl flex-col gap-section pb-5',
+        inInspector && '[--control:32px]',
       )}
     >
       {(p) => (
@@ -130,13 +130,13 @@ function ProjectDetailContent({ id }: { id: string }): ReactNode {
           <div
             data-layout={inInspector ? 'inspector' : 'page'}
             className={cn(
-              'grid grid-cols-1 gap-7',
+              'grid grid-cols-1 gap-section',
               !inInspector &&
                 hasRightRail &&
-                '@[760px]:grid-cols-[minmax(0,1.78fr)_minmax(285px,1fr)] @[760px]:gap-[clamp(28px,5cqw,58px)]',
+                '@[760px]:grid-cols-[minmax(0,1.78fr)_minmax(285px,1fr)] @[760px]:gap-[clamp(20px,3.5cqw,36px)]',
             )}
           >
-            <div className="flex min-w-0 flex-col gap-7">
+            <div className="flex min-w-0 flex-col gap-section">
               {links.data && (showOpenTasks || completedTasks.length > 0) ? (
                 <div>
                   {showOpenTasks ? (
@@ -171,8 +171,8 @@ function ProjectDetailContent({ id }: { id: string }): ReactNode {
               />
               {p.notes ? (
                 <section aria-label="Notes">
-                  <h2 className="text-[19px] font-semibold tracking-tight">Notes</h2>
-                  <p className="mt-2 text-[15px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
+                  <h2 className="text-lg font-semibold tracking-tight">Notes</h2>
+                  <p className="mt-1.5 text-base leading-normal whitespace-pre-wrap [overflow-wrap:anywhere]">
                     {p.notes}
                   </p>
                 </section>
@@ -183,7 +183,7 @@ function ProjectDetailContent({ id }: { id: string }): ReactNode {
               <aside
                 aria-label="Project context"
                 className={cn(
-                  'flex min-w-0 flex-col gap-7',
+                  'flex min-w-0 flex-col gap-section',
                   !inInspector &&
                     '@[760px]:border-l @[760px]:border-border/60 @[760px]:pl-[clamp(20px,3.2cqw,34px)]',
                 )}

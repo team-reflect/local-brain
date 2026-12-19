@@ -17,7 +17,7 @@ interface SettingsFieldProps {
  */
 export function SettingsField({ legend, description, children }: SettingsFieldProps): ReactNode {
   return (
-    <div className="px-4 py-3.5">
+    <div className="px-4 py-2.5">
       <div className="text-sm font-medium text-foreground">{legend}</div>
       {description ? <p className="mt-0.5 text-xs text-pretty text-muted-foreground">{description}</p> : null}
       {children}

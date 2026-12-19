@@ -3,11 +3,11 @@ import { ChevronRight, Circle } from 'lucide-react'
 import type { ProjectSummary } from '@local-brain/core'
 import { StatusBadge } from '../../components/badge'
 import { InitialsAvatar } from '../../components/detail-fields'
+import { ProjectFolder } from '../../components/project-folder'
+import { TaskDate } from '../../components/tasks/task-date'
 import { formatRelativeTimestamp } from '../../lib/date-format'
 import { cn } from '../../lib/utils'
-import { ProjectFolder } from './project-folder'
 import { isArchivedProject, projectStatus } from './project-status'
-import { ProjectTaskDate } from './project-task-date'
 
 /** A project opens as a page. The next task and contacts have independent inspector targets. */
 export function ProjectRow({
@@ -36,18 +36,16 @@ export function ProjectRow({
   return (
     <article
       className={cn(
-        'relative isolate grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 py-4',
-        'before:absolute before:inset-x-0 before:top-0 before:left-[61px] before:h-[var(--hairline)] before:bg-border/75 first-of-type:before:hidden',
+        'relative isolate grid grid-cols-[auto_minmax(0,1fr)_auto] min-h-[60px] items-center gap-x-3 gap-y-1.5 py-2.5',
+        'before:absolute before:inset-x-0 before:top-0 before:left-9 before:h-[var(--hairline)] before:bg-border/75 first-of-type:before:hidden',
         'after:absolute after:-inset-x-3 after:inset-y-0 after:-z-10 after:rounded-2xl hover:after:bg-secondary/50',
-        '@[560px]:grid-cols-[auto_minmax(0,1fr)_auto_auto] @[560px]:gap-x-[17px] @[560px]:before:left-[66px]',
+        '@[560px]:grid-cols-[auto_minmax(0,1fr)_auto_auto]',
       )}
     >
-      <div className="self-start">
-        <ProjectFolder name={project.name} />
-      </div>
+      <ProjectFolder name={project.name} />
       <div className="min-w-0">
         <div className="flex items-center gap-2">
-          <h3 className="min-w-0 text-[17px] leading-6 font-semibold tracking-tight">
+          <h3 className="min-w-0 text-base leading-5 font-semibold tracking-tight">
             <button
               type="button"
               title={`${project.name} · ${activity}`}
@@ -60,7 +58,7 @@ export function ProjectRow({
           {status !== 'Active' && (!closed || open > 0) ? <StatusBadge status={status} /> : null}
         </div>
         {project.summary ? (
-          <p className="mt-1 line-clamp-2 text-[14.5px] leading-5 break-words text-muted-foreground">
+          <p className="mt-0.5 line-clamp-2 text-xs leading-4 break-words text-muted-foreground">
             {project.summary}
           </p>
         ) : null}
@@ -70,16 +68,16 @@ export function ProjectRow({
             onClick={() => onOpenTask(task.id)}
             aria-label={`Inspect next task: ${task.title}`}
             title={task.title}
-            className="relative mt-2.5 flex max-w-full items-center gap-2 rounded text-left text-sm font-medium tracking-[-.01em] hover:text-primary"
+            className="relative mt-0.5 flex max-w-full items-center gap-1.5 rounded text-left text-xs leading-4.5 text-muted-foreground hover:text-primary"
           >
-            <Circle aria-hidden size={15} className="shrink-0 text-muted-foreground/75" />
+            <Circle aria-hidden size={13} className="shrink-0 text-muted-foreground/75" />
             <span className="truncate">{task.title}</span>
-            {task.dueAt ? <ProjectTaskDate dueAt={task.dueAt} today={today} /> : null}
+            {task.dueAt ? <TaskDate dueAt={task.dueAt} today={today} /> : null}
           </button>
         ) : null}
         <span className="sr-only">{activity}</span>
       </div>
-      <div className="col-start-2 row-start-2 flex flex-wrap items-center gap-2.5 text-[13px] tabular-nums text-muted-foreground @[560px]:col-start-3 @[560px]:row-start-1 @[560px]:flex-col @[560px]:items-end @[560px]:px-2">
+      <div className="col-start-2 row-start-2 flex flex-wrap items-center gap-2 text-xs tabular-nums text-muted-foreground @[560px]:col-start-3 @[560px]:row-start-1 @[560px]:justify-end @[560px]:gap-4">
         {project.topPeople.length > 0 ? (
           <div className="flex -space-x-[5px]">
             {project.topPeople.map((person) => (
@@ -91,12 +89,12 @@ export function ProjectRow({
                 onClick={() => onOpenPerson(person.id)}
                 className="relative flex rounded-full ring-2 ring-background hover:z-10 focus-visible:z-10"
               >
-                <InitialsAvatar filled name={person.name} className="size-7 text-[10px]" />
+                <InitialsAvatar filled name={person.name} className="size-[26px] text-[11px]" />
               </button>
             ))}
           </div>
         ) : null}
-        <span>
+        <span className="min-w-28 text-right">
           {closed && open === 0 ? status : <span>{open} open</span>}
           {project.waitingTaskCount > 0 ? (
             <>

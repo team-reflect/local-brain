@@ -40,14 +40,14 @@ export function BrainSettings(): ReactNode {
   if (!brain) {
     return (
       <SettingsSection id="brain">
-        <p className="px-4 py-3.5 text-sm text-muted-foreground">No active brain.</p>
+        <p className="px-4 py-2.5 text-sm text-muted-foreground">No active brain.</p>
       </SettingsSection>
     )
   }
 
   return (
     <SettingsSection id="brain">
-      <div className="flex items-center gap-2.5 px-4 py-3.5">
+      <div className="flex items-center gap-2.5 px-4 py-2.5">
         <BrainSwatch color={brain.color} className="size-5" />
         <span className="text-sm font-semibold text-foreground">{brain.name}</span>
         <span className="ml-auto inline-flex items-center gap-1 text-xs text-muted-foreground">

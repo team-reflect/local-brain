@@ -200,7 +200,7 @@ export function CalendarEventDetail({ event }: { event: LiveCalendarEvent }): Re
     event.calendarSource.trim().toLowerCase() !== event.calendarTitle.trim().toLowerCase()
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-4">
       <header className="flex flex-col gap-3 border-b border-border/70 pb-3.5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">

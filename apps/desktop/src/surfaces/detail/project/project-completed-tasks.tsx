@@ -25,7 +25,7 @@ export function ProjectCompletedTasks({
         aria-expanded={open}
         onClick={onToggle}
         aria-label={`Completed tasks ${tasks.length}`}
-        className="inline-flex items-center gap-1.5 rounded py-1 text-left text-[13.5px] text-muted-foreground hover:text-primary"
+        className="inline-flex items-center gap-1.5 rounded py-1 text-left text-sm text-muted-foreground hover:text-primary"
       >
         <span className="inline-flex items-center gap-1.5">
           {open ? (
@@ -40,12 +40,11 @@ export function ProjectCompletedTasks({
       {open ? (
         <ul className="divide-y divide-border/60">
           {tasks.map((task) => (
-            <li key={task.id} className="group relative flex min-h-11 items-center gap-3 pr-12">
+            <li key={task.id} className="group relative flex min-h-9 items-center gap-3 pr-12">
               <TaskCompletionControl
                 id={task.id}
                 title={task.title}
                 status={task.status}
-                className="size-5"
               />
               <button
                 type="button"

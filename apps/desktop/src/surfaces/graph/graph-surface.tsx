@@ -355,7 +355,7 @@ export function GraphSurface({
             <>
               <div
                 aria-live="polite"
-                className="lb-graph-count pointer-events-none absolute bottom-7 left-6 z-10 select-none text-[13px] text-muted-foreground"
+                className="lb-graph-count pointer-events-none absolute bottom-6 left-5 z-10 select-none text-xs text-muted-foreground"
               >
                 {layout.nodes.length} {layout.nodes.length === 1 ? 'record' : 'records'}
                 <span aria-hidden> · </span>
@@ -365,7 +365,7 @@ export function GraphSurface({
                 <button
                   type="button"
                   data-testid="graph-node-meta"
-                  className="lb-graph-meta lb-graph-tool absolute bottom-5 left-1/2 z-10 flex max-w-[min(42%,380px)] -translate-x-1/2 items-center gap-2.5 rounded-full py-1.5 pr-4 pl-2 text-left"
+                  className="lb-graph-meta lb-graph-tool absolute bottom-4 left-1/2 z-10 flex max-w-[min(42%,380px)] -translate-x-1/2 items-center gap-2.5 rounded-full py-1.5 pr-4 pl-2 text-left"
                   onClick={() => activateNode(activeMetaNode)}
                   disabled={!inspectorTargetForNode(activeMetaNode)}
                 >

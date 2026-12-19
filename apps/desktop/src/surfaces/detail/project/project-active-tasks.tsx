@@ -3,6 +3,7 @@ import { CircleAlert, Clock3 } from 'lucide-react'
 import { isOpenTaskStatus, type LinkedRecord, type LinkedTask } from '@local-brain/core'
 import { Alert } from '../../../components/alert'
 import { InitialsAvatar } from '../../../components/detail-fields'
+import { TaskDate } from '../../../components/tasks/task-date'
 import { TaskRowActions } from '../../../components/tasks/task-row-actions'
 import { TaskCompletionControl } from '../../../components/task-completion-control'
 import { formatShortCalendarDate } from '../../../lib/date-format'
@@ -14,7 +15,6 @@ import {
 } from '../../../lib/queries'
 import { computeSnoozeDate } from '../../../lib/task-utils'
 import { cn, errorMessage } from '../../../lib/utils'
-import { ProjectTaskDate } from '../../projects/project-task-date'
 
 const WAITING_STATUSES = new Set(['waiting', 'blocked'])
 
@@ -89,8 +89,8 @@ export function ProjectActiveTasks({
   const error = snooze.error ?? setStatus.error ?? archive.error
   return (
     <section aria-label="Active tasks" className="@container">
-      <h2 className="mb-1 flex items-baseline gap-2 text-[19px] leading-[30px] font-semibold tracking-tight">
-        Open tasks <span className="text-[17px] font-normal text-muted-foreground">{openCount}</span>
+      <h2 className="mb-1 flex items-baseline gap-2 text-lg leading-7 font-semibold tracking-tight">
+        Open tasks <span className="text-xs font-normal text-muted-foreground">{openCount}</span>
       </h2>
       {error ? <Alert variant="error">Could not update task. {errorMessage(error)}</Alert> : null}
       {tasks.length === 0 ? (
@@ -108,7 +108,7 @@ export function ProjectActiveTasks({
                 key={task.id}
                 data-completing={isCompleting ? 'true' : undefined}
                 className={cn(
-                  'group relative flex min-h-[54px] items-center gap-[11px] before:absolute before:inset-x-0 before:top-0 before:left-[31px] before:h-[var(--hairline)] before:bg-border/75 first:before:hidden',
+                  'group relative flex min-h-task-row items-center gap-[11px] before:absolute before:inset-x-0 before:top-0 before:left-[27px] before:h-[var(--hairline)] before:bg-border/75 first:before:hidden',
                   isCompleting && 'lb-row-completing-wash',
                 )}
               >
@@ -116,25 +116,24 @@ export function ProjectActiveTasks({
                   id={task.id}
                   title={task.title}
                   status={task.status}
-                  className="size-5"
                 />
                 <button
                   type="button"
                   onClick={() => onOpenTask(task.id)}
                   title={task.title}
-                  className="min-w-0 flex-1 rounded py-2.5 text-left hover:text-primary"
+                  className="min-w-0 flex-1 rounded py-1.5 text-left hover:text-primary"
                 >
                   <span
                     data-completed={completed ? 'true' : 'false'}
                     className={cn(
-                      'lb-task-title-strike inline-block max-w-full truncate align-bottom text-[15.5px] leading-[21px] font-medium tracking-[-.015em]',
+                      'lb-task-title-strike inline-block max-w-full truncate align-bottom text-base leading-snug font-medium tracking-[-.015em]',
                       completed && 'text-muted-foreground',
                     )}
                   >
                     {task.title}
                   </span>
                   {note ? (
-                    <span className="mt-0.5 block truncate text-[13px] leading-[18px] text-muted-foreground">
+                    <span className="mt-0.5 block truncate text-xs text-muted-foreground">
                       {note}
                     </span>
                   ) : null}
@@ -164,7 +163,7 @@ export function ProjectActiveTasks({
                   />
                 </div>
                 {showStatus ? (
-                  <span className="hidden shrink-0 items-center gap-1 text-[12.5px] text-muted-foreground capitalize @[440px]:inline-flex">
+                  <span className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground capitalize @[440px]:inline-flex">
                     {task.status === 'blocked' ? (
                       <CircleAlert aria-hidden size={14} />
                     ) : (
@@ -184,7 +183,7 @@ export function ProjectActiveTasks({
                         onClick={() => onOpenPerson(person.personId)}
                         className="relative flex rounded-full ring-2 ring-background hover:z-10 focus-visible:z-10"
                       >
-                        <InitialsAvatar name={person.personName} filled className="size-7 text-[11px]" />
+                        <InitialsAvatar name={person.personName} filled className="size-[26px] text-[11px]" />
                       </button>
                     ))}
                     {people.length > 2 ? (
@@ -193,7 +192,7 @@ export function ProjectActiveTasks({
                           .slice(2)
                           .map((p) => p.personName)
                           .join(', ')}
-                        className="relative grid size-7 place-items-center rounded-full bg-secondary text-xs"
+                        className="relative grid size-[26px] place-items-center rounded-full bg-secondary text-xs"
                       >
                         +{people.length - 2}
                       </span>
@@ -202,11 +201,11 @@ export function ProjectActiveTasks({
                 ) : null}
                 <div className="flex min-w-[68px] shrink-0 items-center justify-end">
                   {task.dueAt ? (
-                    <ProjectTaskDate dueAt={task.dueAt} today={today} completed={completed} />
+                    <TaskDate dueAt={task.dueAt} today={today} completed={completed} />
                   ) : task.scheduledFor ? (
                     <time
                       dateTime={task.scheduledFor}
-                      className="text-[13px] text-muted-foreground"
+                      className="text-xs text-muted-foreground"
                       title="Scheduled"
                     >
                       {formatShortCalendarDate(task.scheduledFor, today)}

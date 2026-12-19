@@ -25,17 +25,17 @@ export function TaskBucketSection({
 
   return (
     <section aria-label={title} className="shrink-0">
-      <div className="mb-1 flex min-h-[34px] flex-wrap items-center justify-between gap-2">
-        <h2 className={cn('text-xl font-semibold tracking-tight', overdue && 'text-destructive')}>
+      <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
+        <h2 className={cn('text-lg font-semibold tracking-tight', overdue && 'text-destructive')}>
           <button
             type="button"
             aria-expanded={expanded}
             onClick={() => setExpanded((value) => !value)}
             className="flex min-h-8 items-center gap-2 rounded-lg text-left focus-visible:ring-2 focus-visible:ring-ring"
           >
-            {title}
-            <span className="lb-tabular text-[17px] font-normal text-muted-foreground">{count}</span>
             <Chevron aria-hidden className="size-3.5 text-muted-foreground" />
+            {title}
+            <span className="lb-tabular text-xs font-normal text-muted-foreground">{count}</span>
           </button>
         </h2>
         {headerAction}

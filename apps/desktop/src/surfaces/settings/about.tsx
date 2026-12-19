@@ -10,7 +10,7 @@ export function AboutSettings(): ReactNode {
 
   return (
     <SettingsSection id="about">
-      <div className="flex items-start justify-between gap-4 px-4 py-3.5">
+      <div className="flex items-start justify-between gap-4 px-4 py-2.5">
         <div className="min-w-0">
           <div className="text-sm font-medium text-foreground">Local Brain</div>
           <p className="mt-0.5 text-xs text-muted-foreground">

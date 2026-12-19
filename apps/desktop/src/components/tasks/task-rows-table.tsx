@@ -3,13 +3,14 @@ import { CircleAlert, Clock } from 'lucide-react'
 import type { Task, TaskAssignee, TaskStatus } from '@local-brain/core'
 import { activateRowFromKeyboard } from '../../lib/keyboard-row'
 import { formatShortDate } from '../../lib/date-format'
-import { getProjectColor } from '../../lib/project-colors'
-import { formatRelativeDueDate, isTerminalTaskStatus } from '../../lib/task-utils'
+import { isTerminalTaskStatus } from '../../lib/task-utils'
 import { InitialsAvatar } from '../detail-fields'
 import { cn } from '../../lib/utils'
 import { StatusBadge } from '../badge'
 import { TaskCompletionControl } from '../task-completion-control'
 import type { CompletingTaskSnapshot } from '../task-completion-feedback'
+import { TaskDate } from './task-date'
+import { TaskProjectLabel } from './task-project-label'
 import { TaskRowActions } from './task-row-actions'
 
 /** Props for the structured Tasks table used across Active buckets and flat views. */
@@ -59,7 +60,7 @@ export function TaskRowsTable({
     <table className="lb-task-rows w-full table-fixed border-separate border-spacing-0 text-sm">
       <thead>
         <tr>
-          <th className="w-[35px]">
+          <th className="w-8">
             <span className="sr-only">Complete</span>
           </th>
           <th>
@@ -73,7 +74,7 @@ export function TaskRowsTable({
           <th className="lb-task-people">
             <span className="sr-only">People and actions</span>
           </th>
-          <th className="w-[86px]">
+          <th className="w-24">
             <span className="sr-only">{dateColumnMode === 'updated' ? 'Updated' : 'Due'}</span>
           </th>
         </tr>
@@ -86,11 +87,9 @@ export function TaskRowsTable({
           const displayedUpdatedAt = completingSnapshots?.get(task.id)?.updatedAt ?? task.updatedAt
           const projectName =
             task.projectName ?? (task.projectId ? (projectNamesById.get(task.projectId) ?? null) : null)
-          const projectColor = projectName ? getProjectColor(projectName) : null
           const assignees = assigneesByTask.get(task.id) ?? []
           const first = assignees[0]
           const notePreview = firstLinePreview(task.description)
-          const due = formatRelativeDueDate(task.dueAt, today, isTerminal && !isExiting)
 
           return (
             <tr
@@ -105,11 +104,10 @@ export function TaskRowsTable({
               )}
             >
               <td
-                className="py-2.5 align-middle leading-none"
+                className="py-1.5 align-middle leading-none"
                 onClick={(event) => event.stopPropagation()}
               >
                 <TaskCompletionControl
-                  className="size-5"
                   id={task.id}
                   title={task.title}
                   status={task.status}
@@ -117,31 +115,23 @@ export function TaskRowsTable({
                 />
               </td>
 
-              <td className="min-w-0 py-2.5 pr-3 align-middle">
+              <td className="min-w-0 py-1.5 pr-3 align-middle">
                 <div className="flex min-w-0 flex-col">
                   <span
                     data-completed={isTerminal ? 'true' : 'false'}
                     className={cn(
-                      'lb-task-title-strike max-w-full self-start text-[15.5px] leading-[1.32] font-[525] text-foreground [overflow-wrap:anywhere]',
+                      'lb-task-title-strike max-w-full self-start text-base leading-snug font-medium text-foreground [overflow-wrap:anywhere]',
                       isTerminal && 'font-normal text-muted-foreground',
                     )}
                   >
                     {task.title}
                   </span>
-                  {projectColor || notePreview ? (
-                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[13px] leading-[18px] text-muted-foreground">
-                      {projectColor ? (
-                        <>
-                          <span
-                            aria-hidden
-                            className={cn('size-[7px] shrink-0 rounded-full', projectColor.dot)}
-                          />
-                          <span className="max-w-[50%] shrink-0 truncate">{projectName}</span>
-                        </>
-                      ) : null}
+                  {projectName || notePreview ? (
+                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                      {projectName ? <TaskProjectLabel name={projectName} hasNote={!!notePreview} /> : null}
                       {notePreview ? (
-                        <span className="truncate">
-                          {projectColor ? '· ' : ''}
+                        <span className="truncate" title={notePreview}>
+                          {projectName ? '· ' : ''}
                           {notePreview}
                         </span>
                       ) : null}
@@ -153,7 +143,7 @@ export function TaskRowsTable({
               {showStatusColumn ? (
                 <td
                   className={cn(
-                    'py-2.5 pr-1 align-middle transition-opacity duration-200',
+                    'py-1.5 pr-1 align-middle transition-opacity duration-200',
                     isCompleting && 'opacity-60',
                   )}
                 >
@@ -162,7 +152,7 @@ export function TaskRowsTable({
               ) : null}
 
               <td className="relative align-middle" onClick={(event) => event.stopPropagation()}>
-                <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
                   {!showStatusColumn &&
                   !isTerminal &&
                   (task.status === 'waiting' ||
@@ -189,7 +179,7 @@ export function TaskRowsTable({
                       aria-label={`Open ${first.personName}`}
                       className="lb-task-person ml-auto inline-flex min-w-0 items-center gap-2 rounded-full text-left hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      <InitialsAvatar name={first.personName} filled className="size-7 text-[11px]" />
+                      <InitialsAvatar name={first.personName} filled className="size-[26px] text-[11px]" />
                       <span className="truncate">
                         {first.personName}
                         {assignees.length > 1 ? ` +${assignees.length - 1}` : ''}
@@ -210,39 +200,25 @@ export function TaskRowsTable({
               </td>
               <td
                 className={cn(
-                  'py-2.5 text-right align-middle transition-opacity duration-200',
+                  'py-1.5 text-right align-middle transition-opacity duration-200',
                   isCompleting && 'opacity-60',
                 )}
               >
                 {dateColumnMode === 'updated' ? (
                   <span
-                    className="lb-tabular text-[13px] text-muted-foreground"
+                    className="lb-tabular text-xs text-muted-foreground"
                     title={displayedUpdatedAt.slice(0, 10)}
                   >
                     {formatShortDate(displayedUpdatedAt)}
                   </span>
-                ) : due ? (
-                  <span
-                    className={cn(
-                      'lb-tabular text-[13.5px]',
-                      due.tone === 'danger'
-                        ? 'font-medium text-destructive'
-                        : due.label === 'Today'
-                          ? 'font-medium text-primary'
-                          : 'text-muted-foreground',
-                    )}
-                  >
-                    {due.isOverdue ? (
-                      <>
-                        <span className="sr-only">Overdue </span>
-                        {formatShortDate(task.dueAt)}
-                      </>
-                    ) : (
-                      due.label
-                    )}
-                  </span>
                 ) : (
-                  <span className="sr-only">No due date</span>
+                  <TaskDate
+                    dueAt={task.dueAt}
+                    today={today}
+                    completed={isTerminal && !isExiting}
+                    showIcon
+                    fallback={<span className="sr-only">No due date</span>}
+                  />
                 )}
               </td>
             </tr>

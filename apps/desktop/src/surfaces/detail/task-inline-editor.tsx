@@ -165,8 +165,8 @@ export function TaskInlineEditor({ task }: { task: TaskWithIdentity }): ReactNod
           onBlur={closeActiveField}
           onChange={(description) => patchForm({ description })}
           rows={5}
-          inputClassName="min-h-28 leading-6"
-          displayClassName="min-h-20 rounded-lg border border-border/70 bg-secondary/20 px-3 py-2.5 leading-6"
+          inputClassName="min-h-24 leading-normal"
+          displayClassName="min-h-16 rounded-lg border border-border/70 bg-secondary/20 px-3 py-2 leading-normal"
         />
       </fieldset>
     </div>

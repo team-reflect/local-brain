@@ -250,7 +250,7 @@ function TasksSurfaceContent({ initialView }: { initialView?: TaskRouteView | un
           />
         </>
       ) : (
-        <div key={view} className="flex min-h-0 flex-1 flex-col gap-[22px] overflow-y-auto overscroll-contain px-1 pb-4">
+        <div key={view} className="-mb-section flex min-h-0 flex-1 flex-col gap-section overflow-y-auto overscroll-contain px-1 pb-section">
           {tasks.isError ? (
             <QueryError title="Could not refresh tasks" error={tasks.error} onRetry={() => void tasks.refetch()} />
           ) : null}
@@ -265,7 +265,7 @@ function TasksSurfaceContent({ initialView }: { initialView?: TaskRouteView | un
                     <button
                       type="button"
                       onClick={() => handleViewChange('stale')}
-                      className="ml-auto text-[13px] text-primary hover:underline"
+                      className="ml-auto text-xs text-primary hover:underline"
                     >
                       Triage stale
                     </button>

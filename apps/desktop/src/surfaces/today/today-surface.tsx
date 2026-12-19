@@ -10,6 +10,7 @@ import {
 } from '../../components/task-completion-feedback'
 import { UpcomingSchedule } from '../../components/upcoming-schedule'
 import {
+  useAssigneesByTask,
   useCliAiDetection,
   useDailyBriefNote,
   useGenerateDailyBrief,
@@ -85,6 +86,10 @@ function TodaySurfaceContent(): ReactNode {
     [allTasks, completingSnapshots, today],
   )
   const waitingTasks = taskGroups.waiting
+  const visibleWaiting = waitingTasks.slice(0, WAITING_LIMIT)
+  const assigneesByTask = useAssigneesByTask(
+    [...needsAttention.items, ...visibleWaiting].map((task) => task.id),
+  )
   const hasAnyActiveTasks = needsAttention.totalCount > 0 || waitingTasks.length > 0
 
   const firstName = extractFirstName(self.data?.preferredName, self.data?.fullName)
@@ -120,7 +125,7 @@ function TodaySurfaceContent(): ReactNode {
 
   const date = new Date()
   return (
-    <div className="mx-auto flex w-full max-w-[1260px] flex-col gap-6">
+    <div className="mx-auto flex w-full max-w-[1260px] flex-col gap-section">
       <WorkspaceToolbar
         title={greeting}
         subtitle={todayLabel(date)}
@@ -129,13 +134,13 @@ function TodaySurfaceContent(): ReactNode {
             <span className="text-[10px] font-semibold text-primary uppercase">
               {date.toLocaleDateString(undefined, { weekday: 'short' })}
             </span>
-            <span className="text-2xl leading-6 tracking-tight">{date.getDate()}</span>
+            <span className="text-lg leading-5 tracking-tight">{date.getDate()}</span>
           </div>
         }
       />
       <SetupChecklistCard />
 
-      <div className="lb-today grid gap-6">
+      <div className="lb-today grid gap-section">
         <div className="flex min-w-0 flex-col">
           <DailyBriefPanel
             note={dailyBrief.data ?? null}
@@ -153,7 +158,7 @@ function TodaySurfaceContent(): ReactNode {
           />
 
           <QuickAskBar onAsk={(query) => navigate({ kind: 'chat', initialQuery: query })} />
-          <div className="mt-6 border-t border-border/75 pt-6">
+          <div className="mt-section border-t border-border/75 pt-section">
             <UpcomingSchedule />
           </div>
           <SuggestionsList />
@@ -161,12 +166,13 @@ function TodaySurfaceContent(): ReactNode {
 
         <aside
           aria-label="Action rail"
-          className="flex min-w-0 flex-col gap-6"
+          className="flex min-w-0 flex-col gap-section"
         >
           <TaskCompletionFeedback />
 
           <NeedsAttentionCard
             tasks={needsAttention.items}
+            assigneesByTask={assigneesByTask}
             totalCount={needsAttention.totalCount}
             hasAnyActiveTasks={hasAnyActiveTasks}
             today={today}
@@ -183,7 +189,8 @@ function TodaySurfaceContent(): ReactNode {
 
           {!tasks.isPending ? (
             <WaitingOnCard
-              tasks={waitingTasks.slice(0, WAITING_LIMIT)}
+              tasks={visibleWaiting}
+              assigneesByTask={assigneesByTask}
               totalCount={waitingTasks.length}
               today={today}
               projectNames={projectNames}

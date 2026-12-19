@@ -111,9 +111,9 @@ export function ChatSurface({
             <Loading />
           </div>
         ) : fresh ? (
-          <div className="mb-6 flex flex-col items-center gap-3.5">
-            <img src={groveIcon} className="size-16 rounded-[23%] shadow-md" alt="" />
-            <h1 className="text-[27px] leading-tight font-semibold tracking-[-.036em]">Ask your brain</h1>
+          <div className="mb-4 flex flex-col items-center gap-2.5">
+            <img src={groveIcon} className="size-12 rounded-[23%] shadow-md" alt="" />
+            <h1 className="text-[22px] leading-tight font-semibold tracking-[-.036em]">Ask your brain</h1>
           </div>
         ) : (
           <ChatMessageList

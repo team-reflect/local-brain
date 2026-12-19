@@ -207,7 +207,7 @@ export function ChatComposer({
     modelOptions.find((option) => option.value === selectedModelValue) ?? modelOptions[0] ?? null
 
   return (
-    <form onSubmit={onSubmit} className="lb-compose-field mx-auto w-full max-w-[736px] shrink-0 rounded-[24px] px-[11px] pt-3.5 pb-2.5">
+    <form onSubmit={onSubmit} className="lb-compose-field mx-auto w-full max-w-[736px] shrink-0 rounded-[20px] px-2.5 pt-3 pb-2">
       {attachments.length > 0 ? (
         <div
           aria-label="Attached images"
@@ -248,7 +248,7 @@ export function ChatComposer({
         aria-label="Chat message"
         placeholder={followUp ? 'Ask a follow-up…' : CHAT_COMPOSER_PLACEHOLDER}
         data-slot="textarea"
-        className="field-sizing-content block max-h-[min(9rem,25vh)] min-h-7 w-full resize-none overflow-y-auto bg-transparent px-2 pb-1 text-base leading-6 text-foreground outline-none placeholder:text-muted-foreground"
+        className="field-sizing-content block max-h-[min(9rem,25vh)] min-h-6 w-full resize-none overflow-y-auto bg-transparent px-2 pb-1 text-base leading-normal text-foreground outline-none placeholder:text-muted-foreground"
       />
       <div className="mt-2 flex items-center gap-1">
         {onAttachImages ? (
@@ -284,7 +284,7 @@ export function ChatComposer({
                 type="button"
                 aria-label="Model"
                 disabled={pending}
-                className="inline-flex h-8 max-w-[60%] items-center gap-1 rounded-full px-2 text-[13px] font-medium text-muted-foreground hover:bg-secondary disabled:opacity-50"
+                className="inline-flex h-8 max-w-[60%] items-center gap-1 rounded-full px-2 text-xs font-medium text-muted-foreground hover:bg-secondary disabled:opacity-50"
               >
                 <span className="truncate">{selectedOption.triggerLabel}</span>
                 <ChevronDown aria-hidden className="size-3.5 shrink-0 opacity-75" />

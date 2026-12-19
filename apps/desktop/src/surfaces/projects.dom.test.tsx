@@ -132,7 +132,7 @@ describe('Projects overview', () => {
     const houseRow = screen.getByRole('heading', { name: 'House' }).closest('article')
     expect(houseRow).not.toBeNull()
     const row = within(houseRow!)
-    expect(screen.getByRole('heading', { name: /Updated (today|yesterday)/ })).toBeDefined()
+    expect(screen.getByRole('heading', { name: /Updated (today|yesterday) 1/ })).toBeDefined()
 
     expect(row.getByText('Renovation, utilities, and property upkeep.')).toBeDefined()
     expect(row.getByText('2 open')).toBeDefined()

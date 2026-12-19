@@ -48,7 +48,7 @@ export function ProjectRecordList({
   if (!records.length) return null
   return (
     <section aria-label={title}>
-      <h2 className="mb-1 text-[19px] leading-[30px] font-semibold tracking-tight in-[aside]:text-lg">
+      <h2 className="mb-1 text-lg leading-7 font-semibold tracking-tight">
         {title}
       </h2>
       <ul>
@@ -61,20 +61,20 @@ export function ProjectRecordList({
               type="button"
               onClick={() => onOpen(record.id)}
               title={[record.title, record.subtitle].filter(Boolean).join(' · ')}
-              className="flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-lg text-left text-[14.5px] tracking-[-.01em] hover:text-primary"
+              className="flex min-h-10 min-w-0 flex-1 items-center gap-3 rounded-lg text-left text-sm tracking-[-.01em] hover:text-primary"
             >
               {recordIcon(record)}
               <span className="flex min-w-0 flex-1 items-center justify-between gap-2 group-hover:pr-6 group-focus-within:pr-6">
                 <span className="truncate">{record.title}</span>
                 {record.kind === 'person' && record.subtitle ? (
-                  <span className="max-w-[46%] truncate text-[12.5px] text-muted-foreground">
+                  <span className="max-w-[46%] truncate text-xs text-muted-foreground">
                     {record.subtitle}
                   </span>
                 ) : null}
                 {record.kind === 'interaction' && record.subtitle ? (
                   <time
                     dateTime={record.subtitle}
-                    className="shrink-0 text-[12.5px] text-muted-foreground"
+                    className="shrink-0 text-xs text-muted-foreground"
                   >
                     {activityDate(record.subtitle, today)}
                   </time>

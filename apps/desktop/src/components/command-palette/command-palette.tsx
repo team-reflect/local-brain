@@ -202,7 +202,7 @@ export function CommandPalette({
               onValueChange={handleQueryChange}
               onKeyDown={handleInputKeyDown}
               placeholder="Search records or run a command…"
-              className="py-4 text-base"
+              className="py-3 text-base"
             />
             <kbd className={cn(keycapClass, 'shrink-0 select-none')}>
               {trimmed.length > 0 && !commandsOnly ? '⌘↵ Ask' : 'Esc'}
@@ -284,7 +284,7 @@ export function CommandPalette({
                           key={item.key}
                           value={item.key}
                           onSelect={item.run}
-                          className="items-start gap-2.5 py-2 data-[selected=true]:bg-foreground/[0.07]"
+                          className="items-start gap-2.5 py-1.5 data-[selected=true]:bg-foreground/[0.07]"
                         >
                           <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center text-muted-foreground">
                             {projectDot ? (

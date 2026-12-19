@@ -24,7 +24,7 @@ export function SettingsSegments<T extends boolean | string>({
           <label
             key={option.label}
             className={cn(
-              'lb-segmented-item px-3 py-1 text-[13px] font-medium has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
+              'lb-segmented-item px-3 py-1 text-xs font-medium has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
               option.value === value && 'lb-segmented-item-active',
             )}
           >
