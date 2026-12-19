@@ -45,7 +45,6 @@ const NAV: readonly NavItem[] = [
 ]
 
 const RECORD_TITLES: Partial<Record<Route['kind'], string>> = {
-  project: 'Project',
   task: 'Task',
   document: 'Document',
   interaction: 'Interaction',

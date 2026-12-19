@@ -12,7 +12,9 @@ import { useProjectSummaries } from '../../lib/queries'
 import { SegmentedTrack } from '../../components/segmented-track'
 import { cn } from '../../lib/utils'
 import { useRouter } from '../../routing/router'
-import { ProjectCommandCard } from './project-command-card'
+import { groupProjectsByActivity } from './project-groups'
+import { ProjectRow } from './project-row'
+import { isArchivedProject } from './project-status'
 
 type ProjectFilter = 'active' | 'all' | 'archived'
 
@@ -22,28 +24,11 @@ const FILTER_OPTIONS: ReadonlyArray<{ id: ProjectFilter; label: string }> = [
   { id: 'archived', label: 'Archived' },
 ]
 
-const CLOSED_STATUSES = new Set(['archived', 'completed', 'cancelled'])
-
-function isArchivedProject(project: ProjectSummary): boolean {
-  return project.archivedAt !== null || CLOSED_STATUSES.has(project.status.toLowerCase())
-}
-
 function isActiveProject(project: ProjectSummary): boolean {
   return !isArchivedProject(project) && project.status.toLowerCase() !== 'paused'
 }
 
-function sortProjectsForGrid(projects: readonly ProjectSummary[]): ProjectSummary[] {
-  return [...projects].sort((a, b) => {
-    const aArchived = isArchivedProject(a) ? 1 : 0
-    const bArchived = isArchivedProject(b) ? 1 : 0
-    if (aArchived !== bArchived) return aArchived - bArchived
-    const activityDiff = b.lastActivityAt.localeCompare(a.lastActivityAt)
-    if (activityDiff !== 0) return activityDiff
-    return a.name.localeCompare(b.name)
-  })
-}
-
-/** Projects Overview surface rendered as a responsive bento grid of life-area command cards. */
+/** Browse recent projects while keeping task and person inspectors in reach. */
 export function ProjectsSurface(): ReactNode {
   const { navigate } = useRouter()
   const { openInspector } = useInspector()
@@ -52,7 +37,7 @@ export function ProjectsSurface(): ReactNode {
   const [createOpen, setCreateOpen] = useState(false)
 
   const { visibleProjects, counts } = useMemo(() => {
-    const all = sortProjectsForGrid(summaries.data ?? [])
+    const all = summaries.data ?? []
     const active = all.filter(isActiveProject)
     const archived = all.filter(isArchivedProject)
     const filtered = filter === 'active' ? active : filter === 'archived' ? archived : all
@@ -70,10 +55,9 @@ export function ProjectsSurface(): ReactNode {
   const now = new Date()
   const nowMs = now.getTime()
   const today = localDateString(now)
-  const referenceYear = now.getFullYear()
 
   return (
-    <div className="mx-auto flex h-full min-h-0 max-w-5xl flex-col gap-5">
+    <div className="@container mx-auto flex max-w-5xl flex-col gap-5 pt-1">
       <WorkspaceToolbar
         title="Projects"
         onAdd={() => setCreateOpen(true)}
@@ -98,9 +82,7 @@ export function ProjectsSurface(): ReactNode {
                 >
                   <span>{option.label}</span>
                   {hasAnyProjects ? (
-                    <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
-                      {count}
-                    </span>
+                    <span className="text-[11px] tabular-nums text-muted-foreground">{count}</span>
                   ) : null}
                 </button>
               )
@@ -153,21 +135,22 @@ export function ProjectsSurface(): ReactNode {
           />
         )
       ) : (
-        <div
-          aria-label="Projects grid"
-          className="grid grid-cols-1 gap-4 pb-6 md:grid-cols-2 xl:grid-cols-3"
-        >
-          {visibleProjects.map((project) => (
-            <ProjectCommandCard
-              key={project.id}
-              project={project}
-              nowMs={nowMs}
-              today={today}
-              referenceYear={referenceYear}
-              onOpenProject={() => navigate({ kind: 'project', id: project.id })}
-              onOpenTask={(taskId) => openInspector({ kind: 'task', id: taskId })}
-              onOpenPerson={(personId) => openInspector({ kind: 'person', id: personId })}
-            />
+        <div className="flex flex-col gap-6 pb-6">
+          {Array.from(groupProjectsByActivity(visibleProjects, now), ([label, projects]) => (
+            <section key={label} aria-label={label}>
+              <h2 className="text-xl font-semibold tracking-tight">{label}</h2>
+              {projects.map((project) => (
+                <ProjectRow
+                  key={project.id}
+                  project={project}
+                  nowMs={nowMs}
+                  today={today}
+                  onOpenProject={() => navigate({ kind: 'project', id: project.id })}
+                  onOpenTask={(taskId) => openInspector({ kind: 'task', id: taskId })}
+                  onOpenPerson={(personId) => openInspector({ kind: 'person', id: personId })}
+                />
+              ))}
+            </section>
           ))}
         </div>
       )}

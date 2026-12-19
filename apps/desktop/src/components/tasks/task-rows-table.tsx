@@ -1,13 +1,5 @@
 import type { ReactNode } from 'react'
-import {
-  Archive,
-  CalendarPlus,
-  CircleAlert,
-  CircleCheck,
-  Clock,
-  MoreHorizontal,
-  XCircle,
-} from 'lucide-react'
+import { CircleAlert, Clock } from 'lucide-react'
 import type { Task, TaskAssignee, TaskStatus } from '@local-brain/core'
 import { activateRowFromKeyboard } from '../../lib/keyboard-row'
 import { formatShortDate } from '../../lib/date-format'
@@ -16,24 +8,9 @@ import { formatRelativeDueDate, isTerminalTaskStatus } from '../../lib/task-util
 import { InitialsAvatar } from '../detail-fields'
 import { cn } from '../../lib/utils'
 import { StatusBadge } from '../badge'
-import { Button } from '../button'
 import { TaskCompletionControl } from '../task-completion-control'
 import type { CompletingTaskSnapshot } from '../task-completion-feedback'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '../ui/dropdown-menu'
-
-const INLINE_STATUS_ACTIONS: ReadonlyArray<{ status: TaskStatus; label: string }> = [
-  { status: 'open', label: 'Mark open' },
-  { status: 'in_progress', label: 'Mark in progress' },
-  { status: 'waiting', label: 'Mark waiting' },
-  { status: 'blocked', label: 'Mark blocked' },
-  { status: 'cancelled', label: 'Cancel task' },
-]
+import { TaskRowActions } from './task-row-actions'
 
 /** Props for the structured Tasks table used across Active buckets and flat views. */
 export interface TaskRowsTableProps {
@@ -221,75 +198,14 @@ export function TaskRowsTable({
                   ) : null}
                 </div>
                 <div className="lb-task-actions pointer-events-none absolute inset-y-0 right-0 flex items-center justify-end opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
-                  {!isTerminal || isExiting ? (
-                    <>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="size-8 rounded-full px-0 text-muted-foreground hover:text-foreground"
-                        aria-label={`Snooze ${task.title} +7d`}
-                        title="Snooze +7d"
-                        disabled={actionPending || isExiting}
-                        onClick={() => onSnooze(task)}
-                      >
-                        <CalendarPlus aria-hidden className="size-3.5" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="size-8 rounded-full px-0 text-muted-foreground hover:text-destructive"
-                        aria-label={`Cancel ${task.title}`}
-                        title="Cancel task"
-                        disabled={actionPending || isExiting}
-                        onClick={() => onSetStatus(task.id, 'cancelled')}
-                      >
-                        <XCircle aria-hidden className="size-3.5" />
-                      </Button>
-                    </>
-                  ) : null}
-
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="size-8 rounded-full px-0 text-muted-foreground hover:text-foreground"
-                        aria-label={`Actions for ${task.title}`}
-                      >
-                        <MoreHorizontal aria-hidden className="size-4" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-44">
-                      {!isTerminal ? (
-                        <DropdownMenuItem onSelect={() => onSnooze(task)}>
-                          <CalendarPlus aria-hidden />
-                          Snooze +7d
-                        </DropdownMenuItem>
-                      ) : null}
-                      {INLINE_STATUS_ACTIONS.filter((action) => action.status !== task.status).map(
-                        (action) => (
-                          <DropdownMenuItem
-                            key={action.status}
-                            onSelect={() => onSetStatus(task.id, action.status)}
-                          >
-                            {action.status === 'cancelled' ? (
-                              <XCircle aria-hidden />
-                            ) : action.status === 'waiting' || action.status === 'blocked' ? (
-                              <Clock aria-hidden />
-                            ) : (
-                              <CircleCheck aria-hidden />
-                            )}
-                            {action.label}
-                          </DropdownMenuItem>
-                        ),
-                      )}
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem variant="destructive" onSelect={() => onArchive(task.id)}>
-                        <Archive aria-hidden />
-                        Archive task
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                  <TaskRowActions
+                    task={task}
+                    terminal={isTerminal && !isExiting}
+                    disabled={actionPending || isExiting}
+                    onSnooze={() => onSnooze(task)}
+                    onSetStatus={(status) => onSetStatus(task.id, status)}
+                    onArchive={() => onArchive(task.id)}
+                  />
                 </div>
               </td>
               <td
