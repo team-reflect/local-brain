@@ -94,8 +94,6 @@ function AppShellInner(): ReactNode {
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => readSidebarCollapsed())
   const [projectsOpen, setProjectsOpen] = useState(true)
   const mainRef = useRef<HTMLElement>(null)
-  const navRef = useRef<HTMLElement>(null)
-  const lastSelection = useRef<HTMLElement | null>(null)
   const previousEntryKeyRef = useRef(entryKey)
   const scrollPositionsRef = useRef(new Map<string, { left: number; top: number }>())
   const routeFocusReadyRef = useRef(false)
@@ -131,16 +129,6 @@ function AppShellInner(): ReactNode {
   const [heading, setHeading] = useState<HTMLDivElement | null>(null)
   const [actions, setActions] = useState<HTMLDivElement | null>(null)
   const slots = useMemo(() => ({ heading, actions }), [heading, actions])
-
-  // Move the highlight only, leaving the row text and keyboard focus stationary.
-  useLayoutEffect(() => {
-    const next = navRef.current?.querySelector<HTMLElement>('.lb-nav-active') ?? null
-    const previous = lastSelection.current
-    lastSelection.current = next
-    if (!next || !previous?.isConnected || next === previous) return
-    const shift = previous.getBoundingClientRect().top - next.getBoundingClientRect().top
-    next.style.setProperty('--selection-from', Math.abs(shift) <= 240 ? `${shift}px` : '0px')
-  }, [route, sidebarCollapsed, projectsOpen])
 
   // The shell owns this route scroll container. Fresh entries start at the top;
   // browser Back/Forward restores the position previously held by that entry.
@@ -182,8 +170,8 @@ function AppShellInner(): ReactNode {
         <WindowControls collapsed={sidebarCollapsed} onToggle={toggleSidebar} />
         {!sidebarCollapsed ? (
           <aside className="lb-sidebar flex min-h-0 flex-col select-none">
-            <div className="scrollbar-none min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5">
-              <nav ref={navRef} className="flex flex-col gap-[3px]">
+            <div className="scrollbar-none min-h-0 flex-1 overflow-y-auto overscroll-contain">
+              <nav aria-label="Primary" className="flex flex-col gap-0.5 px-2.5 py-1">
                 {NAV.map((item) => {
                   const Icon = item.icon
                   const active = item.section === activeSection
@@ -195,14 +183,14 @@ function AppShellInner(): ReactNode {
                       type="button"
                       onClick={() => navigate(item.route)}
                       aria-current={current ? 'page' : active ? 'location' : undefined}
-                      className={cn('lb-nav-row', active && 'lb-nav-active')}
+                      className="lb-sidebar-row"
                     >
-                      <Icon className="size-5 shrink-0" />
-                      <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                      <Icon className="size-[18px]" />
+                      <span className="truncate">{item.label}</span>
                       {count > 0 ? (
                         <span
                           aria-label={`${count} active ${count === 1 ? 'task' : 'tasks'}`}
-                          className="text-[13px] font-normal text-muted-foreground tabular-nums"
+                          className="lb-sidebar-count"
                         >
                           {count}
                         </span>
@@ -210,18 +198,15 @@ function AppShellInner(): ReactNode {
                     </button>
                   )
                 })}
-                <div className="mt-4">
-                  <SidebarProjects
-                    activeSection={activeSection}
-                    route={route}
-                    openTaskCounts={openTaskCountsByProject}
-                    open={projectsOpen}
-                    onOpenChange={setProjectsOpen}
-                  />
-                </div>
+                <SidebarProjects
+                  route={route}
+                  openTaskCounts={openTaskCountsByProject}
+                  open={projectsOpen}
+                  onOpenChange={setProjectsOpen}
+                />
               </nav>
             </div>
-            <footer className="shrink-0 px-3.5 pt-1 pb-2">
+            <footer className="shrink-0 px-2.5 pt-1 pb-2.5">
               <UpdateNotice />
               <SyncHealthPill />
               <hr className="lb-sidebar-divider" />

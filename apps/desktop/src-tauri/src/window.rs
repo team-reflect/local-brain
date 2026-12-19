@@ -26,7 +26,7 @@ pub(crate) fn parse_window_theme(theme: Option<&str>) -> AppResult<Option<Theme>
 /// Synchronize the calling window's native theme and macOS backdrop vibrancy.
 ///
 /// On macOS, toggling `translucent` adds or removes the tagged behind-window
-/// `NSVisualEffectView` (`HudWindow`, `FollowsWindowActiveState`). On other
+/// `NSVisualEffectView` (`Sidebar`, `FollowsWindowActiveState`). On other
 /// platforms, only `set_theme` is applied and translucency is a clean no-op.
 #[tauri::command]
 pub fn set_window_appearance(
@@ -68,7 +68,7 @@ fn apply_macos_translucency(window: &WebviewWindow, translucent: bool) -> AppRes
             if translucent {
                 if let Err(err) = window_vibrancy::apply_vibrancy(
                     &handle,
-                    NSVisualEffectMaterial::HudWindow,
+                    NSVisualEffectMaterial::Sidebar,
                     Some(NSVisualEffectState::FollowsWindowActiveState),
                     None,
                 ) {

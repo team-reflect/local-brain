@@ -82,24 +82,24 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
             type="button"
             aria-label={`Sync health: ${pillLabel}`}
             data-health-state={attention.needsAttention ? 'attention' : 'healthy'}
-            className="flex h-9 w-full cursor-default select-none items-center gap-4 rounded-xl pr-[15px] pl-5 text-left text-[13px] text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground data-[state=open]:bg-foreground/[0.07] data-[state=open]:text-foreground"
+            className="lb-sidebar-row text-muted-foreground hover:text-foreground data-[state=open]:text-foreground"
           >
             <span
               aria-hidden
               className={cn(
-                'size-2 shrink-0 rounded-full',
+                'size-2 justify-self-center rounded-full',
                 attention.needsAttention
                   ? 'bg-amber-500 dark:bg-amber-400'
                   : 'bg-emerald-500 dark:bg-emerald-400',
               )}
             />
-            <span className="min-w-0 flex-1 truncate font-[450] tabular-nums">
+            <span className="truncate text-[13px] tabular-nums">
               {pillLabel}
             </span>
             <ChevronUp
               aria-hidden
               className={cn(
-                'size-3 shrink-0 text-muted-foreground/70 transition-transform',
+                'size-3 text-muted-foreground/70 transition-transform',
                 open && 'rotate-180',
               )}
             />
