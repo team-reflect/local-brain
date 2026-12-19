@@ -149,7 +149,7 @@ Installed at startup via `installNativeChromeBehaviors()` in
   primitives. Keep a visible keyboard focus ring and a generous target for
   icon-only actions. Respect Reduce Motion throughout.
 
-### Ask, Tasks and Network
+### Ask, Tasks, Network and Projects
 
 - Center a new Ask composer in a 590-point column. Keep attachment, model and
   send controls inside the field. In an active thread, align the composer with
@@ -164,6 +164,10 @@ Installed at startup via `installNativeChromeBehaviors()` in
 - Let the graph fill the reading pane. Float search and Filters above it,
   with record counts and zoom below. Preserve legibility in dense graphs by
   showing symbols on labelled nodes and dots for distant records.
+- Projects uses the sidebar colors for folders. Group rows by recent activity
+  with task shortcuts and contact initials. On detail pages, keep the task
+  deadline visible beside row actions. Stack related records below the work
+  when the reading column has less than 760 points or is in an inspector.
 
 ## Components
 

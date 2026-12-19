@@ -33,6 +33,10 @@ shared UI primitives, basic record detail pages.
 - Graph is a Picardo-inspired node graph with the user at the center.
 - Use a typed route model and central command/keymap registry, following Reflect Open's
   routing and shortcut pattern.
+- Group projects by the local date of their most recent past interaction, falling
+  back to the project update date. Waiting and blocked tasks count toward open work.
+- Project details keep open work and past activity together. Related records sit
+  alongside them when space allows and open in the inspector.
 - No top-level automation log surface.
 
 ## Implementation Steps
@@ -112,7 +116,7 @@ shared UI primitives, basic record detail pages.
     assignee links and keyboard-accessible actions.
 13. Pair the virtualized Network directory with a selected profile. Use a
     list-to-profile transition and return focus to the list in narrow windows.
-14. Build Projects table/detail pages.
+14. Build the Projects list and responsive project detail pages.
 15. Build the Network Graph tab from typed records and links:
     - center on the user's own person row
     - show people, organizations and projects by default, with optional task and document nodes

@@ -111,8 +111,8 @@ function installProjectsSummaryBridge(): void {
   })
 }
 
-describe('ProjectsSurface bento grid', () => {
-  it('renders life-area command cards with pulse metrics, next up strip, avatars, and status filters', async () => {
+describe('Projects overview', () => {
+  it('groups projects with next tasks, contacts, counts and status filters', async () => {
     installProjectsSummaryBridge()
     renderWithProviders(
       <InspectorSheetProvider
@@ -129,22 +129,22 @@ describe('ProjectsSurface bento grid', () => {
     expect(await screen.findByRole('heading', { name: 'House' })).toBeDefined()
     expect(screen.queryByRole('heading', { name: 'Legacy Migration' })).toBeNull()
 
-    const houseCard = screen.getByRole('heading', { name: 'House' }).closest('article')
-    expect(houseCard).not.toBeNull()
-    const card = within(houseCard!)
+    const houseRow = screen.getByRole('heading', { name: 'House' }).closest('article')
+    expect(houseRow).not.toBeNull()
+    const row = within(houseRow!)
+    expect(screen.getByRole('heading', { name: /Updated (today|yesterday)/ })).toBeDefined()
 
-    expect(card.getByText('Renovation, utilities, and property upkeep.')).toBeDefined()
-    expect(card.getByText('1 active')).toBeDefined()
-    expect(card.getByText('1 waiting')).toBeDefined()
-    expect(card.getByText('2 recent')).toBeDefined()
-    expect(card.getByText('Confirm replacement Texas Gas autopay')).toBeDefined()
-    expect(card.getByText('2h ago')).toBeDefined()
-    expect(card.getByRole('button', { name: 'Inspect Ada Lovelace' })).toBeDefined()
-    expect(card.getByRole('button', { name: 'Inspect Grace Hopper' })).toBeDefined()
+    expect(row.getByText('Renovation, utilities, and property upkeep.')).toBeDefined()
+    expect(row.getByText('2 open')).toBeDefined()
+    expect(row.getByText('1 waiting')).toBeDefined()
+    expect(row.getByText(/2h ago · 2 recent interactions/)).toBeDefined()
+    expect(row.getByText('Confirm replacement Texas Gas autopay')).toBeDefined()
+    expect(row.getByRole('button', { name: 'Inspect Ada Lovelace' })).toBeDefined()
+    expect(row.getByRole('button', { name: 'Inspect Grace Hopper' })).toBeDefined()
 
-    // Clicking the Next Up strip opens the task in the inspector sheet.
+    // Clicking the next task opens the task in the inspector sheet.
     fireEvent.click(
-      card.getByRole('button', { name: 'Inspect next task: Confirm replacement Texas Gas autopay' }),
+      row.getByRole('button', { name: 'Inspect next task: Confirm replacement Texas Gas autopay' }),
     )
     expect(await screen.findByTestId('inspected-task')).toBeDefined()
     expect(screen.getByTestId('inspected-task').textContent).toBe('Task t-gas')
@@ -153,7 +153,7 @@ describe('ProjectsSurface bento grid', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close inspector' }))
     await waitFor(() => expect(screen.queryByTestId('inspected-task')).toBeNull())
 
-    fireEvent.click(card.getByLabelText('Inspect Ada Lovelace'))
+    fireEvent.click(row.getByLabelText('Inspect Ada Lovelace'))
     expect(await screen.findByTestId('inspected-person')).toBeDefined()
     expect(screen.getByTestId('inspected-person').textContent).toBe('Person p-1')
 
@@ -169,6 +169,13 @@ describe('ProjectsSurface bento grid', () => {
     fireEvent.click(screen.getByRole('button', { name: /All/, hidden: true }))
     expect(await screen.findByRole('heading', { name: 'House', hidden: true })).toBeDefined()
     expect(screen.getByRole('heading', { name: 'Legacy Migration', hidden: true })).toBeDefined()
+  })
+
+  it('opens the full project from its title', async () => {
+    installProjectsSummaryBridge()
+    renderWithProviders(<ProjectsSurface />)
+    fireEvent.click(await screen.findByRole('button', { name: 'House' }))
+    expect(window.location.pathname).toBe('/projects/pr-house')
   })
 
   it('opens the New project dialog from the header action', async () => {

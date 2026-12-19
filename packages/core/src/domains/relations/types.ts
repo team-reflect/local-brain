@@ -16,6 +16,8 @@ export interface LinkedRecord {
   id: string
   title: string
   subtitle: string | null
+  /** Channel for linked interactions, whose subtitle contains the date. */
+  interactionKind?: string
 }
 
 /**
@@ -31,4 +33,6 @@ export interface LinkedTask extends LinkedRecord {
   dueAt: string | null
   scheduledFor: string | null
   priority: number | null
+  /** Available on project task rows for the inline note preview. */
+  description?: string | null
 }

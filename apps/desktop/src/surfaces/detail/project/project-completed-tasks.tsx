@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import type { LinkedRecord, LinkedTask } from '@local-brain/core'
 import { TaskCompletionControl } from '../../../components/task-completion-control'
-import { ProjectUnlinkButton } from './project-section-card'
+import { ProjectUnlinkButton } from './project-unlink-button'
 
 /** Collapsible completed-tasks disclosure for Project Detail. */
 export function ProjectCompletedTasks({
@@ -19,12 +19,13 @@ export function ProjectCompletedTasks({
   onUnlink: (record: LinkedRecord) => void
 }): ReactNode {
   return (
-    <section aria-label="Completed tasks" className="rounded-xl border border-border/80 bg-card/60">
+    <section aria-label="Completed tasks" className="pt-2">
       <button
         type="button"
         aria-expanded={open}
         onClick={onToggle}
-        className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+        aria-label={`Completed tasks ${tasks.length}`}
+        className="inline-flex items-center gap-1.5 rounded py-1 text-left text-[13.5px] text-muted-foreground hover:text-primary"
       >
         <span className="inline-flex items-center gap-1.5">
           {open ? (
@@ -32,20 +33,20 @@ export function ProjectCompletedTasks({
           ) : (
             <ChevronRight aria-hidden className="size-3.5" />
           )}
-          <span>Completed tasks</span>
+          <span>Completed</span>
         </span>
-        <span className="rounded-full bg-secondary px-2 py-0.5 font-mono text-[11px] tabular-nums text-muted-foreground">
-          {tasks.length}
-        </span>
+        <span className="tabular-nums">{tasks.length}</span>
       </button>
       {open ? (
-        <ul className="divide-y divide-border/60 border-t border-border/70 p-1.5">
+        <ul className="divide-y divide-border/60">
           {tasks.map((task) => (
-            <li
-              key={task.id}
-              className="group flex min-h-8 items-center gap-2 rounded-lg px-2.5 py-0.5 transition-colors hover:bg-secondary/60"
-            >
-              <TaskCompletionControl id={task.id} title={task.title} status={task.status} />
+            <li key={task.id} className="group relative flex min-h-11 items-center gap-3 pr-12">
+              <TaskCompletionControl
+                id={task.id}
+                title={task.title}
+                status={task.status}
+                className="size-5"
+              />
               <button
                 type="button"
                 onClick={() => onOpenTask(task.id)}

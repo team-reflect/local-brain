@@ -129,10 +129,17 @@ describe('core domain actions (real SQLite round-trip)', () => {
 
   it('shows project tasks through the canonical task project_id', async () => {
     const projectId = await createProject({ name: 'Apollo' })
-    const taskId = await createTask({ title: 'Draft launch brief', projectId })
+    const taskId = await createTask({
+      title: 'Draft launch brief',
+      description: 'Gather notes',
+      projectId,
+    })
+    const interactionId = await createInteraction({ kind: 'email', title: 'Review' })
+    await db.insertInto('projectInteractions').values({ id: newId(), projectId, interactionId }).execute()
 
     const projectLinks = await getProjectLinks(projectId)
-    expect(projectLinks.tasks.map((task) => task.title)).toEqual(['Draft launch brief'])
+    expect(projectLinks.tasks).toMatchObject([{ title: 'Draft launch brief', description: 'Gather notes' }])
+    expect(projectLinks.interactions).toMatchObject([{ title: 'Review', interactionKind: 'email' }])
 
     const taskLinks = await getTaskLinks(taskId)
     expect(taskLinks.projects.map((project) => project.title)).toEqual(['Apollo'])

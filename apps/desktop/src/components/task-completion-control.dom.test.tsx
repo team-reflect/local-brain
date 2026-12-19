@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen } from '@testing-library/react'
 import type { LinkedTask, Task } from '@local-brain/core'
 import { selectNeedsAttentionTasks } from '../lib/task-utils'
-import { sortActiveProjectTasks } from '../surfaces/detail/project/project-active-tasks-card'
+import { sortActiveProjectTasks } from '../surfaces/detail/project/project-active-tasks'
 import { NeedsAttentionCard } from '../surfaces/today/needs-attention-card'
 import {
   deferredCompletionWrite,

@@ -14,6 +14,7 @@ interface RawRow {
   id: string
   title: string | null
   subtitle: string | null
+  interactionKind?: string
 }
 
 interface RawTaskRow {
@@ -24,6 +25,7 @@ interface RawTaskRow {
   dueAt: string | null
   scheduledFor: string | null
   priority: number | null
+  description?: string | null
 }
 
 function asLinks(kind: RecordKind, rows: readonly RawRow[]): LinkedRecord[] {
@@ -32,6 +34,7 @@ function asLinks(kind: RecordKind, rows: readonly RawRow[]): LinkedRecord[] {
     id: row.id,
     title: row.title ?? '(untitled)',
     subtitle: row.subtitle,
+    ...(row.interactionKind ? { interactionKind: row.interactionKind } : {}),
   }))
 }
 
@@ -46,6 +49,7 @@ function asTaskLinks(rows: readonly RawTaskRow[]): LinkedTask[] {
     dueAt: row.dueAt,
     scheduledFor: row.scheduledFor,
     priority: row.priority,
+    ...(row.description ? { description: row.description } : {}),
   }))
 }
 
@@ -145,7 +149,8 @@ async function linkedInteractions(
   recordId: string,
 ): Promise<LinkedRecord[]> {
   const rows = await sql<RawRow>`
-    select "interactions"."id" as "id", "interactions"."title" as "title", "interactions"."occurred_at" as "subtitle"
+    select "interactions"."id" as "id", "interactions"."title" as "title",
+           "interactions"."occurred_at" as "subtitle", "interactions"."kind" as "interactionKind"
     from "interactions"
     inner join ${sql.id(joinTable)} on ${sql.id(joinTable, 'interaction_id')} = "interactions"."id"
     where ${sql.id(joinTable, filterColumn)} = ${recordId}
@@ -233,6 +238,7 @@ export async function getProjectLinks(projectId: string): Promise<ProjectLinks> 
         'tasks.dueAt',
         'tasks.scheduledFor',
         'tasks.priority',
+        'tasks.description',
       ])
       .execute()
       .then(asTaskLinks),

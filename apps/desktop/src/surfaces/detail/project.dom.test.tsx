@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { InspectorSheetProvider, useInspector } from '../../components/inspector-sheet'
+import { ToolbarSlots } from '../../components/workspace-toolbar'
 import { ProjectDetail } from './project'
 import { installFakeBridge, renderWithProviders } from '../../test/utils'
 
@@ -40,9 +41,13 @@ const PAST_DATE = new Date(TODAY.getTime() - 3 * 24 * 60 * 60 * 1000).toISOStrin
 const FUTURE_DUE = new Date(TODAY.getTime() + 5 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
 const PAST_INTERACTION = new Date(TODAY.getTime() - 2 * 24 * 60 * 60 * 1000).toISOString()
 
-function installProjectBridge(overrides: Partial<ProjectRow> = {}): void {
+function installProjectBridge(overrides: Partial<ProjectRow> = {}, writes: string[] = []): void {
   const row = { ...projectRow, ...overrides }
   installFakeBridge({
+    respond: (command, args) => {
+      if (command === 'db_execute') writes.push(String(args['sql']))
+      return undefined
+    },
     query: (sql) => {
       if (sql.includes('from "projects"') && sql.includes('where "id" = ?')) {
         return [row]
@@ -87,6 +92,7 @@ function installProjectBridge(overrides: Partial<ProjectRow> = {}): void {
           {
             id: 't-due',
             title: 'Send deck',
+            description: 'Include updated numbers.\nCheck the appendix.',
             status: 'open',
             dueAt: FUTURE_DUE,
             scheduledFor: null,
@@ -102,6 +108,9 @@ function installProjectBridge(overrides: Partial<ProjectRow> = {}): void {
           },
         ]
       }
+      if (sql.includes('from "task_people"')) {
+        return [{ task_id: 't-due', person_id: 'p2', person_name: 'Samir Patel' }]
+      }
       if (sql.includes('from "people"') && sql.includes('inner join "project_people"')) {
         return [{ id: 'p1', title: 'Ada Lovelace', subtitle: 'advisor' }]
       }
@@ -114,7 +123,7 @@ function installProjectBridge(overrides: Partial<ProjectRow> = {}): void {
       if (sql.includes('from "interactions"') && sql.includes('inner join "project_interactions"')) {
         return [
           { id: 'i-future', title: '2027 Annual Review', subtitle: '2027-09-15T15:00:00.000Z' },
-          { id: 'i-past', title: 'Kickoff call', subtitle: PAST_INTERACTION },
+          { id: 'i-past', title: 'Kickoff call', subtitle: PAST_INTERACTION, interactionKind: 'call' },
         ]
       }
       if (sql.includes('from "memories"') && sql.includes('inner join "memory_links"')) {
@@ -139,15 +148,17 @@ function installProjectBridge(overrides: Partial<ProjectRow> = {}): void {
 }
 
 describe('ProjectDetail action-first 2-column workspace', () => {
-  it('hides empty metadata rows by default, renders populated chips, and shows active tasks sorted before collapsed completed tasks', async () => {
+  it('hides empty metadata rows by default, shows dates, and shows active tasks sorted before collapsed completed tasks', async () => {
     installProjectBridge({ target_date: '2026-12-31' })
     renderWithProviders(<ProjectDetail id="pr1" />)
 
     expect(await screen.findByRole('heading', { name: 'Launch' })).toBeDefined()
     expect(screen.getByText('Ship the first version')).toBeDefined()
 
-    // Populated Target chip is shown inline; empty Kind/Started/Completed dashes are hidden behind disclosure.
-    expect(screen.getByText('2026-12-31')).toBeDefined()
+    // Target date is shown inline; empty Kind/Started/Completed dashes are hidden behind disclosure.
+    expect(screen.getByText(/^Dec 31/).getAttribute('datetime')).toBe('2026-12-31')
+    expect(screen.getByRole('button', { name: 'Projects' })).toBeDefined()
+    expect(screen.getByRole('heading', { name: 'Open tasks 4' })).toBeDefined()
     expect(screen.queryByText('—')).toBeNull()
     expect(screen.getByRole('button', { name: 'Project details' })).toBeDefined()
 
@@ -159,6 +170,8 @@ describe('ProjectDetail action-first 2-column workspace', () => {
     expect(activeTaskTitles[0]).toContain('Confirm billing webhook')
     expect(activeTaskTitles[0]).toContain('Overdue')
     expect(activeTaskTitles[1]).toContain('Send deck')
+    expect(activeTaskTitles[1]).toContain('Include updated numbers.')
+    expect(activeTaskTitles[1]).not.toContain('Check the appendix.')
     expect(activeTaskTitles[2]).toContain('Polish onboarding copy')
     expect(activeTaskTitles[3]).toContain('Wait on legal review')
 
@@ -204,6 +217,11 @@ describe('ProjectDetail action-first 2-column workspace', () => {
     fireEvent.click((await screen.findByText('Send deck')).closest('button')!)
     expect((await screen.findByTestId('inspector-body')).textContent).toBe('task:t-due')
 
+    fireEvent.click(await screen.findByLabelText('Inspect assignee Samir Patel'))
+    await waitFor(() =>
+      expect(screen.getByTestId('inspector-body').textContent).toBe('person:p2'),
+    )
+
     fireEvent.click(screen.getByText('Ada Lovelace').closest('button')!)
     await waitFor(() =>
       expect(screen.getByTestId('inspector-body').textContent).toBe('person:p1'),
@@ -223,6 +241,45 @@ describe('ProjectDetail action-first 2-column workspace', () => {
     await waitFor(() =>
       expect(screen.getByTestId('inspector-body').textContent).toBe('interaction:i-past'),
     )
+  })
+
+  it('keeps historical links accessible without offering task creation on an archived project', async () => {
+    installProjectBridge({ archived_at: PAST_INTERACTION })
+    renderWithProviders(<ProjectDetail id="pr1" />)
+    expect(await screen.findByText('Archived')).toBeDefined()
+    expect(await screen.findByText('Kickoff call')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Add task' })).toBeNull()
+  })
+
+  it('offers task shortcuts and can unlink from the keyboard menu without archiving the task', async () => {
+    const writes: string[] = []
+    installProjectBridge({}, writes)
+    renderWithProviders(<ProjectDetail id="pr1" />)
+    const trigger = await screen.findByRole('button', { name: 'Actions for Send deck' })
+    trigger.focus()
+    fireEvent.keyDown(trigger, { key: 'Enter', code: 'Enter' })
+    expect(await screen.findByRole('menuitem', { name: 'Snooze +7d' })).toBeDefined()
+    expect(screen.getByRole('menuitem', { name: 'Mark waiting' })).toBeDefined()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Unlink from project' }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]).toContain('update "tasks" set "project_id"')
+    expect(writes[0]).not.toContain('archived_at')
+  })
+
+  it('returns from the project toolbar to the overview', async () => {
+    installProjectBridge()
+    const heading = document.createElement('div')
+    const actions = document.createElement('div')
+    renderWithProviders(
+      <ToolbarSlots.Provider value={{ heading, actions }}>
+        <ProjectDetail id="pr1" />
+      </ToolbarSlots.Provider>,
+    )
+    await within(heading).findByRole('heading', { name: 'Launch' })
+    expect(within(actions).getByRole('button', { name: 'Add task' })).toBeDefined()
+    expect(screen.queryByRole('heading', { name: 'Launch' })).toBeNull()
+    fireEvent.click(within(heading).getByRole('button', { name: 'Projects' }))
+    expect(window.location.pathname).toBe('/projects')
   })
 
   it('opens the project-scoped Add task dialog', async () => {
@@ -258,6 +315,7 @@ describe('ProjectDetail action-first 2-column workspace', () => {
     await screen.findByRole('heading', { name: 'Launch' })
     const layoutGrid = document.querySelector('[data-layout="inspector"]')
     expect(layoutGrid).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Projects' })).toBeNull()
     expect(layoutGrid?.className).not.toContain('lg:grid-cols-')
   })
 })

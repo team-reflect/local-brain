@@ -5,7 +5,6 @@ import {
   localDateString,
   type Project,
   type Task,
-  type TaskAssignee,
   type TaskStatus,
 } from '@local-brain/core'
 import { Alert } from '../components/alert'
@@ -36,7 +35,7 @@ import {
   useProjects,
   useSetTaskStatus,
   useSnoozeTask,
-  useTaskAssignees,
+  useAssigneesByTask,
   useTasks,
 } from '../lib/queries'
 import { errorMessage } from '../lib/utils'
@@ -157,16 +156,7 @@ function TasksSurfaceContent({ initialView }: { initialView?: TaskRouteView | un
       ].filter(({ rows }) => rows.length > 0)
     : [{ title: view === 'active' ? 'Active tasks' : GROUP_TITLE[view], rows: visibleTasks }]
 
-  const assignees = useTaskAssignees(visibleTasks.map((task) => task.id))
-  const assigneesByTask = useMemo(() => {
-    const map = new Map<string, TaskAssignee[]>()
-    for (const person of assignees.data ?? []) {
-      const matches = map.get(person.taskId)
-      if (matches) matches.push(person)
-      else map.set(person.taskId, [person])
-    }
-    return map
-  }, [assignees.data])
+  const assigneesByTask = useAssigneesByTask(visibleTasks.map((task) => task.id))
 
   const filter = (
     <TaskProjectFilter

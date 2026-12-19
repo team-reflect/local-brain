@@ -98,14 +98,14 @@ Network
       - documents
 
 Projects
-  - project table/board
+  - Active, All and Archived filters above a list grouped by last activity
+  - project rows with the next task, people and counts of open and waiting tasks
   - project detail
-    - overview
-    - tasks
-    - people and organizations
-    - interactions
-    - documents
-    - remembered decisions and risks
+    - project name and Add task in the toolbar
+    - status, dates and summary
+    - open tasks, completed disclosure, past activity and notes
+    - linked people, organizations, documents and remembered decisions
+    - one column in narrow windows and inspectors
 Chat
   - grounded chat
   - durable conversations and messages

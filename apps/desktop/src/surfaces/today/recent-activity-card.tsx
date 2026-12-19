@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Calendar, FileText, Mail, MessageSquare, Phone } from 'lucide-react'
+import { InteractionChannelIcon } from '../../components/interaction-channel-icon'
 import type { Interaction } from '@local-brain/core'
 import { InitialsAvatar } from '../../components/detail-fields'
 import { useActivityParticipants } from '../../lib/queries'
@@ -15,20 +15,6 @@ export interface RecentActivityCardProps {
   error: unknown
   onRetry: () => void
   onOpenInteraction: (id: string) => void
-}
-
-function InteractionChannelIcon({ kind }: { kind: string }): ReactNode {
-  const normalized = kind.toLowerCase()
-  const cls = 'size-3.5 shrink-0 text-muted-foreground'
-  if (normalized === 'email' || normalized === 'mail') return <Mail aria-hidden className={cls} />
-  if (normalized === 'event' || normalized === 'meeting' || normalized === 'calendar') {
-    return <Calendar aria-hidden className={cls} />
-  }
-  if (normalized === 'call' || normalized === 'phone') return <Phone aria-hidden className={cls} />
-  if (normalized === 'note' || normalized === 'document' || normalized === 'memo') {
-    return <FileText aria-hidden className={cls} />
-  }
-  return <MessageSquare aria-hidden className={cls} />
 }
 
 /** Recent past interactions card on the Today right-hand action rail. */

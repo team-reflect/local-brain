@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   activeDatabaseIdentity,
@@ -54,6 +55,7 @@ import {
   type NewTask,
   type RecordPreviewKind,
   type Task,
+  type TaskAssignee,
   type TaskPatch,
   type UpsertSelfProfileInput,
 } from '@local-brain/core'
@@ -294,13 +296,27 @@ export function useInteraction(id: string) {
   })
 }
 
-/** Fetch only the assignees in the visible waiting list, in one query. */
+/** Fetch only the assignees for the visible tasks, in one query. */
 export function useTaskAssignees(ids: readonly string[]) {
   return useQuery({
     queryKey: queryKeys.taskAssignees(ids),
     queryFn: () => listTaskAssignees(ids),
     enabled: ids.length > 0,
   })
+}
+
+/** Index assignees in one pass for both Tasks and project details. */
+export function useAssigneesByTask(ids: readonly string[]): ReadonlyMap<string, readonly TaskAssignee[]> {
+  const { data } = useTaskAssignees(ids)
+  return useMemo(() => {
+    const byTask = new Map<string, TaskAssignee[]>()
+    for (const person of data ?? []) {
+      const people = byTask.get(person.taskId)
+      if (people) people.push(person)
+      else byTask.set(person.taskId, [person])
+    }
+    return byTask
+  }, [data])
 }
 
 /** Fetch contact names for a batch of recent activity rows. */
