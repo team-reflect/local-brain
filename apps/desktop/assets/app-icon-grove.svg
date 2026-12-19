@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1600" viewBox="0 0 1000 1000">
+  <title>Local Brain · Grove</title>
+  <defs>
+    <linearGradient id="sky" x1=".74" y1="0" x2=".26" y2="1">
+      <stop offset="0" stop-color="#8e64ff"/>
+      <stop offset=".5" stop-color="#6336fa"/>
+      <stop offset="1" stop-color="#2d18ba"/>
+    </linearGradient>
+    <radialGradient id="pink">
+      <stop offset="0" stop-color="#fcaaff" stop-opacity=".91"/>
+      <stop offset="1" stop-color="#fcaaff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="blue">
+      <stop offset="0" stop-color="#214cff" stop-opacity=".7"/>
+      <stop offset="1" stop-color="#214cff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sun" x1=".3" y1="0" x2=".6" y2="1">
+      <stop offset="0" stop-color="#ffffe2"/>
+      <stop offset=".5" stop-color="#ffe077"/>
+      <stop offset="1" stop-color="#ffac3d"/>
+    </linearGradient>
+    <linearGradient id="back-hill" x1=".16" y1=".12" x2=".63" y2=".95">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset=".5" stop-color="#ddd9ff"/>
+      <stop offset="1" stop-color="#b3a4f7"/>
+    </linearGradient>
+    <linearGradient id="front-hill" x1=".65" y1=".3" x2=".25" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset=".5" stop-color="#fffefe"/>
+      <stop offset="1" stop-color="#ddd9ff"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1000" height="1000" fill="url(#sky)"/>
+  <circle cx="50" cy="-60" r="850" fill="url(#pink)"/>
+  <circle cx="950" cy="1120" r="750" fill="url(#blue)"/>
+
+  <path fill="none" stroke="#fff" stroke-width="46" stroke-linecap="round"
+        d="M500 884 V242
+           M500 727 C500 584 320 545 180 505
+           M500 727 C500 584 680 545 820 505
+           M500 548 C500 394 337 405 289 312
+           M500 548 C500 394 663 405 711 312"/>
+  <g fill="#fff">
+    <circle cx="180" cy="505" r="69"/>
+    <circle cx="820" cy="505" r="69"/>
+    <circle cx="289" cy="303" r="73"/>
+    <circle cx="711" cy="303" r="73"/>
+  </g>
+  <circle cx="500" cy="198" r="85" fill="url(#sun)"/>
+
+  <path fill="url(#back-hill)" d="M-5 632 C275 625 595 950 1005 950 V1010 H-5Z"/>
+  <path fill="url(#front-hill)" d="M1005 632 C665 632 450 920 -5 953 V1010 H1005Z"/>
+</svg>

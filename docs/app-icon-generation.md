@@ -47,7 +47,8 @@ The active icon pipeline is owned by the desktop app:
 ```text
 apps/desktop/
 +-- assets/
-|   +-- app-icon-source.png       # canonical full-bleed source artwork
+|   +-- app-icon-grove.svg        # editable Grove artwork
+|   +-- app-icon-source.png       # canonical full-bleed input for Tauri
 |   +-- app-icon-processed.png    # generated 1024px macOS preview/master
 |   +-- icon-concepts/            # optional concept explorations, not consumed
 +-- scripts/
@@ -66,9 +67,12 @@ The package script is:
 }
 ```
 
-Run it from the repository root:
+Run it from the repository root. If you edit [Grove](../apps/desktop/assets/app-icon-grove.svg),
+first export the vector with `rsvg-convert` from librsvg. The icon script reads
+the checked-in PNG, so normal builds need no SVG renderer.
 
 ```bash
+rsvg-convert apps/desktop/assets/app-icon-grove.svg -o apps/desktop/assets/app-icon-source.png
 pnpm --filter @local-brain/desktop icons
 ```
 
@@ -104,8 +108,7 @@ For Local Brain, a good source image usually has:
 - No baked rounded square, squircle, bevel, or Dock tile.
 - No drop shadow outside the artwork.
 - A central symbol that remains readable when scaled down.
-- A centered mark that occupies roughly two thirds of the square. Keep the folds,
-  channels, and edge highlights inside the central 65-70% of the canvas.
+- A centered mark with space between the outer nodes and the tile edges.
 - Enough calm background/negative space that Apple's renderer can add margin without
   crushing the main idea.
 
@@ -116,10 +119,10 @@ important subject matter if the source art places the mark too far left, right, 
 or bottom. For a bilateral mark, treat the two halves as one centered
 symbol with breathing room on every side.
 
-The selected **Aurora** design has two folded glass hemispheres on a deep royal
-blue field. A narrow vertical gap separates them. Each side runs from aqua and
-ultramarine at the top to violet and coral pink below. The open channels between
-folds keep the silhouette readable at Dock sizes.
+The selected **Grove** design has a white tree against a violet sky. Four white
+nodes and a golden sun sit at the tips of the branches. Two overlapping hills
+extend to the bottom corners. Keep the gaps between the branches open and the
+sun distinct at Dock size.
 
 ## What Not To Generate
 
@@ -149,32 +152,16 @@ for an existing icon pipeline, not a finished rounded macOS icon.
 
 Subject: <specific symbol direction>
 
-Fill the square to all four corners with deep royal blue. Center the mark and give
-it about two thirds of the width. Keep it readable at 32px. Use smooth colored
-glass with crisp edges and a few fine highlights. Leave out text, logos, frames,
-rounded corners, transparent margins, and drop shadows.
-```
-
-### Aurora variation
-
-For a variation, use the full-bleed source as the reference and preserve the
-following details.
-
-```text
-Keep the symmetrical top view, the slim straight gap between the two halves, and
-the open blue channels in each fold. Match the original proportions and scale.
-Use luminous aqua on the upper folds and ultramarine on their turned edges.
-Let the lower lobes glow coral pink with violet reflections. Give both sides
-the same color transitions and fine warm highlights. Keep the ground deep royal
-blue with a subtle pool of cobalt behind the symbol. Leave the center gap clear
-of nodes and bridges.
+Fill the square to all four corners. Use a white silhouette against a colorful
+background with soft gradients. Keep the mark centered and readable at 32px.
+Leave out text, frames, rounded corners, transparent margins, and drop shadows.
 ```
 
 ## Current Generation Pipeline
 
 The script is `apps/desktop/scripts/generate-icons.mjs`.
 
-Aurora's 1254 × 1254 PNG is the canonical source for Tauri. Icon Composer places
+Grove's 1600 × 1600 PNG is the canonical source for Tauri. Icon Composer places
 layers at their intrinsic size on a 1024-point canvas. The script resizes only
 the temporary macOS layer to 1024 × 1024 so the composition keeps its original
 proportions and margins.
@@ -257,9 +244,8 @@ LocalBrain.icon/
 
 The [generation script](../apps/desktop/scripts/generate-icons.mjs) writes
 `icon.json` with a solid royal blue backing, individual lighting, and specular
-highlights. Shadow opacity is zero and translucency is disabled. The source
-already contains the color and lighting of the glass folds. Icon Composer adds
-the rounded mask and rim.
+highlights. Shadow opacity is zero and translucency is disabled. The opaque
+artwork covers the backing. Icon Composer adds the rounded mask and rim.
 
 ### macOS Safe-Zone Sizes
 
@@ -420,7 +406,7 @@ file \
 Expected:
 
 ```text
-app-icon-source.png:    PNG image data, 1254 x 1254, 8-bit/color RGB, non-interlaced
+app-icon-source.png:    PNG image data, 1600 x 1600, 8-bit/color RGB, non-interlaced
 app-icon-processed.png: PNG image data, 1024 x 1024, 8-bit/color RGBA, non-interlaced
 icon.png:               PNG image data, 512 x 512, 8-bit/color RGBA, non-interlaced
 icon.icns:              Mac OS X icon, ... "ic12" type
@@ -539,6 +525,7 @@ Known behavior:
 For a selected production icon, commit:
 
 ```text
+apps/desktop/assets/app-icon-grove.svg
 apps/desktop/assets/app-icon-source.png
 apps/desktop/assets/app-icon-processed.png
 apps/desktop/src-tauri/icons/**
@@ -681,18 +668,14 @@ Fix:
 
 Likely causes:
 
-- crowded folds or narrow channels
+- crowded nodes or narrow gaps between branches
 - thin low-contrast edges
 - central mark too small
 - source art too dark
 - source art relies on tiny detail instead of silhouette
 
-Fix the prompt:
-
-- simplify the folds
-- widen the negative space between them
-- preserve the contrast between the aqua and coral highlights
-- keep the bilateral silhouette clear
+In Grove, keep the branches thick enough to see at 32px. Leave clear sky
+between the white nodes, the hills, and the sun.
 
 ### The Generated Icon Looks Too Similar To Another App
 
@@ -700,8 +683,7 @@ For this project, similarity to Reflect's graph-node family is acceptable when t
 user asks for that direction. Still, avoid direct copies:
 
 - Do not copy Reflect's exact white connected-node sphere.
-- Keep Local Brain in a darker, more bilateral, local-memory direction.
-- Keep the folded glass silhouette and open center gap.
+- Preserve Grove's branching silhouette and the gold sun above the white hills.
 
 ## Design Review Checklist
 
@@ -714,14 +696,13 @@ Before promoting a candidate:
 - Is the main mark centered?
 - Is the main mark small enough and centered enough to survive Icon Composer's
   rendering, rounded shape, and `.icns` resizing?
-- Do all important nodes, lobes, rings, bridge strokes, and glows stay inside the
-  central 65-70% safe zone?
+- Do all five nodes stay clear of the rounded mask?
 - For bilateral marks, are the two halves close enough together to read as one
   centered symbol instead of crowding the left and right edges?
 - Does the main mark leave enough calm full-bleed background area for Apple padding?
 - Does it look like Local Brain rather than generic AI?
 - Does it still feel good next to Reflect and other Dock icons?
-- Do the aqua and coral folds stand out against the royal blue background?
+- Do the white branches and gold sun stand out against the violet sky?
 - Does it have one memorable idea rather than several competing ideas?
 
 Before opening a PR:
