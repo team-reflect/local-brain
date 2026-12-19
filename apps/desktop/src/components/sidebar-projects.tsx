@@ -9,9 +9,8 @@ import { useRouter } from '../routing/router'
 import { ProjectCreateDialog } from './project-create-dialog'
 
 export interface SidebarProjectsProps {
-  activeSection: string
   route: Route
-  /** Map of project id to open-task count, rendered as a quiet right-aligned pill. */
+  /** Open task counts aligned with the Tasks row above. */
   openTaskCounts?: ReadonlyMap<string, number>
   /** Optional controlled expansion state (preserved when the parent hides the sidebar). */
   open?: boolean
@@ -20,7 +19,6 @@ export interface SidebarProjectsProps {
 }
 
 export function SidebarProjects({
-  activeSection,
   route,
   openTaskCounts,
   open: controlledOpen,
@@ -31,7 +29,9 @@ export function SidebarProjects({
   const [uncontrolledOpen, setUncontrolledOpen] = useState(true)
   const [createOpen, setCreateOpen] = useState(false)
   const open = controlledOpen ?? uncontrolledOpen
-  const active = activeSection === 'projects'
+  const projectId = route.kind === 'project' ? route.id : undefined
+  const hiddenProject = route.kind === 'project' &&
+    (!open || !projects.data?.some((project) => project.id === projectId))
   const ExpandIcon = open ? ChevronDown : ChevronRight
 
   function toggleOpen(): void {
@@ -47,16 +47,13 @@ export function SidebarProjects({
   }
 
   return (
-    <section aria-label="Projects" className="flex flex-col gap-1">
-      <div className="flex items-center px-1.5 text-muted-foreground">
+    <section aria-label="Projects" className="mt-4 flex flex-col gap-0.5">
+      <div className="lb-projects-heading">
         <button
           type="button"
           onClick={() => navigate({ kind: 'projects' })}
-          aria-current={route.kind === 'projects' ? 'page' : active ? 'location' : undefined}
-          className={cn(
-            'h-7 rounded-lg pl-1.5 text-[13px] font-semibold hover:text-foreground',
-            route.kind === 'projects' && 'text-primary',
-          )}
+          aria-current={route.kind === 'projects' ? 'page' : hiddenProject ? 'location' : undefined}
+          className="px-2.5 text-xs font-semibold"
         >
           Projects
         </button>
@@ -65,7 +62,7 @@ export function SidebarProjects({
           aria-label={open ? 'Collapse projects' : 'Expand projects'}
           aria-expanded={open}
           onClick={toggleOpen}
-          className="inline-flex size-6 shrink-0 cursor-default select-none items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground"
+          className="size-7"
         >
           <ExpandIcon className="size-3.5" />
         </button>
@@ -74,7 +71,7 @@ export function SidebarProjects({
           onClick={() => setCreateOpen(true)}
           aria-label="Create project"
           title="Create project"
-          className="ml-auto inline-flex size-7 shrink-0 cursor-default select-none items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground"
+          className="ml-auto size-7"
         >
           <Plus className="size-4" />
         </button>
@@ -83,10 +80,9 @@ export function SidebarProjects({
       {open ? (
         <div className="flex flex-col gap-0.5">
           {projects.isLoading ? (
-            <div className="px-2 py-1.5 text-xs text-muted-foreground">Loading projects</div>
+            <div className="px-2.5 py-1.5 text-xs text-muted-foreground">Loading projects</div>
           ) : null}
           {projects.data?.map((project) => {
-            const projectActive = route.kind === 'project' && route.id === project.id
             const color = getProjectColor(project.name)
             const openCount = openTaskCounts?.get(project.id) ?? 0
             return (
@@ -94,21 +90,18 @@ export function SidebarProjects({
                 key={project.id}
                 type="button"
                 onClick={() => openProject(project)}
-                aria-current={projectActive ? 'page' : undefined}
-                className={cn(
-                  'lb-nav-row lb-project-row',
-                  projectActive && 'lb-nav-active',
-                )}
+                aria-current={projectId === project.id ? 'page' : undefined}
+                className="lb-sidebar-row lb-project-row"
               >
                 <span
                   aria-hidden
-                  className={cn('mx-1.5 size-2 shrink-0 rounded-full', color.dot)}
+                  className={cn('size-2 justify-self-center rounded-full', color.dot)}
                 />
-                <span className="min-w-0 flex-1 truncate">{project.name}</span>
+                <span className="truncate">{project.name}</span>
                 {openCount > 0 ? (
                   <span
                     aria-label={`${openCount} open ${openCount === 1 ? 'task' : 'tasks'}`}
-                    className="text-[13px] font-normal text-muted-foreground tabular-nums"
+                    className="lb-sidebar-count"
                   >
                     {openCount}
                   </span>
@@ -117,7 +110,7 @@ export function SidebarProjects({
             )
           })}
           {!projects.isLoading && projects.data?.length === 0 ? (
-            <div className="px-2 py-1.5 text-xs text-muted-foreground">No projects yet</div>
+            <div className="px-2.5 py-1.5 text-xs text-muted-foreground">No projects yet</div>
           ) : null}
         </div>
       ) : null}

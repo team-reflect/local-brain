@@ -358,9 +358,11 @@
   --radius: .75rem;
   --hairline: 1px;
   --lb-ink-2: 218 16% 29%;
-  --lb-sidebar: 218 60% 96%;
+  --lb-sidebar: 220 14% 95%;
   --lb-sidebar-surface-bg: hsl(var(--lb-sidebar));
-  --lb-sidebar-divider: hsl(220 28% 16% / .08);
+  --lb-sidebar-divider: hsl(var(--foreground) / .12);
+  --lb-sidebar-hover: hsl(var(--foreground) / .06);
+  --lb-sidebar-selection: hsl(var(--primary) / .13);
   --lb-selection: hsl(0 0% 100% / .89);
   --lb-toolbar-face: hsl(0 0% 100% / .44);
   --lb-toolbar-edge: hsl(0 0% 100% / .94);
@@ -398,8 +400,9 @@
   --border: 220 10% 25%;
   --input: 220 10% 30%;
   --lb-ink-2: 220 26% 88%;
-  --lb-sidebar: 222 33% 14%;
-  --lb-sidebar-divider: hsl(220 30% 96% / .1);
+  --lb-sidebar: 222 9% 15%;
+  --lb-sidebar-hover: hsl(var(--foreground) / .08);
+  --lb-sidebar-selection: hsl(var(--primary) / .21);
   --lb-selection: hsl(0 0% 100% / .14);
   --lb-toolbar-face: hsl(0 0% 100% / .085);
   --lb-toolbar-edge: hsl(0 0% 100% / .32);
@@ -418,16 +421,27 @@
   :root { --hairline: .5px; }
 }
 
-/* Only the frame and floating overlays sample the native material. */
+/* WebKit can ignore both forms of a media query it doesn't recognize.
+   Start with the native Mac material and opt out on a positive match. */
+html[data-translucent='true'] .lb-window-rim {
+  --lb-sidebar-surface-bg: hsl(var(--lb-sidebar) / .2);
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  html[data-translucent='true'] .lb-window-rim {
+    --lb-sidebar-surface-bg: hsl(var(--lb-sidebar));
+  }
+}
+
 @media not (prefers-reduced-transparency: reduce) {
   html[data-translucent='true'] {
-    --lb-sidebar-surface-bg: linear-gradient(140deg, hsl(var(--lb-sidebar) / .78), hsl(var(--lb-sidebar) / .58));
     --lb-popover-surface-bg: hsl(var(--popover) / .89);
     --lb-popover-backdrop: blur(24px) saturate(150%);
   }
 }
 
 html[data-window-focused='false'] {
+  --lb-sidebar-selection: hsl(var(--foreground) / .1);
   --lb-selection: hsl(var(--foreground) / .06);
 }
 

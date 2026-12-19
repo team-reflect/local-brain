@@ -349,6 +349,22 @@ describe('AppShell', () => {
     expect(screen.getByRole('button', { name: 'Create project' })).toBeDefined()
   })
 
+  it('marks the project itself when visible and its section when collapsed', () => {
+    routerMocks.route = { kind: 'project', id: 'project-1' }
+    renderShell()
+
+    const nav = within(screen.getByRole('navigation', { name: 'Primary' }))
+    const projects = nav.getByRole('button', { name: 'Projects' })
+    expect(projects.getAttribute('aria-current')).toBeNull()
+    expect(nav.getByRole('button', { name: /House/ }).getAttribute('aria-current')).toBe('page')
+
+    fireEvent.click(nav.getByRole('button', { name: 'Collapse projects' }))
+    expect(projects.getAttribute('aria-current')).toBe('location')
+    fireEvent.click(nav.getByRole('button', { name: 'Expand projects' }))
+    expect(projects.getAttribute('aria-current')).toBeNull()
+    expect(nav.getByRole('button', { name: /House/ }).getAttribute('aria-current')).toBe('page')
+  })
+
   it('collapses and expands the sidebar via the toolbar button and persists to localStorage', () => {
     renderShell()
 

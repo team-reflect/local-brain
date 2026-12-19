@@ -64,16 +64,17 @@ sizes, interaction states and compact widths. Keep these files authoritative
 for color values.
 
 `ThemeProvider` stores the theme (System, Light or Dark) and window material
-(Translucent or Solid) and synchronizes both with Tauri. The translucent
-frame gets its background from the existing macOS `NSVisualEffectView`.
-Solid mode and Reduce Transparency use opaque surfaces. Floating overlays
-use backdrop blur. Toolbar groups and the active sidebar row use a fine rim
-and a shallow shadow. Keep the blue Add button flat with a white, unscaled
-plus so its edges stay crisp when pressed.
+(Translucent or Solid) and synchronizes both with Tauri. The sidebar and
+toolbar share the macOS `NSVisualEffectView` Sidebar material with a light
+neutral tint. Use the same material at launch and after appearance changes.
+Solid mode, Reduce Transparency and Increase Contrast use an opaque frame.
+Floating overlays use backdrop blur. Keep the blue Add button flat with a
+white, unscaled plus so its edges stay crisp when pressed.
 
 - Use `--primary` and `--primary-foreground` together for filled actions.
 - Use `--secondary` for search, input and segmented control backgrounds.
-- Use `--lb-selection` for the active sidebar row. Its glyph uses the accent.
+- Use `--lb-sidebar-selection` for the current row and `--lb-sidebar-hover`
+  for pointer feedback. Keep project colors visible in both states.
 - Use `--hairline` for frame edges and the inset divider above the brain picker.
   At 2× scale it occupies a single physical pixel.
 
@@ -123,12 +124,16 @@ Installed at startup via `installNativeChromeBehaviors()` in
 
 ## Layout and controls
 
-- The sidebar is 262–299 points wide on larger windows and 224 on smaller
+- The sidebar is 244–272 points wide on larger windows and 224 on smaller
   ones. The top row reserves the macOS window controls, followed by the
   sidebar toggle, a separate Settings button and a Back/Forward pair. These
-  controls remain mounted when the sidebar closes.
+  controls remain mounted when the sidebar closes. They share the sidebar's
+  immediate hover feedback.
 - The sidebar starts with Today, Ask, Tasks and Network. Projects has separate
-  buttons for navigation, disclosure and creation. Sync status has its own
+  buttons for navigation, disclosure and creation. The 34-point navigation
+  and footer rows share an 18-point icon column with the 30-point project
+  rows. Apply hover and selection immediately without moving the highlight
+  between rows. Sync status has its own
   row above the brain picker. The picker shows a 12-point swatch, one line of
   text and the menu chevrons. Match the 13-point sync label and use the
   brain's saved color.
@@ -142,8 +147,7 @@ Installed at startup via `installNativeChromeBehaviors()` in
   and scroll restoration, independent list scrolling, and the macOS drag area.
 - Use the standard `Button`, `Input`, `NativeSelect`, `Textarea` and Radix
   primitives. Keep a visible keyboard focus ring and a generous target for
-  icon-only actions. Motion should affect the selection background, leaving
-  text in place. Respect Reduce Motion throughout.
+  icon-only actions. Respect Reduce Motion throughout.
 
 ### Graph
 
