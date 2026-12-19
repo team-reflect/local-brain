@@ -228,3 +228,32 @@ export function listPersonAffiliations(personId: string): Promise<PersonAffiliat
     .orderBy('organizations.name', 'asc')
     .execute()
 }
+
+/** Minimal identity and role for directory grouping. */
+export type DirectoryAffiliation = Pick<PersonAffiliation, 'personId' | 'organizationId' | 'isCurrent' | 'title'> & {
+  organizationName: string
+  personName: string
+}
+
+/** Active directory records and their affiliations, primary current roles first. */
+export function listDirectoryAffiliations(): Promise<DirectoryAffiliation[]> {
+  return db
+    .selectFrom('affiliations')
+    .innerJoin('organizations', 'organizations.id', 'affiliations.organizationId')
+    .innerJoin('people', 'people.id', 'affiliations.personId')
+    .select([
+      'affiliations.personId',
+      'affiliations.organizationId',
+      'affiliations.isCurrent',
+      'affiliations.title',
+      'organizations.name as organizationName',
+      'people.fullName as personName',
+    ])
+    .where('people.archivedAt', 'is', null)
+    .where('organizations.archivedAt', 'is', null)
+    .orderBy('affiliations.isCurrent', 'desc')
+    .orderBy('affiliations.isPrimary', 'desc')
+    .orderBy('affiliations.startedOn', 'desc')
+    .orderBy('organizations.name')
+    .execute()
+}

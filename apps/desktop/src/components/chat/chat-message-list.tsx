@@ -1,6 +1,5 @@
 import { memo, useCallback, useMemo, type ReactNode } from 'react'
 import type { UIMessage } from 'ai'
-import { Sparkles } from 'lucide-react'
 import { asToolPart } from '../../lib/ai/ui-message-utils'
 import { useRouter } from '../../routing/router'
 import { useInspector } from '../inspector-sheet'
@@ -25,29 +24,22 @@ import {
 } from './chat-sources'
 import { ChatToolChip, type ToolApprovalResponse } from './chat-tool-chip'
 import { inspectorTargetForChatSource } from './chat-tool-sources'
+import { isWriteToolName } from './chat-write-tool-chip'
+import { toolNameFromPart } from './chat-tool-state'
 import { ChatUserAttachments } from './chat-user-attachments'
 
-/** Curated starter prompts displayed on a fresh Ask thread. */
-export const ASK_STARTER_PROMPTS: readonly string[] = [
-  "What's on my calendar this week?",
-  'Summarize my active projects',
-  'What am I waiting on?',
-  'Who have I been in touch with recently?',
-]
-
+/** Scrollable conversation with validated sources and approval-gated tool requests. */
 export function ChatMessageList({
   messages,
   streamingMessageId,
   showThinking,
-  disabled = false,
-  onSelectStarter,
+  createdAt,
   onToolApprovalResponse,
 }: {
   messages: UIMessage[]
   streamingMessageId: string | null
   showThinking: boolean
-  disabled?: boolean
-  onSelectStarter?: (prompt: string) => void
+  createdAt: string | undefined
   onToolApprovalResponse: (response: ToolApprovalResponse) => void | PromiseLike<void>
 }): ReactNode {
   const { navigate } = useRouter()
@@ -65,41 +57,18 @@ export function ChatMessageList({
     [navigate, openInspector],
   )
 
-  if (messages.length === 0 && !showThinking) {
-    return (
-      <div className="flex min-h-0 flex-1 items-center justify-center px-4">
-        <div className="mx-auto flex w-full max-w-2xl flex-col items-center text-center">
-          <div className="mb-3 inline-flex size-10 items-center justify-center rounded-xl border border-border/80 bg-card text-primary shadow-2xs">
-            <Sparkles aria-hidden className="size-4" />
-          </div>
-          <h1 className="text-lg font-semibold tracking-tight text-foreground">Ask your brain</h1>
-          <p className="mt-1.5 max-w-md text-xs leading-5 text-muted-foreground">
-            Grounded in your local emails, notes, calendar, tasks, and people. Any write action
-            asks for your approval first.
-          </p>
-          <div className="mt-6 grid w-full max-w-xl grid-cols-1 gap-2 sm:grid-cols-2">
-            {ASK_STARTER_PROMPTS.map((prompt) => (
-              <button
-                key={prompt}
-                type="button"
-                disabled={disabled}
-                onClick={() => onSelectStarter?.(prompt)}
-                className="lb-card-elevated flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-left text-xs font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-              >
-                <span className="line-clamp-2">{prompt}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-    )
-  }
-
+  const started = createdAt ? new Date(createdAt) : null
   return (
     <MessageScrollerProvider autoScroll defaultScrollPosition="end" scrollMargin={16}>
       <MessageScroller className="min-h-0 flex-1">
-        <MessageScrollerViewport aria-label="Chat messages" className="px-2 sm:px-4">
-          <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-6 pt-6 pb-8">
+        <MessageScrollerViewport aria-label="Chat messages" className="px-1">
+          <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-5 pt-6 pb-4 sm:px-4">
+            {started && Number.isFinite(started.getTime()) ? (
+              <time dateTime={createdAt} className="text-center text-[13px] font-medium text-muted-foreground">
+                {started.toDateString() === new Date().toDateString() ? 'Today' : started.toLocaleDateString()}
+                {`, ${started.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`}
+              </time>
+            ) : null}
             {messages.map((message) => (
               // The item's content-visibility paint containment clips at its
               // padding edge, cutting the copy button's focus ring where the
@@ -164,7 +133,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
           <ChatUserAttachments parts={message.parts} />
           {textParts.length > 0 ? (
             <Bubble variant="default">
-              <BubbleContent className="select-text rounded-[20px] rounded-br-md px-4 py-2.5 text-[15px] leading-6">
+              <BubbleContent className="lb-question select-text rounded-[20px] rounded-br-md px-4 py-2 text-base leading-6">
                 {textParts.map((part, index) => (
                   <span key={`${message.id}-text-${index}`} className="whitespace-pre-wrap">
                     {part.text}
@@ -178,11 +147,13 @@ const ChatMessageRow = memo(function ChatMessageRow({
     )
   }
 
+  // Keep pending actions and approvals in place. Settled read results follow the answer.
+  const hasAnswer = !isStreaming && replyMarkdown !== null
   return (
     <Message>
-      <MessageContent className="group/assistant-response">
-        <Bubble variant="muted" className="max-w-full">
-          <BubbleContent className="flex w-full max-w-full flex-col gap-2 rounded-[20px] rounded-bl-md px-4 py-2.5 text-[15px]">
+      <MessageContent className="group/assistant-response relative pr-9">
+        <Bubble variant="ghost" className="w-full">
+          <BubbleContent className="flex w-full max-w-full flex-col gap-2 text-base">
             {message.parts.map((part, index) => {
               if (part.type === 'text') {
                 return part.text ? (
@@ -207,7 +178,10 @@ const ChatMessageRow = memo(function ChatMessageRow({
               const toolPart = asToolPart(part)
               if (toolPart) {
                 return (
-                  <Marker key={`${message.id}-${index}`}>
+                  <Marker
+                    key={`${message.id}-${index}`}
+                    className={hasAnswer && toolPart.state === 'output-available' && !isWriteToolName(toolNameFromPart(toolPart)) ? 'lb-read-result order-last' : ''}
+                  >
                     <MarkerContent className="w-full">
                       <ChatToolChip
                         part={toolPart}
@@ -225,7 +199,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
           </BubbleContent>
         </Bubble>
         {replyMarkdown !== null ? (
-          <MessageFooter className="pointer-events-none -mt-1 opacity-0 transition-opacity duration-100 group-hover/assistant-response:pointer-events-auto group-hover/assistant-response:opacity-100 group-focus-within/assistant-response:pointer-events-auto group-focus-within/assistant-response:opacity-100">
+          <MessageFooter className="pointer-events-none absolute top-0 right-0 px-0 opacity-0 transition-opacity duration-100 group-hover/assistant-response:pointer-events-auto group-hover/assistant-response:opacity-100 group-focus-within/assistant-response:pointer-events-auto group-focus-within/assistant-response:opacity-100">
             <ChatCopyButton text={replyMarkdown} />
           </MessageFooter>
         ) : null}

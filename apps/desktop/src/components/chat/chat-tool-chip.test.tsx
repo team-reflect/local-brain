@@ -334,6 +334,8 @@ describe('ChatToolChip — get_calendar_events', () => {
       />,
     )
 
+    expect(screen.getByText('1:1 with Sarah')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: /1:1 with Sarah/ })).toBeNull()
     expect(screen.getByText('Checked calendar · 3 events · Apple Calendar')).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /Sarah Jones/ }))
     expect(onOpenSource).toHaveBeenCalledWith(

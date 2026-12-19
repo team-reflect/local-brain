@@ -2,6 +2,9 @@ import type { ReactNode } from 'react'
 import type { LinkedRecord } from '@local-brain/core'
 import { routeForRecord } from '../routing/route'
 import { useRouter } from '../routing/router'
+import { Building2, ChevronRight, FileText, Folder, MessagesSquare } from 'lucide-react'
+import { formatLastSeen } from '../lib/date-format'
+import { InitialsAvatar } from './detail-fields'
 import { Section } from './section'
 
 /** Trim ISO timestamps used as subtitles down to a calm date. */
@@ -21,11 +24,13 @@ function hint(subtitle: string | null): string | null {
  */
 export function LinkedRecords({
   title,
+  profile = false,
   records,
   onUnlink,
   onOpenRecord,
 }: {
   title: string
+  profile?: boolean
   records: LinkedRecord[]
   onUnlink?: (record: LinkedRecord) => void
   onOpenRecord?: (record: LinkedRecord) => void
@@ -38,10 +43,15 @@ export function LinkedRecords({
       <ul className="flex flex-col gap-0.5">
         {records.map((record) => {
           const route = routeForRecord(record.kind, record.id)
-          const subtitle = hint(record.subtitle)
+          const subtitle = profile && record.kind === 'interaction'
+            ? formatLastSeen(record.subtitle) ?? hint(record.subtitle)
+            : hint(record.subtitle)
+          const Icon = record.kind === 'project' ? Folder
+            : record.kind === 'organization' ? Building2
+            : record.kind === 'interaction' ? MessagesSquare : FileText
           const canOpen = onOpenRecord !== undefined || route !== null
           return (
-            <li key={`${record.kind}:${record.id}`} className="group flex min-w-0 items-center gap-1">
+            <li key={`${record.kind}:${record.id}`} className="lb-linked-row group flex min-w-0 items-center gap-1">
               <button
                 type="button"
                 disabled={!canOpen}
@@ -58,12 +68,20 @@ export function LinkedRecords({
                 }
                 className="flex min-w-0 flex-1 items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-sm enabled:hover:bg-secondary/60 disabled:cursor-default"
               >
+                {profile ? record.kind === 'person' ? (
+                  <InitialsAvatar filled name={record.title} className="size-[30px] text-[11px]" />
+                ) : (
+                  <span className="grid size-[30px] shrink-0 place-items-center rounded-full bg-secondary text-muted-foreground">
+                    <Icon aria-hidden size={16} />
+                  </span>
+                ) : null}
                 <span className="min-w-0 flex-1 truncate text-foreground">{record.title}</span>
                 {subtitle ? (
-                  <span className="tabular-nums shrink-0 font-mono text-[11px] text-muted-foreground">
+                  <span title={record.subtitle ?? undefined} className="max-w-[40%] truncate tabular-nums font-mono text-[11px] text-muted-foreground">
                     {subtitle}
                   </span>
                 ) : null}
+                {profile && canOpen ? <ChevronRight aria-hidden size={15} className="shrink-0 text-muted-foreground" /> : null}
               </button>
               {onUnlink ? (
                 <button

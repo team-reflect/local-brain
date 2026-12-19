@@ -20,6 +20,7 @@ interface RawTaskRow {
   id: string
   title: string
   status: string
+  projectName?: string | null
   dueAt: string | null
   scheduledFor: string | null
   priority: number | null
@@ -41,6 +42,7 @@ function asTaskLinks(rows: readonly RawTaskRow[]): LinkedTask[] {
     title: row.title,
     subtitle: row.status,
     status: row.status,
+    ...(row.projectName ? { projectName: row.projectName } : {}),
     dueAt: row.dueAt,
     scheduledFor: row.scheduledFor,
     priority: row.priority,
@@ -109,8 +111,10 @@ async function linkedTasks(
       "tasks"."status" as "status",
       "tasks"."due_at" as "dueAt",
       "tasks"."scheduled_for" as "scheduledFor",
-      "tasks"."priority" as "priority"
+      "tasks"."priority" as "priority",
+      "projects"."name" as "projectName"
     from "tasks"
+    left join "projects" on "projects"."id" = "tasks"."project_id" and "projects"."archived_at" is null
     inner join ${sql.id(joinTable)} on ${sql.id(joinTable, 'task_id')} = "tasks"."id"
     where ${sql.id(joinTable, filterColumn)} = ${recordId}
       and "tasks"."archived_at" is null

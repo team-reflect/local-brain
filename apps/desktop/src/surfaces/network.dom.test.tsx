@@ -172,20 +172,13 @@ describe('NetworkSurface', () => {
     expect(container.querySelector('[data-testid="network-list-layout"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="network-graph-layout"]')).toBeNull()
 
-    // Defaults to Closest (strength) sort in both UI toggle and SQL ordering.
-    const closestButton = screen.getByRole('button', { name: 'Closest' })
-    expect(closestButton.getAttribute('aria-pressed')).toBe('true')
+    const sort = screen.getByRole('combobox', { name: 'Sort people' }) as HTMLSelectElement
+    expect(sort.value).toBe('strength')
     expect(queries.some((sql) => sql.includes('relationship_strength'))).toBe(true)
-
-    // Shows 5-dot visual strength meter and hides noisy em-dash placeholders.
-    expect(screen.getByRole('img', { name: 'Relationship strength 5 of 5' })).toBeDefined()
     expect(screen.queryByText('—')).toBeNull()
-
-    // Switching sort updates active pressed state before opening inspector.
-    fireEvent.click(screen.getByRole('button', { name: 'A–Z' }))
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'A–Z' }).getAttribute('aria-pressed')).toBe('true')
-    })
+    fireEvent.change(sort, { target: { value: 'name' } })
+    await waitFor(() => expect(sort.value).toBe('name'))
+    await screen.findByText('Alice Vance')
 
     // Live quick-filter narrows the directory cleanly.
     const filterInput = screen.getByRole('textbox', { name: 'Filter people' })
@@ -193,8 +186,15 @@ describe('NetworkSurface', () => {
     expect(screen.getByText('Alice Vance')).toBeDefined()
     expect(screen.queryByText('Aadil Razvi')).toBeNull()
 
-    // Clicking a row opens the slide-over inspector without navigating away.
-    fireEvent.click(screen.getByText('Alice Vance'))
+    const row = screen.getByText('Alice Vance').closest('[role=row]')
+    if (!(row instanceof HTMLElement)) throw new Error('Missing virtual row')
+    fireEvent.keyDown(row, { key: 'Enter' })
+    expect(await screen.findByRole('img', { name: 'Relationship strength 5 of 5' })).toBeDefined()
+    fireEvent.click(within(screen.getByRole('region', { name: 'Selected record' })).getByRole('button', { name: 'People' }))
+    expect(document.activeElement).toBe(row)
+    expect(filterInput.getAttribute('value')).toBe('northwind')
+    fireEvent.click(row)
+    fireEvent.click(screen.getByRole('button', { name: 'Open inspector' }))
     expect(await screen.findByTestId('inspector-person')).toBeDefined()
     expect(screen.getByText('Person dossier p-alice')).toBeDefined()
   })
@@ -234,7 +234,7 @@ describe('NetworkSurface', () => {
       )
       const list = within(await screen.findByRole('table'))
       expect(list.getByText('Alice Vance').closest('[aria-current]')).toBeTruthy()
-      fireEvent.click(list.getByText('Aadil Razvi'))
+      fireEvent.keyDown(list.getByText('Alice Vance').closest('[role=row]')!, { key: 'ArrowDown' })
       expect(list.getByText('Aadil Razvi').closest('[aria-current]')).toBeTruthy()
       const preview = within(screen.getByRole('region', { name: 'Selected record' }))
       expect(await preview.findByRole('heading', { name: 'Aadil Razvi' })).toBeDefined()
@@ -246,9 +246,17 @@ describe('NetworkSurface', () => {
     }
   })
 
-  it('shows organization headlines, domain pills, quick filter, and opens inspector on row click', async () => {
+  it('filters organizations by domain and opens the selected profile and inspector', async () => {
     installFakeBridge({
-      query: (sql) => (sql.includes('from "organizations"') ? ORG_ROWS : []),
+      query: (sql) => {
+        if (sql.includes('from "affiliations"')) {
+          return [
+            { person_id: 'p1', organization_id: 'org-1', is_current: 1 },
+            { person_id: 'p1', organization_id: 'org-1', is_current: 0 },
+          ]
+        }
+        return sql.includes('from "organizations"') ? ORG_ROWS : []
+      },
     })
 
     renderWithProviders(
@@ -261,9 +269,9 @@ describe('NetworkSurface', () => {
       </InspectorSheetProvider>,
     )
 
-    expect(await screen.findByRole('columnheader', { name: 'Headline' })).toBeDefined()
-    expect(await screen.findByText('Local-first research studio')).toBeDefined()
+    expect(await screen.findByRole('columnheader', { name: 'Organizations' })).toBeDefined()
     expect(screen.getByText('northwind.example')).toBeDefined()
+    expect(await screen.findByText('1 person')).toBeDefined()
     expect(screen.queryByText('—')).toBeNull()
     expect(screen.queryByRole('columnheader', { name: 'Kind' })).toBeNull()
 
@@ -274,8 +282,10 @@ describe('NetworkSurface', () => {
     expect(screen.getByText('Northwind Labs')).toBeDefined()
     expect(screen.queryByText('Quiet Studio')).toBeNull()
 
-    // Row click opens inspector
     fireEvent.click(screen.getByText('Northwind Labs'))
+    const detail = within(screen.getByRole('region', { name: 'Selected record' }))
+    expect(await detail.findByText('Local-first research studio')).toBeDefined()
+    fireEvent.click(detail.getByRole('button', { name: 'Open inspector' }))
     expect(await screen.findByTestId('inspector-org')).toBeDefined()
     expect(screen.getByText('Org dossier org-1')).toBeDefined()
   })

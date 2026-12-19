@@ -19,6 +19,7 @@ export interface TaskListItem {
 }
 
 interface TaskListProps<T extends TaskListItem> {
+  showProjectLabel?: boolean
   tasks: readonly T[]
   completingIds?: ReadonlySet<string> | undefined
   completingStatuses?: ReadonlyMap<string, string> | undefined
@@ -110,6 +111,7 @@ export function ProjectDotSlot({
 /** Compact actionable task rows shared by Today and linked-record sections. */
 export function TaskList<T extends TaskListItem>({
   tasks,
+  showProjectLabel = false,
   completingIds,
   completingStatuses,
   exitOnComplete = false,
@@ -132,6 +134,7 @@ export function TaskList<T extends TaskListItem>({
             data-completing={isCompleting ? 'true' : undefined}
             className={cn(
               'group flex min-h-8 items-center gap-2 rounded-md px-2.5 transition-colors hover:bg-secondary/60',
+              showProjectLabel && 'min-h-12 px-0',
               isCompleting && (exitOnComplete ? 'lb-row-completing-exit' : 'lb-row-completing-wash'),
             )}
           >
@@ -152,8 +155,8 @@ export function TaskList<T extends TaskListItem>({
               }}
               className="flex min-w-0 flex-1 items-center justify-between gap-3 py-1.5 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
             >
-              <span className="flex min-w-0 items-center gap-2">
-                <ProjectDotSlot projectName={task.projectName} reserveSlot={hasAnyProject} />
+              <span className={cn('flex min-w-0', showProjectLabel ? 'flex-col gap-0.5' : 'items-center gap-2')}>
+                {!showProjectLabel ? <ProjectDotSlot projectName={task.projectName} reserveSlot={hasAnyProject} /> : null}
                 <span
                   data-completed={completed ? 'true' : 'false'}
                   className={cn(
@@ -163,6 +166,12 @@ export function TaskList<T extends TaskListItem>({
                 >
                   {task.title}
                 </span>
+                {showProjectLabel && task.projectName ? (
+                  <span className="flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground">
+                    <ProjectDotSlot projectName={task.projectName} reserveSlot />
+                    <span className="truncate">{task.projectName}</span>
+                  </span>
+                ) : null}
               </span>
               <TaskMetadata
                 task={task}

@@ -1,79 +1,51 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import { TaskRowsTable, type TaskRowsTableProps } from './task-rows-table'
 
-/** Collapsible or static grouped card wrapping a {@link TaskRowsTable}. */
+/** A collapsible group with an inset list and a live count excluding exiting rows. */
 export function TaskBucketSection({
   title,
-  tone = 'default',
-  collapsible = false,
-  expanded = true,
-  onToggleExpanded,
+  overdue = false,
   headerAction,
+  children,
   ...tableProps
 }: TaskRowsTableProps & {
   title: string
-  tone?: 'default' | 'danger'
-  collapsible?: boolean
-  expanded?: boolean
-  onToggleExpanded?: () => void
+  overdue?: boolean
   headerAction?: ReactNode
+  children?: ReactNode
 }): ReactNode {
-  const badgeCount =
-    tableProps.exitOnComplete && tableProps.completingIds && tableProps.completingIds.size > 0
+  const [expanded, setExpanded] = useState(true)
+  const count =
+    tableProps.exitOnComplete && tableProps.completingIds?.size
       ? tableProps.tasks.filter((task) => !tableProps.completingIds?.has(task.id)).length
       : tableProps.tasks.length
+  const Chevron = expanded ? ChevronDown : ChevronRight
 
   return (
-    <section
-      aria-label={title}
-      className={cn(
-        'shrink-0',
-        tone === 'danger' && 'overflow-hidden rounded-2xl border border-destructive/25',
-      )}
-    >
-      <div
-        className={cn(
-          'flex items-center justify-between gap-2 py-2',
-          tone === 'danger'
-            ? 'border-b border-destructive/20 bg-destructive/5 px-3'
-            : 'px-1',
-          !expanded && 'border-b-0',
-        )}
-      >
-        {collapsible && onToggleExpanded ? (
-          <h2
-            className={cn(
-              'text-sm font-semibold tracking-tight',
-              tone === 'danger' ? 'text-destructive' : 'text-foreground',
-            )}
+    <section aria-label={title} className="shrink-0">
+      <div className="mb-1 flex min-h-[34px] flex-wrap items-center justify-between gap-2">
+        <h2 className={cn('text-xl font-semibold tracking-tight', overdue && 'text-destructive')}>
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((value) => !value)}
+            className="flex min-h-8 items-center gap-2 rounded-lg text-left focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <button
-              type="button"
-              aria-expanded={expanded}
-              onClick={onToggleExpanded}
-              className="flex items-center gap-1.5 text-left"
-            >
-              {expanded ? (
-                <ChevronDown aria-hidden className="size-3.5 text-muted-foreground" />
-              ) : (
-                <ChevronRight aria-hidden className="size-3.5 text-muted-foreground" />
-              )}
-              <span>{title}</span>
-            </button>
-          </h2>
-        ) : (
-          <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold tracking-tight text-foreground">{title}</h2>
-            <span className="tabular-nums rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
-              {badgeCount}
-            </span>
-          </div>
-        )}
+            {title}
+            <span className="lb-tabular text-[17px] font-normal text-muted-foreground">{count}</span>
+            <Chevron aria-hidden className="size-3.5 text-muted-foreground" />
+          </button>
+        </h2>
         {headerAction}
       </div>
-      {expanded ? <TaskRowsTable {...tableProps} /> : null}
+      {expanded ? (
+        <>
+          {children}
+          <TaskRowsTable {...tableProps} />
+        </>
+      ) : null}
     </section>
   )
 }

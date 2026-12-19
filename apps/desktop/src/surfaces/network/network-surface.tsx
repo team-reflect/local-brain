@@ -80,7 +80,7 @@ export function NetworkSurface({
 
         {tab === 'graph' ? (
           <div
-            className="relative h-full min-h-0 flex-1 overflow-hidden"
+            className="relative -mx-[var(--gutter)] -my-6 h-full min-h-0 flex-1 overflow-hidden"
             data-testid="network-graph-layout"
           >
             <GraphSurface showHeader={false} className="max-w-none" />

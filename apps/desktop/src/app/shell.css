@@ -276,7 +276,13 @@ html[data-window-focused='false'] .lb-sidebar-row[aria-current] > svg {
   .lb-search-trigger :is(span, kbd) { display: none; }
 }
 
+.lb-monogram {
+  background-image: linear-gradient(165deg, #fff2, #0713294d 82%);
+  color: white;
+  box-shadow: inset 0 1px 1px #fff3;
+}
 .lb-workspace .lb-compose-field {
+  box-shadow: 0 4px 14px hsl(var(--foreground) / .035), 0 1px 3px hsl(var(--foreground) / .04);
   background-color: var(--lb-field);
   border: 1px solid hsl(var(--foreground) / .13);
 }
@@ -374,20 +380,47 @@ html[data-window-focused='false'] .lb-sidebar-row[aria-current] > svg {
   }
 }
 
+/* Keep provenance in the accessibility tree when the sources speak for themselves. */
+.lb-read-result .lb-tool-summary:has(+ .lb-tool-sources) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.lb-workspace [data-slot='bubble'] .lb-question,
+.lb-compose-field button[type='submit']:enabled {
+  background-color: var(--lb-add);
+  color: white;
+}
+
+/* Keep dates still while the task shortcuts replace the secondary label. */
+.lb-task-rows th { padding: 0; }
+.lb-task-rows td { height: 63px; }
+.lb-task-rows tbody tr + tr td:not(:first-child) {
+  border-top: var(--hairline) solid hsl(var(--border) / .75);
+}
+.lb-task-people { width: 250px; }
+.lb-task-person { width: 155px; }
+.lb-task-rows tr:is(:hover, :focus-within) .lb-task-person > :last-child { opacity: 0; }
+.lb-task-rows tr:has(.lb-task-person:focus-visible) .lb-task-actions { opacity: 0; pointer-events: none; }
+.lb-task-rows tr .lb-task-person:focus-visible > :last-child { opacity: 1; }
+@container (max-width: 810px) {
+  .lb-task-people { width: 136px; }
+  .lb-task-person { width: 32px; }
+  .lb-task-person > :last-child { display: none; }
+  .lb-task-actions { right: 36px; }
+  .lb-task-rows tr:is(:hover, :focus-within) .lb-row-status { opacity: 0; }
+}
+
 /* The list and record share the pane on wide windows. Lists stay virtualized. */
 .lb-directory {
   margin: -24px calc(-1 * var(--gutter));
 }
 
-.lb-directory > :first-child {
-  min-width: 270px;
-  padding: 18px 12px 0;
-  border-right: var(--hairline) solid hsl(var(--border));
-  background: hsl(var(--secondary) / .5);
-}
-
 .lb-directory [role='table'] {
   border: none;
+  box-shadow: none;
   background: transparent;
 }
 
@@ -406,9 +439,67 @@ html[data-window-focused='false'] .lb-sidebar-row[aria-current] > svg {
   outline-offset: -2px;
 }
 
-.lb-directory [aria-rowindex]:has([aria-current]) { background: var(--lb-selection); }
-.lb-directory [role='cell'] { padding: 10px; }
+.lb-directory [aria-rowindex]:has([aria-current]) {
+  background: var(--lb-add);
+  color: white;
+}
+.lb-directory [aria-current] .text-muted-foreground { color: rgb(255 255 255 / .9); }
+.lb-directory [role='cell'] { display: grid; align-items: center; height: 65px; padding: 0 12px; }
+.lb-directory [aria-rowindex]:not(:has([aria-current])) + [aria-rowindex]:not(:has([aria-current]))::before {
+  content: '';
+  position: absolute;
+  inset: 0 12px auto 62px;
+  height: var(--hairline);
+  background: hsl(var(--border) / .7);
+}
+
+.lb-dossier > section > div > h2 { font-size: 18px; }
+.lb-dossier .lb-linked-row { position: relative; gap: 0; }
+.lb-dossier .lb-linked-row + .lb-linked-row::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 42px;
+  height: var(--hairline);
+  background: hsl(var(--border) / .7);
+}
+.lb-dossier .lb-linked-row > button:first-child { padding: 7px 0; font-size: 15px; }
+.lb-dossier .lb-linked-row > button:last-child:not(:first-child) {
+  position: absolute;
+  right: 0;
+  background: hsl(var(--background));
+}
+.lb-dossier .font-mono { font-family: inherit; font-size: 13px; }
 
 @media (prefers-reduced-motion: reduce) {
   .lb-shell, .lb-toolbar-action { transition: none; }
+}
+
+.lb-graph {
+  background-image: radial-gradient(hsl(var(--foreground) / .12) .65px, transparent .8px);
+  background-size: 19px 19px;
+  background-position: center;
+}
+
+.lb-graph .lb-graph-tool {
+  background-color: hsl(var(--background) / .86);
+  border: 1px solid hsl(var(--foreground) / .14);
+  box-shadow: 0 3px 12px hsl(var(--foreground) / .045);
+  backdrop-filter: blur(16px) saturate(1.5);
+}
+.lb-graph-tool > button {
+  display: grid;
+  min-width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 100px;
+}
+.lb-graph-tool > button:hover { background-color: hsl(var(--foreground) / .07); }
+.lb-graph .lb-graph-tool:focus-visible { outline: 2px solid hsl(var(--ring)); }
+
+@container (max-width: 690px) {
+  .lb-graph-meta { bottom: 72px; max-width: calc(100% - 40px); }
+}
+@container (max-width: 360px) {
+  .lb-graph-count { bottom: 70px; }
+  .lb-graph-meta { bottom: 96px; }
 }

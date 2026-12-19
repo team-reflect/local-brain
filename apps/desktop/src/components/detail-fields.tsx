@@ -6,7 +6,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { Check, ChevronDown, ChevronRight, Copy } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Copy, type LucideIcon } from 'lucide-react'
 import { getProjectColor } from '../lib/project-colors'
 import { cn } from '../lib/utils'
 
@@ -106,6 +106,8 @@ export function DetailFields({
 export interface CopyChipProps {
   /** Text copied to the clipboard when clicked. */
   value: string
+  /** Use a leading contact glyph for an inline profile action. */
+  icon?: LucideIcon
   /** Optional visible label (defaults to `value`). */
   label?: string
   /** Optional extra classes. */
@@ -113,7 +115,7 @@ export interface CopyChipProps {
 }
 
 /** Compact click-to-copy pill for emails, phones, handles, and identifiers. */
-export function CopyChip({ value, label, className }: CopyChipProps): ReactNode {
+export function CopyChip({ value, label, icon: Icon, className }: CopyChipProps): ReactNode {
   const [copied, setCopied] = useState(false)
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -141,14 +143,17 @@ export function CopyChip({ value, label, className }: CopyChipProps): ReactNode 
       title={copied ? 'Copied' : `Copy ${value}`}
       aria-label={copied ? `Copied ${label ?? value}` : `Copy ${label ?? value}`}
       className={cn(
-        'inline-flex max-w-full items-center gap-1.5 rounded-md border border-border/80 bg-secondary/60 px-2 py-0.5 text-xs text-foreground transition-colors hover:bg-secondary',
+        Icon
+          ? 'inline-flex max-w-full items-center gap-1.5 rounded text-sm text-primary hover:underline'
+          : 'inline-flex max-w-full items-center gap-1.5 rounded-md border border-border/80 bg-secondary/60 px-2 py-0.5 text-xs text-foreground transition-colors hover:bg-secondary',
         className,
       )}
     >
-      <span className="truncate font-mono text-[11px]">{label ?? value}</span>
+      {Icon && !copied ? <Icon aria-hidden size={15} className="shrink-0" /> : null}
+      <span className={Icon ? 'truncate' : 'truncate font-mono text-[11px]'}>{label ?? value}</span>
       {copied ? (
         <Check aria-hidden className="size-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
-      ) : (
+      ) : Icon ? null : (
         <Copy aria-hidden className="size-3 shrink-0 text-muted-foreground" />
       )}
     </button>
@@ -167,6 +172,8 @@ export interface InitialsAvatarProps {
   name: string
   /** Avatar diameter preset. */
   size?: keyof typeof AVATAR_SIZE
+  /** A filled contact monogram for directory and task rows. */
+  filled?: boolean
   /** Optional override for the color classes (defaults to deterministic tinted palette). */
   colorClassName?: string
   /** Optional extra classes. */
@@ -177,6 +184,7 @@ export interface InitialsAvatarProps {
 export function InitialsAvatar({
   name,
   size = 'md',
+  filled = false,
   colorClassName,
   className,
 }: InitialsAvatarProps): ReactNode {
@@ -189,16 +197,18 @@ export function InitialsAvatar({
       className={cn(
         'inline-flex shrink-0 items-center justify-center rounded-full font-semibold tracking-tight select-none',
         AVATAR_SIZE[size],
-        colorClassName ?? palette.badge,
+        filled ? 'lb-monogram' : colorClassName ?? palette.badge,
         className,
       )}
+      style={filled ? { backgroundColor: palette.hex } : undefined}
     >
       {initials}
     </span>
   )
 }
 
-function extractInitials(name: string): string {
+/** Monogram shared by directory rows and graph nodes. */
+export function extractInitials(name: string): string {
   const words = name
     .trim()
     .split(/\s+/)

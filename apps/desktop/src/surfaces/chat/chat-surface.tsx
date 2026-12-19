@@ -1,4 +1,6 @@
 import type { DragEvent, FormEvent, ReactNode } from 'react'
+import groveIcon from '../../../assets/app-icon-grove.svg'
+import { ChatStarters } from '../../components/chat/chat-starters'
 import { Alert } from '../../components/alert'
 import { Button } from '../../components/button'
 import { ChatComposer } from '../../components/chat/chat-composer'
@@ -84,6 +86,7 @@ export function ChatSurface({
   )
   const openAiSettings = (): void => navigate({ kind: 'settings', section: 'ai-providers' })
 
+  const fresh = !waitingForHydration && !displayedMessages.length && !showThinking && providerSetupState === 'ready'
   let chatContent: ReactNode
   if (providerSetupState === 'loading' && !hasSavedHistory) {
     chatContent = (
@@ -107,14 +110,18 @@ export function ChatSurface({
           <div className="flex min-h-0 flex-1 items-center justify-center">
             <Loading />
           </div>
+        ) : fresh ? (
+          <div className="mb-6 flex flex-col items-center gap-3.5">
+            <img src={groveIcon} className="size-16 rounded-[23%] shadow-md" alt="" />
+            <h1 className="text-[27px] leading-tight font-semibold tracking-[-.036em]">Ask your brain</h1>
+          </div>
         ) : (
           <ChatMessageList
             key={chatId}
             messages={displayedMessages}
             streamingMessageId={streamingMessageId}
             showThinking={showThinking}
-            disabled={composerPending || providerSetupState !== 'ready'}
-            onSelectStarter={(prompt) => void submitText(prompt)}
+            createdAt={conversations.find((item) => item.id === activeConversationId)?.createdAt}
             onToolApprovalResponse={handleToolApprovalResponse}
           />
         )}
@@ -124,7 +131,7 @@ export function ChatSurface({
           </Alert>
         ) : null}
         {providerSetupState === 'ready' ? (
-          <ChatComposerBar />
+          <ChatComposerBar followUp={!fresh} />
         ) : providerSetupState === 'loading' ? null : (
           <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-xs text-muted-foreground">
             <span>
@@ -137,6 +144,7 @@ export function ChatSurface({
             </Button>
           </div>
         )}
+        {fresh ? <ChatStarters disabled={composerPending} onSelect={(prompt) => void submitText(prompt)} /> : null}
       </>
     )
   }
@@ -157,12 +165,16 @@ export function ChatSurface({
         onRename={renameConversation}
         onDelete={deleteConversation}
       />
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">{chatContent}</div>
+      <div className={fresh
+        ? 'mx-auto flex min-h-0 w-full flex-1 flex-col overflow-y-auto px-1 py-2'
+        : 'flex min-h-0 min-w-0 flex-1 flex-col'}>
+        <div className={fresh ? 'm-auto w-full max-w-[590px] py-1' : 'contents'}>{chatContent}</div>
+      </div>
     </div>
   )
 }
 
-function ChatComposerBar(): ReactNode {
+function ChatComposerBar({ followUp }: { followUp: boolean }): ReactNode {
   const draft = useChatDraft()
   const attachments = useChatAttachments()
   const { modelOptions, selectedModelValue } = useChatModel()
@@ -184,6 +196,7 @@ function ChatComposerBar(): ReactNode {
   return (
     <ChatComposer
       draft={draft}
+      followUp={followUp}
       modelOptions={modelOptions}
       pending={composerPending}
       streaming={pending}

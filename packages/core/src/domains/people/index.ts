@@ -3,6 +3,8 @@ export {
   getPerson,
   getSelf,
   listPersonAffiliations,
+  listDirectoryAffiliations,
+  type DirectoryAffiliation,
   listPersonEmails,
   listPersonPhones,
   type Person,

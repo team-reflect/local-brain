@@ -26,6 +26,7 @@ export interface LinkedRecord {
  */
 export interface LinkedTask extends LinkedRecord {
   kind: 'task'
+  projectName?: string | null
   status: string
   dueAt: string | null
   scheduledFor: string | null

@@ -7,7 +7,7 @@ import { setModelProvider, type CliAiDetection } from '@local-brain/core'
 import { ChatSurface } from './chat'
 import { CitationList } from '../components/citation-list'
 import { CHAT_COMPOSER_PLACEHOLDER } from '../components/chat/chat-composer'
-import { ASK_STARTER_PROMPTS } from '../components/chat/chat-message-list'
+import { ASK_STARTER_PROMPTS } from '../components/chat/chat-starters'
 import { ASK_QUERY_EVENT } from '../components/command-palette'
 import { InspectorSheetProvider } from '../components/inspector-sheet'
 import { CHAT_IDLE_CUTOFF_MS } from '../providers/chat-session'
@@ -572,6 +572,7 @@ describe('ChatSurface', () => {
     const approvals = screen.getAllByText('Create task')
     expect(approvals).toHaveLength(2)
     const content = approvals[0]?.closest('[data-slot="bubble-content"]')
+    expect(screen.getByLabelText('Chat message').getAttribute('placeholder')).toBe('Ask a follow-up…')
     expect(content).not.toBeNull()
     expect(approvals[1]?.closest('[data-slot="bubble-content"]')).toBe(content)
     expect(content?.classList.contains('flex')).toBe(true)
@@ -1004,11 +1005,11 @@ describe('ChatSurface', () => {
     )
   })
 
-  it('shows smart recall starter chips on a fresh thread and submits on click', async () => {
+  it('shows starter questions on a fresh thread and submits on click', async () => {
     await renderReadyChat()
 
     expect(screen.getByText('Ask your brain')).not.toBeNull()
-    for (const prompt of ASK_STARTER_PROMPTS) {
+    for (const { prompt } of ASK_STARTER_PROMPTS) {
       expect(screen.getByRole('button', { name: prompt })).not.toBeNull()
     }
 

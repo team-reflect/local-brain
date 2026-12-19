@@ -8,6 +8,7 @@ import {
   Paperclip,
   User,
 } from 'lucide-react'
+import { ChatCalendarResult, singleCalendarEvent } from './chat-calendar-result'
 import { useInspector, type InspectorTarget } from '../inspector-sheet'
 import {
   chatSourceDateLabel,
@@ -62,9 +63,9 @@ function SourcePill({
   const metadata = [chatSourceTypeLabel(source.recordType), date].filter(Boolean).join(' · ')
   const content = (
     <>
-      <Icon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-      <span className="max-w-[220px] truncate font-medium text-foreground">{title}</span>
-      <span className="tabular-nums shrink-0 font-mono text-[10px] text-muted-foreground">
+      <Icon aria-hidden className="size-[15px] shrink-0" />
+      <span className="max-w-[220px] truncate font-medium">{title}</span>
+      <span className="sr-only">
         {source.available ? metadata : 'Unavailable'}
       </span>
     </>
@@ -75,7 +76,8 @@ function SourcePill({
       {onActivate ? (
         <button
           type="button"
-          className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/80 bg-card px-2.5 py-1 text-left text-xs transition-colors hover:border-primary/40 hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          title={metadata}
+          className="inline-flex min-h-[30px] max-w-full items-center gap-1.5 rounded-full border border-border px-3 py-1 text-left text-[13px] text-primary transition-colors hover:border-primary/40 hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           onClick={() => onActivate(source)}
         >
           {content}
@@ -98,8 +100,11 @@ export function ChatToolSources({
   onOpenSource?: (source: ChatSource) => void
 }): ReactNode {
   const { openInspector } = useInspector()
-  const sources = chatSourcesFromToolPart(part)
-  if (sources.length === 0) return null
+  const event = singleCalendarEvent(part)
+  const records = chatSourcesFromToolPart(part)
+  const stored = event && records.find((item) => item.recordType === 'interaction')
+  const sources = records.filter((item) => item !== stored)
+  if (sources.length === 0 && !event) return null
   const visible = sources.slice(0, 4)
   const remaining = sources.slice(4)
 
@@ -112,9 +117,11 @@ export function ChatToolSources({
     return () => openInspector(target)
   }
 
+  const open = stored && resolveHandler(stored)
   return (
-    <div className="mt-1.5 ml-[18px] max-w-2xl border-l border-primary/25 pl-2.5 text-xs">
-      <ul className="flex flex-wrap gap-1.5">
+    <div className="lb-tool-sources mt-1.5 grid max-w-full gap-1.5 text-xs">
+      {event ? <ChatCalendarResult event={event} open={open && stored ? () => open(stored) : null} /> : null}
+      {visible.length > 0 ? <ul className="flex flex-wrap gap-1.5">
         {visible.map((source) => (
           <SourcePill
             key={source.recordRef}
@@ -122,7 +129,7 @@ export function ChatToolSources({
             onActivate={resolveHandler(source)}
           />
         ))}
-      </ul>
+      </ul> : null}
       {remaining.length > 0 ? (
         <details className="mt-1.5">
           <summary className="cursor-pointer text-[11px] font-medium text-muted-foreground hover:text-foreground">

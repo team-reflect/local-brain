@@ -28,6 +28,7 @@ export const queryKeys = {
   person: (id: string) => ['person', id] as const,
   personEmails: (id: string) => ['person', id, 'emails'] as const,
   personPhones: (id: string) => ['person', id, 'phones'] as const,
+  directoryAffiliations: () => ['people', 'directory-affiliations'] as const,
   personAffiliations: (id: string) => ['person', id, 'affiliations'] as const,
   personLinks: (id: string) => ['person', id, 'links'] as const,
   personRelationships: (personId?: string) =>
