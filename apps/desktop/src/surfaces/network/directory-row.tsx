@@ -4,6 +4,9 @@ import { InitialsAvatar } from '../../components/detail-fields'
 import { OrganizationAvatar } from '../../components/organization-avatar'
 import { formatLastSeen } from '../../lib/date-format'
 
+/** Shared by the measured row and the virtualizer before it has mounted. */
+export const DIRECTORY_ROW_HEIGHT = 54
+
 /** Compact, two-line contact or organization in the virtual directory. */
 export function DirectoryRow({
   row,
@@ -32,18 +35,22 @@ export function DirectoryRow({
         : `${peopleCount} people`
 
   return (
-    <div className="flex min-w-0 items-center gap-3" aria-current={selected ? 'true' : undefined}>
+    <div
+      className="flex min-w-0 items-center gap-2.5"
+      style={{ height: DIRECTORY_ROW_HEIGHT }}
+      aria-current={selected ? 'true' : undefined}
+    >
       {person ? (
-        <InitialsAvatar name={name} filled className="size-[38px] text-sm" />
+        <InitialsAvatar name={name} filled className="size-8 text-xs" />
       ) : (
         <OrganizationAvatar name={name} />
       )}
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-1.5">
-          <span className="truncate text-[15px] font-medium tracking-tight">{name}</span>
+          <span className="truncate text-base font-medium tracking-tight">{name}</span>
           {hint ? <span className="shrink-0 text-xs text-muted-foreground">{hint}</span> : null}
         </div>
-        {subtitle ? <div className="truncate text-[13px] text-muted-foreground">{subtitle}</div> : null}
+        {subtitle ? <div className="truncate text-xs text-muted-foreground">{subtitle}</div> : null}
       </div>
     </div>
   )

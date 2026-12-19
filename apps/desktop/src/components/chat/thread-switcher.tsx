@@ -90,8 +90,8 @@ export function ThreadSwitcher({
         title={triggerTitle ?? 'Ask'}
         subtitle={triggerTitle ? 'Ask' : undefined}
         leading={
-          <span className="grid size-10 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground">
-            <Sparkles aria-hidden size={20} />
+          <span className="grid size-8 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground">
+            <Sparkles aria-hidden size={17} />
           </span>
         }
         actions={

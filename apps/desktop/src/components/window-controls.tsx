@@ -22,7 +22,7 @@ export function WindowControls({
         aria-expanded={!collapsed}
         title="Toggle sidebar (⌘\)"
       >
-        <PanelLeft aria-hidden size={20} />
+        <PanelLeft aria-hidden size={17} />
       </button>
       <button
         type="button"
@@ -31,14 +31,14 @@ export function WindowControls({
         aria-current={current ? 'page' : route.kind === 'settings' ? 'location' : undefined}
         title="Settings"
       >
-        <Settings aria-hidden size={18} />
+        <Settings aria-hidden size={17} />
       </button>
       <div role="group" aria-label="History" className="lb-history">
         <button type="button" onClick={back} disabled={!canBack} aria-label="Back" title="Back (⌘[)">
-          <ChevronLeft aria-hidden size={20} />
+          <ChevronLeft aria-hidden size={17} />
         </button>
         <button type="button" onClick={forward} disabled={!canForward} aria-label="Forward" title="Forward (⌘])">
-          <ChevronRight aria-hidden size={20} />
+          <ChevronRight aria-hidden size={17} />
         </button>
       </div>
     </div>

@@ -153,7 +153,7 @@ export function SyncAutomationSettings(): ReactNode {
 
   return (
     <SettingsSection id="sync">
-      <div className="px-4 py-3.5">
+      <div className="px-4 py-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-sm font-medium text-foreground">Local agent OS status</div>
@@ -257,7 +257,7 @@ export function SyncAutomationSettings(): ReactNode {
         ) : null}
       </div>
 
-      <div className="px-4 py-3.5">
+      <div className="px-4 py-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1.5">

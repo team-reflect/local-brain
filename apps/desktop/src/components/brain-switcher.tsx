@@ -92,7 +92,7 @@ export function BrainSwitcher(): ReactNode {
             className="lb-sidebar-row"
           >
             <BrainSwatch color={activeBrain?.color} className="size-3 justify-self-center rounded-[3.5px]" />
-            <span className="truncate text-[13px] font-[560]">
+            <span className="truncate text-xs font-[560]">
               {activeBrain?.name ?? 'Local Brain'}
             </span>
             <ChevronsUpDown className="size-3.5 text-muted-foreground" />

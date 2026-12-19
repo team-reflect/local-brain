@@ -22,7 +22,7 @@ export function DetailPage<T>({
   query,
   notFoundTitle,
   errorTitle = 'Could not load this record',
-  className = 'mx-auto flex max-w-2xl flex-col gap-5',
+  className = 'mx-auto flex max-w-2xl flex-col gap-4',
   children,
 }: {
   query: DetailQuery<T>

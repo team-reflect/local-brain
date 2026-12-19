@@ -32,7 +32,7 @@ const baseComponents: Components = {
     <h3 className="mt-2 mb-0.5 text-base font-medium leading-5 text-balance">{children}</h3>
   ),
   p: ({ children }: ComponentPropsWithoutRef<'p'>) => (
-    <p className="my-1.5 leading-6">{children}</p>
+    <p className="my-1.5 leading-normal">{children}</p>
   ),
   ul: ({ children }: ComponentPropsWithoutRef<'ul'>) => (
     <ul className="my-1.5 list-disc space-y-1 pl-4">{children}</ul>
@@ -41,7 +41,7 @@ const baseComponents: Components = {
     <ol className="my-1.5 list-decimal space-y-1 pl-4">{children}</ol>
   ),
   li: ({ children }: ComponentPropsWithoutRef<'li'>) => (
-    <li className="leading-6">{children}</li>
+    <li className="leading-normal">{children}</li>
   ),
   code: ({ children, className }: ComponentPropsWithoutRef<'code'>) => {
     const isBlock = typeof className === 'string' && className.startsWith('language-')
@@ -202,7 +202,7 @@ export function ChatMarkdown({
             <button
               type="button"
               title={source.recordRef}
-              className="mx-0.5 inline-flex select-none items-center rounded-full border border-border px-2.5 py-1 align-baseline text-[13px] font-medium leading-4 text-primary transition-colors hover:border-primary/40 hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="mx-0.5 inline-flex select-none items-center rounded-full border border-border px-2.5 py-1 align-baseline text-xs font-medium leading-4 text-primary transition-colors hover:border-primary/40 hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               onClick={() => onOpenSourceRef.current?.(source)}
             >
               {children}
@@ -236,7 +236,7 @@ export function ChatMarkdown({
     <div
       data-streaming={isStreaming ? 'true' : undefined}
       className={cn(
-        'min-w-0 select-text text-base leading-6 text-foreground [overflow-wrap:anywhere]',
+        'min-w-0 select-text text-base leading-normal text-foreground [overflow-wrap:anywhere]',
         className,
       )}
     >

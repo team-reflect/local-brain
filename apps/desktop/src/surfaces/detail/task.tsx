@@ -30,7 +30,7 @@ export function TaskDetail({ id }: { id: string }): ReactNode {
             task={t}
           />
           {links.data ? (
-            <div className="flex flex-col gap-5 border-t border-border/70 pt-4">
+            <div className="flex flex-col gap-4 border-t border-border/70 pt-4">
               {links.data.assignees.length > 0 ? (
                 <LinkedRecords
                   title="Assigned to"

@@ -506,6 +506,7 @@ describe('TodaySurface command center layout & interactions', () => {
     expect(inspected).toContain('interaction:ev-1')
 
     expect(screen.getByText('Waiting on electrician invoice')).not.toBeNull()
+    expect(await screen.findByText('Assigned to Jill White')).toBeDefined()
     expect(screen.getByText('Re: Texas Gas autopay confirmation')).not.toBeNull()
   })
 
@@ -516,6 +517,9 @@ describe('TodaySurface command center layout & interactions', () => {
       query: (sql, params) => {
         if (params[0] === 'model.aiProviders') return [{ valueJson: JSON.stringify([]) }]
         if (isDailyBriefNoteQuery(sql)) return savedDailyBriefRows()
+        if (sql.includes('from "task_people"')) {
+          return [{ task_id: 't-house', person_id: 'p1', person_name: 'Samir Patel' }]
+        }
         if (sql.includes('from "tasks"')) {
           return [
             {
@@ -572,5 +576,6 @@ describe('TodaySurface command center layout & interactions', () => {
     expect(unassignedRow?.textContent).toBe('Export Limitless data before December 1')
     expect(houseRow?.lastElementChild?.textContent).toBe('House')
     expect(houseRow?.querySelector('[title="House"]')).not.toBeNull()
+    expect(await screen.findByText('Assigned to Samir Patel')).toBeDefined()
   })
 })

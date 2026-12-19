@@ -66,7 +66,7 @@ export function OrganizationDetail({ id }: { id: string }): ReactNode {
 
   return (
     <DetailPage
-      className="lb-dossier mx-auto flex max-w-2xl flex-col gap-6"
+      className="lb-dossier mx-auto flex max-w-2xl flex-col gap-section"
       query={organization}
       notFoundTitle="Organization not found"
     >
@@ -76,15 +76,15 @@ export function OrganizationDetail({ id }: { id: string }): ReactNode {
 
         return (
           <>
-            <header className="flex flex-col gap-5">
-              <div className="flex items-center gap-4 pr-9">
+            <header className="flex flex-col gap-3">
+              <div className="flex items-center gap-3 pr-9">
                 <OrganizationAvatar name={o.name} large />
                 <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                   <div className="flex flex-wrap items-center gap-2">
                     <h1 className="text-2xl font-semibold tracking-tight">{o.name}</h1>
                     {o.archivedAt ? <Badge>Archived</Badge> : null}
                   </div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-x-1 text-[15px] text-muted-foreground">
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-1 text-base text-muted-foreground">
                     <span>{o.industry ?? o.kind}</span>
                     {(o.industry || o.kind) && o.location ? <span>·</span> : null}
                     <span>{o.location}</span>
@@ -101,7 +101,7 @@ export function OrganizationDetail({ id }: { id: string }): ReactNode {
                 </div>
               ) : null}
               {summaryText ? (
-                <p className="lb-prose text-[15px] leading-relaxed">{summaryText}</p>
+                <p className="lb-prose text-base leading-normal">{summaryText}</p>
               ) : null}
             </header>
 

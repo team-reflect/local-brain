@@ -28,26 +28,28 @@ export function WorkspaceToolbar({
 }): ReactNode {
   const slots = useContext(ToolbarSlots)
   const heading = (
-    <>
-      <div className="pointer-events-none flex min-w-0 flex-1 items-center gap-3">
-        {leading}
-        <div className="min-w-0">
-          <h1 className="truncate text-xl font-semibold tracking-tight">{title}</h1>
-          {subtitle ? <div className="lb-toolbar-subtitle truncate text-sm">{subtitle}</div> : null}
-        </div>
+    <div className="pointer-events-none flex min-w-0 flex-1 items-center gap-2.5">
+      {leading}
+      <div className="min-w-0">
+        <h1 className="truncate text-xl font-semibold tracking-tight">{title}</h1>
+        {subtitle ? <div className="lb-toolbar-subtitle truncate text-xs">{subtitle}</div> : null}
       </div>
+    </div>
+  )
+  const trailing = (
+    <>
       {controls}
+      {onAdd ? (
+        <button type="button" title={addLabel} aria-label={addLabel} onClick={onAdd} className="lb-toolbar-action">
+          <Plus aria-hidden size={20} />
+        </button>
+      ) : actions}
     </>
   )
-  const trailing = onAdd ? (
-    <button type="button" title={addLabel} aria-label={addLabel} onClick={onAdd} className="lb-toolbar-action">
-      <Plus aria-hidden size={24} />
-    </button>
-  ) : actions
 
   if (!slots) {
     return (
-      <header className="flex items-center gap-3">
+      <header className="flex items-center gap-2.5">
         {heading}
         {trailing}
       </header>

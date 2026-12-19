@@ -34,14 +34,14 @@ export function BriefSections({ content }: { content: string }): ReactNode {
   }
 
   if (parsed.sections.length === 0) {
-    return <ChatMarkdown text={parsed.intro || content} className="lb-prose" />
+    return <ChatMarkdown text={parsed.intro || content} className="lb-prose text-sm" />
   }
 
   const [primarySection, ...secondarySections] = parsed.sections
 
   return (
     <div className="flex flex-col gap-3">
-      {parsed.intro ? <ChatMarkdown text={parsed.intro} className="lb-prose" /> : null}
+      {parsed.intro ? <ChatMarkdown text={parsed.intro} className="lb-prose text-sm" /> : null}
 
       {primarySection ? (
         <div className="flex flex-col gap-1.5">
@@ -55,7 +55,7 @@ export function BriefSections({ content }: { content: string }): ReactNode {
               </span>
             ) : null}
           </div>
-          <ChatMarkdown text={primarySection.body} className="lb-prose" />
+          <ChatMarkdown text={primarySection.body} className="lb-prose text-sm" />
         </div>
       ) : null}
 
@@ -96,7 +96,7 @@ export function BriefSections({ content }: { content: string }): ReactNode {
                 </button>
                 {expanded ? (
                   <div className="px-5 pt-1 pb-2">
-                    <ChatMarkdown text={section.body} className="lb-prose" />
+                    <ChatMarkdown text={section.body} className="lb-prose text-sm" />
                   </div>
                 ) : null}
               </div>
@@ -215,7 +215,7 @@ export function DailyBriefPanel({
 
       <div
         className={cn(
-          'text-base leading-relaxed',
+          'text-sm leading-[1.55]',
           !hasBrief && 'flex min-h-24 flex-col items-center justify-center gap-3 text-center',
         )}
       >

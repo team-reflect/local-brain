@@ -1,11 +1,10 @@
 import { useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight, Plus } from 'lucide-react'
 import type { Project } from '@local-brain/core'
-import { getProjectColor } from '../lib/project-colors'
 import { useProjects } from '../lib/queries'
-import { cn } from '../lib/utils'
 import type { Route } from '../routing/route'
 import { useRouter } from '../routing/router'
+import { ProjectFolder } from './project-folder'
 import { ProjectCreateDialog } from './project-create-dialog'
 
 export interface SidebarProjectsProps {
@@ -47,7 +46,7 @@ export function SidebarProjects({
   }
 
   return (
-    <section aria-label="Projects" className="mt-4 flex flex-col gap-0.5">
+    <section aria-label="Projects" className="mt-3 flex flex-col gap-1">
       <div className="lb-projects-heading">
         <button
           type="button"
@@ -78,12 +77,11 @@ export function SidebarProjects({
       </div>
 
       {open ? (
-        <div className="flex flex-col gap-0.5">
+        <div className="flex flex-col gap-px">
           {projects.isLoading ? (
             <div className="px-2.5 py-1.5 text-xs text-muted-foreground">Loading projects</div>
           ) : null}
           {projects.data?.map((project) => {
-            const color = getProjectColor(project.name)
             const openCount = openTaskCounts?.get(project.id) ?? 0
             return (
               <button
@@ -93,10 +91,7 @@ export function SidebarProjects({
                 aria-current={projectId === project.id ? 'page' : undefined}
                 className="lb-sidebar-row lb-project-row"
               >
-                <span
-                  aria-hidden
-                  className={cn('size-2 justify-self-center rounded-full', color.dot)}
-                />
+                <ProjectFolder name={project.name} className="size-4 justify-self-center" />
                 <span className="truncate">{project.name}</span>
                 {openCount > 0 ? (
                   <span

@@ -62,9 +62,9 @@ export function ChatMessageList({
     <MessageScrollerProvider autoScroll defaultScrollPosition="end" scrollMargin={16}>
       <MessageScroller className="min-h-0 flex-1">
         <MessageScrollerViewport aria-label="Chat messages" className="px-1">
-          <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-5 pt-6 pb-4 sm:px-4">
+          <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-4 py-3 sm:px-4">
             {started && Number.isFinite(started.getTime()) ? (
-              <time dateTime={createdAt} className="text-center text-[13px] font-medium text-muted-foreground">
+              <time dateTime={createdAt} className="text-center text-xs font-medium text-muted-foreground">
                 {started.toDateString() === new Date().toDateString() ? 'Today' : started.toLocaleDateString()}
                 {`, ${started.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`}
               </time>
@@ -133,7 +133,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
           <ChatUserAttachments parts={message.parts} />
           {textParts.length > 0 ? (
             <Bubble variant="default">
-              <BubbleContent className="lb-question select-text rounded-[20px] rounded-br-md px-4 py-2 text-base leading-6">
+              <BubbleContent className="lb-question select-text rounded-2xl rounded-br-md px-3.5 py-2 text-base leading-normal">
                 {textParts.map((part, index) => (
                   <span key={`${message.id}-text-${index}`} className="whitespace-pre-wrap">
                     {part.text}

@@ -64,7 +64,7 @@ export function TasksTriageBar({
                 onClick={() => onViewChange(option.key)}
                 aria-pressed={active}
                 className={cn(
-                  'lb-segmented-item inline-flex cursor-default select-none items-center gap-1.5 px-2.5 py-1 text-[13px] font-medium',
+                  'lb-segmented-item inline-flex cursor-default select-none items-center gap-1.5 px-2.5 py-1 text-xs font-medium',
                   active && 'lb-segmented-item-active',
                 )}
               >
@@ -111,7 +111,7 @@ export function TaskProjectFilter({
         aria-label="Filter by project"
         value={projectFilter}
         onChange={(event) => onProjectFilterChange(event.target.value)}
-        className="h-[33px] cursor-default border-transparent bg-secondary shadow-none truncate rounded-full py-0 pl-9 text-[13px]"
+        className="h-7 cursor-default border-transparent bg-secondary shadow-none truncate rounded-lg py-0 pl-7 text-xs"
       >
         <option value={PROJECT_FILTER_ALL}>All projects</option>
         {projects.map((project) => (
@@ -121,7 +121,7 @@ export function TaskProjectFilter({
         ))}
         <option value={PROJECT_FILTER_NONE}>No project</option>
       </NativeSelect>
-      <ListFilter aria-hidden className="pointer-events-none absolute top-[8px] left-3 size-4" />
+      <ListFilter aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" />
     </div>
   )
 }

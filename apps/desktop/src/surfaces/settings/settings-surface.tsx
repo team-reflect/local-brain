@@ -38,13 +38,13 @@ export function SettingsSurface({ section }: { section: string | undefined }): R
     <div
       ref={rootRef}
       aria-label="Settings"
-      className="mx-auto grid max-w-5xl grid-cols-[9rem_minmax(0,1fr)] gap-x-3 min-[1100px]:grid-cols-[11rem_minmax(0,1fr)] min-[1100px]:gap-x-8 pb-10"
+      className="mx-auto grid max-w-5xl grid-cols-[9rem_minmax(0,1fr)] gap-x-3 min-[1100px]:grid-cols-[11rem_minmax(0,1fr)] min-[1100px]:gap-x-6 pb-8"
     >
       <SettingsNavigator
         initialSection={validSection}
         className="sticky top-0 h-fit self-start py-1"
       />
-      <div className="flex min-w-0 flex-col gap-8">
+      <div className="flex min-w-0 flex-col gap-6">
         <AboutSettings />
         <AppearanceSettings />
         <BrainSettings />

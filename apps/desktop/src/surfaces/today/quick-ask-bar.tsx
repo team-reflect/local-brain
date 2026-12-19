@@ -24,13 +24,13 @@ export function QuickAskBar({ onAsk }: { onAsk: (query: string) => void }): Reac
           onChange={(event) => setQuickAsk(event.currentTarget.value)}
           aria-label="Ask your brain"
           placeholder="Ask about your day…"
-          className="lb-compose-field h-[45px] rounded-full pr-11 pl-11 text-[15px]"
+          className="lb-compose-field h-10 rounded-full pr-10 pl-10 text-sm"
         />
         <button
           type="submit"
           aria-label="Ask"
           disabled={!quickAsk.trim()}
-          className="absolute right-[7px] inline-flex size-[31px] items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors disabled:bg-secondary disabled:text-muted-foreground"
+          className="absolute right-1.5 inline-flex size-7 items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors disabled:bg-secondary disabled:text-muted-foreground"
         >
           <ArrowUp aria-hidden size={17} />
         </button>

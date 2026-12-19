@@ -93,7 +93,7 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
                   : 'bg-emerald-500 dark:bg-emerald-400',
               )}
             />
-            <span className="truncate text-[13px] tabular-nums">
+            <span className="truncate text-xs tabular-nums">
               {pillLabel}
             </span>
             <ChevronUp

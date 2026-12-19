@@ -7,6 +7,7 @@ import { cn } from '../../lib/utils'
 import { useRouter } from '../../routing/router'
 import { StatusBadge } from '../badge'
 import { TaskCompletionControl } from '../task-completion-control'
+import { TaskProjectLabel } from './task-project-label'
 
 export interface TaskListItem {
   id: string
@@ -79,7 +80,7 @@ function TaskMetadata({
 }
 
 /** Fixed-width project dot slot that keeps task titles aligned across mixed lists. */
-export function ProjectDotSlot({
+function ProjectDotSlot({
   projectName,
   reserveSlot,
   className,
@@ -167,10 +168,7 @@ export function TaskList<T extends TaskListItem>({
                   {task.title}
                 </span>
                 {showProjectLabel && task.projectName ? (
-                  <span className="flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground">
-                    <ProjectDotSlot projectName={task.projectName} reserveSlot />
-                    <span className="truncate">{task.projectName}</span>
-                  </span>
+                  <TaskProjectLabel name={task.projectName} />
                 ) : null}
               </span>
               <TaskMetadata

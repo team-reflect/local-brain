@@ -35,7 +35,7 @@ function NetworkSegmentedTabs({
             onClick={() => onSelect(option.key)}
             aria-current={active ? 'page' : undefined}
             className={cn(
-              'lb-segmented-item px-3 py-1 text-[13px] font-medium',
+              'lb-segmented-item px-3 py-1 text-xs font-medium',
               active
                 ? 'lb-segmented-item-active'
                 : 'text-muted-foreground hover:text-foreground',
@@ -80,7 +80,7 @@ export function NetworkSurface({
 
         {tab === 'graph' ? (
           <div
-            className="relative -mx-[var(--gutter)] -my-6 h-full min-h-0 flex-1 overflow-hidden"
+            className="relative -mx-[var(--gutter)] -my-section h-full min-h-0 flex-1 overflow-hidden"
             data-testid="network-graph-layout"
           >
             <GraphSurface showHeader={false} className="max-w-none" />

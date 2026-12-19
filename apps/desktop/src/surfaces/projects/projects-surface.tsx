@@ -57,7 +57,7 @@ export function ProjectsSurface(): ReactNode {
   const today = localDateString(now)
 
   return (
-    <div className="@container mx-auto flex max-w-5xl flex-col gap-5 pt-1">
+    <div className="@container mx-auto flex max-w-5xl flex-col gap-section">
       <WorkspaceToolbar
         title="Projects"
         onAdd={() => setCreateOpen(true)}
@@ -74,7 +74,7 @@ export function ProjectsSurface(): ReactNode {
                   aria-pressed={selected}
                   onClick={() => setFilter(option.id)}
                   className={cn(
-                    'lb-segmented-item inline-flex items-center gap-1.5 px-2.5 py-1 text-[13px] font-medium',
+                    'lb-segmented-item inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium',
                     selected
                       ? 'lb-segmented-item-active'
                       : 'text-muted-foreground hover:text-foreground',
@@ -135,10 +135,13 @@ export function ProjectsSurface(): ReactNode {
           />
         )
       ) : (
-        <div className="flex flex-col gap-6 pb-6">
+        <div className="flex flex-col gap-section pb-section">
           {Array.from(groupProjectsByActivity(visibleProjects, now), ([label, projects]) => (
             <section key={label} aria-label={label}>
-              <h2 className="text-xl font-semibold tracking-tight">{label}</h2>
+              <h2 className="flex min-h-8 items-center gap-2 text-lg font-semibold tracking-tight">
+                {label}
+                <span className="text-xs font-normal text-muted-foreground tabular-nums">{projects.length}</span>
+              </h2>
               {projects.map((project) => (
                 <ProjectRow
                   key={project.id}

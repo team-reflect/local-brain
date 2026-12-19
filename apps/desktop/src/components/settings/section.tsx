@@ -20,7 +20,7 @@ export function SettingsSection({ id, children }: SettingsSectionProps): ReactNo
   return (
     <section id={settingsSectionDomId(id)} aria-label={title} className="scroll-mt-6">
       <h2 className="px-4 text-lg tracking-tight font-semibold text-foreground">{title}</h2>
-      <div className="mt-2 divide-y divide-border/75">
+      <div className="mt-1 divide-y divide-border/75">
         {children}
       </div>
     </section>

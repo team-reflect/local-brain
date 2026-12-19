@@ -10,7 +10,7 @@ import { EmptyState } from '../../components/empty-state'
 import { Input } from '../../components/ui/input'
 import { useDirectoryAffiliations, useOrganizations, usePeople } from '../../lib/queries'
 import { cn } from '../../lib/utils'
-import { DirectoryRow } from './directory-row'
+import { DIRECTORY_ROW_HEIGHT, DirectoryRow } from './directory-row'
 import { indexDirectory } from './directory-index'
 
 const PEOPLE_SORTS: ReadonlyArray<{ key: PeopleSort; label: string }> = [
@@ -124,8 +124,8 @@ export function NetworkDirectory({
     >
       <div
         className={cn(
-          'flex min-h-0 min-w-0 flex-col gap-2 px-3.5 pt-6',
-          wide && showPreview ? 'w-[clamp(275px,33%,366px)] border-r border-border' : 'flex-1',
+          'flex min-h-0 min-w-0 flex-col gap-1 px-2.5 pt-section',
+          wide && showPreview ? 'w-[clamp(264px,32%,336px)] border-r border-border' : 'flex-1',
           detailOnly && 'invisible absolute inset-0',
         )}
       >
@@ -140,7 +140,7 @@ export function NetworkDirectory({
             onChange={(event) => onFilterTextChange(event.target.value)}
             placeholder={`Find ${tab}`}
             aria-label={`Filter ${tab}`}
-            className="h-[34px] rounded-full border-transparent bg-secondary pr-7 pl-9 text-sm shadow-none"
+            className="h-8 rounded-full border-transparent bg-secondary pr-7 pl-9 text-sm shadow-none"
           />
           {filterText ? (
             <button
@@ -153,7 +153,7 @@ export function NetworkDirectory({
             </button>
           ) : null}
         </div>
-        <div className="mx-3 flex min-h-8 items-center justify-between gap-1 pl-1 text-[13px] text-muted-foreground">
+        <div className="mx-3 flex min-h-8 items-center justify-between gap-1 pl-1 text-xs text-muted-foreground">
           <span aria-live="polite">
             {normalizedFilter
               ? `${rows.length} of ${totalCount}`
@@ -171,7 +171,7 @@ export function NetworkDirectory({
                 const sort = PEOPLE_SORTS.find(({ key }) => key === event.target.value)
                 if (sort) onPeopleSortChange(sort.key)
               }}
-              className="h-8 w-auto border-0 bg-transparent px-1 py-0 text-right text-[13px] font-medium text-primary shadow-none"
+              className="h-8 w-auto border-0 bg-transparent px-1 py-0 text-right text-xs font-medium text-primary shadow-none"
             >
               {PEOPLE_SORTS.map(({ key, label }) => (
                 <option key={key} value={key}>
@@ -241,7 +241,7 @@ export function NetworkDirectory({
               )
             }
             virtualize
-            estimateRowHeight={65}
+            estimateRowHeight={DIRECTORY_ROW_HEIGHT}
           />
         </div>
       </div>
@@ -249,13 +249,13 @@ export function NetworkDirectory({
         <section
           key={current.id}
           aria-label="Selected record"
-          className="relative min-w-0 flex-1 overflow-auto overscroll-contain px-[var(--gutter)] py-8"
+          className="relative min-w-0 flex-1 overflow-auto overscroll-contain px-[var(--gutter)] py-section"
         >
           {!wide ? (
             <button
               ref={back}
               type="button"
-              className="mb-5 flex items-center gap-1 rounded text-sm text-primary"
+              className="mb-3 flex items-center gap-1 rounded text-sm text-primary"
               onClick={() => setSelectedId(undefined)}
             >
               <ChevronLeft aria-hidden size={16} /> {label}
@@ -265,7 +265,7 @@ export function NetworkDirectory({
             type="button"
             aria-label="Open inspector"
             title="Open inspector"
-            className="absolute top-7 right-[var(--gutter)] grid size-8 place-items-center rounded-full bg-secondary hover:bg-foreground/10"
+            className="absolute top-section right-[var(--gutter)] grid size-8 place-items-center rounded-full bg-secondary hover:bg-foreground/10"
             onClick={() => inspect(current.id)}
           >
             <ArrowUpRight size={17} />

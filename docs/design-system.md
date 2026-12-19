@@ -24,7 +24,7 @@ Historical porting notes live in
 Core qualities:
 
 - **Native macOS craft:** SF Pro system typography, `NSVisualEffectView` window
-  vibrancy, a unified 82-point toolbar (72 in compact windows), `select-none` + `cursor-default` on
+  vibrancy, a unified 60-point toolbar, `select-none` + `cursor-default` on
   UI chrome, subtle inactive-window dimming, and no stray browser context menus.
 - **Operational:** quick to scan, useful for inspection, correction, navigation.
 - **Dense:** compact rows, small quiet labels, tabular mono metadata, little
@@ -93,8 +93,11 @@ serif**.
 
 Rules:
 
-- Body defaults to `14px` / `1.5` line height with `-0.006em` tracking and
-  `-webkit-font-smoothing: antialiased`.
+- Body defaults to `13px` / `1.5` line height with `-0.006em` tracking and
+  `-webkit-font-smoothing: antialiased`. Use the shared Tailwind scale for
+  metadata (`text-xs`, 12px), interface text (`text-sm`, 13px), task titles
+  and conversation text (`text-base`, 14px), section headings (`text-lg`,
+  16px), toolbar headings (`text-xl`, 18px) and profile names (`text-2xl`, 20px).
 - Titles use sans **semibold** with tight tracking (`-0.02em`), never serif.
 - Section/field labels (`sectionLabel`) are small (`11px`), medium weight, calm
   grey, `select-none`, **sentence case — never uppercase, never mono**.
@@ -124,18 +127,19 @@ Installed at startup via `installNativeChromeBehaviors()` in
 
 ## Layout and controls
 
-- The sidebar is 244–272 points wide on larger windows and 224 on smaller
-  ones. The top row reserves the macOS window controls, followed by the
+- The sidebar scales from 204 to 232 points. The top row reserves the macOS
+  window controls, followed by the
   sidebar toggle, a separate Settings button and a Back/Forward pair. These
   controls remain mounted when the sidebar closes. They share the sidebar's
   immediate hover feedback.
 - The sidebar starts with Today, Ask, Tasks and Network. Projects has separate
-  buttons for navigation, disclosure and creation. The 34-point navigation
-  and footer rows share an 18-point icon column with the 30-point project
-  rows. Apply hover and selection immediately without moving the highlight
+  buttons for navigation, disclosure and creation. The 30-point navigation
+  and footer rows share an 18-point icon column with the 27-point project
+  rows. Use the same colored folder in the sidebar, task labels and Projects.
+  Apply hover and selection immediately without moving the highlight
   between rows. Sync status has its own
   row above the brain picker. The picker shows a 12-point swatch, one line of
-  text and the menu chevrons. Match the 13-point sync label and use the
+  text and the menu chevrons. Match the 12-point sync label and use the
   brain's saved color.
 - `WorkspaceToolbar` places each surface's title and controls in the shell via
   React portals. The surface owns its local actions. Search stays between the
@@ -143,7 +147,10 @@ Installed at startup via `installNativeChromeBehaviors()` in
   labels collapse at small widths.
 - Use `SegmentedTrack` for mutually exclusive filters. Allow clicks, dragging
   and arrow keys. Keep native radio behavior in Settings.
-- Keep the toolbar above the inset scrolling pane. Preserve the router's focus
+- Keep the 32-point toolbar controls above the inset scrolling pane. Use
+  `--spacing-section` (18 points) for vertical insets and section gaps.
+  Full-bleed views such as Graph and the directory offset the same insets.
+  Preserve the router's focus
   and scroll restoration, independent list scrolling, and the macOS drag area.
 - Use the standard `Button`, `Input`, `NativeSelect`, `Textarea` and Radix
   primitives. Keep a visible keyboard focus ring and a generous target for
@@ -155,12 +162,16 @@ Installed at startup via `installNativeChromeBehaviors()` in
   send controls inside the field. In an active thread, align the composer with
   the 736-point reading column. Use blue for the user's messages and plain
   text for answers. Keep approval controls next to the requested action.
-- Tasks uses collapsible sections. Put the project filter beside the first
+- Today shows the brief and schedule beside the action list when the reading
+  pane has at least 640 points of content width. Stack them below that width.
+- Tasks uses collapsible sections and 52-point rows that grow for wrapping
+  titles. Put the project filter beside the first
   heading, the project and note below each title, and dates on a stable right
   edge. Keep row shortcuts reachable by keyboard.
 - Use the same contact initials across task rows, calendar results, Network
   and Graph. People have round monograms. Organizations use a tinted square
   with a building symbol. The selected directory row uses blue and white.
+  Keep the 54-point directory row and the virtual scroll estimate in sync.
 - Let the graph fill the reading pane. Float search and Filters above it,
   with record counts and zoom below. Preserve legibility in dense graphs by
   showing symbols on labelled nodes and dots for distant records.

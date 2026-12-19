@@ -53,17 +53,17 @@ export function ChatCalendarResult({
     : date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
   const content = (
     <>
-      <span className="grid min-w-9 text-center text-[22px] leading-tight">
+      <span className="grid min-w-9 text-center text-xl leading-tight">
         <span className="text-[11px] font-semibold text-primary uppercase">
           {date.toLocaleDateString([], { weekday: 'short' })}
         </span>
         {date.getDate()}
       </span>
       <span className="grid min-w-0 flex-1 gap-0.5">
-        <span className="text-[15px] font-semibold text-foreground [overflow-wrap:anywhere]">
+        <span className="text-base font-semibold text-foreground [overflow-wrap:anywhere]">
           {event.title}
         </span>
-        <span className="truncate text-[13px]">
+        <span className="truncate text-xs">
           {[time, event.displayLocation].filter(Boolean).join(' · ')}
         </span>
       </span>

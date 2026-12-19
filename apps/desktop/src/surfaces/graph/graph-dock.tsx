@@ -136,7 +136,7 @@ export function GraphControlDock({
 
   return (
     <div
-      className="pointer-events-none absolute inset-5 z-20 flex items-start justify-between gap-2"
+      className="pointer-events-none absolute inset-4 z-20 flex items-start justify-between gap-2"
       data-testid="graph-control-dock"
     >
       {/* Quick Focus Search */}
@@ -161,7 +161,7 @@ export function GraphControlDock({
           onKeyDown={handleSearchKeyDown}
           placeholder="Find in graph"
           aria-label="Focus person, org, or project"
-          className="lb-graph-tool h-10 w-full rounded-full pl-9 pr-7 text-sm text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/20"
+          className="lb-graph-tool h-9 w-full rounded-full pl-9 pr-7 text-sm text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/20"
         />
         {query ? (
           <button
@@ -230,7 +230,7 @@ export function GraphControlDock({
           <button
             type="button"
             className={cn(
-              'lb-graph-tool pointer-events-auto flex h-10 shrink-0 items-center gap-2 rounded-full px-4 text-sm font-medium',
+              'lb-graph-tool pointer-events-auto flex h-9 shrink-0 items-center gap-2 rounded-full px-4 text-sm font-medium',
               filtered && 'text-primary',
             )}
           >
@@ -295,7 +295,7 @@ export function GraphControlDock({
                     aria-label={option.ariaLabel}
                     onClick={() => onChangeMinStrength(option.value)}
                     className={cn(
-                      'lb-segmented-item flex-1 px-3 py-1 text-[13px] font-medium',
+                      'lb-segmented-item flex-1 px-3 py-1 text-xs font-medium',
                       minStrength === option.value && 'lb-segmented-item-active',
                     )}
                   >
@@ -317,7 +317,7 @@ export function GraphControlDock({
         </PopoverContent>
       </Popover>
       <div
-        className="lb-graph-tool pointer-events-auto absolute right-0 bottom-0 flex h-10 items-center gap-0.5 rounded-full px-1"
+        className="lb-graph-tool pointer-events-auto absolute right-0 bottom-0 flex h-9 items-center gap-0.5 rounded-full px-1"
         role="group"
         aria-label="Graph zoom controls"
       >
@@ -329,7 +329,7 @@ export function GraphControlDock({
           onClick={onFit}
           aria-label="Reset zoom"
           title="Reset zoom"
-          className="px-1 text-[13px] tabular-nums"
+          className="px-1 text-xs tabular-nums"
         >
           {Math.round(zoomScale * 100)}%
         </button>

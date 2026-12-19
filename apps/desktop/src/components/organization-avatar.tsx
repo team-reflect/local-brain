@@ -16,11 +16,11 @@ export function OrganizationAvatar({
       aria-hidden
       className={cn(
         'grid shrink-0 place-items-center',
-        large ? 'size-18 rounded-[20px]' : 'size-[38px] rounded-[10px]',
+        large ? 'size-12 rounded-[14px]' : 'size-8 rounded-lg',
         getProjectColor(name).badge,
       )}
     >
-      <Building2 size={large ? 38 : 20} strokeWidth={1.7} />
+      <Building2 size={large ? 26 : 18} strokeWidth={1.7} />
     </span>
   )
 }

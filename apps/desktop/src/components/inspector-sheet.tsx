@@ -230,7 +230,7 @@ export function InspectorSheetProvider({
               <DrawerTitle className="sr-only">
                 {KIND_LABELS[target.kind]} inspector
               </DrawerTitle>
-              <div className="flex h-12 shrink-0 cursor-default select-none items-center justify-between gap-2 border-b border-border/70 bg-foreground/[0.02] px-5">
+              <div className="flex h-10 shrink-0 cursor-default select-none items-center justify-between gap-2 border-b border-border/70 bg-foreground/[0.02] px-5">
                 <span className="text-xs font-medium text-muted-foreground">
                   {KIND_LABELS[target.kind]}
                 </span>
@@ -257,7 +257,7 @@ export function InspectorSheetProvider({
                   </button>
                 </div>
               </div>
-              <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+              <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
                 <InspectorBody key={`${target.kind}:${target.id}`} target={target} renderers={renderers} />
               </div>
             </>

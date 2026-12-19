@@ -78,7 +78,7 @@ export function ScheduleFrame({
                 aria-pressed={days === option.value}
                 onClick={() => onDaysChange(option.value)}
                 className={cn(
-                  'lb-segmented-item lb-tabular px-3 py-1 text-[13px] font-medium',
+                  'lb-segmented-item lb-tabular px-3 py-1 text-xs font-medium',
                   days === option.value
                     ? 'lb-segmented-item-active'
                     : 'text-muted-foreground hover:text-foreground',
@@ -175,7 +175,7 @@ function ScheduleListBodyContent({
             : -1
 
           return (
-            <div key={group.dayKey} className="py-2.5">
+            <div key={group.dayKey} className="py-1.5">
               <div className="mb-1.5 flex items-center gap-2 px-1">
                 <span className="lb-tabular font-mono text-[10.5px] font-semibold tracking-wider text-muted-foreground">
                   {group.headerLabel}
@@ -212,7 +212,7 @@ function ScheduleListBodyContent({
                           onClick={item.onSelect}
                           data-temporal-state={isTodayGroup ? temporalState : undefined}
                           className={cn(
-                            'group flex min-h-[62px] w-full cursor-default select-none items-center gap-3 rounded-lg py-2 text-left transition-colors',
+                            'group flex min-h-12 w-full cursor-default select-none items-center gap-2.5 rounded-lg py-1.5 text-left transition-colors',
                             isOngoing
                               ? 'bg-primary/[0.06] hover:bg-primary/10'
                               : 'hover:bg-secondary/60',
@@ -221,7 +221,7 @@ function ScheduleListBodyContent({
                         >
                           <span
                             className={cn(
-                              'lb-tabular w-[68px] shrink-0 text-right text-sm font-medium',
+                              'lb-tabular w-[60px] shrink-0 text-right text-xs text-muted-foreground',
                               isOngoing ? 'text-primary' : 'text-foreground',
                             )}
                           >
@@ -229,12 +229,12 @@ function ScheduleListBodyContent({
                           </span>
                           <span
                             aria-hidden
-                            className="h-9 w-1 shrink-0 rounded-full bg-primary/60"
+                            className="h-8 w-[3px] shrink-0 rounded-full bg-primary/60"
                             style={item.dotColor ? { backgroundColor: item.dotColor } : undefined}
                           />
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="truncate text-[15px] font-medium text-foreground">
+                              <span className="truncate text-sm font-medium text-foreground">
                                 {item.title}
                               </span>
                               {isOngoing ? (
@@ -263,7 +263,7 @@ function ScheduleListBodyContent({
                               ) : null}
                             </div>
                             {item.location || item.secondaryLabel ? (
-                              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
+                              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                                 {item.location ? (
                                   <span className="inline-flex min-w-0 items-center gap-1 truncate">
                                     <MapPin aria-hidden className="size-3 shrink-0 opacity-70" />
@@ -293,8 +293,8 @@ function ScheduleListBodyContent({
                                 <InitialsAvatar
                                   key={i}
                                   name={name}
-                                  size="sm"
-                                  className="size-7 ring-2 ring-background"
+                                  filled
+                                  className="size-[26px] text-[11px] ring-2 ring-background"
                                 />
                               ))}
                             </span>

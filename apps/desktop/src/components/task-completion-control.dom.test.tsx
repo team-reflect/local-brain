@@ -385,6 +385,7 @@ describe('TaskCompletionControl motion, spinner, rollback, and sound', () => {
       <TaskCompletionFeedbackProvider>
         <NeedsAttentionCard
           tasks={[doneTask, openTask]}
+          assigneesByTask={new Map()}
           totalCount={2}
           hasAnyActiveTasks={true}
           today="2026-11-29"

@@ -54,20 +54,20 @@ export function RecentActivityCard(props: RecentActivityCardProps): ReactNode {
                     <button
                       type="button"
                       onClick={() => props.onOpenInteraction(interaction.id)}
-                      className="flex w-full cursor-default select-none items-center justify-between gap-2.5 rounded-lg py-2.5 text-left transition-colors hover:bg-foreground/[0.045]"
+                      className="flex w-full cursor-default select-none items-center justify-between gap-2 rounded-lg py-1.5 text-left transition-colors hover:bg-foreground/[0.045]"
                     >
                       {names?.[0] ? (
-                        <InitialsAvatar name={names[0]} className="size-9" />
+                        <InitialsAvatar name={names[0]} filled className="size-[26px] text-[11px]" />
                       ) : (
-                        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-secondary">
+                        <span className="grid size-7 shrink-0 place-items-center rounded-full bg-secondary">
                           <InteractionChannelIcon kind={interaction.kind} />
                         </span>
                       )}
                       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                         {names?.length ? (
-                          <span className="truncate text-[15px] font-medium">{names.join(', ')}</span>
+                          <span className="truncate text-sm font-medium">{names.join(', ')}</span>
                         ) : null}
-                        <span className={names?.length ? 'truncate text-[13px] text-muted-foreground' : 'truncate text-sm'}>
+                        <span className={names?.length ? 'truncate text-xs text-muted-foreground' : 'truncate text-sm'}>
                           {interaction.title ?? interaction.kind}
                         </span>
                       </span>

@@ -41,7 +41,7 @@ export function NetworkDetailDrawer({
         >
           <X className="size-4" />
         </button>
-        <div className="min-h-0 flex-1 overflow-y-auto py-8 pr-12 pl-7">
+        <div className="min-h-0 flex-1 overflow-y-auto py-5 pr-12 pl-5">
           {detail.kind === 'person' ? (
             <PersonDetail id={detail.id} />
           ) : (

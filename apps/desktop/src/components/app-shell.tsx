@@ -7,7 +7,7 @@ import {
   type ComponentType,
   type ReactNode,
 } from 'react'
-import { CalendarDays, CircleCheck, Plus, Search, Sparkles, UsersRound } from 'lucide-react'
+import { CalendarDays, MessageCircle, Plus, Search, SquareCheckBig, UsersRound } from 'lucide-react'
 import { isOpenTaskStatus } from '@local-brain/core'
 import { useTasks } from '../lib/queries'
 import { cn } from '../lib/utils'
@@ -39,8 +39,8 @@ interface NavItem {
 
 const NAV: readonly NavItem[] = [
   { section: 'today', label: 'Today', icon: CalendarDays, route: { kind: 'today' } },
-  { section: 'chat', label: 'Ask', icon: Sparkles, route: { kind: 'chat' } },
-  { section: 'tasks', label: 'Tasks', icon: CircleCheck, route: { kind: 'tasks' } },
+  { section: 'chat', label: 'Ask', icon: MessageCircle, route: { kind: 'chat' } },
+  { section: 'tasks', label: 'Tasks', icon: SquareCheckBig, route: { kind: 'tasks' } },
   { section: 'network', label: 'Network', icon: UsersRound, route: { kind: 'network', tab: 'graph' } },
 ]
 
@@ -170,7 +170,7 @@ function AppShellInner(): ReactNode {
         {!sidebarCollapsed ? (
           <aside className="lb-sidebar flex min-h-0 flex-col select-none">
             <div className="scrollbar-none min-h-0 flex-1 overflow-y-auto overscroll-contain">
-              <nav aria-label="Primary" className="flex flex-col gap-0.5 px-2.5 py-1">
+              <nav aria-label="Primary" className="flex flex-col gap-px px-2.5 pb-1">
                 {NAV.map((item) => {
                   const Icon = item.icon
                   const active = item.section === activeSection
@@ -184,7 +184,7 @@ function AppShellInner(): ReactNode {
                       aria-current={current ? 'page' : active ? 'location' : undefined}
                       className="lb-sidebar-row"
                     >
-                      <Icon className="size-[18px]" />
+                      <Icon className="size-[17px]" />
                       <span className="truncate">{item.label}</span>
                       {count > 0 ? (
                         <span
@@ -233,14 +233,14 @@ function AppShellInner(): ReactNode {
               title="Search or run a command (⌘K)"
               className="lb-search-trigger"
             >
-              <Search aria-hidden className="size-[18px] shrink-0" />
+              <Search aria-hidden className="size-[17px] shrink-0" />
               <span className="flex-1 text-left">Search</span>
               <kbd className="font-sans text-xs">⌘K</kbd>
             </button>
             <div ref={setActions} className="contents" />
             {route.kind === 'today' ? (
               <button type="button" className="lb-toolbar-action" title="New task" aria-label="New task" onClick={openTaskCreate}>
-                <Plus aria-hidden size={24} />
+                <Plus aria-hidden size={20} />
               </button>
             ) : null}
           </header>

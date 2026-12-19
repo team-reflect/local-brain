@@ -18,16 +18,16 @@ export function ChatStarters({
   onSelect: (prompt: string) => void
 }): ReactNode {
   return (
-    <div className="mx-2 mt-5">
+    <div className="mx-2 mt-4">
       {ASK_STARTER_PROMPTS.map(({ icon: Icon, prompt }) => (
         <button
           key={prompt}
           type="button"
           disabled={disabled}
           onClick={() => onSelect(prompt)}
-          className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-left text-[15px] font-[455] hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+          className="flex min-h-10 w-full items-center gap-3 rounded-xl px-3 text-left text-base font-[455] hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
         >
-          <Icon aria-hidden className="size-[19px] shrink-0 text-primary" />
+          <Icon aria-hidden className="size-[17px] shrink-0 text-primary" />
           <span className="flex flex-1 items-center justify-between gap-3 self-stretch border-b border-border/65 py-2 [button:last-child_&]:border-0">
             {prompt}
             <ArrowUpRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />

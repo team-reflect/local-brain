@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react'
 import { CalendarDays } from 'lucide-react'
 import type { Project } from '@local-brain/core'
+import { ProjectFolder } from '../../../components/project-folder'
 import { WorkspaceToolbar } from '../../../components/workspace-toolbar'
 import { formatShortDate } from '../../../lib/date-format'
 import { useRouter } from '../../../routing/router'
-import { ProjectFolder } from '../../projects/project-folder'
 import { isArchivedProject, projectStatus } from '../../projects/project-status'
 
 /** Keep project identity and task creation in the toolbar, with the brief in the workspace. */
@@ -27,7 +27,7 @@ export function ProjectHeader({
   return (
     <>
       <WorkspaceToolbar
-        leading={<ProjectFolder name={project.name} compact />}
+        leading={<ProjectFolder name={project.name} className="size-7" />}
         title={project.name}
         subtitle={
           inInspector ? null : (
@@ -42,8 +42,8 @@ export function ProjectHeader({
         }
         {...(isArchivedProject(project) ? {} : { onAdd: onAddTask, addLabel: 'Add task' })}
       />
-      <header className="border-b border-border/60 pt-1 pb-6">
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13.5px] text-muted-foreground">
+      <header className="border-b border-border/60 pb-4">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
           <span className="inline-flex items-center gap-2">
             <span
               aria-hidden
@@ -74,7 +74,7 @@ export function ProjectHeader({
           ) : null}
         </div>
         {project.summary ? (
-          <p className="mt-2.5 text-[17px] leading-6 tracking-[-.016em] [overflow-wrap:anywhere]">
+          <p className="mt-2 text-base leading-normal tracking-[-.016em] [overflow-wrap:anywhere]">
             {project.summary}
           </p>
         ) : null}

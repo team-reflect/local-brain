@@ -34,7 +34,7 @@ export function CliAgentsSettings(): ReactNode {
 
   return (
     <SettingsSection id="cli-agents">
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
         <p className="min-w-0 flex-1 text-sm text-muted-foreground">
           The bundled brain CLI and agent skill are the supported local interface for agents and
           terminal workflows.
@@ -47,12 +47,12 @@ export function CliAgentsSettings(): ReactNode {
       <CliInstallCard status={cliStatus} install={cliInstall} uninstall={cliUninstall} />
       <SkillInstallCard status={skillStatus} install={skillInstall} uninstall={skillUninstall} />
 
-      <div className="px-4 py-3.5">
+      <div className="px-4 py-2.5">
         <McpSetupBox compact />
       </div>
 
       {error ? (
-        <div className="px-4 py-3.5">
+        <div className="px-4 py-2.5">
           <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
             {errorMessage(error)}
           </div>
@@ -80,7 +80,7 @@ function CliInstallCard({
   const busy = install.isPending || uninstall.isPending
 
   return (
-    <div className="px-4 py-3.5">
+    <div className="px-4 py-2.5">
       {data ? (
         <div className="flex flex-col gap-3 text-sm">
           <div className="flex items-center gap-2">
@@ -173,7 +173,7 @@ function SkillInstallCard({
     data.skills.some((skill) => skill.installState === 'current' || skill.installState === 'stale')
 
   return (
-    <div className="px-4 py-3.5">
+    <div className="px-4 py-2.5">
       {data ? (
         <div className="flex flex-col gap-3 text-sm">
           <div className="flex items-center gap-2">

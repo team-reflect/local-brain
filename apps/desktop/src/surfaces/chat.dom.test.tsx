@@ -1023,13 +1023,14 @@ describe('ChatSurface', () => {
     )
   })
 
-  it('adds top breathing room and max-w-3xl lane to loaded message lists', async () => {
+  it('keeps compact padding and a bounded reading width on loaded message lists', async () => {
     chatMocks.messages = [userMessage('u1', 'First message'), assistantMessage('a1', 'Answer')]
     await renderReadyChat()
 
     const content = document.querySelector('[data-slot="message-scroller-content"]')
     expect(content).not.toBeNull()
-    expect(content?.classList.contains('pt-6')).toBe(true)
+    expect(content?.classList.contains('py-3')).toBe(true)
+    expect(content?.classList.contains('gap-4')).toBe(true)
     expect(content?.classList.contains('max-w-3xl')).toBe(true)
   })
 
