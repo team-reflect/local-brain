@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react'
-import { sanitizeSnippet } from '@local-brain/core'
+import { useMemo, type ReactNode } from 'react'
+import { Globe } from 'lucide-react'
+import { sanitizeSnippet, type LinkedRecord } from '@local-brain/core'
 import { Badge } from '../../components/badge'
 import {
   DetailLink,
@@ -9,7 +10,7 @@ import {
   SourceTrailSection,
   WarmIntroPathsSection,
 } from '../../components/detail'
-import { CopyChip, DetailFields, InitialsAvatar } from '../../components/detail-fields'
+import { CopyChip, DetailFields } from '../../components/detail-fields'
 import { DetailPage } from '../../components/detail-page'
 import { openLinkedRecord, useInspector } from '../../components/inspector-sheet'
 import { LinkedRecords } from '../../components/linked-records'
@@ -22,7 +23,7 @@ import {
   useUnlinkFrom,
 } from '../../lib/queries'
 import { filterPastLinkedInteractions } from '../../lib/record-format'
-import { sectionLabel } from '../../lib/ui'
+import { OrganizationAvatar } from '../../components/organization-avatar'
 import { useRouter } from '../../routing/router'
 
 function fullHeadquarters({
@@ -43,92 +44,100 @@ export function OrganizationDetail({ id }: { id: string }): ReactNode {
   const { openInspector } = useInspector()
   const organization = useOrganization(id)
   const links = useOrganizationLinks(id)
+  const people = useMemo(() => {
+    // Several affiliations may connect the same person to this organization.
+    const records = new Map<string, LinkedRecord>()
+    for (const person of links.data?.people ?? []) {
+      const previous = records.get(person.id)
+      if (!previous) records.set(person.id, person)
+      else if (person.subtitle && previous.subtitle !== person.subtitle) {
+        records.set(person.id, {
+          ...person,
+          subtitle: [previous.subtitle, person.subtitle].filter(Boolean).join(' · '),
+        })
+      }
+    }
+    return Array.from(records.values())
+  }, [links.data?.people])
   const profiles = useOrganizationProfiles(id)
   const identities = useExternalIdentities('organization', id)
   const provenance = useRecordProvenance('organization', id)
   const onUnlink = useUnlinkFrom({ kind: 'organization', id })
 
   return (
-    <DetailPage query={organization} notFoundTitle="Organization not found">
+    <DetailPage
+      className="lb-dossier mx-auto flex max-w-2xl flex-col gap-6"
+      query={organization}
+      notFoundTitle="Organization not found"
+    >
       {(o) => {
-        const pastInteractions = links.data
-          ? filterPastLinkedInteractions(links.data.interactions)
-          : []
+        const pastInteractions = links.data ? filterPastLinkedInteractions(links.data.interactions) : []
         const summaryText = o.summary ? sanitizeSnippet(o.summary) : null
 
         return (
           <>
-            {/* Smart Organization Hero Header */}
-            <header className="flex flex-col gap-3 border-b border-border pb-4">
-              <div className="flex items-start gap-3.5">
-                <InitialsAvatar name={o.name} size="lg" className="mt-0.5" />
-                <div className="min-w-0 flex-1">
+            <header className="flex flex-col gap-5">
+              <div className="flex items-center gap-4 pr-9">
+                <OrganizationAvatar name={o.name} large />
+                <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                   <div className="flex flex-wrap items-center gap-2">
-                    <p className={sectionLabel}>{o.kind ?? 'Organization'}</p>
-                    {o.industry ? <Badge>{o.industry}</Badge> : null}
+                    <h1 className="text-2xl font-semibold tracking-tight">{o.name}</h1>
                     {o.archivedAt ? <Badge>Archived</Badge> : null}
                   </div>
-                  <h1 className="mt-0.5 text-xl font-semibold tracking-tight text-balance text-foreground [overflow-wrap:anywhere]">
-                    {o.name}
-                  </h1>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-1 text-[15px] text-muted-foreground">
+                    <span>{o.industry ?? o.kind}</span>
+                    {(o.industry || o.kind) && o.location ? <span>·</span> : null}
+                    <span>{o.location}</span>
+                  </div>
                   {o.headline ? (
-                    <p className="mt-0.5 text-sm leading-snug text-muted-foreground">
-                      {o.headline}
-                    </p>
+                    <p className="mt-0.5 text-sm text-muted-foreground">{o.headline}</p>
                   ) : null}
                 </div>
               </div>
-
               {o.domain || o.website ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  {o.domain ? <CopyChip value={o.domain} /> : null}
-                  {o.website && o.website !== o.domain ? (
-                    <span className="inline-flex items-center rounded-md border border-border/80 bg-secondary/60 px-2 py-0.5 text-xs">
-                      <DetailLink href={o.website} />
-                    </span>
-                  ) : null}
+                <div className="flex flex-wrap items-center gap-3 text-sm text-primary">
+                  {o.domain ? <CopyChip value={o.domain} icon={Globe} /> : null}
+                  {o.website && o.website !== o.domain ? <DetailLink href={o.website} /> : null}
                 </div>
               ) : null}
+              {summaryText ? (
+                <p className="lb-prose text-[15px] leading-relaxed">{summaryText}</p>
+              ) : null}
             </header>
-
-            {summaryText ? (
-              <p className="lb-prose text-sm leading-relaxed text-foreground">{summaryText}</p>
-            ) : null}
-
-            <WarmIntroPathsSection
-              target={{ kind: 'organization', id }}
-              limit={6}
-              onOpenPerson={(personId) => openInspector({ kind: 'person', id: personId })}
-            />
 
             {/* Actionable context immediately above the fold */}
             {links.data ? (
               <>
+                <LinkedRecords
+                  profile
+                  title="People"
+                  records={people}
+                  onUnlink={onUnlink}
+                  onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
+                />
                 <DossierTasksSection
+                  title="Open tasks"
                   key={id}
                   tasks={links.data.tasks}
                   onUnlink={onUnlink}
                   onOpenTask={(task) => openInspector({ kind: 'task', id: task.id })}
                 />
                 <LinkedRecords
-                  title="People"
-                  records={links.data.people}
-                  onUnlink={onUnlink}
-                  onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
-                />
-                <LinkedRecords
+                  profile
                   title="Recent interactions"
                   records={pastInteractions}
                   onUnlink={onUnlink}
                   onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
                 />
                 <LinkedRecords
+                  profile
                   title="Projects"
                   records={links.data.projects}
                   onUnlink={onUnlink}
                   onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
                 />
                 <LinkedRecords
+                  profile
                   title="Documents"
                   records={links.data.documents}
                   onUnlink={onUnlink}
@@ -137,12 +146,18 @@ export function OrganizationDetail({ id }: { id: string }): ReactNode {
               </>
             ) : null}
 
+            <WarmIntroPathsSection
+              target={{ kind: 'organization', id }}
+              limit={6}
+              onOpenPerson={(personId) => openInspector({ kind: 'person', id: personId })}
+            />
+
             {/* Populated details only; empty attributes tucked cleanly behind disclosure */}
             <DetailFields
               hideEmpty
               fields={[
                 { label: 'Website', value: <DetailLink href={o.website} /> },
-                { label: 'Location', value: o.location },
+                { label: 'Kind', value: o.industry ? o.kind : null },
                 { label: 'Headquarters', value: fullHeadquarters(o) },
                 { label: 'Archived', value: o.archivedAt?.slice(0, 10) ?? null },
               ]}

@@ -28,6 +28,7 @@ import {
   getTaskLinks,
   ingestDocument,
   ingestInteraction,
+  listDirectoryAffiliations,
   listDocuments,
   listCitationsForSubject,
   listInteractionParticipants,
@@ -162,6 +163,36 @@ describe('03b read getters (real SQLite round-trip over the seed)', () => {
   it('lists organizations from the seed', async () => {
     const orgs = await listOrganizations()
     expect(orgs.map((org) => org.name)).toEqual(['Northwind Labs'])
+  })
+
+  it('lists directory roles only while both the person and company are active', async () => {
+    const [affiliation] = await listDirectoryAffiliations()
+    expect(affiliation).toMatchObject({
+      personId: alex.id,
+      personName: 'Alex Rivera',
+      organizationName: 'Northwind Labs',
+      isCurrent: 1,
+      title: 'Founder',
+    })
+    await db.updateTable('organizations').set({ archivedAt: new Date().toISOString() })
+      .where('id', '=', affiliation.organizationId).execute()
+    expect(await listDirectoryAffiliations()).toEqual([])
+    await db.updateTable('organizations').set({ archivedAt: null })
+      .where('id', '=', affiliation.organizationId).execute()
+    await db.updateTable('people').set({ archivedAt: new Date().toISOString() })
+      .where('id', '=', alex.id).execute()
+    expect(await listDirectoryAffiliations()).toEqual([])
+  })
+
+  it('keeps linked tasks when their project leaves the visible directory', async () => {
+    const task = (await listTasks()).find((item) => item.projectId)
+    await db.insertInto('taskPeople').values({ id: newId(), taskId: task.id, personId: alex.id }).execute()
+    expect((await getPersonLinks(alex.id)).tasks[0].projectName).toBe('Northwind partnership')
+    await db.updateTable('projects').set({ archivedAt: new Date().toISOString() })
+      .where('id', '=', task.projectId).execute()
+    const [linked] = (await getPersonLinks(alex.id)).tasks
+    expect(linked.id).toBe(task.id)
+    expect(linked.projectName).toBeUndefined()
   })
 
   it("assembles a person's linked-record neighborhood across join tables", async () => {

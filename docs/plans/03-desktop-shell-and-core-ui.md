@@ -108,14 +108,17 @@ shared UI primitives, basic record detail pages.
    - recent interactions
    - relationship-linked context
    - active project updates
-12. Build Tasks with status filters and inline completion.
-13. Build Network tables and detail pages.
+12. Group active tasks by due date, with project filtering, inline completion,
+    assignee links and keyboard-accessible actions.
+13. Pair the virtualized Network directory with a selected profile. Use a
+    list-to-profile transition and return focus to the list in narrow windows.
 14. Build Projects table/detail pages.
 15. Build the Network Graph tab from typed records and links:
     - center on the user's own person row
-    - show people, organizations, projects, tasks, documents, and memories as nodes
+    - show people, organizations and projects by default, with optional task and document nodes
     - render interactions as weighted person-to-person links, not as individual nodes
     - open related detail pages from nodes
+    - keep search, type filters, relationship strength and zoom on the canvas
 16. Build Settings sections for about, brain identity, AI providers, and semantic search.
 
 ## Acceptance Criteria
@@ -126,6 +129,8 @@ shared UI primitives, basic record detail pages.
 - Today reads like a generated operating brief, not just a task list.
 - Sidebar matches [UI Direction](../ui-direction.md).
 - Graph renders a user-centered node map from seed data.
+- Ask shows starter questions on new threads and moves the composer below
+  replies while preserving citations and explicit write approval.
 - Document and interaction records are reachable from detail pages and search.
 - A user can create/edit people, organizations, projects, and tasks.
 - A user can quickly inspect what an automation changed or cited.
@@ -145,5 +150,4 @@ shared UI primitives, basic record detail pages.
 ## Open Questions
 
 - Exact global search keyboard shortcut can be chosen during implementation.
-- Graph filters by node type, time range, project, and relationship strength are useful
-  follow-up once the base graph is working.
+- Consider time range and project filters for the graph.

@@ -104,7 +104,7 @@ export function GraphIntroPicker({
           aria-pressed={activeTarget !== null}
           aria-label="Find intro"
           className={cn(
-            'inline-flex h-7 cursor-default select-none items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.985]',
+            'inline-flex h-8 justify-center cursor-default select-none items-center gap-1.5 rounded-full border px-2.5 text-[13px] font-medium transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.985]',
             activeTarget !== null
               ? 'border-primary/40 bg-accent/85 text-accent-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
               : 'border-border/70 bg-background/45 text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground',
@@ -114,7 +114,7 @@ export function GraphIntroPicker({
           <span>Find intro</span>
         </button>
       </PopoverTrigger>
-      <PopoverContent side="top" align="end" sideOffset={8} className="w-72 gap-2 p-2">
+      <PopoverContent side="left" align="end" sideOffset={8} className="w-72 gap-2 p-2">
         <div className="flex items-center justify-between gap-2 px-1">
           <span className="select-none text-[11px] font-medium text-muted-foreground">
             Find warm intro to

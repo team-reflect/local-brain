@@ -67,6 +67,9 @@ function installTriageBridge({
           project_name: task.project_id ? (projectMap.get(task.project_id) ?? null) : null,
         }))
       }
+      if (sql.includes('from "task_people"')) {
+        return [{ task_id: 't-active', person_id: 'p1', person_name: 'Samir Patel' }]
+      }
       if (sql.includes('from "projects"')) return projects
       return []
     },
@@ -166,6 +169,7 @@ describe('TasksSurface triage & filters', () => {
     // Assignee column is removed; Status column is hidden outside All view.
     expect(screen.queryByRole('columnheader', { name: 'Assignee' })).toBeNull()
     expect(screen.queryByRole('columnheader', { name: 'Status' })).toBeNull()
+    expect(await screen.findByRole('button', { name: 'Open Samir Patel' })).not.toBeNull()
     expect(screen.getByText('Book plumber').closest('td')?.textContent).toContain('House')
 
     fireEvent.click(screen.getByRole('button', { name: 'Waiting' }))
@@ -249,13 +253,17 @@ describe('TasksSurface triage & filters', () => {
       </InspectorSheetProvider>,
     )
 
-    expect(await screen.findByRole('region', { name: 'Due Soon & This Week' })).not.toBeNull()
+    expect(await screen.findByRole('region', { name: 'Due soon' })).not.toBeNull()
     expect(screen.getByRole('region', { name: 'Upcoming' })).not.toBeNull()
-    expect(screen.getByRole('region', { name: 'No Due Date' })).not.toBeNull()
-    expect(screen.getByRole('region', { name: 'Overdue Backlog (1)' })).not.toBeNull()
+    expect(screen.getByRole('region', { name: 'No due date' })).not.toBeNull()
+    expect(screen.getByRole('region', { name: 'Overdue' })).not.toBeNull()
 
-    // Overdue Backlog is collapsible.
-    const overdueToggle = screen.getByRole('button', { name: 'Overdue Backlog (1)' })
+    expect(screen.getAllByText('Tomorrow')).toHaveLength(1)
+    const upcoming = screen.getByRole('button', { name: /Upcoming/ })
+    fireEvent.click(upcoming)
+    expect(upcoming.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(upcoming)
+    const overdueToggle = screen.getByRole('button', { name: 'Overdue 1' })
     expect(overdueToggle.getAttribute('aria-expanded')).toBe('true')
     fireEvent.click(overdueToggle)
     expect(overdueToggle.getAttribute('aria-expanded')).toBe('false')

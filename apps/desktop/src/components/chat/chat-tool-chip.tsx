@@ -50,7 +50,7 @@ function ChipFrame({
   return (
     <span
       className={cn(
-        'inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs leading-tight backdrop-blur-xs',
+        'lb-tool-summary inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs leading-tight backdrop-blur-xs',
         errored
           ? 'border-destructive/25 bg-destructive/10 text-destructive'
           : pending

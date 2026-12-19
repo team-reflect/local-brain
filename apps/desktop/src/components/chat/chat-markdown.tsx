@@ -23,13 +23,13 @@ import { splitMarkdownBlocks } from './markdown-blocks'
 /** Tailwind-styled component overrides for react-markdown — no raw HTML. */
 const baseComponents: Components = {
   h1: ({ children }: ComponentPropsWithoutRef<'h1'>) => (
-    <h1 className="mt-4 mb-1 text-sm font-semibold leading-5 text-balance">{children}</h1>
+    <h1 className="mt-4 mb-1 text-lg font-semibold leading-5 text-balance">{children}</h1>
   ),
   h2: ({ children }: ComponentPropsWithoutRef<'h2'>) => (
-    <h2 className="mt-3 mb-1 text-sm font-semibold leading-5 text-balance">{children}</h2>
+    <h2 className="mt-3 mb-1 text-base font-semibold leading-5 text-balance">{children}</h2>
   ),
   h3: ({ children }: ComponentPropsWithoutRef<'h3'>) => (
-    <h3 className="mt-2 mb-0.5 text-sm font-medium leading-5 text-balance">{children}</h3>
+    <h3 className="mt-2 mb-0.5 text-base font-medium leading-5 text-balance">{children}</h3>
   ),
   p: ({ children }: ComponentPropsWithoutRef<'p'>) => (
     <p className="my-1.5 leading-6">{children}</p>
@@ -202,7 +202,7 @@ export function ChatMarkdown({
             <button
               type="button"
               title={source.recordRef}
-              className="mx-0.5 inline-flex select-none items-center rounded-full border border-border/80 bg-secondary/70 px-2 py-0.5 align-baseline text-[11px] font-medium leading-4 text-foreground transition-colors hover:border-primary/40 hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="mx-0.5 inline-flex select-none items-center rounded-full border border-border px-2.5 py-1 align-baseline text-[13px] font-medium leading-4 text-primary transition-colors hover:border-primary/40 hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               onClick={() => onOpenSourceRef.current?.(source)}
             >
               {children}
@@ -236,7 +236,7 @@ export function ChatMarkdown({
     <div
       data-streaming={isStreaming ? 'true' : undefined}
       className={cn(
-        'min-w-0 select-text text-sm leading-6 text-foreground [overflow-wrap:anywhere]',
+        'min-w-0 select-text text-base leading-6 text-foreground [overflow-wrap:anywhere]',
         className,
       )}
     >

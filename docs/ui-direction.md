@@ -63,7 +63,7 @@ Today
   - active project changes
 
 Tasks
-  - task table
+  - grouped task list
   - task detail
     - linked people
     - linked organizations
@@ -77,10 +77,10 @@ Network
     - user-centered graph
     - people, organizations, projects, tasks, and documents as nodes
     - interactions as weighted links between people, summarized by count and recency
-    - optional filters by node type, interaction recency, relationship strength, and project
+    - filters for record types, links, unlinked records, and relationship strength
     - click a node to open the related detail page
   - People tab
-    - people table
+    - searchable people directory
     - person detail
       - profile and affiliations
       - tasks
@@ -89,7 +89,7 @@ Network
       - documents
       - remembered facts
   - Organizations tab
-    - organizations table
+    - searchable organization directory
     - organization detail
       - profile and people
       - projects
@@ -125,16 +125,19 @@ Settings
   field and schedule alongside tasks needing attention, waiting tasks and recent
   activity. Show initials for meeting attendees, task assignees and activity
   participants when names are available. The columns stack when space is tight.
-- **Ask** groups history and new conversation controls beside search. The
-  composer supports image selection, paste and drop. Tool approvals and
-  citations stay in the conversation.
-- **Tasks** uses a segmented view selector and a project picker. The plus
+- **Ask** centers the composer above four suggested questions in new threads.
+  It moves below the conversation for follow-ups. Keep citations and approvals
+  in the thread. A single calendar result can open its saved interaction.
+  A live event without a saved record shows the details inline.
+- **Tasks** groups active work by due date and keeps project filtering in the
+  first visible section. Show the assignee and date beside each task. The plus
   button on Today and Tasks opens quick entry, with optional description,
   status and dates under Details.
-- **Network** opens on Graph. People and Organizations show a virtualized
-  list and selected record side by side when space permits. Narrow windows
-  use a table with a slide-over inspector. The inspector remains available
-  from the preview, and deep links open the requested record.
+- **Network** opens on Graph. Search and Filters float over the canvas.
+  People and Organizations share a virtualized directory and profile view.
+  Wide windows show both panes. In narrow windows, open a profile in place
+  and use Back to return to the same list. The inspector stays available
+  from the profile and deep links still open the requested record.
 - **Projects** retains status filters, task counts and links to related records.
 - **Settings** keeps its section navigation and deep links. Appearance uses
   radio groups for theme, window material and completion sound.

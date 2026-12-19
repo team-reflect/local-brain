@@ -51,7 +51,7 @@ function DossierTasksSectionContent({
         <TaskCompletionFeedback />
 
         {activeTasks.length > 0 ? (
-          <TaskList
+          <TaskList showProjectLabel
             tasks={activeTasks}
             completingIds={completingIds}
             completingStatuses={completingStatuses}
@@ -83,7 +83,7 @@ function DossierTasksSectionContent({
               </button>
             </div>
             {showCompleted ? (
-              <TaskList
+              <TaskList showProjectLabel
                 tasks={completedTasks}
                 {...(onOpenTask ? { onOpen: onOpenTask } : {})}
                 {...(onUnlink ? { onUnlink } : {})}

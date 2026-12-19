@@ -96,7 +96,7 @@ const BAND_PHASE = [0, 0, 0.5, 0.9, 1.3]
 
 const DEFAULT_WIDTH = 880
 const DEFAULT_HEIGHT = 760
-const OUTER_MARGIN = 56
+const OUTER_MARGIN = 64
 
 // Hand-tuned force parameters. Adjust here to retune the layout's feel.
 const CHARGE = -260 // node repulsion (Barnes-Hut)
@@ -239,6 +239,8 @@ export function layoutGraph(graph: Graph, options: LayoutOptions = {}): GraphLay
     weightedDegrees.set(edge.target, (weightedDegrees.get(edge.target) ?? 0) + edgeWeight)
   }
 
+  // Leave room for monograms in smaller graphs without expanding dense ones.
+  const markerScale = Math.max(1, Math.min(2, 2 - (graph.nodes.length - 30) / 90))
   const simNodes: SimNode[] = graph.nodes.map((node) => {
     const degree = neighbors.get(node.id)?.size ?? 0
     const weightedDegree = weightedDegrees.get(node.id) ?? 0
@@ -247,7 +249,7 @@ export function layoutGraph(graph: Graph, options: LayoutOptions = {}): GraphLay
       kind: node.kind,
       label: node.label,
       band: BAND_FOR_KIND[node.kind],
-      radius: nodeRadiusFor(node.kind, weightedDegree, node.relationshipStrength),
+      radius: nodeRadiusFor(node.kind, weightedDegree, node.relationshipStrength) * markerScale,
       degree,
       weightedDegree,
     }

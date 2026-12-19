@@ -31,6 +31,7 @@ import {
   listOrganizations,
   listPeople,
   listPersonAffiliations,
+  listDirectoryAffiliations,
   listPersonEmails,
   listPersonPhones,
   listProjectSummaries,
@@ -371,6 +372,14 @@ export function useArchiveTask() {
   return useMutation({
     mutationFn: (id: string) => archiveTask(id),
     onSuccess: (_count, id) => invalidateTaskViews(queryClient, id),
+  })
+}
+
+/** One read for directory subtitles, headcounts and current colleagues. */
+export function useDirectoryAffiliations() {
+  return useQuery({
+    queryKey: queryKeys.directoryAffiliations(),
+    queryFn: listDirectoryAffiliations,
   })
 }
 

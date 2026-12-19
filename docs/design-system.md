@@ -145,11 +145,21 @@ Installed at startup via `installNativeChromeBehaviors()` in
   icon-only actions. Motion should affect the selection background, leaving
   text in place. Respect Reduce Motion throughout.
 
-### Graph
+### Ask, Tasks and Network
 
-User-centered node graph with a floating `lb-glass-popover` HUD control dock
-(`graph-dock.tsx`). Node colors come from a single cool palette (blue self,
-blue/violet/emerald/cyan/etc.); edges and chrome use token colors.
+- Center a new Ask composer in a 590-point column. Keep attachment, model and
+  send controls inside the field. In an active thread, align the composer with
+  the 736-point reading column. Use blue for the user's messages and plain
+  text for answers. Keep approval controls next to the requested action.
+- Tasks uses collapsible sections. Put the project filter beside the first
+  heading, the project and note below each title, and dates on a stable right
+  edge. Keep row shortcuts reachable by keyboard.
+- Use the same contact initials across task rows, calendar results, Network
+  and Graph. People have round monograms. Organizations use a tinted square
+  with a building symbol. The selected directory row uses blue and white.
+- Let the graph fill the reading pane. Float search and Filters above it,
+  with record counts and zoom below. Preserve legibility in dense graphs by
+  showing symbols on labelled nodes and dots for distant records.
 
 ## Components
 

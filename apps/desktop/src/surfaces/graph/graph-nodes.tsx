@@ -23,9 +23,9 @@ export const STRENGTH_FILTER_OPTIONS: ReadonlyArray<{
   { value: 4, label: '4+', ariaLabel: 'Strength 4 or higher' },
 ]
 
-/** Curated Obsidian & Warm Paper palette per graph entity kind. */
+/** Default accents for graph records and edges. */
 export const KIND_COLOR: Record<GraphFilterKind, string> = {
-  self: '#6366f1',
+  self: '#155ef5',
   person: '#3b82f6',
   organization: '#8b5cf6',
   project: '#10b981',
@@ -45,18 +45,6 @@ export const KIND_LABEL: Record<VisibleGraphFilterKind, string> = {
   task: 'Tasks',
   document: 'Documents',
   interaction: 'Interactions',
-}
-
-/** Compact labels used in the floating control dock pills. */
-export const DOCK_KIND_LABEL: Record<VisibleGraphFilterKind, string> = {
-  self: 'You',
-  person: 'People',
-  organization: 'Orgs',
-  project: 'Projects',
-  relationship: 'Connections',
-  task: '+ Tasks',
-  document: '+ Docs',
-  interaction: '+ Interactions',
 }
 
 /** A singular label for a single selected node (the filter labels are plural). */
@@ -80,27 +68,11 @@ export const DEFAULT_VISIBLE_KINDS: readonly VisibleGraphFilterKind[] = [
   'relationship',
 ]
 
-/** Primary toggle kinds shown first in the floating dock. */
-export const PRIMARY_DOCK_KINDS: readonly VisibleGraphFilterKind[] = [
-  'person',
-  'organization',
-  'project',
-  'relationship',
-]
-
-/** Secondary opt-in kinds shown after a subtle divider in the floating dock. */
-export const OPT_IN_DOCK_KINDS: readonly VisibleGraphFilterKind[] = [
-  'task',
-  'document',
-  'interaction',
-]
-
-/** Number of highest-importance node labels visible at default zoom (scale <= 1). */
 export const DEFAULT_VISIBLE_LABELS = 28
 
-/** Return the fill/accent color for a graph node (projects use their deterministic brand color). */
+/** Return the fill/accent color for a graph node (directory records use the same palette as their profiles). */
 export function nodeAccentColor(node: Pick<PositionedNode, 'kind' | 'label'>): string {
-  if (node.kind === 'project') {
+  if (node.kind === 'project' || node.kind === 'person' || node.kind === 'organization') {
     return getProjectColor(node.label).hex
   }
   return KIND_COLOR[node.kind]

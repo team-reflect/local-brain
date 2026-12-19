@@ -147,7 +147,8 @@ describe('GraphSurface (Living Graph 2.0)', () => {
   it('defers graph layout until after the initial tab render', async () => {
     renderGraphWithInspector()
 
-    expect(screen.getByRole('group', { name: 'Graph node filters' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Filters' })).toBeDefined()
+    expect(screen.queryByRole('group', { name: 'Graph node filters' })).toBeNull()
     expect(screen.getByText('Loading…')).toBeDefined()
     expect(screen.queryByRole('group', { name: 'User-centered knowledge graph' })).toBeNull()
     expect(layoutGraphMock).not.toHaveBeenCalled()
@@ -162,6 +163,10 @@ describe('GraphSurface (Living Graph 2.0)', () => {
 
     await findGraphSvg()
 
+    expect(container.querySelector('[data-node-id="p1"]')?.textContent).toContain('AL')
+    expect(container.querySelector('[data-node-id="org1"] svg')).toBeTruthy()
+    expect(screen.getByPlaceholderText('Find in graph')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
     // Primary kinds enabled by default
     expect(screen.getByRole('button', { name: 'People' }).getAttribute('aria-pressed')).toBe('true')
     expect(
@@ -229,7 +234,7 @@ describe('GraphSurface (Living Graph 2.0)', () => {
     const { container } = renderGraphWithInspector()
     await findGraphSvg()
 
-    const initialLabels = container.querySelectorAll('[data-testid="graph-nodes-layer"] text')
+    const initialLabels = container.querySelectorAll('[data-testid="graph-nodes-layer"] [data-node-label]')
     expect(initialLabels.length).toBe(DEFAULT_VISIBLE_LABELS)
 
     // Zooming in reveals additional labels smoothly.
@@ -239,7 +244,7 @@ describe('GraphSurface (Living Graph 2.0)', () => {
     fireEvent.click(zoomIn)
 
     await waitFor(() => {
-      const zoomedLabels = container.querySelectorAll('[data-testid="graph-nodes-layer"] text')
+      const zoomedLabels = container.querySelectorAll('[data-testid="graph-nodes-layer"] [data-node-label]')
       expect(zoomedLabels.length).toBeGreaterThan(DEFAULT_VISIBLE_LABELS)
     })
   })
@@ -386,6 +391,7 @@ describe('GraphSurface (Living Graph 2.0)', () => {
     await findGraphSvg()
     expect(container.querySelector('line[stroke="#ec4899"]')).toBeNull()
 
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
     fireEvent.click(screen.getByRole('button', { name: 'Interactions' }))
 
     await waitFor(() => {
@@ -410,6 +416,7 @@ describe('GraphSurface (Living Graph 2.0)', () => {
     renderGraphWithInspector()
     await findGraphSvg()
 
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
     fireEvent.click(screen.getByRole('button', { name: 'People' }))
     fireEvent.click(screen.getByRole('button', { name: 'Organizations' }))
     fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
@@ -426,6 +433,7 @@ describe('GraphSurface (Living Graph 2.0)', () => {
 
     // Explicit relationship edge is visible by default.
     expect(container.querySelectorAll('[data-edge-kind="relationship"]').length).toBe(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
     const connectionsToggle = screen.getByRole('button', { name: 'Connections' })
     expect(connectionsToggle.getAttribute('aria-pressed')).toBe('true')
 
@@ -517,6 +525,7 @@ describe('GraphSurface (Living Graph 2.0)', () => {
     const { container } = renderGraphWithInspector()
     await findGraphSvg()
 
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
     // Filter to 4+ first so Grace Hopper (strength 2) is hidden before intro mode preserves her.
     fireEvent.click(screen.getByRole('button', { name: 'Strength 4 or higher' }))
     await waitFor(() => {

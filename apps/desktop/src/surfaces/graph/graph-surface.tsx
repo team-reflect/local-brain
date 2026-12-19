@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react'
 import type { IntroPath, IntroTarget } from '@local-brain/core'
+import { InitialsAvatar } from '../../components/detail-fields'
 import { Button } from '../../components/button'
 import { StrengthMeter } from '../../components/detail/strength-meter'
 import { EmptyState } from '../../components/empty-state'
@@ -349,50 +350,43 @@ export function GraphSurface({
           variant="plain"
         />
       ) : (
-        <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl border border-border/65 bg-card/35 backdrop-blur-xs">
+        <div className="lb-graph relative min-h-0 flex-1 overflow-hidden">
           {layout ? (
-            <div className="pointer-events-none absolute left-3 top-3 z-10 flex flex-col items-start gap-1.5">
+            <>
               <div
                 aria-live="polite"
-                className="lb-glass-popover flex select-none items-center gap-2 rounded-full px-2.5 py-1 font-mono text-[11px] text-muted-foreground"
+                className="lb-graph-count pointer-events-none absolute bottom-7 left-6 z-10 select-none text-[13px] text-muted-foreground"
               >
-                <span className="tabular-nums">
-                  {layout.nodes.length} {layout.nodes.length === 1 ? 'node' : 'nodes'}
-                </span>
-                <span aria-hidden>·</span>
-                <span className="tabular-nums">
-                  {layout.edges.length} {layout.edges.length === 1 ? 'link' : 'links'}
-                </span>
+                {layout.nodes.length} {layout.nodes.length === 1 ? 'record' : 'records'}
+                <span aria-hidden> · </span>
+                {layout.edges.length} {layout.edges.length === 1 ? 'connection' : 'connections'}
               </div>
-
               {activeMetaNode ? (
-                <div
+                <button
+                  type="button"
                   data-testid="graph-node-meta"
-                  className="lb-glass-popover flex max-w-72 select-none flex-wrap items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs"
+                  className="lb-graph-meta lb-graph-tool absolute bottom-5 left-1/2 z-10 flex max-w-[min(42%,380px)] -translate-x-1/2 items-center gap-2.5 rounded-full py-1.5 pr-4 pl-2 text-left"
+                  onClick={() => activateNode(activeMetaNode)}
+                  disabled={!inspectorTargetForNode(activeMetaNode)}
                 >
-                  <span className="inline-flex min-w-0 items-center gap-1.5">
-                    <span
-                      aria-hidden
-                      className="inline-block size-2 shrink-0 rounded-full"
-                      style={{ backgroundColor: nodeAccentColor(activeMetaNode) }}
-                    />
-                    <span className="truncate font-medium text-foreground">
-                      {activeMetaNode.label}
+                  {activeMetaNode.kind === 'person' || activeMetaNode.kind === 'self' ? (
+                    <InitialsAvatar filled name={activeMetaNode.label} />
+                  ) : (
+                    <span aria-hidden className="mx-2 size-3 shrink-0 rounded-full" style={{ backgroundColor: nodeAccentColor(activeMetaNode) }} />
+                  )}
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-medium">{activeMetaNode.label}</span>
+                    <span className="block truncate text-xs text-muted-foreground">
+                      {singularKindLabel(activeMetaNode.kind)} · {activeMetaConnections}{' '}
+                      {activeMetaConnections === 1 ? 'connection' : 'connections'}
                     </span>
-                  </span>
-                  <span className="font-mono text-[10px] text-muted-foreground">
-                    {singularKindLabel(activeMetaNode.kind)}
                   </span>
                   {activeMetaNode.kind === 'person' && activeMetaNode.relationshipStrength ? (
                     <StrengthMeter strength={activeMetaNode.relationshipStrength} showLabel />
                   ) : null}
-                  <span className="tabular-nums font-mono text-[10px] text-muted-foreground">
-                    {activeMetaConnections}{' '}
-                    {activeMetaConnections === 1 ? 'connection' : 'connections'}
-                  </span>
-                </div>
+                </button>
               ) : null}
-            </div>
+            </>
           ) : null}
 
           {activeIntroTarget ? (
@@ -425,7 +419,7 @@ export function GraphSurface({
                     ? `${unlinkedCount} unlinked ${unlinkedCount === 1 ? 'node is' : 'nodes are'} hidden by default.`
                     : minStrength > 0
                       ? 'Lower the strength filter or reset filters to see more of your network.'
-                      : 'Turn on a node type in the dock below to draw the graph.'
+                      : 'Choose a record type in Filters to draw the graph.'
                 }
                 variant="plain"
               />

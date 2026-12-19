@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
-import { sanitizeSnippet } from '@local-brain/core'
+import { Mail, MapPin, Phone } from 'lucide-react'
+import { sanitizeSnippet, type LinkedRecord } from '@local-brain/core'
 import { Badge } from '../../components/badge'
 import {
   DetailLink,
@@ -35,7 +36,6 @@ import {
   useUnlinkFrom,
 } from '../../lib/queries'
 import { filterPastLinkedInteractions } from '../../lib/record-format'
-import { sectionLabel } from '../../lib/ui'
 import { useRouter } from '../../routing/router'
 
 const EVIDENCE_INSPECTOR_KINDS = new Set<InspectorTargetKind>([
@@ -66,7 +66,14 @@ function fullLocation({
   return location ?? (structured || null)
 }
 
-export function PersonDetail({ id }: { id: string }): ReactNode {
+/** A person profile, with current colleagues when opened from the directory. */
+export function PersonDetail({
+  id,
+  colleagues,
+}: {
+  id: string
+  colleagues?: ReadonlyMap<string, ReadonlyMap<string, LinkedRecord>>
+}): ReactNode {
   const { navigate } = useRouter()
   const { openInspector } = useInspector()
   const person = usePerson(id)
@@ -80,7 +87,11 @@ export function PersonDetail({ id }: { id: string }): ReactNode {
   const onUnlink = useUnlinkFrom({ kind: 'person', id })
 
   return (
-    <DetailPage query={person} notFoundTitle="Person not found">
+    <DetailPage
+      className="lb-dossier mx-auto flex max-w-2xl flex-col gap-6"
+      query={person}
+      notFoundTitle="Person not found"
+    >
       {(p) => {
         const currentAffiliation = affiliations.data?.find((affiliation) => affiliation.isCurrent)
         const currentOrganization = currentAffiliation?.organizationName
@@ -103,74 +114,107 @@ export function PersonDetail({ id }: { id: string }): ReactNode {
         const excludeEmails = heroEmail ? new Set([heroEmail.trim().toLowerCase()]) : undefined
         const excludePhones = heroPhone ? new Set([heroPhone.trim()]) : undefined
         const lastSeenLabel = formatLastSeen(p.lastSeenAt)
-        const pastInteractions = links.data
-          ? filterPastLinkedInteractions(links.data.interactions)
-          : []
+        const pastInteractions = links.data ? filterPastLinkedInteractions(links.data.interactions) : []
         const summaryText = p.summary ? sanitizeSnippet(p.summary) : null
-        const heroSubtitle = p.headline ?? currentRole
+        const location = fullLocation(p)
+        const title = p.currentTitle ?? currentAffiliation?.title
+        const coworkers = currentAffiliation
+          ? colleagues?.get(currentAffiliation.organizationId)
+          : undefined
 
         return (
           <>
-            {/* Smart Dossier Hero Header */}
-            <header className="flex flex-col gap-3 border-b border-border pb-4">
-              <div className="flex items-start gap-3.5">
-                <InitialsAvatar name={p.fullName} size="lg" className="mt-0.5" />
-                <div className="min-w-0 flex-1">
+            <header className="flex flex-col gap-5">
+              <div className="flex items-center gap-4 pr-9">
+                <InitialsAvatar name={p.fullName} filled className="size-18 text-[26px] font-medium" />
+                <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                   <div className="flex flex-wrap items-center gap-2">
-                    <p className={sectionLabel}>{p.isSelf ? 'You' : 'Person'}</p>
-                    {p.isSelf ? <Badge tone="accent">Self</Badge> : null}
+                    <h1 className="text-2xl font-semibold tracking-tight">{p.fullName}</h1>
+                    {p.isSelf ? <Badge tone="accent">You</Badge> : null}
                     {p.archivedAt ? <Badge>Archived</Badge> : null}
                   </div>
-                  <h1 className="mt-0.5 text-xl font-semibold tracking-tight text-balance text-foreground [overflow-wrap:anywhere]">
-                    {p.fullName}
-                  </h1>
-                  {heroSubtitle ? (
-                    <p className="mt-0.5 truncate text-sm text-muted-foreground">{heroSubtitle}</p>
+                  {currentAffiliation && currentOrganization ? (
+                    <p className="mt-0.5 text-[15px] text-muted-foreground">
+                      {title ? `${title} at ` : null}
+                      <button
+                        type="button"
+                        className="rounded text-left text-primary hover:underline"
+                        onClick={() =>
+                          openInspector({ kind: 'organization', id: currentAffiliation.organizationId })
+                        }
+                      >
+                        {currentOrganization}
+                      </button>
+                    </p>
+                  ) : p.headline || currentRole ? (
+                    <p className="mt-0.5 text-[15px] text-muted-foreground">
+                      {p.headline ?? currentRole}
+                    </p>
                   ) : null}
                   {p.relationshipStrength || lastSeenLabel ? (
-                    <div className="mt-2 flex flex-wrap items-center gap-3">
-                      <StrengthMeter strength={p.relationshipStrength} showLabel />
+                    <div className="mt-1 flex flex-wrap items-center gap-2.5">
+                      <StrengthMeter strength={p.relationshipStrength} />
                       {lastSeenLabel ? (
                         <span
-                          title={p.lastSeenAt?.slice(0, 10) ?? undefined}
-                          className="tabular-nums font-mono text-[11px] text-muted-foreground"
+                          title={p.lastSeenAt ?? undefined}
+                          className="text-[13px] text-muted-foreground"
                         >
-                          Last seen {lastSeenLabel}
+                          Last seen{' '}
+                          {lastSeenLabel === 'Today' || lastSeenLabel === 'Yesterday'
+                            ? lastSeenLabel.toLowerCase()
+                            : lastSeenLabel}
                         </span>
                       ) : null}
                     </div>
                   ) : null}
                 </div>
               </div>
-
-              {heroEmail || heroPhone ? (
-                <div className="flex flex-wrap items-center gap-2" aria-label="Primary contact">
-                  {heroEmail ? <CopyChip value={heroEmail} /> : null}
-                  {heroPhone ? <CopyChip value={heroPhone} /> : null}
+              {heroEmail || heroPhone || location ? (
+                <div
+                  className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm"
+                  aria-label="Primary contact"
+                >
+                  {heroEmail ? <CopyChip value={heroEmail} icon={Mail} /> : null}
+                  {heroPhone ? <CopyChip value={heroPhone} icon={Phone} /> : null}
+                  {location ? (
+                    <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                      <MapPin aria-hidden size={15} className="shrink-0" /> {location}
+                    </span>
+                  ) : null}
                 </div>
               ) : null}
+              {summaryText ? (
+                <p className="lb-prose text-[15px] leading-relaxed">{summaryText}</p>
+              ) : null}
             </header>
-
-            {summaryText ? (
-              <p className="lb-prose text-sm leading-relaxed text-foreground">{summaryText}</p>
-            ) : null}
 
             {/* Actionable context immediately above the fold */}
             {links.data ? (
               <>
                 <DossierTasksSection
+                  title="Open tasks"
                   key={id}
                   tasks={links.data.tasks}
                   onUnlink={onUnlink}
                   onOpenTask={(task) => openInspector({ kind: 'task', id: task.id })}
                 />
                 <LinkedRecords
+                  profile
                   title="Recent interactions"
                   records={pastInteractions}
                   onUnlink={onUnlink}
                   onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
                 />
               </>
+            ) : null}
+
+            {currentOrganization && coworkers ? (
+              <LinkedRecords
+                profile
+                title={`Also at ${currentOrganization}`}
+                records={Array.from(coworkers.values()).filter((record) => record.id !== id)}
+                onOpenRecord={(record) => openInspector({ kind: 'person', id: record.id })}
+              />
             ) : null}
 
             {!p.isSelf ? (
@@ -200,18 +244,21 @@ export function PersonDetail({ id }: { id: string }): ReactNode {
             {links.data ? (
               <>
                 <LinkedRecords
+                  profile
                   title="Projects"
                   records={links.data.projects}
                   onUnlink={onUnlink}
                   onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
                 />
                 <LinkedRecords
+                  profile
                   title="Documents"
                   records={links.data.documents}
                   onUnlink={onUnlink}
                   onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
                 />
                 <LinkedRecords
+                  profile
                   title="Organizations"
                   records={links.data.organizations}
                   onUnlink={onUnlink}
@@ -229,16 +276,17 @@ export function PersonDetail({ id }: { id: string }): ReactNode {
                 { label: 'Department', value: p.currentDepartment },
                 { label: 'Role family', value: p.roleFamily },
                 { label: 'Seniority', value: p.seniority },
-                { label: 'Location', value: fullLocation(p) },
+                {
+                  label: 'Headline',
+                  value: currentOrganization && p.headline !== currentRole ? p.headline : null,
+                },
                 { label: 'Timezone', value: p.timezone },
                 { label: 'LinkedIn', value: <DetailLink href={p.linkedinUrl} /> },
                 { label: 'Website', value: <DetailLink href={p.website} /> },
                 {
                   label: 'Last seen',
                   value: p.lastSeenAt ? (
-                    <span className="tabular-nums font-mono text-xs">
-                      {p.lastSeenAt.slice(0, 10)}
-                    </span>
+                    <span className="tabular-nums font-mono text-xs">{p.lastSeenAt.slice(0, 10)}</span>
                   ) : null,
                 },
                 { label: 'Archived', value: p.archivedAt?.slice(0, 10) ?? null },

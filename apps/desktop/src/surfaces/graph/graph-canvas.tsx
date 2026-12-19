@@ -7,6 +7,7 @@ import {
   type RefObject,
 } from 'react'
 import { formatRelationshipKindLabel } from '@local-brain/core'
+import { GraphMarker } from './graph-marker'
 import type { GraphViewport } from './graph-geometry'
 import type { GraphLayout, PositionedNode } from './graph-layout'
 import {
@@ -85,7 +86,7 @@ export function GraphCanvas({
   // labels remain legible (~11px on screen) at default 100% zoom.
   const viewBoxScale = Math.max(1, Math.min(2.1, layout.width / 1000))
   const labelFontSize =
-    Math.max(10, Math.min(13, 12 / Math.pow(viewport.scale, 0.35))) * viewBoxScale
+    Math.max(10, Math.min(15, 14 / Math.pow(viewport.scale, 0.35))) * viewBoxScale
 
   const nodeById = useMemo(
     () => new Map(layout.nodes.map((node) => [node.id, node])),
@@ -135,6 +136,10 @@ export function GraphCanvas({
       onPointerCancel={onPointerEnd}
     >
       <defs>
+        <linearGradient id="graph-monogram" x1="0" y1="0" x2="0.25" y2="1">
+          <stop stopColor="white" stopOpacity={0.14} />
+          <stop offset="1" stopColor="#071329" stopOpacity={0.3} />
+        </linearGradient>
         <marker
           id="graph-rel-arrow"
           viewBox="0 0 8 8"
@@ -161,14 +166,16 @@ export function GraphCanvas({
                 hoveredNodeId !== null &&
                 (edge.source.id === hoveredNodeId || edge.target.id === hoveredNodeId)
               const dimmed = dimBackgroundEdges && !incidentToHover
+              const { source, target } = edge
+              const color = nodeAccentColor(source.kind === 'project' || target.kind === 'self' ? source : target)
+              const cx = (source.x + target.x) / 2 + (target.y - source.y) * 0.08
+              const cy = (source.y + target.y) / 2 - (target.x - source.x) * 0.08
               return (
-                <line
-                  key={`${edge.source.id}-${edge.target.id}-${index}`}
-                  x1={edge.source.x}
-                  y1={edge.source.y}
-                  x2={edge.target.x}
-                  y2={edge.target.y}
-                  stroke={incidentToHover ? 'hsl(var(--primary))' : 'hsl(var(--border))'}
+                <path
+                  key={`${source.id}-${target.id}-${index}`}
+                  d={`M${source.x} ${source.y} Q${cx} ${cy} ${target.x} ${target.y}`}
+                  fill="none"
+                  stroke={incidentToHover ? 'hsl(var(--primary))' : color}
                   strokeWidth={incidentToHover ? 1.6 : 1}
                   strokeOpacity={dimmed ? DIMMED_OPACITY : incidentToHover ? 0.85 : 0.52}
                   style={{ transition: 'stroke-opacity 150ms ease, stroke 150ms ease' }}
@@ -447,15 +454,11 @@ export function GraphCanvas({
                   />
                 ) : null}
 
-                <circle
-                  r={node.radius}
-                  fill={accent}
-                  stroke="hsl(var(--background))"
-                  strokeWidth={isSelected || node.kind === 'self' || inIntroPath ? 2 : 1.25}
-                />
+                <GraphMarker node={node} accent={accent} detailed={showLabel} />
 
                 {showLabel ? (
                   <text
+                    data-node-label=""
                     x={0}
                     y={node.radius + labelFontSize + 2}
                     textAnchor="middle"
@@ -471,7 +474,7 @@ export function GraphCanvas({
                     strokeWidth={3}
                     strokeLinejoin="round"
                   >
-                    {clip(node.label)}
+                    {node.kind === 'self' ? 'You' : clip(node.label)}
                   </text>
                 ) : null}
               </g>
