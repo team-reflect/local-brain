@@ -305,10 +305,29 @@ html[data-window-focused='false'] .lb-sidebar-row[aria-current] > svg {
 }
 
 @container (min-width: 640px) {
-  .lb-today { grid-template-columns: minmax(0, 1.15fr) minmax(275px, 1fr); }
+  .lb-today-page { height: 100%; }
+  .lb-today {
+    flex: 1;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1.15fr) minmax(275px, 1fr);
+    margin-block: calc(-1 * var(--spacing-section));
+  }
+  /* Put the workspace insets inside the scrollers so the full pane responds. */
+  .lb-today > * {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-block: var(--spacing-section);
+    outline-offset: -2px;
+  }
+  .lb-today > section {
+    margin-inline: calc(-1 * var(--gutter)) calc(-1 * var(--spacing-section));
+    padding-inline: var(--gutter) var(--spacing-section);
+  }
   .lb-today > aside {
+    margin-right: calc(-1 * var(--gutter));
     border-left: var(--hairline) solid hsl(var(--border));
-    padding-left: var(--spacing-section);
+    padding-inline: var(--spacing-section) var(--gutter);
   }
 }
 

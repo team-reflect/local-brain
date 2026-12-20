@@ -27,6 +27,7 @@ import {
 } from '../../lib/task-utils'
 import { WorkspaceToolbar } from '../../components/workspace-toolbar'
 import { useRouter } from '../../routing/router'
+import { usePaneScroll } from '../../routing/use-pane-scroll'
 import { NeedsAttentionCard } from './needs-attention-card'
 import { QuickAskBar } from './quick-ask-bar'
 import { RecentActivityCard } from './recent-activity-card'
@@ -69,6 +70,8 @@ function TodaySurfaceContent(): ReactNode {
   const recentInteractions = useRecentInteractions(RECENT_INTERACTIONS_LIMIT)
   const cliDetection = useCliAiDetection()
   const dailyBrief = useDailyBriefNote(today)
+  const briefScroll = usePaneScroll('brief', !dailyBrief.isPending)
+  const actionScroll = usePaneScroll('actions', !tasks.isPending && !recentInteractions.isPending)
   const generateBrief = useGenerateDailyBrief(today)
   const generateBriefMutate = generateBrief.mutate
   const generateBriefPending = generateBrief.isPending
@@ -125,7 +128,7 @@ function TodaySurfaceContent(): ReactNode {
 
   const date = new Date()
   return (
-    <div className="mx-auto flex w-full max-w-[1260px] flex-col gap-section">
+    <div className="lb-today-page mx-auto flex w-full max-w-[1260px] flex-col gap-section">
       <WorkspaceToolbar
         title={greeting}
         subtitle={todayLabel(date)}
@@ -141,7 +144,12 @@ function TodaySurfaceContent(): ReactNode {
       <SetupChecklistCard />
 
       <div className="lb-today grid gap-section">
-        <div className="flex min-w-0 flex-col">
+        <section
+          {...briefScroll}
+          aria-label="Brief and schedule"
+          tabIndex={0}
+          className="flex min-w-0 flex-col"
+        >
           <DailyBriefPanel
             note={dailyBrief.data ?? null}
             loading={dailyBrief.isPending || (dailyBrief.isFetching && dailyBrief.data == null)}
@@ -162,10 +170,12 @@ function TodaySurfaceContent(): ReactNode {
             <UpcomingSchedule />
           </div>
           <SuggestionsList />
-        </div>
+        </section>
 
         <aside
+          {...actionScroll}
           aria-label="Action rail"
+          tabIndex={0}
           className="flex min-w-0 flex-col gap-section"
         >
           <TaskCompletionFeedback />

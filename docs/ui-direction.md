@@ -124,7 +124,8 @@ Settings
 - **Today** shows the greeting and date in the toolbar, then the brief, Ask
   field and schedule alongside tasks needing attention, waiting tasks and recent
   activity. Show initials for meeting attendees, task assignees and activity
-  participants when names are available. The columns stack when space is tight.
+  participants when names are available. The columns scroll independently
+  side by side and together when stacked.
 - **Ask** centers the composer above four suggested questions in new threads.
   It moves below the conversation for follow-ups. Keep citations and approvals
   in the thread. A single calendar result can open its saved interaction.

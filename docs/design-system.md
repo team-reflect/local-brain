@@ -162,8 +162,10 @@ Installed at startup via `installNativeChromeBehaviors()` in
   send controls inside the field. In an active thread, align the composer with
   the 736-point reading column. Use blue for the user's messages and plain
   text for answers. Keep approval controls next to the requested action.
-- Today shows the brief and schedule beside the action list when the reading
-  pane has at least 640 points of content width. Stack them below that width.
+- When the reading pane has at least 640 points of content width, Today
+  shows two independently scrolling columns. The brief and schedule sit on
+  the left and the action list on the right. Below that width, stack them
+  in one scrolling view.
 - Tasks uses collapsible sections and 52-point rows that grow for wrapping
   titles. Put the project filter beside the first
   heading, the project and note below each title, and dates on a stable right
