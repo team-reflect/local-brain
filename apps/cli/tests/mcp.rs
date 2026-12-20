@@ -1,5 +1,6 @@
 //! End-to-end stdio integration tests for `brain mcp`.
 
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -115,6 +116,70 @@ impl McpClient {
     }
 }
 
+fn assert_read_only_tools(client: &mut McpClient, brain_root: &Path, person_id: &str) {
+    let reads = [
+        (
+            "brain_get_records",
+            json!({"records": [format!("person:{person_id}")]}),
+        ),
+        ("brain_search", json!({"query": "Maya"})),
+        ("brain_show", json!({"kind": "person", "id": person_id})),
+        ("brain_today", json!({})),
+        ("brain_calendar", json!({"source": "db"})),
+        ("brain_brief_get", json!({})),
+        ("brain_health", json!({})),
+        ("brain_tasks_list", json!({"status": "all"})),
+        ("brain_intro_paths", json!({"target": "Maya Chen"})),
+    ];
+    let excluded = [
+        "brain_retrieve", // Semantic retrieval can download and prune cached models.
+        "brain_tasks_add",
+        "brain_tasks_update",
+        "brain_tasks_complete",
+        "brain_remember",
+        "brain_add_relationship",
+    ];
+
+    let response = client.request("tools/list", json!({}));
+    let tools = response["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), reads.len() + excluded.len());
+    for name in excluded {
+        let tool = tools
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap_or_else(|| panic!("missing MCP tool {name}"));
+        assert_ne!(tool["annotations"]["readOnlyHint"], true, "{name}");
+        assert_ne!(tool["annotations"]["readOnly"], true, "{name}");
+    }
+
+    // Mirror Rocket's Codex filter. Neither spelling of a destructive hint may be true.
+    let allowed: BTreeSet<_> = tools
+        .iter()
+        .filter(|tool| {
+            let annotations = &tool["annotations"];
+            annotations["readOnlyHint"] == true
+                && annotations["destructiveHint"] != true
+                && annotations["destructive"] != true
+        })
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    let expected: BTreeSet<_> = reads.iter().map(|(name, _)| *name).collect();
+    assert_eq!(allowed, expected);
+
+    // A separate SQLite connection detects commits by the stdio server.
+    let observer = rusqlite::Connection::open(brain_root.join("brain.sqlite")).unwrap();
+    let version = || {
+        observer
+            .query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))
+            .unwrap()
+    };
+    let before = version();
+    for (name, args) in reads {
+        client.call_tool(name, args);
+        assert_eq!(version(), before, "{name} changed the database");
+    }
+}
+
 #[test]
 fn mcp_stdio_lifecycle_tools_and_resources() {
     let dir = TempDir::new().unwrap();
@@ -177,36 +242,8 @@ fn mcp_stdio_lifecycle_tools_and_resources() {
     let ping = client.request("ping", json!({}));
     assert_eq!(ping["result"], json!({}));
 
-    // 2. tools/list
-    let tools_resp = client.request("tools/list", json!({}));
-    let tool_names: Vec<&str> = tools_resp["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| t["name"].as_str().unwrap())
-        .collect();
-    for expected in [
-        "brain_retrieve",
-        "brain_get_records",
-        "brain_search",
-        "brain_show",
-        "brain_today",
-        "brain_calendar",
-        "brain_brief_get",
-        "brain_health",
-        "brain_tasks_list",
-        "brain_tasks_add",
-        "brain_tasks_update",
-        "brain_tasks_complete",
-        "brain_remember",
-        "brain_intro_paths",
-        "brain_add_relationship",
-    ] {
-        assert!(
-            tool_names.contains(&expected),
-            "missing MCP tool {expected} in {tool_names:?}"
-        );
-    }
+    // 2. tools/list and read-only client access
+    assert_read_only_tools(&mut client, &brain_root, &person_id);
 
     // 3. brain_remember -> brain_retrieve -> brain_get_records
     let mem = client.call_tool(
