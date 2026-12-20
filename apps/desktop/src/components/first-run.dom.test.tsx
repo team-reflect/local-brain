@@ -20,6 +20,7 @@ interface TestBridgeConfig {
   cliInstallFailCount?: number
   failDbWrite?: boolean
   pendingWrite?: Promise<number[]>
+  savedEmails?: string[]
   targetDirOnPath?: boolean
   embeddingsUnsupported?: boolean
   brainReady?: Promise<void>
@@ -108,6 +109,19 @@ function installOnboardingBridge(config: TestBridgeConfig = {}): {
 
   installFakeBridge({
     query: (sql, params) => {
+      if (config.savedEmails?.length) {
+        if (sql.includes('from "people"')) {
+          return [{ id: 'me', full_name: 'Maya', primary_email: config.savedEmails[0] }]
+        }
+        if (sql.includes('from "person_emails"')) {
+          return config.savedEmails.map((email, i) => ({
+            id: `email-${i}`,
+            email,
+            normalized_email: email,
+            is_primary: Number(i === 0),
+          }))
+        }
+      }
       if (sql.includes('from "settings"') && params.includes('calendar.v1')) {
         return calendarEnabled
           ? [{ value_json: JSON.stringify({ enabled: true, selectedCalendarIds: ['cal-1'] }) }]
@@ -419,6 +433,56 @@ describe('FirstRun guided onboarding', () => {
       addresses: { values: ['new@example.org'] },
     })
   })
+
+  it.each(['before', 'after'])(
+    'removes only the replaced address when a paused save completes %s reopening',
+    async (timing) => {
+      let finish!: (affected: number[]) => void
+      const savedEmails: string[] = []
+      const pendingWrite = new Promise<number[]>((resolve) => {
+        finish = resolve
+      })
+      const { commands } = installOnboardingBridge({ pendingWrite, savedEmails })
+      renderGuide()
+      const field = await screen.findByLabelText('Your name')
+      await waitFor(() => expect(field.matches(':disabled')).toBe(false))
+      fireEvent.change(field, { target: { value: 'Maya' } })
+      fireEvent.change(screen.getByLabelText('Email address (optional)'), {
+        target: { value: 'old@example.org' },
+      })
+      await click('Continue')
+      const writes = () => commands.filter((c) => c.command === 'db_batch')
+      await waitFor(() => expect(writes()).toHaveLength(1))
+      await click('Finish later')
+      if (timing === 'before') {
+        savedEmails.push('old@example.org', 'extra@example.org')
+        finish([1])
+        await waitFor(() => expect(readDraft(root)?.addresses).toBeUndefined())
+      }
+      await click('Resume')
+      const original = await screen.findByDisplayValue('old@example.org')
+      await waitFor(() => expect(original.matches(':disabled')).toBe(false))
+      fireEvent.change(original, {
+        target: { value: 'new@example.org' },
+      })
+      if (timing === 'after') {
+        expect(screen.getByRole('button', { name: 'Saving…' }).matches(':disabled')).toBe(true)
+        savedEmails.push('old@example.org', 'extra@example.org')
+        finish([1])
+        await waitFor(() => expect(readDraft(root)?.addresses?.before).toEqual(['old@example.org']))
+      }
+      await click('Continue')
+      await screen.findByText('Connect your assistant')
+      expect(writes()).toHaveLength(2)
+      expect(writes()[1]?.args['statements']).toContainEqual(
+        expect.objectContaining({
+          sql: expect.stringContaining('delete from "person_emails"'),
+          params: ['me', 'old@example.org'],
+        }),
+      )
+      expect(JSON.stringify(writes()[1])).toContain('new@example.org')
+    },
+  )
 
   it('validates every address, removes a typo and writes only reviewed addresses', async () => {
     const { commands } = installOnboardingBridge()

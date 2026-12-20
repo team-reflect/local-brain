@@ -9,13 +9,21 @@ import {
 } from 'react'
 import type { OnboardingStep } from '../lib/onboarding'
 import { newDraft, readDraft, saveDraft, type SetupDraft } from '../lib/setup-draft'
-import { useActiveBrain, useCompleteFirstRun, useFirstRun } from '../lib/queries'
+import {
+  useActiveBrain,
+  useCompleteFirstRun,
+  useFirstRun,
+  useUpsertSelfProfile,
+} from '../lib/queries'
 
 export interface OnboardingModalContextValue {
   open: boolean
   step: OnboardingStep
   draft: SetupDraft
   hasDraft: boolean
+  saveIdentity: (fullName: string, emails: string[]) => void
+  savingIdentity: boolean
+  identityError: Error | null
   updateDraft: (changes: Partial<SetupDraft>) => void
   openOnboarding: (step?: OnboardingStep) => void
   closeOnboarding: () => void
@@ -27,6 +35,9 @@ const DEFAULT_CONTEXT: OnboardingModalContextValue = {
   step: 1,
   draft: newDraft(),
   hasDraft: false,
+  saveIdentity: () => undefined,
+  savingIdentity: false,
+  identityError: null,
   updateDraft: () => undefined,
   openOnboarding: () => undefined,
   closeOnboarding: () => undefined,
@@ -40,6 +51,7 @@ export function OnboardingModalProvider({ children }: { children: ReactNode }): 
   const root = useActiveBrain().data?.rootPath ?? ''
   const firstRun = useFirstRun()
   const completeFirstRun = useCompleteFirstRun()
+  const profile = useUpsertSelfProfile()
   const [overrideOpen, setOverrideOpen] = useState<boolean | null>(null)
   const [stored, setStored] = useState(() => ({ root, draft: readDraft(root) }))
   if (stored.root !== root) setStored({ root, draft: readDraft(root) })
@@ -58,6 +70,39 @@ export function OnboardingModalProvider({ children }: { children: ReactNode }): 
     },
     [root],
   )
+
+  // Keep the write alive across Finish later, but only advance the form that submitted it.
+  function saveIdentity(fullName: string, emails: string[]): void {
+    const removeEmails = (draft.addresses?.before ?? []).filter(
+      (email) => !emails.includes(email.toLowerCase()),
+    )
+    profile.mutate(
+      { fullName, emails, removeEmails },
+      {
+        onSuccess: () => {
+          setStored((prev) => {
+            if (prev.root !== root) return prev
+            const latest = prev.draft ?? draft
+            const edited = latest.addresses
+            return {
+              root,
+              draft: {
+                ...latest,
+                step: prev === stored ? 2 : latest.step,
+                nameDraft: latest.nameDraft === draft.nameDraft ? undefined : latest.nameDraft,
+                // Only the submitted addresses are known to have been written by this form.
+                addresses:
+                  edited && edited !== draft.addresses
+                    ? { before: emails, values: edited.values }
+                    : undefined,
+                copiedAt: latest.copiedAt === draft.copiedAt ? null : latest.copiedAt,
+              },
+            }
+          })
+        },
+      },
+    )
+  }
 
   function setStep(step: OnboardingStep): void {
     updateDraft({ step })
@@ -84,6 +129,9 @@ export function OnboardingModalProvider({ children }: { children: ReactNode }): 
         step: draft.step,
         draft,
         hasDraft: stored.draft !== null,
+        saveIdentity,
+        savingIdentity: profile.isPending,
+        identityError: profile.error,
         updateDraft,
         openOnboarding,
         closeOnboarding,

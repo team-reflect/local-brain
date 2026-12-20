@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { LockKeyhole, Plus, X } from 'lucide-react'
 import { z } from 'zod'
-import { usePersonEmails, useSelf, useUpsertSelfProfile } from '../../lib/queries'
+import { usePersonEmails, useSelf } from '../../lib/queries'
 import { errorMessage } from '../../lib/utils'
 import { useOnboardingModal } from '../../providers/onboarding-modal'
 import { Alert } from '../alert'
@@ -10,10 +10,10 @@ import { Input } from '../ui/input'
 
 /** Review individual addresses before updating the saved self profile. */
 export function StepIdentity(): ReactNode {
-  const { draft, closeOnboarding, updateDraft } = useOnboardingModal()
+  const { draft, closeOnboarding, updateDraft, saveIdentity, savingIdentity, identityError } =
+    useOnboardingModal()
   const self = useSelf()
   const saved = usePersonEmails(self.data?.id ?? '', Boolean(self.data))
-  const save = useUpsertSelfProfile()
   const { nameDraft, addresses } = draft
   const [checked, setChecked] = useState(false)
   const currentName = self.data?.fullName ?? ''
@@ -32,7 +32,7 @@ export function StepIdentity(): ReactNode {
   const normalized = emails.map((email) => email.trim().toLowerCase())
   const filled = normalized.filter(Boolean)
   const invalidName = !name.trim() && (filled.length > 0 || Boolean(currentName))
-  const busy = self.isPending || Boolean(self.data && saved.isPending) || save.isPending
+  const busy = self.isPending || Boolean(self.data && saved.isPending)
   const loadError = self.error ?? saved.error
   const errors = normalized.map((email, index) => {
     if (!email) return null
@@ -51,22 +51,12 @@ export function StepIdentity(): ReactNode {
 
   function submit(): void {
     setChecked(true)
-    if (busy || loadError || invalidName || errors.some(Boolean)) return
+    if (busy || savingIdentity || loadError || invalidName || errors.some(Boolean)) return
     if (name.trim() === currentName && filled.join() === current.join()) {
       advance()
       return
     }
-    // A per-call callback is detached when Finish later unmounts this step.
-    save.mutate(
-      {
-        fullName: name.trim(),
-        emails: filled,
-        removeEmails: (addresses?.before ?? []).filter(
-          (email) => !filled.includes(email.toLowerCase()),
-        ),
-      },
-      { onSuccess: advance },
-    )
+    saveIdentity(name.trim(), filled)
   }
 
   return (
@@ -154,8 +144,8 @@ export function StepIdentity(): ReactNode {
           Saved in this brain on your Mac. Adding an address here doesn’t give Local Brain access to
           your inbox.
         </p>
-        {(loadError || save.error) && (
-          <Alert variant="error">{errorMessage(loadError ?? save.error)}</Alert>
+        {(loadError || identityError) && (
+          <Alert variant="error">{errorMessage(loadError ?? identityError)}</Alert>
         )}
       </div>
       <div className="lb-setup-footer">
@@ -168,8 +158,12 @@ export function StepIdentity(): ReactNode {
         >
           Skip for now
         </Button>
-        <Button variant="primary" type="submit" disabled={busy || Boolean(loadError)}>
-          Continue
+        <Button
+          variant="primary"
+          type="submit"
+          disabled={busy || savingIdentity || Boolean(loadError)}
+        >
+          {savingIdentity ? 'Saving…' : 'Continue'}
         </Button>
       </div>
     </form>

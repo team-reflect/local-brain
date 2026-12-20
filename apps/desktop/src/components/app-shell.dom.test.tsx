@@ -161,6 +161,7 @@ vi.mock('../lib/queries', () => ({
     isLoading: false,
     data: true,
   }),
+  useUpsertSelfProfile: () => ({ isPending: false, error: null, mutate: vi.fn() }),
   useCompleteFirstRun: () => ({
     isPending: false,
     mutate: vi.fn(),
