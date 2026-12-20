@@ -255,6 +255,51 @@ describe('UpcomingSchedule (live EventKit)', () => {
     vi.useRealTimers()
   })
 
+  it('shows ongoing trips once on Dec 20 without old day groups or trips that ended at midnight', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.setSystemTime(new Date(2026, 11, 20, 15, 7))
+
+    const trip = (title: string, start: number, end: number) => makeNativeEvent({
+      id: title,
+      title,
+      allDay: true,
+      startsAt: new Date(2026, 11, start).getTime(),
+      endsAt: new Date(2026, 11, end).getTime(),
+      location: null,
+      url: null,
+    })
+    setupLiveScheduleBridge({
+      status: 'fullAccess',
+      settings: { enabled: true, selectedCalendarIds: ['cal-work'], archivePastEvents: true },
+      events: [
+        trip('Winter trip', 14, 29),
+        trip('Family visit', 15, 24),
+        trip('Previous stay', 18, 20),
+        trip('Next trip', 21, 26),
+        makeNativeEvent({
+          id: 'today',
+          title: 'Sunday lunch',
+          startsAt: localDayTime(0, 12),
+          endsAt: localDayTime(0, 13),
+        }),
+      ],
+    })
+
+    renderWithProviders(<UpcomingSchedule />)
+    expect(await screen.findByText('Sunday lunch')).toBeDefined()
+    const dates = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' })
+    expect(screen.getByRole('button', { name: /Winter trip/ }).textContent).toContain(
+      dates.formatRange(new Date(2026, 11, 14), new Date(2026, 11, 28)),
+    )
+    expect(screen.getByRole('button', { name: /Family visit/ }).textContent).toContain(
+      dates.formatRange(new Date(2026, 11, 15), new Date(2026, 11, 23)),
+    )
+    expect(screen.queryByText(/MON DEC 14|TUE DEC 15/)).toBeNull()
+    expect(screen.queryByText('Next trip')).toBeNull()
+    expect(screen.queryByText('Previous stay')).toBeNull()
+    expect(screen.getAllByRole('list')).toHaveLength(1)
+  })
+
   it('defaults to Today with a 1-day EventKit query and switches to 7d and 14d', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     vi.setSystemTime(new Date(2026, 11, 1, 10, 0, 0, 0))
