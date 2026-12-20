@@ -22,3 +22,10 @@ export {
   type DailyBriefNote,
   type SaveDailyBriefNoteInput,
 } from './daily-brief-note'
+export {
+  briefNarrative,
+  briefSourceTitles,
+  validateBriefNarrative,
+  type BriefNarrative,
+  type BriefReference,
+} from './brief-narrative'

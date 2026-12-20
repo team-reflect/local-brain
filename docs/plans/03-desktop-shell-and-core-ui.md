@@ -105,13 +105,10 @@ shared UI primitives, basic record detail pages.
    - settings section
 10. Add shadcn components needed for the MVP and theme them through `globals.css`.
 11. Build Today from real queries:
-   - AI daily brief
-   - due tasks
-   - scheduled tasks
-   - waiting items
-   - recent interactions
-   - relationship-linked context
-   - active project updates
+   - a short daily brief and expandable sources, then Ask and Schedule
+   - an action column with Needs attention, Waiting on and Recent activity
+   - the next timed event with a countdown and known start and end times
+   - ongoing trips grouped under today with their original dates
 12. Group active tasks by due date, with project filtering, inline completion,
     assignee links and keyboard-accessible actions.
 13. Pair the virtualized Network directory with a selected profile. Use a
@@ -130,7 +127,9 @@ shared UI primitives, basic record detail pages.
 - The app opens to Today.
 - A first-run user can choose a brain folder; a returning user auto-opens the newest
   recent brain or sees the chooser with recoverable errors.
-- Today reads like a generated operating brief, not just a task list.
+- Today explains why an item matters without repeating the action lists.
+  Completing a task updates the brief locally. Undo restores the linked text.
+  Earlier saved lists are available through Full brief.
 - Today and project details scroll each column independently. Back and
   Forward restore each column's position. Stacked layouts and inspectors
   use a single scroll area.

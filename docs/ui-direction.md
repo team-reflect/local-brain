@@ -29,8 +29,7 @@ reading pane on the same window material as the sidebar.
 
 Top-level sections:
 
-- **Today:** AI daily brief with agenda, due tasks, waiting items, recent changes,
-  relationship-linked context, and suggested next actions.
+- **Today** explains what matters and why, alongside the schedule and action lists.
 - **Tasks:** all open, waiting, scheduled, and completed tasks.
 - **Network:** graph, people, and organizations, with Graph as the default tab.
 - **Projects:** active, waiting, paused, done, and archived projects.
@@ -56,11 +55,12 @@ pages, and found through global search or Chat.
 
 ```text
 Today
-  - AI daily brief
-  - due and scheduled tasks
-  - waiting items
-  - recent interactions
-  - active project changes
+  - Daily brief and expandable sources
+  - Ask
+  - Schedule
+  - Needs attention
+  - Waiting on
+  - Recent activity
 
 Tasks
   - grouped task list
@@ -125,7 +125,11 @@ Settings
   field and schedule alongside tasks needing attention, waiting tasks and recent
   activity. Show initials for meeting attendees, task assignees and activity
   participants when names are available. The columns scroll independently
-  side by side and together when stacked.
+  side by side and together when stacked. Keep the brief to one to three
+  sentences about timing, changes or decisions. Open supporting records in
+  the inspector. Completing a referenced task hides its recommendation.
+  Undo restores it. Older sectioned notes offer a compact preview and a
+  single Full brief disclosure.
 - **Ask** centers the composer above four suggested questions in new threads.
   It moves below the conversation for follow-ups. Keep citations and approvals
   in the thread. A single calendar result can open its saved interaction.

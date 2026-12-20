@@ -163,9 +163,11 @@ Installed at startup via `installNativeChromeBehaviors()` in
   the 736-point reading column. Use blue for the user's messages and plain
   text for answers. Keep approval controls next to the requested action.
 - When the reading pane has at least 640 points of content width, Today
-  shows two independently scrolling columns. The brief and schedule sit on
-  the left and the action list on the right. Below that width, stack them
-  in one scrolling view.
+  shows two independently scrolling columns. The left column contains a
+  short 15-point brief with one source disclosure, Ask and Schedule. Keep
+  the actionable rows in the right column. Below that width, stack them in
+  one scrolling view. Omit the repeated day heading in the single-day
+  schedule and align known end times below their start times.
 - Tasks uses collapsible sections and 52-point rows that grow for wrapping
   titles. Put the project filter beside the first
   heading, the project and note below each title, and dates on a stable right

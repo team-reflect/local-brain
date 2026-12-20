@@ -57,7 +57,7 @@ export function WaitingOnCard(props: WaitingOnCardProps): ReactNode {
                 <button
                   type="button"
                   onClick={() => props.onOpenTask(task.id)}
-                  className="flex w-full cursor-default select-none items-center justify-between gap-2 rounded-lg py-1.5 text-left transition-colors hover:bg-foreground/[0.045]"
+                  className="flex w-full cursor-default select-none items-center justify-between gap-2 rounded-lg py-2 text-left transition-colors hover:bg-foreground/[0.045]"
                 >
                   {!people?.length ? (
                     <span className="grid size-7 shrink-0 place-items-center rounded-full bg-secondary">
@@ -65,7 +65,7 @@ export function WaitingOnCard(props: WaitingOnCardProps): ReactNode {
                     </span>
                   ) : null}
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="truncate text-sm font-medium">{task.title}</span>
+                    <span className="text-sm font-medium leading-snug text-balance [overflow-wrap:anywhere]">{task.title}</span>
                     {projectName ? <TaskProjectLabel name={projectName} /> : null}
                   </span>
                   {people ? <TaskAssigneeAvatar people={people} /> : null}

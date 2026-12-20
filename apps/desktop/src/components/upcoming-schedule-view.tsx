@@ -8,6 +8,7 @@ import { CurrentTimeIndicator } from './schedule-time-indicator'
 import {
   findCurrentTimeIndicatorIndex,
   getScheduleItemTemporalState,
+  scheduleCountdown,
   type EventDayGroup,
   type ScheduleTimedItem,
 } from './upcoming-schedule-helpers'
@@ -25,6 +26,7 @@ const INITIAL_VISIBLE_DAYS = 3
 export interface ScheduleRowItem extends ScheduleTimedItem {
   key: string
   timeLabel: string
+  endLabel: string | null
   title: string
   hasConflict: boolean
   dotColor?: string | null
@@ -175,8 +177,8 @@ function ScheduleListBodyContent({
             : -1
 
           return (
-            <div key={group.dayKey} className="py-1.5">
-              <div className="mb-1.5 flex items-center gap-2 px-1">
+            <div key={group.dayKey} className={days > 1 ? 'py-1.5' : undefined}>
+              <div className={days === 1 ? 'sr-only' : 'mb-1.5 flex items-center gap-2 px-1'}>
                 <span className="lb-tabular font-mono text-[10.5px] font-semibold tracking-wider text-muted-foreground">
                   {group.headerLabel}
                 </span>
@@ -193,48 +195,63 @@ function ScheduleListBodyContent({
                   </span>
                 ) : null}
               </div>
-              <ul className="flex flex-col gap-0.5">
+              <ul className="flex flex-col">
                 {group.events.map((item, index) => {
                   const temporalState = isTodayGroup
                     ? getScheduleItemTemporalState(item, nowMs)
                     : 'upcoming'
                   const isPast = temporalState === 'past'
                   const isOngoing = temporalState === 'ongoing'
+                  const countdown = index === indicatorIndex && item.startMs !== null
+                    ? scheduleCountdown(item.startMs, nowMs)
+                    : null
 
                   return (
                     <Fragment key={item.key}>
                       {isTodayGroup && indicatorIndex === index ? (
                         <CurrentTimeIndicator nowMs={nowMs} />
                       ) : null}
-                      <li>
+                      <li className={index > 0 && index !== indicatorIndex
+                        ? 'border-t-[length:var(--hairline)] border-border/75'
+                        : undefined}
+                      >
                         <button
                           type="button"
                           onClick={item.onSelect}
                           data-temporal-state={isTodayGroup ? temporalState : undefined}
                           className={cn(
-                            'group flex min-h-12 w-full cursor-default select-none items-center gap-2.5 rounded-lg py-1.5 text-left transition-colors',
+                            'group flex min-h-12 w-full cursor-default select-none items-center gap-2.5 rounded-lg py-3 text-left transition-colors',
                             isOngoing
                               ? 'bg-primary/[0.06] hover:bg-primary/10'
                               : 'hover:bg-secondary/60',
-                            isPast ? 'opacity-55 hover:opacity-90' : null,
                           )}
                         >
                           <span
                             className={cn(
-                              'lb-tabular w-[60px] shrink-0 text-right text-xs text-muted-foreground',
-                              isOngoing ? 'text-primary' : 'text-foreground',
+                              'lb-tabular w-[64px] shrink-0 text-right text-xs whitespace-nowrap',
+                              isOngoing ? 'text-primary' : isPast ? 'text-muted-foreground' : 'text-foreground',
                             )}
                           >
                             {item.timeLabel}
+                            {item.endLabel ? (
+                              <span className="block text-[11px] text-muted-foreground">
+                                <span className="sr-only"> to </span>{item.endLabel}
+                              </span>
+                            ) : null}
                           </span>
                           <span
                             aria-hidden
-                            className="h-8 w-[3px] shrink-0 rounded-full bg-primary/60"
+                            className={cn('h-9 w-[3px] shrink-0 rounded-full bg-primary/60', isPast && 'opacity-60')}
                             style={item.dotColor ? { backgroundColor: item.dotColor } : undefined}
                           />
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="truncate text-sm font-medium text-foreground">
+                              <span
+                                className={cn(
+                                  'text-base font-medium leading-snug [overflow-wrap:anywhere]',
+                                  isPast ? 'text-muted-foreground' : 'text-foreground',
+                                )}
+                              >
                                 {item.title}
                               </span>
                               {isOngoing ? (
@@ -287,6 +304,11 @@ function ScheduleListBodyContent({
                               </div>
                             ) : null}
                           </div>
+                          {countdown ? (
+                            <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                              {countdown}
+                            </span>
+                          ) : null}
                           {item.attendees?.length ? (
                             <span className="lb-attendees -space-x-1.5" title={item.attendees.join(', ')}>
                               {item.attendees.slice(0, 3).map((name, i) => (
@@ -312,17 +334,7 @@ function ScheduleListBodyContent({
           )
         })}
       </div>
-      {days === 1 ? (
-        <div className="border-t border-border/70 px-3.5 py-1.5">
-          <button
-            type="button"
-            onClick={() => onDaysChange(7)}
-            className="rounded text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-          >
-            Show next 7 days
-          </button>
-        </div>
-      ) : hasOverflowDays ? (
+      {hasOverflowDays ? (
         <div className="border-t border-border/70 px-3.5 py-1.5">
           <button
             type="button"

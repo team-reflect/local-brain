@@ -38,9 +38,9 @@ export function CurrentTimeIndicator({ nowMs }: { nowMs: number }): ReactNode {
       role="separator"
       aria-label={`Current time, ${timeLabel}`}
       data-testid="current-time-indicator"
-      className="flex select-none items-center gap-2.5 py-1"
+      className="flex select-none items-center gap-2 py-2"
     >
-      <span className="lb-tabular w-[60px] shrink-0 text-right font-mono text-[10.5px] font-semibold leading-none text-primary">
+      <span className="lb-tabular w-[64px] shrink-0 text-right text-[11px] whitespace-nowrap font-semibold leading-none text-primary">
         {timeLabel}
       </span>
       <div aria-hidden className="flex min-w-0 flex-1 items-center">

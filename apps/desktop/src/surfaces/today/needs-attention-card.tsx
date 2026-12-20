@@ -85,7 +85,7 @@ export function NeedsAttentionCard(props: NeedsAttentionCardProps): ReactNode {
                     key={task.id}
                     data-completing={isCompleting ? 'true' : undefined}
                     className={cn(
-                      'group flex min-h-12 items-center gap-2 py-1.5 transition-colors hover:bg-foreground/[0.045]',
+                      'group flex min-h-12 items-center gap-2 py-2 transition-colors hover:bg-foreground/[0.045]',
                       isCompleting && 'lb-row-completing-exit',
                     )}
                   >
@@ -100,12 +100,12 @@ export function NeedsAttentionCard(props: NeedsAttentionCardProps): ReactNode {
                     <button
                       type="button"
                       onClick={() => props.onOpenTask(task.id)}
-                      className="flex min-w-0 flex-1 cursor-default select-none items-center justify-between gap-2 text-left focus-visible:outline-none"
+                      className="flex min-w-0 flex-1 cursor-default select-none items-center justify-between gap-2 text-left"
                     >
                       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                         <span
                           className={cn(
-                            'line-clamp-2 text-sm font-medium leading-snug line-through transition-[color,text-decoration-color,opacity] duration-[220ms] ease-[cubic-bezier(0.23,1,0.32,1)]',
+                            'text-base font-medium leading-snug text-balance [overflow-wrap:anywhere] line-through transition-[color,text-decoration-color,opacity] duration-[220ms] ease-[cubic-bezier(0.23,1,0.32,1)]',
                             isCompleted
                               ? 'text-muted-foreground decoration-current/70'
                               : 'text-foreground decoration-transparent',

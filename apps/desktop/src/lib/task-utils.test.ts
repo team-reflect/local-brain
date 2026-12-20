@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import type { Task, UpcomingEvent } from '@local-brain/core'
-import { cleanBriefMarkdown, parseDailyBriefSections } from '../components/brief-sections'
 import { detectEventConflicts } from '../components/upcoming-schedule'
 import {
   computeSnoozeDate,
@@ -206,33 +205,5 @@ describe('detectEventConflicts', () => {
     ])
 
     expect([...conflicts].sort()).toEqual(['a', 'b'])
-  })
-})
-
-describe('parseDailyBriefSections', () => {
-  it('strips redundant daily brief title, tightens padded metadata, and counts bullets', () => {
-    const raw = [
-      '# Daily Brief — Sunday, November 29, 2026',
-      '',
-      '## Top Immediate Personal Priorities',
-      '- Confirm walkthrough (  due 2026-11-30  )',
-      '- Renew Texas Gas autopay ( `due 2026-12-14` )',
-      '',
-      '## Key Waiting Items',
-      '- Waiting on CPA quote',
-      '- Waiting on roof permit',
-      '- Waiting on flight refund',
-    ].join('\n')
-
-    const parsed = parseDailyBriefSections(raw)
-    expect(parsed.intro).toBe('')
-    expect(parsed.sections).toHaveLength(2)
-    expect(parsed.sections[0]?.title).toBe('Top Immediate Personal Priorities')
-    expect(parsed.sections[0]?.bulletCount).toBe(2)
-    expect(parsed.sections[0]?.body).toContain('(`due 2026-11-30`)')
-    expect(parsed.sections[0]?.body).toContain('(`due 2026-12-14`)')
-    expect(parsed.sections[1]?.title).toBe('Key Waiting Items')
-    expect(parsed.sections[1]?.bulletCount).toBe(3)
-    expect(cleanBriefMarkdown('Daily Brief — Sunday, Nov 29\n\nHello world')).toBe('Hello world')
   })
 })

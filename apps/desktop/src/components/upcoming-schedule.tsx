@@ -27,6 +27,7 @@ import { useCurrentTimeMs } from './schedule-time-indicator'
 import {
   detectEventConflicts,
   detectLiveEventConflicts,
+  formatClockTime,
   formatEventTime,
   formatLiveEventTime,
   getEventTimeRange,
@@ -34,6 +35,7 @@ import {
   groupLiveEventsByDay,
   groupUpcomingEventsByDay,
   isAllDayEvent,
+  liveEventDateSpan,
 } from './upcoming-schedule-helpers'
 import {
   ScheduleFrame,
@@ -209,6 +211,7 @@ function LiveUpcomingSchedule(props: {
           return {
             key: event.occurrenceKey,
             timeLabel: formatLiveEventTime(event),
+            endLabel: range && event.endsAt > event.startsAt ? formatClockTime(event.endsAt) : null,
             title: event.title,
             hasConflict: conflicts.has(event.occurrenceKey),
             dotColor: event.calendarColor,
@@ -217,7 +220,7 @@ function LiveUpcomingSchedule(props: {
               .map((person) => person.personName || person.name || person.email || '')
               .filter(Boolean),
             location: event.displayLocation,
-            secondaryLabel: event.calendarTitle || null,
+            secondaryLabel: liveEventDateSpan(event) ?? (event.displayLocation ? null : event.calendarTitle || null),
             hasVideo: Boolean(event.meetingUrl),
             isAllDay: event.allDay,
             startMs: range?.startMs ?? null,
@@ -360,6 +363,9 @@ function LegacyUpcomingSchedule(props: {
           return {
             key: event.id,
             timeLabel: formatEventTime(event),
+            endLabel: range && (Date.parse(event.endedAt ?? '') > range.startMs || (event.durationSeconds ?? 0) > 0)
+              ? formatClockTime(range.endMs)
+              : null,
             title: event.title ?? 'Untitled event',
             hasConflict: conflicts.has(event.id),
             location: event.venueName ?? event.location,

@@ -121,7 +121,15 @@ interactions (up to now) with excerpts and participants, `upcomingEvents` (next
 `latestDailyBrief`, a compact `health` summary (active recurring stale sources,
 unembedded chunks, stale task count), counts, and generated date
 metadata. Generate the narrative outside Local Brain from that JSON; do not
-scrape the Tauri Today surface. Persist the generated brief with
+scrape the Tauri Today surface. Write one to three short sentences (up to 75
+words) about what changed, why it matters or what can wait. Avoid headings,
+lists and repetition of the task, activity and schedule rows. Put each
+sentence on its own line, followed on that line by its exact SQLite citations
+such as `[[record:task:ID]] [[record:interaction:ID]]`. Replace each `ID` with
+the actual record ID. Include the task citation for each task recommendation.
+Never use an external calendar identifier as a record ID.
+
+Persist the generated brief with
 `brain --json brief set --text-file brief.md [--date YYYY-MM-DD]` so headless
 automations upsert the exact `daily_brief` record displayed on Desktop Today,
 and read it back with `brain --json brief get [--date YYYY-MM-DD]`.

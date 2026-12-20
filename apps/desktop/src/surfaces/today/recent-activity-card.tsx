@@ -54,7 +54,7 @@ export function RecentActivityCard(props: RecentActivityCardProps): ReactNode {
                     <button
                       type="button"
                       onClick={() => props.onOpenInteraction(interaction.id)}
-                      className="flex w-full cursor-default select-none items-center justify-between gap-2 rounded-lg py-1.5 text-left transition-colors hover:bg-foreground/[0.045]"
+                      className="flex w-full cursor-default select-none items-center justify-between gap-2 rounded-lg py-2 text-left transition-colors hover:bg-foreground/[0.045]"
                     >
                       {names?.[0] ? (
                         <InitialsAvatar name={names[0]} filled className="size-[26px] text-[11px]" />

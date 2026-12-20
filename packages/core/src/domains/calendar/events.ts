@@ -329,7 +329,7 @@ async function enrichDisplayableCalendarEvents(
 }
 
 /**
- * Fetch live upcoming EventKit events across `[startOfLocalDay(now), startOfLocalDay(now) + days]`,
+ * Fetch live upcoming EventKit events across `[startOfLocalDay(now), startOfLocalDay(now) + days)`,
  * apply display filtering and deduplication, extract meeting links and cleaned notes,
  * and enrich attendees/organizers with matching Local Brain people in one batched query.
  */
@@ -343,13 +343,18 @@ export async function listLiveUpcomingEvents(
   const clampedDays = Math.max(MIN_DAYS, Math.min(MAX_DAYS, Math.floor(options.days)))
   const now = options.now ?? new Date()
   const start = startOfLocalDay(now)
-  const end = addLocalDays(start, clampedDays)
+  const startMs = start.getTime()
+  const endMs = addLocalDays(start, clampedDays).getTime()
 
   const rawEvents = await listNativeCalendarEvents(
-    { start: start.getTime(), end: end.getTime() - 1 },
+    { start: startMs, end: endMs - 1 },
     options.calendarIds,
   )
-  return enrichDisplayableCalendarEvents(rawEvents)
+  // Exclude events ending at midnight but keep those starting at midnight.
+  const inWindow = rawEvents.filter(
+    (event) => event.startsAt < endMs && (event.startsAt >= startMs || event.endsAt > startMs),
+  )
+  return enrichDisplayableCalendarEvents(inWindow)
 }
 
 /**
