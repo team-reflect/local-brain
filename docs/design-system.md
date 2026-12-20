@@ -179,8 +179,11 @@ Installed at startup via `installNativeChromeBehaviors()` in
   showing symbols on labelled nodes and dots for distant records.
 - Projects uses the sidebar colors for folders. Group rows by recent activity
   with task shortcuts and contact initials. On detail pages, keep the task
-  deadline visible beside row actions. Stack related records below the work
-  when the reading column has less than 760 points or is in an inspector.
+  deadline visible beside row actions. At 760 points or wider, keep the
+  project summary above independently scrolling work and context columns.
+  Limit long summaries to 40% of the pane height and let them scroll.
+  Stack related records below the work in a single scroll area at narrower
+  widths and in inspectors.
 
 ## Components
 

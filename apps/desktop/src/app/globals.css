@@ -17,6 +17,30 @@
   scrollbar-gutter: stable;
 }
 
+/* Extend each scroller into the workspace insets without moving its content. */
+@utility lb-scroll-columns {
+  flex: 1;
+  min-height: 0;
+  margin-block: calc(-1 * var(--spacing-section));
+  column-gap: var(--pane-gap, var(--spacing-section));
+
+  & > * {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-block: var(--spacing-section);
+    outline-offset: -2px;
+  }
+  & > section {
+    margin-inline: calc(-1 * var(--gutter)) calc(-1 * var(--pane-gap, var(--spacing-section)));
+    padding-inline: var(--gutter) var(--pane-gap, var(--spacing-section));
+  }
+  & > aside {
+    margin-right: calc(-1 * var(--gutter));
+    padding-right: var(--gutter);
+  }
+}
+
 @utility scroll-fade-b {
   mask-image: linear-gradient(to bottom, black calc(100% - 1.5rem), transparent);
 }

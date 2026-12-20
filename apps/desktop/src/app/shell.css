@@ -307,27 +307,30 @@ html[data-window-focused='false'] .lb-sidebar-row[aria-current] > svg {
 @container (min-width: 640px) {
   .lb-today-page { height: 100%; }
   .lb-today {
-    flex: 1;
-    min-height: 0;
+    @apply lb-scroll-columns;
     grid-template-columns: minmax(0, 1.15fr) minmax(275px, 1fr);
-    margin-block: calc(-1 * var(--spacing-section));
-  }
-  /* Put the workspace insets inside the scrollers so the full pane responds. */
-  .lb-today > * {
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding-block: var(--spacing-section);
-    outline-offset: -2px;
-  }
-  .lb-today > section {
-    margin-inline: calc(-1 * var(--gutter)) calc(-1 * var(--spacing-section));
-    padding-inline: var(--gutter) var(--spacing-section);
   }
   .lb-today > aside {
-    margin-right: calc(-1 * var(--gutter));
     border-left: var(--hairline) solid hsl(var(--border));
-    padding-inline: var(--spacing-section) var(--gutter);
+    padding-left: var(--spacing-section);
+  }
+}
+
+@container (min-width: 760px) {
+  .lb-project-page { height: 100%; }
+  .lb-project-page > header {
+    max-height: 40%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .lb-project-columns {
+    @apply lb-scroll-columns;
+    --pane-gap: clamp(20px, 3.5cqw, 36px);
+    grid-template-columns: minmax(0, 1.78fr) minmax(285px, 1fr);
+  }
+  .lb-project-columns > aside {
+    border-left: var(--hairline) solid hsl(var(--border) / .6);
+    padding-left: clamp(20px, 3.2cqw, 34px);
   }
 }
 

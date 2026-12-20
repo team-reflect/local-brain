@@ -140,6 +140,8 @@ Settings
   and use Back to return to the same list. The inspector stays available
   from the profile and deep links still open the requested record.
 - **Projects** retains status filters, task counts and links to related records.
+  In a project, tasks and recent activity scroll independently of people,
+  organizations, documents and remembered facts when shown side by side.
 - **Settings** keeps its section navigation and deep links. Appearance uses
   radio groups for theme, window material and completion sound.
 

@@ -15,6 +15,7 @@ import { TaskCreateDialog } from '../../../components/task-create-dialog'
 import { useMemoriesForRecord, useProject, useProjectLinks, useUnlinkFrom } from '../../../lib/queries'
 import { filterPastLinkedInteractions } from '../../../lib/record-format'
 import { cn } from '../../../lib/utils'
+import { usePaneScroll } from '../../../routing/use-pane-scroll'
 import { isArchivedProject } from '../../projects/project-status'
 import { ProjectActiveTasks, sortActiveProjectTasks } from './project-active-tasks'
 import { ProjectCompletedTasks } from './project-completed-tasks'
@@ -101,6 +102,23 @@ function ProjectDetailContent({ id }: { id: string }): ReactNode {
   const showOpenTasks = activeTasks.length > 0 || (project.data && !isArchivedProject(project.data))
   const hasRightRail =
     people.length + organizations.length + documents.length + projectMemories.length > 0
+  const split = !inInspector && hasRightRail
+  const panesReady = split && !!project.data && !links.isPending && !memories.isPending
+  const workScroll = usePaneScroll('project-work', panesReady)
+  const contextScroll = usePaneScroll('project-context', panesReady)
+  const details = project.data && (
+    <DetailFields
+      fields={[
+        { label: 'Kind', value: project.data.kind },
+        { label: 'Started', value: project.data.startedOn },
+        { label: 'Target', value: project.data.targetDate },
+        { label: 'Completed', value: project.data.completedOn },
+      ].filter((field) => !field.value)}
+      hideEmpty
+      emptyToggleLabel="Project details"
+      className="empty:hidden"
+    />
+  )
 
   return (
     <DetailPage
@@ -108,7 +126,8 @@ function ProjectDetailContent({ id }: { id: string }): ReactNode {
       notFoundTitle="Project not found"
       errorTitle="Could not load this project"
       className={cn(
-        '@container mx-auto flex w-full max-w-5xl flex-col gap-section pb-5',
+        '@container mx-auto flex w-full max-w-5xl flex-col gap-section',
+        split ? 'lb-project-page @max-[760px]:pb-5' : 'pb-5',
         inInspector && '[--control:32px]',
       )}
     >
@@ -129,14 +148,14 @@ function ProjectDetailContent({ id }: { id: string }): ReactNode {
           ) : null}
           <div
             data-layout={inInspector ? 'inspector' : 'page'}
-            className={cn(
-              'grid grid-cols-1 gap-section',
-              !inInspector &&
-                hasRightRail &&
-                '@[760px]:grid-cols-[minmax(0,1.78fr)_minmax(285px,1fr)] @[760px]:gap-[clamp(20px,3.5cqw,36px)]',
-            )}
+            className={cn('grid gap-y-section', split ? 'lb-project-columns' : 'grid-cols-1')}
           >
-            <div className="flex min-w-0 flex-col gap-section">
+            <section
+              {...(split && workScroll)}
+              tabIndex={split ? 0 : undefined}
+              aria-label="Project work"
+              className="flex min-w-0 flex-col gap-section"
+            >
               {links.data && (showOpenTasks || completedTasks.length > 0) ? (
                 <div>
                   {showOpenTasks ? (
@@ -177,16 +196,14 @@ function ProjectDetailContent({ id }: { id: string }): ReactNode {
                   </p>
                 </section>
               ) : null}
-            </div>
+            </section>
 
             {hasRightRail ? (
               <aside
+                {...(split && contextScroll)}
+                tabIndex={split ? 0 : undefined}
                 aria-label="Project context"
-                className={cn(
-                  'flex min-w-0 flex-col gap-section',
-                  !inInspector &&
-                    '@[760px]:border-l @[760px]:border-border/60 @[760px]:pl-[clamp(20px,3.2cqw,34px)]',
-                )}
+                className="flex min-w-0 flex-col gap-section"
               >
                 <ProjectRecordList
                   title="People"
@@ -222,20 +239,11 @@ function ProjectDetailContent({ id }: { id: string }): ReactNode {
                     />
                   </section>
                 ) : null}
+                {details}
               </aside>
             ) : null}
           </div>
-          <DetailFields
-            fields={[
-              { label: 'Kind', value: p.kind },
-              { label: 'Started', value: p.startedOn },
-              { label: 'Target', value: p.targetDate },
-              { label: 'Completed', value: p.completedOn },
-            ].filter((field) => !field.value)}
-            hideEmpty
-            emptyToggleLabel="Project details"
-            className="empty:hidden"
-          />
+          {!hasRightRail ? details : null}
 
           <TaskCreateDialog
             open={taskCreateOpen}
