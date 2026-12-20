@@ -3,6 +3,8 @@ import type { ReactElement, ReactNode } from 'react'
 import { describe, expect, it } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { renderHook } from '@testing-library/react'
+import { newDraft, readDraft, saveDraft } from '../setup-draft'
+import { queryKeys } from './keys'
 import { installFakeBridge } from '../../test/utils'
 import { ACTIVE_BRAIN_KEY, BRAINS_KEY, useCreateBrain, useOpenBrain } from './brains'
 
@@ -77,8 +79,13 @@ describe('brain switch cache seeding', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
     client.setQueryData(ACTIVE_BRAIN_KEY, ACTIVE)
 
+    client.setQueryData(queryKeys.firstRun(), true)
+    saveDraft(WORK.rootPath, { ...newDraft(), step: 4, agent: 'codex', sources: ['gmail'] })
     const { result } = renderHook(() => useCreateBrain(), { wrapper: withClient(client) })
     await result.current.mutateAsync({ rootPath: WORK.rootPath, name: WORK.name })
+
+    expect(client.getQueryData(queryKeys.firstRun())).toBe(false)
+    expect(readDraft(WORK.rootPath)).toBeNull()
 
     expect(client.getQueryData(ACTIVE_BRAIN_KEY)).toEqual(WORK)
   })

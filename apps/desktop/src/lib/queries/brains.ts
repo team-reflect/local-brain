@@ -12,6 +12,8 @@ import {
   type BrainInfo,
 } from '@local-brain/core'
 import { clearChatApprovalLeases } from '../ai/chat-approval'
+import { clearDraft } from '../setup-draft'
+import { writeSetupStripDismissed } from '../onboarding'
 import { queryKeys } from './keys'
 
 /**
@@ -112,10 +114,17 @@ export function useOpenBrain() {
 }
 
 export function useCreateBrain() {
+  const queryClient = useQueryClient()
   const applySwitch = useApplyBrainSwitch()
   return useMutation({
     mutationFn: (vars: { rootPath: string; name?: string }) => createBrain(vars.rootPath, vars.name),
-    onSuccess: applySwitch,
+    onSuccess: (brain) => {
+      clearDraft(brain.rootPath)
+      writeSetupStripDismissed(brain.rootPath, false)
+      applySwitch(brain)
+      // A newly created brain needs its own setup, even after first launch.
+      queryClient.setQueryData(queryKeys.firstRun(), false)
+    },
   })
 }
 

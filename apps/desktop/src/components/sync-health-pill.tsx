@@ -15,7 +15,7 @@ import {
   sortSourcesForDisplay,
   type SourceStatus,
 } from '../lib/brain-health'
-import { useBrainHealth } from '../lib/queries'
+import { useBrainHealth, useEmbeddingsStatus } from '../lib/queries'
 import { cn } from '../lib/utils'
 import { useOnboardingModal } from '../providers/onboarding-modal'
 import { useRouter } from '../routing/router'
@@ -40,12 +40,17 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
   const { navigate } = useRouter()
   const { openOnboarding } = useOnboardingModal()
   const healthQuery = useBrainHealth()
+  const semanticOff = useEmbeddingsStatus().data?.enabled === false
   const [open, setOpen] = useState(false)
 
   const health = providedHealth !== undefined ? providedHealth : healthQuery.data
   if (!health) return null
 
   const attention = classifyHealthAttention(health)
+  if (semanticOff) {
+    attention.embeddingsLow = false
+    attention.needsAttention = attention.syncStale || attention.staleTasksHigh
+  }
   const pillLabel = formatPillLabel(health, attention)
   const sortedSources = sortSourcesForDisplay(health.sources)
   const showLiveCalendar = health.liveCalendarEnabled === true
@@ -81,7 +86,7 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
           <button
             type="button"
             aria-label={`Sync health: ${pillLabel}`}
-            data-health-state={attention.needsAttention ? 'attention' : 'healthy'}
+            data-health-state={attention.needsAttention ? 'attention' : health.latestSyncAt ? 'healthy' : 'idle'}
             className="lb-sidebar-row text-muted-foreground hover:text-foreground data-[state=open]:text-foreground"
           >
             <span
@@ -90,7 +95,7 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
                 'size-2 justify-self-center rounded-full',
                 attention.needsAttention
                   ? 'bg-amber-500 dark:bg-amber-400'
-                  : 'bg-emerald-500 dark:bg-emerald-400',
+                  : health.latestSyncAt ? 'bg-emerald-500 dark:bg-emerald-400' : 'bg-muted-foreground/60',
               )}
             />
             <span className="truncate text-xs tabular-nums">
@@ -120,14 +125,16 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
                 'inline-flex select-none items-center gap-1.5 rounded-full px-2 py-0.5 font-mono text-[10px] font-medium tabular-nums',
                 attention.needsAttention
                   ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                  : 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
+                  : health.latestSyncAt
+                    ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-secondary text-muted-foreground',
               )}
             >
               <span
                 aria-hidden
                 className={cn(
                   'size-1.5 rounded-full',
-                  attention.needsAttention ? 'bg-amber-500' : 'bg-emerald-500',
+                  attention.needsAttention ? 'bg-amber-500' : health.latestSyncAt ? 'bg-emerald-500' : 'bg-muted-foreground/60',
                 )}
               />
               {attention.needsAttention ? 'Needs attention' : formatSyncFreshness(health)}
@@ -167,10 +174,10 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="text-muted-foreground">Embeddings</span>
               <span className="font-mono text-[11px] tabular-nums text-foreground">
-                {formatIndexCoverage(health)}
+                {semanticOff ? 'Off · Keyword search ready' : formatIndexCoverage(health)}
               </span>
             </div>
-            {health.embeddings.totalChunks > 0 ? (
+            {!semanticOff && health.embeddings.totalChunks > 0 ? (
               <Progress
                 value={coveragePct}
                 aria-label="Embedding coverage"
@@ -180,7 +187,7 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
             ) : null}
             <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
               <span className="font-mono tabular-nums">
-                {health.embeddings.embeddedChunks.toLocaleString()} / {health.embeddings.totalChunks.toLocaleString()} chunks
+                {!semanticOff && <> {health.embeddings.embeddedChunks.toLocaleString()} / {health.embeddings.totalChunks.toLocaleString()} chunks</>}
               </span>
               {health.staleOpenTasks > 0 ? (
                 <button

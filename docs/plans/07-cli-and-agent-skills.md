@@ -18,6 +18,11 @@ path resolution, sidecar bundling, installation checks.
 ## Key Decisions
 
 - The CLI is the agent contract.
+- Recurring work pins the approved brain folder, accounts, task boundaries and
+  time zone. Existing jobs are preserved. The agent tracks per-source import
+  progress separately from completed reviews, retries late transcripts, audits
+  tasks and reads back the dated brief. The optional [run report](../agent-interface.md#guided-imports-and-daily-reports)
+  records results without giving the desktop app access to scheduler internals.
 - The CLI is expected to handle most writes and reads.
 - The CLI is a self-contained Rust binary, not a Node wrapper.
 - CLI writes use the same SQLite schema/migration crate as the desktop app.

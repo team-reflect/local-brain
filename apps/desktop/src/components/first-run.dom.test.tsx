@@ -1,13 +1,18 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import type { CalendarAuthorizationStatus, CliAiDetection } from '@local-brain/core'
 import { OnboardingModalProvider, useOnboardingModal } from '../providers/onboarding-modal'
 import { useRouter } from '../routing/router'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
+import { newDraft, readDraft, saveDraft } from '../lib/setup-draft'
+import { pickBrainDirectory } from '../lib/native-dialog'
 import { FirstRun } from './first-run'
 
+vi.mock('../lib/native-dialog', () => ({ pickBrainDirectory: vi.fn() }))
+
 interface TestBridgeConfig {
+  antigravity?: boolean
   claudeReady?: boolean
   codexReady?: boolean
   cliState?: 'missing' | 'current' | 'stale' | 'conflict'
@@ -100,10 +105,10 @@ function installOnboardingBridge(config: TestBridgeConfig = {}): {
   const targetDirOnPath = config.targetDirOnPath ?? true
 
   installFakeBridge({
-    query: (sql) => {
-      if (sql.includes('from "settings"') && sql.includes('calendar.v1')) {
+    query: (sql, params) => {
+      if (sql.includes('from "settings"') && params.includes('calendar.v1')) {
         return calendarEnabled
-          ? [{ value: JSON.stringify({ enabled: true, selectedCalendarIds: ['cal-1'] }) }]
+          ? [{ value_json: JSON.stringify({ enabled: true, selectedCalendarIds: ['cal-1'] }) }]
           : []
       }
       if (sql.includes('from "settings"') && sql.includes('embeddings')) {
@@ -118,6 +123,9 @@ function installOnboardingBridge(config: TestBridgeConfig = {}): {
       }
       if (sql.includes('from "external_identities" as "ei"') && sql.includes('"interactions"')) {
         return (config.syncedSources ?? []).map((s) => ({
+          kind: 'interaction',
+          id: 'example',
+          n: s.count,
           source_id: s.id,
           count: s.count,
           latest_at: '2026-12-01T10:00:00.000Z',
@@ -133,12 +141,14 @@ function installOnboardingBridge(config: TestBridgeConfig = {}): {
       config.onCommand?.(command, args)
 
       switch (command) {
+        case 'setup_environment':
+          return { home: '/test', antigravityInstalled: config.antigravity === true }
         case 'active_brain':
           return {
             name: 'Personal',
-            rootPath: '/Users/alex/PersonalBrain',
-            databasePath: '/Users/alex/PersonalBrain/brain.sqlite',
-            assetsPath: '/Users/alex/PersonalBrain/assets',
+            rootPath: '/Users/example/Brains/Personal',
+            databasePath: '/Users/example/Brains/Personal/brain.sqlite',
+            assetsPath: '/Users/example/Brains/Personal/assets',
             color: 'indigo',
             isActive: true,
             createdMs: 1_700_000_000_000,
@@ -146,7 +156,7 @@ function installOnboardingBridge(config: TestBridgeConfig = {}): {
             schemaVersion: 20,
           }
         case 'database_path':
-          return '/Users/alex/PersonalBrain/brain.sqlite'
+          return '/Users/example/Brains/Personal/brain.sqlite'
         case 'cli_ai_detect':
           return makeDetection(config.claudeReady ?? false, config.codexReady ?? false)
         case 'cli_status':
@@ -158,9 +168,7 @@ function installOnboardingBridge(config: TestBridgeConfig = {}): {
             installTargetDir: '/mock-home/.local/bin',
             targetDirOnPath,
             installedPath:
-              cliState === 'current'
-                ? '/Applications/Local Brain.app/Contents/MacOS/brain'
-                : null,
+              cliState === 'current' ? '/Applications/Local Brain.app/Contents/MacOS/brain' : null,
             installedVersion: cliState === 'current' ? 'v0.1.33' : null,
             installState: cliState,
           }
@@ -277,439 +285,252 @@ describe('FirstRun guided onboarding', () => {
     store.clear()
   })
 
-  it('auto-opens at Step 1 on a fresh install with accessible dialog semantics', async () => {
-    installOnboardingBridge()
-    renderWithProviders(<FirstRun />)
+  const root = '/Users/example/Brains/Personal'
+  const click = async (name: string | RegExp): Promise<void> => {
+    const button = await screen.findByRole('button', { name })
+    await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false))
+    fireEvent.click(button)
+  }
 
-    const dialog = await screen.findByRole('dialog')
-    expect(dialog.getAttribute('aria-labelledby')).toBeTruthy()
-    const descId = dialog.getAttribute('aria-describedby')
-    expect(descId).toBeTruthy()
-    expect(document.getElementById(descId!)).not.toBeNull()
-
-    expect(screen.getByRole('heading', { name: 'Set up Local Brain' })).toBeDefined()
-    expect(screen.getByText('Who does this brain belong to?')).toBeDefined()
-    expect(await screen.findByText('Personal')).toBeDefined()
-    expect(screen.getByText('Local only')).toBeDefined()
-    expect(screen.getByText('Step 1 of 4')).toBeDefined()
-  })
-
-  it('saves self identity when filled on Step 1 and remains non-blocking when blank', async () => {
-    const { commands } = installOnboardingBridge()
-    renderWithProviders(<FirstRun />)
-
-    await screen.findByText('Who does this brain belong to?')
-    fireEvent.change(screen.getByLabelText('Your full name'), {
-      target: { value: 'Alex MacCaw' },
-    })
-    fireEvent.change(screen.getByLabelText('Your email address(es)'), {
-      target: { value: 'alex@maccaw.org, alex@work.com' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-
-    await screen.findByText('Install CLI & agent skills')
-    const wrotePerson = commands.some((entry) => {
-      if (entry.command === 'db_execute') {
-        return String(entry.args['sql'] ?? '').includes('people')
-      }
-      if (entry.command === 'db_batch') {
-        const statements = (entry.args['statements'] as Array<{ sql?: string }> | undefined) ?? []
-        return statements.some(
-          (statement) =>
-            String(statement.sql ?? '').includes('people') ||
-            String(statement.sql ?? '').includes('person_emails'),
-        )
-      }
-      return false
-    })
-    expect(wrotePerson).toBe(true)
-  })
-
-  it('stays on Step 1 and surfaces the error when saving self identity fails', async () => {
-    installOnboardingBridge({ failDbWrite: true })
-    renderWithProviders(<FirstRun />)
-
-    await screen.findByText('Who does this brain belong to?')
-    fireEvent.change(screen.getByLabelText('Your full name'), {
-      target: { value: 'Ada Lovelace' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-
-    expect(await screen.findByText('SQLite database is read-only')).toBeDefined()
-    expect(screen.getByText('Who does this brain belong to?')).toBeDefined()
-    expect(screen.getByText('Step 1 of 4')).toBeDefined()
-  })
-
-  it('allows advancing from Step 1 without entering a name and hides semantic toggle if unsupported', async () => {
-    installOnboardingBridge({ embeddingsUnsupported: true })
-    renderWithProviders(<FirstRun />)
-
-    await screen.findByText('Who does this brain belong to?')
-    await waitFor(() =>
-      expect(screen.queryByRole('switch', { name: 'Enable on-device semantic search' })).toBeNull(),
+  function Resume(): React.ReactNode {
+    const modal = useOnboardingModal()
+    const router = useRouter()
+    return (
+      <>
+        <button onClick={() => modal.openOnboarding()}>Resume</button>
+        <button onClick={() => modal.openOnboarding(4)}>First sync</button>
+        <button onClick={() => router.navigate({ kind: 'settings' })}>Settings</button>
+        <span data-testid="route">{router.route.kind}</span>
+      </>
     )
+  }
 
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    expect(await screen.findByText('Install CLI & agent skills')).toBeDefined()
-  })
-
-  it('installs CLI and all 4 bundled skills together on Step 2, shows PATH warning, and copies MCP snippets', async () => {
-    const { commands } = installOnboardingBridge({
-      claudeReady: true,
-      targetDirOnPath: false,
-    })
-    renderWithProviders(<FirstRun />)
-
-    await screen.findByText('Who does this brain belong to?')
-    fireEvent.click(screen.getByRole('button', { name: /CLI & Skills/ }))
-
-    expect(await screen.findByText('Install CLI & agent skills')).toBeDefined()
-    expect(await screen.findByText(/brain-sync/)).toBeDefined()
-    expect(await screen.findByText(/Claude Code · Ready/)).toBeDefined()
-    expect(await screen.findByText(/Not on PATH:/)).toBeDefined()
-
-    // Click unified Install CLI & skills button
-    fireEvent.click(screen.getByRole('button', { name: 'Install CLI & skills' }))
-
-    await waitFor(() => {
-      expect(commands.some((c) => c.command === 'cli_install')).toBe(true)
-      expect(commands.some((c) => c.command === 'skill_install')).toBe(true)
-    })
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Installed' }).hasAttribute('disabled')).toBe(true)
-    })
-
-    // Switch MCP tab to Codex and copy
-    fireEvent.click(screen.getByRole('tab', { name: 'Codex' }))
-    expect(screen.getByText('codex mcp add local-brain -- brain mcp')).toBeDefined()
-
-    const copyButtons = screen.getAllByRole('button', { name: 'Copy' })
-    fireEvent.click(copyButtons[copyButtons.length - 1]!)
-    await waitFor(() =>
-      expect(writeTextMock).toHaveBeenCalledWith('codex mcp add local-brain -- brain mcp'),
-    )
-    expect(await screen.findByText('Copied')).toBeDefined()
-  })
-
-  it('still installs skills when CLI install fails and clears stale error on retry', async () => {
-    const { commands } = installOnboardingBridge({ cliInstallFailCount: 1 })
-    renderWithProviders(<FirstRun />)
-
-    await screen.findByText('Who does this brain belong to?')
-    fireEvent.click(screen.getByRole('button', { name: /CLI & Skills/ }))
-    await screen.findByText('Install CLI & agent skills')
-
-    // First attempt: CLI fails, skills still get installed, CLI error is surfaced
-    const installBtn = screen.getByRole('button', { name: 'Install CLI & skills' })
-    await waitFor(() => expect(installBtn.hasAttribute('disabled')).toBe(false))
-    fireEvent.click(installBtn)
-    expect(await screen.findByText('Permission denied writing ~/.local/bin/brain')).toBeDefined()
-    expect(commands.some((c) => c.command === 'skill_install')).toBe(true)
-
-    // Retry: CLI now succeeds and stale error clears completely
-    await waitFor(() =>
-      expect(
-        screen.getByRole('button', { name: 'Install CLI & skills' }).hasAttribute('disabled'),
-      ).toBe(false),
-    )
-    fireEvent.click(screen.getByRole('button', { name: 'Install CLI & skills' }))
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Installed' }).hasAttribute('disabled')).toBe(true),
-    )
-    expect(screen.queryByText('Permission denied writing ~/.local/bin/brain')).toBeNull()
-  })
-
-  it('shows Repair CTA when CLI or skills are stale', async () => {
-    installOnboardingBridge({ cliState: 'stale', skillState: 'current' })
-    renderWithProviders(<FirstRun />)
-
-    await screen.findByText('Who does this brain belong to?')
-    fireEvent.click(screen.getByRole('button', { name: /CLI & Skills/ }))
-
-    expect(await screen.findByRole('button', { name: 'Repair' })).toBeDefined()
-  })
-
-  it('connects Apple Calendar and generates a tailored Step 4 prompt from Step 3 selections', async () => {
-    const { commands } = installOnboardingBridge({
-      codexReady: true,
-      calendarStatus: 'notDetermined',
-      calendarGrantOnRequest: true,
-    })
-    renderWithProviders(<FirstRun />)
-
-    await screen.findByText('Who does this brain belong to?')
-    fireEvent.click(screen.getByRole('button', { name: /Sources/ }))
-
-    expect(await screen.findByText('Choose what to sync')).toBeDefined()
-
-    // Wait for calendar authorization query to settle so Connect is enabled
-    const connectBtn = screen.getByRole('button', { name: 'Connect' })
-    await waitFor(() => expect(connectBtn.hasAttribute('disabled')).toBe(false))
-
-    // Connect Apple Calendar
-    fireEvent.click(connectBtn)
-    await waitFor(() => expect(commands.some((c) => c.command === 'calendar_request_access')).toBe(true))
-    expect(await screen.findByText(/Connected · 2 calendars/)).toBeDefined()
-
-    // Toggle Reflect on, change lookback to 1 year and cadence to Manual
-    fireEvent.click(screen.getByRole('button', { name: /Reflect \/ Notes/ }))
-    fireEvent.click(screen.getByRole('radio', { name: '1 year' }))
-    fireEvent.click(screen.getByRole('radio', { name: 'Manual' }))
-
-    // Advance to Step 4
-    fireEvent.click(screen.getByRole('button', { name: /Generate prompt/ }))
-
-    expect(await screen.findByText('Run your first sync')).toBeDefined()
-    expect(screen.getByText('Gmail, Granola, Reflect · 1y backfill · Manual sync')).toBeDefined()
-    // Auto-selected Codex from cli_ai_detect -> prompt uses $brain and $brain-backfill
-    expect(screen.getByText(/\$brain and \$brain-backfill/)).toBeDefined()
-    expect(screen.getByText('Listening for first sync…')).toBeDefined()
-
-    // Copy prompt button works
-    fireEvent.click(screen.getByRole('button', { name: 'Copy prompt' }))
-    await waitFor(() => expect(writeTextMock).toHaveBeenCalledTimes(1))
-    expect(await screen.findByText('Copied')).toBeDefined()
-
-    // Edit jumps back to Step 3
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
-    expect(await screen.findByText('Choose what to sync')).toBeDefined()
-  })
-
-  it('surfaces Open System Settings when Apple Calendar permission is denied', async () => {
-    const { commands } = installOnboardingBridge({ calendarStatus: 'denied' })
-    renderWithProviders(<FirstRun />)
-
-    await screen.findByText('Who does this brain belong to?')
-    fireEvent.click(screen.getByRole('button', { name: /Sources/ }))
-
-    const openBtn = await screen.findByRole('button', { name: 'Open System Settings' })
-    fireEvent.click(openBtn)
-    await waitFor(() =>
-      expect(commands.some((c) => c.command === 'calendar_open_system_settings')).toBe(true),
-    )
-  })
-
-  it('blocks advancing from Step 1 with a validation error when emails are edited with a blank name', async () => {
-    installOnboardingBridge()
-    renderWithProviders(<FirstRun />)
-
-    await screen.findByText('Who does this brain belong to?')
-    fireEvent.change(screen.getByLabelText('Your email address(es)'), {
-      target: { value: 'maya@example.org' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-
-    expect(
-      await screen.findByText('Enter your full name to save your identity details.'),
-    ).toBeDefined()
-    expect(screen.getByText('Who does this brain belong to?')).toBeDefined()
-  })
-
-  it('rejects non-empty invalid email text instead of clearing saved emails', async () => {
-    const { commands } = installOnboardingBridge()
-    renderWithProviders(<FirstRun />)
-
-    await screen.findByText('Who does this brain belong to?')
-    fireEvent.change(screen.getByLabelText('Your full name'), {
-      target: { value: 'Maya Chen' },
-    })
-    fireEvent.change(screen.getByLabelText('Your email address(es)'), {
-      target: { value: 'not-an-email' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-
-    expect(
-      await screen.findByText(
-        'Enter at least one valid email address, or clear the field to remove your emails.',
-      ),
-    ).toBeDefined()
-    const emailInput = screen.getByLabelText('Your email address(es)')
-    expect(emailInput.getAttribute('aria-invalid')).toBe('true')
-    expect(emailInput.getAttribute('aria-describedby')).toBe('onboarding-identity-error')
-    expect(screen.getByLabelText('Your full name').getAttribute('aria-invalid')).toBeNull()
-    expect(screen.getByText('Who does this brain belong to?')).toBeDefined()
-    expect(commands.filter((c) => c.command === 'db_batch')).toHaveLength(0)
-  })
-
-  it('does not report First sync detected when only empty seeded sources (count 0) exist', async () => {
-    installOnboardingBridge({
-      cliState: 'current',
-      skillState: 'current',
-      syncedSources: [
-        { id: 'src-1', slug: 'gmail', name: 'Gmail', count: 0 },
-        { id: 'src-2', slug: 'granola', name: 'Granola', count: 0 },
-      ],
-    })
-    renderWithProviders(<FirstRun />)
-
-    await screen.findByText('Who does this brain belong to?')
-    fireEvent.click(screen.getByRole('button', { name: /Run Sync/ }))
-
-    expect(await screen.findByText('Listening for first sync…')).toBeDefined()
-    expect(screen.queryByText('First sync detected')).toBeNull()
-  })
-
-  it('reports clipboard copy failure instead of showing Copied', async () => {
-    writeTextMock.mockRejectedValueOnce(new Error('clipboard blocked'))
-    installOnboardingBridge()
-    renderWithProviders(<FirstRun />)
-
-    await screen.findByText('Who does this brain belong to?')
-    fireEvent.click(screen.getByRole('button', { name: /Run Sync/ }))
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Copy prompt' }))
-    expect(await screen.findByRole('alert')).toBeDefined()
-    expect(screen.queryByText('Copied')).toBeNull()
-  })
-
-  it('supports arrow-key navigation with roving tabIndex on tabs and radio groups', async () => {
-    installOnboardingBridge()
-    renderWithProviders(<FirstRun />)
-
-    await screen.findByText('Who does this brain belong to?')
-    fireEvent.click(screen.getByRole('button', { name: /CLI & Skills/ }))
-
-    const claudeMcpTab = await screen.findByRole('tab', { name: 'Claude Code' })
-    const codexMcpTab = screen.getByRole('tab', { name: 'Codex' })
-    expect(claudeMcpTab.getAttribute('tabindex')).toBe('0')
-    expect(codexMcpTab.getAttribute('tabindex')).toBe('-1')
-    fireEvent.keyDown(claudeMcpTab, { key: 'ArrowRight' })
-    expect(codexMcpTab.getAttribute('aria-selected')).toBe('true')
-    expect(codexMcpTab.getAttribute('tabindex')).toBe('0')
-
-    fireEvent.click(screen.getByRole('button', { name: /Sources/ }))
-    const radio90d = await screen.findByRole('radio', { name: '90d' })
-    const radio1y = screen.getByRole('radio', { name: '1 year' })
-    expect(radio90d.getAttribute('tabindex')).toBe('0')
-    expect(radio1y.getAttribute('tabindex')).toBe('-1')
-    fireEvent.keyDown(radio90d, { key: 'ArrowRight' })
-    expect(radio1y.getAttribute('aria-checked')).toBe('true')
-    expect(radio1y.getAttribute('tabindex')).toBe('0')
-
-    fireEvent.click(screen.getByRole('button', { name: /Generate prompt/ }))
-    const agentClaudeTab = await screen.findByRole('tab', { name: 'Claude Code' })
-    const agentCodexTab = screen.getByRole('tab', { name: 'Codex' })
-    fireEvent.keyDown(agentClaudeTab, { key: 'ArrowRight' })
-    expect(agentCodexTab.getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByText(/\$brain, \$brain-backfill, and \$brain-sync/)).toBeDefined()
-  })
-
-  it('navigates to Today when Open Today is clicked from Settings while Skip for now stays on Settings', async () => {
-    store.set('firstRun.completed', 'true')
-    installOnboardingBridge()
-
-    function RouteObserver() {
-      const { route, navigate } = useRouter()
-      const { openOnboarding } = useOnboardingModal()
-      return (
-        <div>
-          <span data-testid="current-route">{route.kind}</span>
-          <button type="button" onClick={() => navigate({ kind: 'settings' })}>
-            Go Settings
-          </button>
-          <button type="button" onClick={() => openOnboarding(4)}>
-            Open Step 4
-          </button>
-        </div>
-      )
-    }
-
-    renderWithProviders(
+  function renderGuide() {
+    return renderWithProviders(
       <OnboardingModalProvider>
-        <RouteObserver />
+        <Resume />
         <FirstRun />
       </OnboardingModalProvider>,
     )
+  }
 
-    fireEvent.click(screen.getByRole('button', { name: 'Go Settings' }))
-    expect(screen.getByTestId('current-route').textContent).toBe('settings')
-
-    // Skip for now leaves Settings active
-    fireEvent.click(screen.getByRole('button', { name: 'Open Step 4' }))
-    await screen.findByText('Run your first sync')
-    fireEvent.click(screen.getByRole('button', { name: 'Skip for now' }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(screen.getByTestId('current-route').textContent).toBe('settings')
-
-    // Open Today closes onboarding AND navigates to Today
-    fireEvent.click(screen.getByRole('button', { name: 'Open Step 4' }))
-    await screen.findByText('Run your first sync')
-    fireEvent.click(screen.getByRole('button', { name: 'Open Today' }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(screen.getByTestId('current-route').textContent).toBe('today')
-  })
-
-  it('shows First sync detected on Step 4 when synced sources exist in the brain', async () => {
+  async function openSources(config: TestBridgeConfig = {}): Promise<void> {
     installOnboardingBridge({
       cliState: 'current',
       skillState: 'current',
-      syncedSources: [
-        { id: 'src-1', slug: 'gmail', name: 'Gmail', count: 10 },
-        { id: 'src-2', slug: 'granola', name: 'Granola', count: 5 },
-      ],
+      antigravity: true,
+      ...config,
     })
-    renderWithProviders(<FirstRun />)
+    renderGuide()
+    await click('Continue')
+    await screen.findByText('Connect your assistant')
+    await click('Continue')
+    await screen.findByText('What would you like to import?')
+  }
 
-    await screen.findByText('Who does this brain belong to?')
-    fireEvent.click(screen.getByRole('button', { name: /Run Sync/ }))
-
-    expect(await screen.findByText('First sync detected')).toBeDefined()
-    expect(screen.getByText('2 sources · 15 items')).toBeDefined()
-  })
-
-  it('dismisses via Skip for now and Escape, persisting install-scoped completion across remounts', async () => {
+  it('opens a labelled, dismissible wizard once per installation', async () => {
     installOnboardingBridge()
-    const first = renderWithProviders(<FirstRun />)
-
-    await screen.findByRole('dialog')
-    fireEvent.click(screen.getByRole('button', { name: 'Skip for now' }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(store.get('firstRun.completed')).toBe('true')
+    const first = renderGuide()
+    const dialog = await screen.findByRole('dialog', { name: 'Tell us about yourself' })
+    expect(dialog.getAttribute('aria-describedby')).toBeTruthy()
+    expect(screen.getByText('Step 1 of 4')).toBeDefined()
+    expect(screen.queryByText('Semantic search')).toBeNull()
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    await waitFor(() => expect(store.get('firstRun.completed')).toBe('true'))
     first.unmount()
+    renderGuide()
+    await click('Resume')
+    await screen.findByText('Tell us about yourself')
+  })
 
-    // Remounting against a different brain stays hidden
-    installOnboardingBridge()
-    renderWithProviders(<FirstRun />)
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20))
+  it('validates every address, removes a typo and writes only reviewed addresses', async () => {
+    const { commands } = installOnboardingBridge()
+    renderGuide()
+    const field = await screen.findByLabelText('Email address (optional)')
+    await waitFor(() => expect(field.matches(':disabled')).toBe(false))
+    fireEvent.change(field, { target: { value: 'typo@example' } })
+    await click('Add another address')
+    fireEvent.change(screen.getByLabelText('Email address 2'), {
+      target: { value: 'maya@example.com' },
     })
-    expect(screen.queryByRole('dialog')).toBeNull()
+    await click('Continue')
+    expect(await screen.findByText('Enter a complete email address.')).toBeDefined()
+    expect(screen.getByText(/Enter your full name/)).toBeDefined()
+    await click('Remove address 1')
+    fireEvent.change(screen.getByLabelText('Your name'), { target: { value: 'Maya Chen' } })
+    await click('Continue')
+    await screen.findByText('Connect your assistant')
+    const batch = JSON.stringify(commands.filter((c) => c.command === 'db_batch'))
+    expect(batch).toContain('maya@example.com')
+    expect(batch).not.toContain('typo@example')
   })
 
-  it('dismisses on Escape key and marks first run complete', async () => {
-    installOnboardingBridge()
-    renderWithProviders(<FirstRun />)
-
-    const dialog = await screen.findByRole('dialog')
-    fireEvent.keyDown(dialog, { key: 'Escape', code: 'Escape' })
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(store.get('firstRun.completed')).toBe('true')
+  it('keeps invalid or unsaved identity changes on screen', async () => {
+    installOnboardingBridge({ failDbWrite: true })
+    renderGuide()
+    const field = await screen.findByLabelText('Your name')
+    fireEvent.change(field, { target: { value: 'Maya' } })
+    await click('Continue')
+    await screen.findByText(/read-only/)
+    expect(screen.queryByText('Connect your assistant')).toBeNull()
   })
 
-  it('can be reopened at a specific step via OnboardingModalProvider after completion', async () => {
-    store.set('firstRun.completed', 'true')
-    installOnboardingBridge()
+  it('repairs a failed CLI install independently and keeps PATH and MCP help available', async () => {
+    const { commands } = installOnboardingBridge({
+      cliInstallFailCount: 1,
+      targetDirOnPath: false,
+      codexReady: true,
+    })
+    renderGuide()
+    await click('Continue')
+    await click('Set up Codex')
+    await screen.findByText(/Permission denied/)
+    await click('Set up Codex')
+    await screen.findByText(/can’t find brain on PATH/)
+    expect(commands.filter((c) => c.command === 'skill_install')).toHaveLength(1)
+    fireEvent.click(screen.getByText('Advanced settings'))
+    expect(screen.getByText('codex mcp add local-brain -- brain mcp')).toBeDefined()
+    await click('Copy PATH command')
+    await screen.findByText('Copied')
+    expect(writeTextMock).toHaveBeenCalledWith('export PATH="$HOME/.local/bin:$PATH"')
+  })
 
-    function ReopenTrigger() {
-      const { openOnboarding } = useOnboardingModal()
-      return (
-        <button type="button" onClick={() => openOnboarding(3)}>
-          Open sync setup
-        </button>
-      )
-    }
+  it('offers repair for outdated bundled skills', async () => {
+    installOnboardingBridge({ skillState: 'stale' })
+    renderGuide()
+    await click('Continue')
+    await click('Repair')
+    await screen.findByText(/bundled skills are installed/)
+  })
 
-    renderWithProviders(
-      <OnboardingModalProvider>
-        <ReopenTrigger />
-        <FirstRun />
-      </OnboardingModalProvider>,
+  it('preserves an existing task, including after a folder mismatch, without installing, copying or creating anything', async () => {
+    const { commands } = installOnboardingBridge({ antigravity: true })
+    renderGuide()
+    await click('Continue')
+    fireEvent.click(await screen.findByRole('checkbox', { name: /already have an Antigravity/ }))
+    await click('Continue')
+    expect(screen.getByText(root)).toBeDefined()
+    await click('The folders don’t match')
+    expect(screen.queryByRole('button', { name: 'The folders match' })).toBeNull()
+    await click('Finish later')
+    await click('Resume')
+    await click('The folders match')
+    await screen.findByText('Keep your existing task')
+    await click('Open Today')
+    expect(readDraft(root)).toMatchObject({ matched: true, existing: true, copiedAt: null })
+    expect(commands.some((c) => /install|schedule/.test(c.command))).toBe(false)
+    expect(writeTextMock).not.toHaveBeenCalled()
+  })
+
+  it('requests daily Antigravity updates by default and saves the reviewed clock and zone', async () => {
+    await openSources()
+    expect(screen.getByRole('switch', { name: 'Sync daily' }).getAttribute('aria-checked')).toBe(
+      'true',
     )
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Granola' }))
+    await click('Connect')
+    await screen.findByText(/Connected ·/)
+    await click('Review import')
+    expect(screen.getByText(/Daily at 7:45 am/)).toBeDefined()
+    expect(screen.getByRole('button', { name: /Edit sources, Granola/ })).toBeDefined()
+    await click(/Change schedule/)
+    fireEvent.change(screen.getByLabelText('Start time'), { target: { value: '08:15' } })
+    fireEvent.change(screen.getByLabelText('Time zone'), { target: { value: 'America/Chicago' } })
+    await click('Save time')
+    await click('Copy instructions for Antigravity')
+    await screen.findByText('Waiting for selected sources')
+    const prompt = String(writeTextMock.mock.calls[0]?.[0])
+    expect(prompt).toContain('08:15 (America/Chicago)')
+    expect(prompt).toContain('Granola (last 30 days)')
+    expect(prompt).toContain('Read authorized calendar events live')
+    expect(prompt).not.toContain('Gmail')
+    expect(prompt).not.toContain('--json embed')
+    expect(readDraft(root)?.copiedAt).toBeTruthy()
+  })
 
-    expect(screen.queryByRole('dialog')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Open sync setup' }))
+  it('asks for an assistant before a new sync and keeps a cancelled folder out of scope', async () => {
+    store.set('firstRun.completed', 'true')
+    installOnboardingBridge({ antigravity: true, cliState: 'current', skillState: 'current' })
+    renderGuide()
+    await click('First sync')
+    await screen.findByText('Connect your assistant')
+    await click('Continue')
+    const files = await screen.findByRole('checkbox', { name: 'Local files' })
+    vi.mocked(pickBrainDirectory).mockResolvedValueOnce(null).mockResolvedValueOnce('/test/Archive')
+    fireEvent.click(files)
+    await waitFor(() => expect(pickBrainDirectory).toHaveBeenCalledOnce())
+    expect(files.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(files)
+    await screen.findByText('/test/Archive')
+    await click('Review import')
+    await click('Copy instructions for Antigravity')
+    await screen.findByText('Waiting for selected sources')
+    expect(writeTextMock).toHaveBeenCalledWith(
+      expect.stringContaining('Local files only under "/test/Archive"'),
+    )
+  })
 
-    expect(await screen.findByText('Choose what to sync')).toBeDefined()
-    expect(screen.getByText('Step 3 of 4')).toBeDefined()
+  it('supports denied Calendar access and an empty start without a prompt or schedule', async () => {
+    await openSources({ calendarStatus: 'denied' })
+    expect(await screen.findByText('Open System Settings')).toBeDefined()
+    const gmail = screen.getByRole('checkbox', { name: 'Gmail' })
+    fireEvent.click(gmail)
+    fireEvent.click(gmail)
+    await click('Continue without importing')
+    expect(readDraft(root)).toMatchObject({ sources: [], skipped: true, copiedAt: null })
+    expect(writeTextMock).not.toHaveBeenCalled()
+    await click('First sync')
+    await screen.findByText('Continue without importing')
+    expect(screen.queryByText('Preview instructions')).toBeNull()
+  })
+
+  it('resumes a one-time Codex import after closing and remounting, without switching accounts', async () => {
+    installOnboardingBridge({ cliState: 'current', skillState: 'current', codexReady: true })
+    const mounted = renderGuide()
+    await click('Continue')
+    await click('Continue')
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Reflect' }))
+    fireEvent.click(screen.getByRole('switch'))
+    await click('90 days')
+    await click('Review import')
+    await click('Finish later')
+    mounted.unmount()
+    renderGuide()
+    await click('Resume')
+    await click('Copy instructions for Codex')
+    await screen.findByText('Waiting for selected sources')
+    const prompt = String(writeTextMock.mock.calls[0]?.[0])
+    expect(prompt).toContain('Reflect / Notes (last 90 days)')
+    expect(prompt).toContain('one-time import')
+    expect(prompt).not.toMatch(/Gmail|Granola|Automation/)
+    expect(readDraft('/other')).toBeNull()
+  })
+
+  it('does not count old or unrelated data, and falls back to manual copying', async () => {
+    writeTextMock.mockRejectedValueOnce(new Error('blocked'))
+    await openSources({ syncedSources: [{ id: 'file', slug: 'file', name: 'Files', count: 8 }] })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Gmail' }))
+    await click('Review import')
+    await click('Copy instructions for Antigravity')
+    await screen.findByText(/Couldn’t copy automatically/)
+    expect(readDraft(root)?.copiedAt).toBeNull()
+    await click('I copied the instructions')
+    await screen.findByText(/No new records yet/)
+    expect(screen.queryByText(/New records from every/)).toBeNull()
+  })
+
+  it('leaves Settings on Finish later and opens Today after handoff', async () => {
+    store.set('firstRun.completed', 'true')
+    saveDraft(root, { ...newDraft(), agent: 'claude', step: 4, sources: ['gmail'] })
+    installOnboardingBridge({ claudeReady: true })
+    renderGuide()
+    await click('Settings')
+    await click('First sync')
+    await click('Finish later')
+    expect(screen.getByTestId('route').textContent).toBe('settings')
+    await click('First sync')
+    await click('Copy instructions for Claude Code')
+    await click('Open Today')
+    expect(screen.getByTestId('route').textContent).toBe('today')
   })
 })

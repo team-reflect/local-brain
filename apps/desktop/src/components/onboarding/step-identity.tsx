@@ -1,174 +1,171 @@
-import type { ReactNode } from 'react'
-import {
-  useActiveBrain,
-  useDatabasePath,
-  useEmbeddingsStatus,
-  useSetEmbeddingsEnabled,
-} from '../../lib/queries'
-import { sectionLabel } from '../../lib/ui'
-import { cn, errorMessage } from '../../lib/utils'
+import { useState, type ReactNode } from 'react'
+import { LockKeyhole, Plus, X } from 'lucide-react'
+import { z } from 'zod'
+import { usePersonEmails, useSelf, useUpsertSelfProfile } from '../../lib/queries'
+import { errorMessage } from '../../lib/utils'
+import { useOnboardingModal } from '../../providers/onboarding-modal'
 import { Alert } from '../alert'
-import { Badge } from '../badge'
-import { BrainSwatch } from '../brain-swatch'
+import { Button } from '../button'
 import { Input } from '../ui/input'
 
-export type IdentityInvalidField = 'fullName' | 'emails'
+/** Review individual addresses before updating the saved self profile. */
+export function StepIdentity(): ReactNode {
+  const { closeOnboarding, updateDraft } = useOnboardingModal()
+  const self = useSelf()
+  const saved = usePersonEmails(self.data?.id ?? '', Boolean(self.data))
+  const save = useUpsertSelfProfile()
+  const [nameDraft, setName] = useState<string | null>(null)
+  const [addresses, setAddresses] = useState<{ before: string[]; values: string[] } | null>(null)
+  const [checked, setChecked] = useState(false)
+  const currentName = self.data?.fullName ?? ''
+  const current = [
+    ...new Set(
+      [self.data?.primaryEmail, ...(saved.data ?? []).map((e) => e.email)].filter(
+        (value): value is string => Boolean(value),
+      ),
+    ),
+  ]
+  const name = nameDraft ?? currentName
+  const emails = addresses?.values ?? (current.length ? current : [''])
+  function setEmails(values: string[]): void {
+    setAddresses({ before: addresses?.before ?? current, values })
+  }
+  const normalized = emails.map((email) => email.trim().toLowerCase())
+  const filled = normalized.filter(Boolean)
+  const invalidName = !name.trim() && (filled.length > 0 || Boolean(currentName))
+  const busy = self.isPending || Boolean(self.data && saved.isPending) || save.isPending
+  const loadError = self.error ?? saved.error
+  const errors = normalized.map((email, index) => {
+    if (!email) return null
+    if (!z.email().safeParse(email).success) return 'Enter a complete email address.'
+    return normalized.indexOf(email) !== index ? 'This address is already listed.' : null
+  })
 
-export interface StepIdentityProps {
-  fullName: string
-  emails: string
-  onFullNameChange: (value: string) => void
-  onEmailsChange: (value: string) => void
-  saving?: boolean
-  invalidField?: IdentityInvalidField | null
-  saveError?: unknown
-  onSubmit?: () => void
-}
-
-const IDENTITY_ERROR_ID = 'onboarding-identity-error'
-
-/**
- * Onboarding Step 1: confirm the active local brain, capture the user's self
- * profile (name and email addresses), and optionally toggle on-device semantic
- * search.
- */
-export function StepIdentity({
-  fullName,
-  emails,
-  onFullNameChange,
-  onEmailsChange,
-  saving = false,
-  invalidField = null,
-  saveError,
-  onSubmit,
-}: StepIdentityProps): ReactNode {
-  const activeBrain = useActiveBrain()
-  const dbPath = useDatabasePath()
-  const embeddings = useEmbeddingsStatus()
-  const setEmbeddingsEnabled = useSetEmbeddingsEnabled()
-
-  const brainName = activeBrain.data?.name ?? 'Local Brain'
-  const resolvedPath = activeBrain.data?.databasePath ?? dbPath.data ?? 'Resolving…'
-  const embeddingsStatus = embeddings.data
-  const semanticUnsupported = embeddingsStatus?.runtime.status === 'unsupported'
-  const semanticEnabled = embeddingsStatus?.enabled ?? false
+  async function submit(): Promise<void> {
+    setChecked(true)
+    if (busy || loadError || invalidName || errors.some(Boolean)) return
+    if (name.trim() !== currentName || filled.join() !== current.join()) {
+      try {
+        await save.mutateAsync({
+          fullName: name.trim(),
+          emails: filled,
+          removeEmails: (addresses?.before ?? []).filter(
+            (email) => !filled.includes(email.toLowerCase()),
+          ),
+        })
+      } catch {
+        return
+      }
+    }
+    updateDraft({
+      step: 2,
+      ...(nameDraft !== null || addresses !== null ? { copiedAt: null } : {}),
+    })
+  }
 
   return (
     <form
-      className="space-y-4"
+      className="flex min-h-0 flex-1 flex-col"
+      noValidate
       onSubmit={(event) => {
         event.preventDefault()
-        onSubmit?.()
+        void submit()
       }}
     >
-      <div>
-        <h3 className="text-[15px] font-semibold tracking-[-0.015em] text-foreground">
-          Who does this brain belong to?
-        </h3>
-        <p className="mt-1 text-xs text-pretty text-muted-foreground">
-          Your name and email(s) anchor your network graph and help syncs separate sent replies
-          from incoming messages.
-        </p>
-      </div>
-
-      <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background/70 px-3 py-2.5">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <BrainSwatch color={activeBrain.data?.color} className="size-4 shrink-0" />
-          <div className="min-w-0">
-            <div className="truncate text-xs font-medium text-foreground">{brainName}</div>
-            <div
-              data-selectable="true"
-              className="truncate font-mono text-[11px] text-muted-foreground select-text"
-            >
-              {resolvedPath}
-            </div>
-          </div>
-        </div>
-        <Badge tone="success" className="shrink-0 font-mono text-[10px]">
-          Local only
-        </Badge>
-      </div>
-
-      <div className="grid grid-cols-2 gap-3">
-        <label htmlFor="onboarding-self-name" className="block space-y-1">
-          <span className={sectionLabel}>Your full name</span>
-          <Input
-            id="onboarding-self-name"
-            value={fullName}
-            disabled={saving}
-            aria-invalid={saveError && invalidField === 'fullName' ? true : undefined}
-            aria-describedby={
-              saveError && invalidField === 'fullName' ? IDENTITY_ERROR_ID : undefined
-            }
-            onChange={(event) => onFullNameChange(event.target.value)}
-            placeholder="Your full name"
-            autoComplete="name"
-            className="h-8 text-xs"
-          />
-        </label>
-
-        <label htmlFor="onboarding-self-emails" className="block space-y-1">
-          <span className={sectionLabel}>Your email address(es)</span>
-          <Input
-            id="onboarding-self-emails"
-            value={emails}
-            disabled={saving}
-            aria-invalid={saveError && invalidField === 'emails' ? true : undefined}
-            aria-describedby={
-              saveError && invalidField === 'emails' ? IDENTITY_ERROR_ID : undefined
-            }
-            onChange={(event) => onEmailsChange(event.target.value)}
-            placeholder="you@example.com, work@company.com"
-            autoComplete="email"
-            className="h-8 font-mono text-xs"
-          />
-        </label>
-      </div>
-
-      {saveError ? (
-        <div id={IDENTITY_ERROR_ID}>
-          <Alert variant="error">{errorMessage(saveError)}</Alert>
-        </div>
-      ) : null}
-
-      {!semanticUnsupported ? (
-        <div className="space-y-2 rounded-lg border border-border bg-background/70 p-3">
-          <div className="flex items-center justify-between gap-4">
-            <div className="min-w-0">
-              <div className="text-xs font-medium text-foreground">
-                Enable on-device semantic search
-              </div>
-              <p className="mt-0.5 text-[11px] text-pretty text-muted-foreground">
-                Downloads EmbeddingGemma (~330 MB) once in the background for hybrid meaning
-                search.
-              </p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={semanticEnabled}
-              aria-label="Enable on-device semantic search"
-              disabled={embeddings.isPending || setEmbeddingsEnabled.isPending}
-              onClick={() => setEmbeddingsEnabled.mutate(!semanticEnabled)}
-              className={cn(
-                'relative inline-flex h-5 w-9 shrink-0 cursor-default select-none items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-50',
-                semanticEnabled ? 'border-primary bg-primary' : 'border-border bg-secondary',
-              )}
-            >
-              <span
-                aria-hidden
-                className={cn(
-                  'pointer-events-none block size-3.5 rounded-full bg-white shadow-xs transition-transform',
-                  semanticEnabled ? 'translate-x-4' : 'translate-x-0.5',
+      <div className="lb-setup-content space-y-6">
+        <p>Your name and email help Local Brain recognize you in conversations and meetings.</p>
+        <fieldset disabled={busy || Boolean(loadError)} className="space-y-4">
+          <label className="block space-y-2 font-medium">
+            <span className="block">Your name</span>
+            <Input
+              value={name}
+              autoComplete="name"
+              placeholder="Full name"
+              className="h-10"
+              aria-invalid={checked && invalidName}
+              onChange={(event) => setName(event.target.value)}
+            />
+          </label>
+          {checked && invalidName && (
+            <span role="alert" className="text-destructive">
+              Enter your full name to save your identity details.
+            </span>
+          )}
+          {emails.map((email, i) => (
+            <div key={i}>
+              <label htmlFor={`setup-email-${i}`} className="mb-2 block font-medium">
+                {i === 0
+                  ? emails.length > 1
+                    ? 'Primary email'
+                    : 'Email address (optional)'
+                  : `Email address ${i + 1}`}
+              </label>
+              <div className="flex items-center gap-1">
+                <Input
+                  id={`setup-email-${i}`}
+                  value={email}
+                  type="email"
+                  className="h-10"
+                  placeholder="name@example.com"
+                  aria-invalid={checked && Boolean(errors[i])}
+                  aria-describedby={checked && errors[i] ? `email-error-${i}` : undefined}
+                  onChange={(event) =>
+                    setEmails(emails.map((e, j) => (j === i ? event.target.value : e)))
+                  }
+                />
+                {emails.length > 1 && (
+                  <Button
+                    variant="ghost"
+                    aria-label={`Remove address ${i + 1}`}
+                    onClick={() => setEmails(emails.filter((_, j) => i !== j))}
+                  >
+                    <X size={15} />
+                  </Button>
                 )}
-              />
-            </button>
-          </div>
-          {setEmbeddingsEnabled.error ? (
-            <Alert variant="error">{errorMessage(setEmbeddingsEnabled.error)}</Alert>
-          ) : null}
-        </div>
-      ) : null}
+              </div>
+              {checked && errors[i] && (
+                <span role="alert" className="text-destructive" id={`email-error-${i}`}>
+                  {errors[i]}
+                </span>
+              )}
+            </div>
+          ))}
+          <Button
+            variant="ghost"
+            className="px-0 text-primary"
+            onClick={() => {
+              setEmails([...emails, ''])
+              requestAnimationFrame(() =>
+                document.getElementById(`setup-email-${emails.length}`)?.focus(),
+              )
+            }}
+          >
+            <Plus size={15} /> Add another address
+          </Button>
+        </fieldset>
+        <p className="flex gap-2 text-xs">
+          <LockKeyhole size={15} className="shrink-0" />
+          Saved in this brain on your Mac. Adding an address here doesn’t give Local Brain access to
+          your inbox.
+        </p>
+        {(loadError || save.error) && (
+          <Alert variant="error">{errorMessage(loadError ?? save.error)}</Alert>
+        )}
+      </div>
+      <div className="lb-setup-footer">
+        <Button
+          variant="ghost"
+          onClick={() => {
+            updateDraft({ step: 1 })
+            closeOnboarding()
+          }}
+        >
+          Skip for now
+        </Button>
+        <Button variant="primary" type="submit" disabled={busy || Boolean(loadError)}>
+          Continue
+        </Button>
+      </div>
     </form>
   )
 }

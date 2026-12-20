@@ -188,8 +188,12 @@ Download the latest signed and notarized build from [GitHub Releases](https://gi
 
 Once installed:
 
-1. Create or open a brain folder (for example, `~/PersonalBrain`).
-2. Follow the guided onboarding flow (or open **Settings** at any time) to install the `brain` CLI and bundled agent skills, set up recurring daily sync, enable local semantic search, and confirm your detected Claude or Codex CLI for Ask and daily briefs.
+1. Create **Personal** in `~/Brains/Personal`, change its name or location, or open an existing brain folder.
+2. Review your identity, choose Antigravity, Codex, Claude Code or another assistant, then install the `brain` CLI and bundled skills. If you already have an Antigravity task, compare its folder and keep your schedule.
+3. Choose the sources and history to import. **Sync daily** starts on at 7:45 am in your local time zone. Change the time or zone at review, switch to a one-time import, or continue without sources.
+4. Preview and copy the instructions into your assistant. Confirm access, scope and any new schedule there. Return to **Today** to see new records or resume setup. **Settings → Sync & automation** shows the last agent report when available.
+
+Ask uses a signed-in local Claude or Codex CLI. You can enable semantic search separately in Settings.
 
 *macOS is the initial target platform. You can also build from source below.*
 

@@ -174,7 +174,7 @@ describe('SetupChecklistCard', () => {
     expect(screen.getByText('1 of 4 ready')).toBeDefined()
     expect(
       screen.getByText(
-        'Install agent skills and run your first sync so Today fills automatically.',
+        'Install CLI & agent skills',
       ),
     ).toBeDefined()
 

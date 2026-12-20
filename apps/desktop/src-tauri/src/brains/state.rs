@@ -362,6 +362,17 @@ pub(super) fn create_brain_impl(
             "a file already exists at {root_path} — choose a folder instead"
         )));
     }
+    // Suggested destinations must never silently open or rename an existing brain.
+    if target.is_dir()
+        && std::fs::read_dir(target)
+            .map_err(|err| AppError::io(err.to_string()))?
+            .next()
+            .is_some()
+    {
+        return Err(AppError::parse(
+            "That folder already contains files. Choose an empty folder or open an existing brain.",
+        ));
+    }
     let (paths, conn) = open_root_for_brain(brains, target)?;
     switch_to(db, brains, conn, paths, name)
 }

@@ -118,10 +118,11 @@ export function usePerson(id: string) {
   })
 }
 
-export function usePersonEmails(id: string) {
+export function usePersonEmails(id: string, enabled = true) {
   return useQuery({
     queryKey: queryKeys.personEmails(id),
     queryFn: () => listPersonEmails(id),
+    enabled,
   })
 }
 

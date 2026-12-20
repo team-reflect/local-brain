@@ -237,6 +237,7 @@ describe('countSyncedSources', () => {
     expect(
       countSyncedSources([
         { slug: 'gmail', name: 'Gmail', count: 0, latestAt: null, daysStale: null, isRecurring: true },
+        { slug: 'file', name: 'Files', count: 5, latestAt: null, daysStale: null, isRecurring: false },
         { slug: 'granola', name: 'Granola', count: 14, latestAt: '2026-12-01T10:00:00Z', daysStale: 0.1, isRecurring: true },
         { slug: 'reflect', name: 'Reflect', count: 3, latestAt: '2026-12-01T09:00:00Z', daysStale: 0.2, isRecurring: true },
       ]),

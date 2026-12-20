@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { Terminal, X } from 'lucide-react'
+import { SetupProgress } from './setup-progress'
 import { Badge } from '../../components/badge'
 import { Button } from '../../components/button'
 import {
@@ -44,7 +45,7 @@ export function SetupChecklistCard(): ReactNode {
   const calendarAuth = useCalendarAuthorization()
   const calendarSettings = useCalendarSettings()
   const health = useBrainHealth()
-  const { openOnboarding } = useOnboardingModal()
+  const { openOnboarding, draft, hasDraft } = useOnboardingModal()
   const [dismissedRoots, setDismissedRoots] = useState<ReadonlySet<string>>(() => new Set())
 
   const allSettled =
@@ -81,6 +82,7 @@ export function SetupChecklistCard(): ReactNode {
     syncedItemCount,
   })
 
+  if (hasDraft && brainRoot) return <SetupProgress root={brainRoot} draft={draft} dismiss={handleDismiss} />
   if (!readiness.needsSetup) return null
 
   function handleDismiss(): void {
@@ -109,7 +111,7 @@ export function SetupChecklistCard(): ReactNode {
               </Badge>
             </div>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              Install agent skills and run your first sync so Today fills automatically.
+              {readiness.checks.find((item) => !item.done && item.key !== 'calendar')?.detail ?? 'Choose sources to import.'}
             </p>
           </div>
         </div>
@@ -118,7 +120,7 @@ export function SetupChecklistCard(): ReactNode {
           <Button
             variant="primary"
             size="sm"
-            onClick={() => openOnboarding(readiness.nextIncompleteStep)}
+            onClick={() => openOnboarding(readiness.nextIncompleteStep === 4 ? 3 : readiness.nextIncompleteStep)}
           >
             Continue setup
           </Button>

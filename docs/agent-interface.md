@@ -27,6 +27,36 @@ skills into `~/.agents/skills`, and helps users configure recurring sync:
   task reconciliation with evidence-backed closures and readback coverage
   audits.
 
+## Guided imports and daily reports
+
+Onboarding suggests a local folder and remembers setup choices per brain on
+this Mac. The identity record stays in SQLite. The assistant choice formats
+the handoff. Detecting Antigravity checks standard app locations only. It
+does not sign in, configure Ask, grant access or inspect tasks.
+
+Sources start unchecked. With at least one source the default request is
+daily at 07:45 in the computer's time zone. Review supports an explicit time
+and zone. No selection produces no instructions. One-time imports exclude
+scheduling. Copying a request only starts local observation of new source
+identities. Counts reflect matching, unarchived parent records first linked
+since handoff, restricted to the chosen directory for files. Other importers
+can also contribute records. Only the agent can confirm full coverage.
+
+Before writing or scheduling, the agent confirms access, accounts, allowed
+task sources, history, folders and project boundaries. It checks for existing
+jobs and reports the saved schedule and next run separately from the import.
+An existing Antigravity task can instead be kept after a manual destination
+check, with no installer, new handoff or scheduler changes.
+
+When permitted, a daily agent may publish the [version 1 report](../skills/brain-sync/SKILL.md#run-report)
+in `.local-brain/sync-report.json`. The desktop reads only that optional
+file in the active brain, up to 32 KiB. It checks the folder, timestamps,
+per-source results, task audit and brief readback. A blocked source or
+incomplete check prevents a complete result. A report becomes overdue one
+hour after its stated next run. Missing reports without a known due time
+leave the run unverified. Reports are diagnostic and never advance import
+checkpoints.
+
 ## Principles
 
 - Query before writing.

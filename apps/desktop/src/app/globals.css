@@ -1,6 +1,7 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import './shell.css' layer(utilities);
+@import './onboarding.css' layer(utilities);
 
 /* Dark variant keyed to the `.dark` scope set on <html> by the theme provider. */
 @custom-variant dark (&:where(.dark, .dark *));

@@ -2,16 +2,21 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
 } from 'react'
 import type { OnboardingStep } from '../lib/onboarding'
-import { useCompleteFirstRun, useFirstRun } from '../lib/queries'
+import { newDraft, readDraft, saveDraft, type SetupDraft } from '../lib/setup-draft'
+import { useActiveBrain, useCompleteFirstRun, useFirstRun } from '../lib/queries'
 
 export interface OnboardingModalContextValue {
   open: boolean
   step: OnboardingStep
+  draft: SetupDraft
+  hasDraft: boolean
+  updateDraft: (changes: Partial<SetupDraft>) => void
   openOnboarding: (step?: OnboardingStep) => void
   closeOnboarding: () => void
   setStep: (step: OnboardingStep) => void
@@ -20,62 +25,82 @@ export interface OnboardingModalContextValue {
 const DEFAULT_CONTEXT: OnboardingModalContextValue = {
   open: false,
   step: 1,
+  draft: newDraft(),
+  hasDraft: false,
+  updateDraft: () => undefined,
   openOnboarding: () => undefined,
   closeOnboarding: () => undefined,
   setStep: () => undefined,
 }
 
-const OnboardingModalContext = createContext<OnboardingModalContextValue>(DEFAULT_CONTEXT)
-const OnboardingModalPresenceContext = createContext<boolean>(false)
+const OnboardingModalContext = createContext<OnboardingModalContextValue | null>(null)
 
-/**
- * Workspace-scoped controller for the guided onboarding modal.
- * Auto-opens at Step 1 on a fresh install (`firstRun.data === false`) without
- * flashing while loading, and allows any surface (Today strip, Settings,
- * SyncHealthPill, Command Palette) to reopen the modal at a specific step.
- */
+/** Keep the draft alive when the dialog closes. App rekeys the workspace on a brain switch. */
 export function OnboardingModalProvider({ children }: { children: ReactNode }): ReactNode {
+  const root = useActiveBrain().data?.rootPath ?? ''
   const firstRun = useFirstRun()
   const completeFirstRun = useCompleteFirstRun()
   const [overrideOpen, setOverrideOpen] = useState<boolean | null>(null)
-  const [step, setStep] = useState<OnboardingStep>(1)
-
+  const [stored, setStored] = useState(() => ({ root, draft: readDraft(root) }))
+  if (stored.root !== root) setStored({ root, draft: readDraft(root) })
+  const draft = useMemo(() => stored.draft ?? newDraft(), [stored])
   const open = overrideOpen ?? firstRun.data === false
+  useEffect(() => {
+    if (stored.draft) saveDraft(stored.root, stored.draft)
+  }, [stored])
 
-  const openOnboarding = useCallback((targetStep?: OnboardingStep): void => {
-    setStep(targetStep ?? 1)
-    setOverrideOpen(true)
-  }, [])
+  const updateDraft = useCallback(
+    (changes: Partial<SetupDraft>) => {
+      setStored((prev) => {
+        if (prev.root !== root) return prev
+        return { root, draft: { ...(prev.draft ?? newDraft()), ...changes } }
+      })
+    },
+    [root],
+  )
 
-  const closeOnboarding = useCallback((): void => {
+  function setStep(step: OnboardingStep): void {
+    updateDraft({ step })
+  }
+  const openOnboarding = useCallback(
+    (target?: OnboardingStep) => {
+      let step = target ?? draft.step
+      if (step >= 3 && !draft.agent) step = 2
+      if (step === 4 && (draft.existing ? !draft.matched : !draft.sources.length)) step = 3
+      updateDraft({ step })
+      setOverrideOpen(true)
+    },
+    [draft, updateDraft],
+  )
+  function closeOnboarding(): void {
     setOverrideOpen(false)
     completeFirstRun.mutate()
-  }, [completeFirstRun])
-
-  const value = useMemo<OnboardingModalContextValue>(
-    () => ({
-      open,
-      step,
-      openOnboarding,
-      closeOnboarding,
-      setStep,
-    }),
-    [closeOnboarding, open, openOnboarding, step],
-  )
+  }
 
   return (
-    <OnboardingModalPresenceContext.Provider value={true}>
-      <OnboardingModalContext.Provider value={value}>{children}</OnboardingModalContext.Provider>
-    </OnboardingModalPresenceContext.Provider>
+    <OnboardingModalContext.Provider
+      value={{
+        open,
+        step: draft.step,
+        draft,
+        hasDraft: stored.draft !== null,
+        updateDraft,
+        openOnboarding,
+        closeOnboarding,
+        setStep,
+      }}
+    >
+      {children}
+    </OnboardingModalContext.Provider>
   )
 }
 
-/** Read and control the guided onboarding modal; safe no-op outside a provider. */
+/** Read and control guided onboarding. Safe outside a workspace provider. */
 export function useOnboardingModal(): OnboardingModalContextValue {
-  return useContext(OnboardingModalContext)
+  return useContext(OnboardingModalContext) ?? DEFAULT_CONTEXT
 }
 
-/** True when rendered inside an {@link OnboardingModalProvider}. */
+/** True when rendered inside an OnboardingModalProvider. */
 export function useHasOnboardingModalProvider(): boolean {
-  return useContext(OnboardingModalPresenceContext)
+  return useContext(OnboardingModalContext) !== null
 }

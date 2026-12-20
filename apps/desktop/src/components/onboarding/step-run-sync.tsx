@@ -1,324 +1,335 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { Check, Copy } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
 import {
-  buildSyncPrompt,
-  formatSyncScopeSummary,
-  type OnboardingAgentTarget,
-  type OnboardingCadence,
-  type OnboardingLookback,
-  type OnboardingSourceId,
-} from '@local-brain/core'
+  ArrowLeft,
+  ArrowRight,
+  Clock3,
+  Copy,
+  ChevronRight,
+  Check,
+  Folder,
+  FileText,
+  CalendarCheck,
+} from 'lucide-react'
+import { buildSyncPrompt, ONBOARDING_SOURCES, validSchedule } from '@local-brain/core'
+import { copyToClipboard } from '../../lib/onboarding'
+import { agentNames, scheduleLabel } from '../../lib/setup-draft'
 import {
-  computeOnboardingReadiness,
-  copyToClipboard,
-  countSyncedSources,
-  detectDefaultAgentTarget,
-  nextOptionIndex,
-  type OnboardingStep,
-} from '../../lib/onboarding'
-import {
-  useActiveBrain,
-  useBrainHealth,
   useCalendarAuthorization,
   useCalendarSettings,
-  useCliAiDetection,
-  useCliStatus,
-  useDatabasePath,
-  useSkillStatus,
+  useEmbeddingsStatus,
+  useImportProgress,
+  usePersonEmails,
+  useSetupEnvironment,
+  useSelf,
 } from '../../lib/queries'
-import { cn } from '../../lib/utils'
+import { useOnboardingModal } from '../../providers/onboarding-modal'
+import { useRouter } from '../../routing/router'
+import { SetupIcon } from './setup-icon'
+import { Alert } from '../alert'
 import { Button } from '../button'
+import { Input } from '../ui/input'
+import { NativeSelect } from '../ui/native-select'
+import { Textarea } from '../ui/textarea'
 
-export interface StepRunSyncProps {
-  selectedSources: readonly OnboardingSourceId[]
-  lookback: OnboardingLookback
-  cadence: OnboardingCadence
-  agentOverride: OnboardingAgentTarget | null
-  selfName?: string | null
-  selfEmails?: readonly string[]
-  onAgentChange: (agent: OnboardingAgentTarget) => void
-  onJumpToStep: (step: OnboardingStep) => void
-}
+const ranges = { '30d': 'Last 30 days', '90d': 'Last 90 days', '1y': 'Last year' }
 
-const AGENT_TABS: ReadonlyArray<{ id: OnboardingAgentTarget; label: string; displayName: string }> =
-  [
-    { id: 'claude', label: 'Claude Code', displayName: 'Claude Code' },
-    { id: 'codex', label: 'Codex', displayName: 'Codex' },
-    { id: 'other', label: 'Other', displayName: 'your agent' },
+/** Copy an explicit, reviewable handoff. A clipboard write is never proof of a run. */
+export function StepRunSync({ root }: { root: string }): ReactNode {
+  const { draft, setStep, updateDraft, closeOnboarding } = useOnboardingModal()
+  const { navigate } = useRouter()
+  const self = useSelf()
+  const home = useSetupEnvironment().data?.home
+  const destination = home && root.startsWith(home + '/') ? '~' + root.slice(home.length) : root
+  const emails = usePersonEmails(self.data?.id ?? '', Boolean(self.data))
+  const embeddings = useEmbeddingsStatus()
+  const calendar = useCalendarSettings()
+  const auth = useCalendarAuthorization()
+  const progress = useImportProgress(root, draft)
+  const [preview, setPreview] = useState(false)
+  const [copyFailed, setCopyFailed] = useState(false)
+  const [copying, setCopying] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [time, setTime] = useState(draft.time)
+  const [zone, setZone] = useState(draft.timeZone)
+  const daily = draft.cadence === 'daily'
+  const agent = draft.agent ?? 'other'
+  const name = agentNames[agent]
+  const sources = ONBOARDING_SOURCES.filter((source) => draft.sources.includes(source.id))
+  const waiting = Boolean(draft.copiedAt)
+  const sourceNames = sources.map((s) => s.shortLabel)
+  const sourceText = sourceNames.join(sourceNames.length === 2 ? ' and ' : ', ')
+  const [clock, timeZone] = scheduleLabel(draft).split(' · ')
+  const complete = Boolean(progress.data?.length && progress.data.every((row) => row.count > 0))
+  const selfEmails = [
+    ...new Set(
+      [self.data?.primaryEmail, ...(emails.data ?? []).map((e) => e.email)].filter(
+        (value): value is string => Boolean(value),
+      ),
+    ),
   ]
-
-function deriveBrainRoot(rootPath: string | undefined, dbPath: string | undefined): string {
-  if (rootPath && rootPath.trim().length > 0) return rootPath.trim()
-  if (dbPath && dbPath.trim().length > 0) {
-    return dbPath.replace(/[/\\][^/\\]+$/, '')
-  }
-  return ''
-}
-
-/**
- * Onboarding Step 4: ready-to-paste tailored sync prompt at top, live database
- * sync detector polling every 4 seconds underneath, and compact clickable
- * readiness pills at the bottom.
- */
-export function StepRunSync({
-  selectedSources,
-  lookback,
-  cadence,
-  agentOverride,
-  selfName,
-  selfEmails,
-  onAgentChange,
-  onJumpToStep,
-}: StepRunSyncProps): ReactNode {
-  const activeBrain = useActiveBrain()
-  const dbPath = useDatabasePath()
-  const cliDetection = useCliAiDetection()
-  const cliStatus = useCliStatus()
-  const skillStatus = useSkillStatus()
-  const calendarAuth = useCalendarAuthorization()
-  const calendarSettings = useCalendarSettings()
-  const health = useBrainHealth({ refetchInterval: 4000 })
-
-  const [copied, setCopied] = useState(false)
-  const [copyError, setCopyError] = useState<string | null>(null)
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const agentTabRefs = useRef<Array<HTMLButtonElement | null>>([])
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
-    }
-  }, [])
-
-  const activeAgent: OnboardingAgentTarget =
-    agentOverride ?? detectDefaultAgentTarget(cliDetection.data)
-  const activeAgentMeta = AGENT_TABS.find((tab) => tab.id === activeAgent) ?? AGENT_TABS[0]!
-
-  const brainRoot = deriveBrainRoot(activeBrain.data?.rootPath, dbPath.data)
-  const scopeSummary = formatSyncScopeSummary(selectedSources, lookback, cadence)
-  const promptText = buildSyncPrompt({
-    brainRoot,
-    sources: selectedSources,
-    lookback,
-    cadence,
-    agent: activeAgent,
-    selfName,
+  const prompt = buildSyncPrompt({
+    ...draft,
+    brainRoot: root,
+    agent,
+    selfName: self.data?.fullName,
     selfEmails,
+    semanticEnabled: embeddings.data?.enabled === true,
+    calendarEnabled: calendar.data?.enabled === true && auth.data === 'fullAccess',
   })
+  const loading =
+    calendar.isPending ||
+    auth.isPending ||
+    self.isPending ||
+    Boolean(self.data && emails.isPending) ||
+    embeddings.isPending
 
-  const { syncedSourceCount, syncedItemCount } = countSyncedSources(health.data?.sources)
-  const firstSyncDetected = syncedSourceCount > 0
-
-  const calendarConnected =
-    calendarAuth.data === 'fullAccess' && Boolean(calendarSettings.data?.enabled)
-
-  const installedSkillsCount =
-    skillStatus.data?.skills.filter((skill) => skill.installState === 'current').length ?? 0
-  const totalSkillsCount = skillStatus.data?.skills.length ?? 0
-
-  const readiness = computeOnboardingReadiness({
-    selfName: selfName ?? null,
-    cliState: cliStatus.data?.installState ?? null,
-    skillState: skillStatus.data?.installState ?? null,
-    installedSkillsCount,
-    totalSkillsCount,
-    calendarConnected,
-    syncedSourceCount,
-    syncedItemCount,
-  })
-
-  function selectAgentTab(agent: OnboardingAgentTarget): void {
-    onAgentChange(agent)
-    setCopied(false)
-    setCopyError(null)
-  }
-
-  function handleAgentTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number): void {
-    const nextIdx = nextOptionIndex(index, AGENT_TABS.length, event.key)
-    if (nextIdx === null) return
-    event.preventDefault()
-    const nextTab = AGENT_TABS[nextIdx]
-    if (!nextTab) return
-    selectAgentTab(nextTab.id)
-    agentTabRefs.current[nextIdx]?.focus()
-  }
-
-  async function handleCopyPrompt(): Promise<void> {
-    setCopyError(null)
-    const ok = await copyToClipboard(promptText)
-    if (!ok) {
-      setCopied(false)
-      setCopyError('Could not copy automatically — select and copy the prompt above.')
-      return
-    }
-    setCopied(true)
-    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
-    copyTimerRef.current = setTimeout(() => setCopied(false), 1500)
+  async function copy(): Promise<void> {
+    if (!prompt || copying || editing) return
+    setCopying(true)
+    const started = new Date().toISOString()
+    const ok = await copyToClipboard(prompt)
+    setCopying(false)
+    setCopyFailed(!ok)
+    if (ok) {
+      updateDraft({ copiedAt: draft.copiedAt ?? started })
+      setPreview(false)
+    } else setPreview(true)
   }
 
   return (
-    <div className="space-y-3">
-      {/* Compact Header + Scope Recap */}
-      <div>
-        <h3 className="text-[15px] font-semibold tracking-[-0.015em] text-foreground">
-          Run your first sync
-        </h3>
-        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-          <span>{scopeSummary}</span>
-          <span aria-hidden>·</span>
-          <button
-            type="button"
-            onClick={() => onJumpToStep(3)}
-            className="text-primary underline-offset-2 hover:underline"
-          >
-            Edit
-          </button>
-        </div>
-      </div>
-
-      {/* Hero: Above-the-fold Tailored Prompt Card */}
-      <div className="overflow-hidden rounded-lg border border-border bg-muted/45">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background/85 px-3 py-2">
-          <div role="tablist" aria-label="Target agent" className="lb-segmented-track text-[11px]">
-            {AGENT_TABS.map((tab, index) => {
-              const active = tab.id === activeAgent
-              return (
-                <button
-                  key={tab.id}
-                  ref={(el) => {
-                    agentTabRefs.current[index] = el
-                  }}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  tabIndex={active ? 0 : -1}
-                  onClick={() => selectAgentTab(tab.id)}
-                  onKeyDown={(event) => handleAgentTabKeyDown(event, index)}
-                  className={cn(
-                    'lb-segmented-item px-2.5 py-0.5 text-[11px]',
-                    active && 'lb-segmented-item-active font-medium',
-                  )}
-                >
-                  {tab.label}
-                </button>
-              )
-            })}
+    <>
+      <div className="lb-setup-content space-y-4">
+        <p>
+          {waiting
+            ? complete
+              ? `Check ${name} for full coverage${daily ? ' and schedule confirmation' : ''}.`
+              : `Paste into a new ${name} conversation to approve the import.`
+            : `Paste the instructions into ${name} to approve access.`}
+        </p>
+        {!waiting && (
+          <div className="lb-review divide-y divide-border overflow-hidden rounded-2xl border border-border">
+            <button
+              type="button"
+              aria-label={`Change assistant, ${name}`}
+              onClick={() => setStep(2)}
+            >
+              <SetupIcon id={agent} size={32} />
+              <span>{name}</span>
+              <ChevronRight size={16} aria-hidden />
+            </button>
+            <button
+              type="button"
+              className="lb-review-sources"
+              aria-label={`Edit sources, ${sourceText}, ${ranges[draft.lookback]}`}
+              onClick={() => setStep(3)}
+            >
+              <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-6 gap-y-2">
+                {sources.map(({ id, shortLabel }) => (
+                  <span key={id} className="inline-flex items-center gap-3.5">
+                    <SetupIcon id={id} size={32} /> {shortLabel}
+                  </span>
+                ))}
+                {draft.fileFolder && <small className="w-full text-left">{draft.fileFolder}</small>}
+              </span>
+              <small>{ranges[draft.lookback]}</small>
+              <ChevronRight size={16} aria-hidden />
+            </button>
+            {!editing && (
+              <button
+                type="button"
+                aria-label={
+                  daily
+                    ? `Change schedule, daily at ${clock} in ${timeZone}`
+                    : 'Change one-time import'
+                }
+                onClick={() => {
+                  if (!daily) {
+                    setStep(3)
+                    return
+                  }
+                  setEditing(true)
+                  setPreview(false)
+                }}
+              >
+                <span className="lb-review-glyph">
+                  <Clock3 size={20} aria-hidden />
+                </span>
+                <span>{daily ? `Daily at ${clock}` : 'One-time import'}</span>
+                {daily && <small>{timeZone}</small>}
+                <ChevronRight size={16} aria-hidden />
+              </button>
+            )}
+            {editing && (
+              <div className="space-y-2 p-3">
+                <div className="flex flex-wrap gap-2">
+                  <label>
+                    Start time
+                    <Input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+                  </label>
+                  <label className="min-w-0 flex-1">
+                    Time zone
+                    <NativeSelect
+                      aria-label="Time zone"
+                      value={zone}
+                      onChange={(e) => setZone(e.target.value)}
+                    >
+                      {[
+                        ...new Set([
+                          draft.timeZone,
+                          'UTC',
+                          ...(Intl.supportedValuesOf?.('timeZone') ?? []),
+                        ]),
+                      ].map((z) => (
+                        <option key={z} value={z}>
+                          {z.replaceAll('_', ' ')}
+                        </option>
+                      ))}
+                    </NativeSelect>
+                  </label>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setTime(draft.time)
+                      setZone(draft.timeZone)
+                      setEditing(false)
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={!validSchedule(time, zone)}
+                    onClick={() => {
+                      updateDraft({ time, timeZone: zone, copiedAt: null })
+                      setEditing(false)
+                    }}
+                  >
+                    Save time
+                  </Button>
+                </div>
+              </div>
+            )}
+            <div className="lb-review-path" title={root}>
+              <span className="lb-review-glyph">
+                <Folder size={20} aria-hidden />
+              </span>
+              <span className="select-text">{destination}</span>
+            </div>
           </div>
-
+        )}
+        {waiting && (
+          <section aria-live="polite" className="space-y-2 rounded-2xl border border-border p-4">
+            <strong className="flex items-center gap-2">
+              {complete ? (
+                <CalendarCheck size={17} className="text-emerald-600" />
+              ) : (
+                <Clock3 size={17} className="text-primary" />
+              )}
+              {complete ? 'New records from every selected source' : 'Waiting for selected sources'}
+            </strong>
+            {progress.data?.map(({ source, example, count }) => (
+              <div key={source} className="flex items-center gap-3 border-t border-border pt-3">
+                <SetupIcon id={source} size={28} />
+                <span className="flex-1">{sources.find((s) => s.id === source)?.shortLabel}</span>
+                {example ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-primary"
+                    onClick={() => {
+                      closeOnboarding()
+                      navigate(example)
+                    }}
+                  >
+                    <Check size={14} /> {count} new · Open record
+                  </Button>
+                ) : (
+                  <span>No new records yet</span>
+                )}
+              </div>
+            ))}
+            {progress.isError && <p role="alert">Couldn’t check for new records.</p>}
+            {!complete && <p className="text-xs">You can open Today while you wait.</p>}
+          </section>
+        )}
+        {!editing && prompt && (
+          <>
+            <Button
+              variant="ghost"
+              className="px-0"
+              aria-expanded={preview}
+              onClick={() => setPreview(!preview)}
+            >
+              <FileText size={16} aria-hidden />
+              {preview ? 'Hide instructions' : 'Preview instructions'}
+              <ChevronRight size={13} className={preview ? 'rotate-90' : ''} aria-hidden />
+            </Button>
+            {preview && (
+              <>
+                <p className="text-xs">
+                  Selected records may be processed through your assistant account.{' '}
+                  {daily && 'Existing schedules are preserved.'}
+                </p>
+                <Textarea
+                  className="min-h-48 text-xs"
+                  readOnly
+                  aria-label="Import instructions"
+                  value={prompt}
+                  onFocus={(e) => e.currentTarget.select()}
+                />
+                {waiting && (
+                  <Button disabled={copying} onClick={() => void copy()}>
+                    Copy again
+                  </Button>
+                )}
+              </>
+            )}
+          </>
+        )}
+        {copyFailed && (
+          <Alert variant="error">
+            Couldn’t copy automatically. Select the instructions and copy them manually.
+            <Button
+              size="sm"
+              onClick={() => {
+                updateDraft({ copiedAt: draft.copiedAt ?? new Date().toISOString() })
+                setCopyFailed(false)
+              }}
+            >
+              I copied the instructions
+            </Button>
+          </Alert>
+        )}
+        {!prompt && <Alert variant="error">Review your sources and folder before copying.</Alert>}
+      </div>
+      <div className="lb-setup-footer">
+        <Button variant="ghost" disabled={copying} onClick={() => setStep(3)}>
+          <ArrowLeft size={15} /> Back
+        </Button>
+        {waiting ? (
           <Button
             variant="primary"
-            size="sm"
-            onClick={() => void handleCopyPrompt()}
-            className="shrink-0"
+            onClick={() => {
+              closeOnboarding()
+              navigate({ kind: 'today' })
+            }}
           >
-            {copied ? (
-              <>
-                <Check className="size-3" aria-hidden />
-                <span>Copied</span>
-              </>
-            ) : (
-              <>
-                <Copy className="size-3" aria-hidden />
-                <span>Copy prompt</span>
-              </>
-            )}
+            Open Today <ArrowRight size={15} />
           </Button>
-        </div>
-
-        <pre
-          data-selectable="true"
-          className="m-0 max-h-[180px] overflow-y-auto whitespace-pre-wrap px-3.5 py-3 font-mono text-[11px] leading-[1.55] text-foreground select-text"
-        >
-          {promptText}
-        </pre>
-
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-border bg-background/85 px-3.5 py-2 text-[11px] text-muted-foreground">
-          <span>
-            <strong className="font-semibold text-foreground">1.</strong> Copy prompt
-          </span>
-          <span aria-hidden className="opacity-45">
-            →
-          </span>
-          <span>
-            <strong className="font-semibold text-foreground">2.</strong> Paste in{' '}
-            {activeAgentMeta.displayName}
-          </span>
-          <span aria-hidden className="opacity-45">
-            →
-          </span>
-          <span>
-            <strong className="font-semibold text-foreground">3.</strong> Approve projects when
-            asked
-          </span>
-        </div>
-      </div>
-
-      {copyError ? (
-        <p role="alert" className="text-[11px] text-destructive">
-          {copyError}
-        </p>
-      ) : null}
-
-      {/* Live Sync Watcher Bar */}
-      <div
-        role="status"
-        aria-live="polite"
-        className={cn(
-          'flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5',
-          firstSyncDetected
-            ? 'border-emerald-500/40 bg-emerald-500/10'
-            : 'border-border bg-background/70',
-        )}
-      >
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span
-            aria-hidden
-            className={cn(
-              'size-2 shrink-0 rounded-full',
-              firstSyncDetected ? 'bg-emerald-500' : 'animate-pulse bg-primary',
-            )}
-          />
-          {firstSyncDetected ? (
-            <div className="min-w-0 text-xs">
-              <span className="font-semibold text-emerald-700 dark:text-emerald-300">
-                First sync detected
-              </span>
-              <span className="lb-tabular ml-2 font-mono text-[11px] text-muted-foreground">
-                {syncedSourceCount} {syncedSourceCount === 1 ? 'source' : 'sources'} ·{' '}
-                {syncedItemCount} {syncedItemCount === 1 ? 'item' : 'items'}
-              </span>
-            </div>
-          ) : (
-            <div className="min-w-0 text-xs">
-              <span className="font-medium text-foreground">Listening for first sync…</span>
-              <span className="ml-1.5 text-[11px] text-muted-foreground">
-                You can open Today now; records appear live.
-              </span>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Compact 1-Line Clickable Readiness Pills */}
-      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-        {readiness.checks.map((check) => (
-          <button
-            key={check.key}
-            type="button"
-            title={check.detail}
-            onClick={() => onJumpToStep(check.step)}
-            className={cn(
-              'inline-flex h-6 items-center gap-1 rounded-full border px-2 text-[11px] font-medium transition-colors',
-              check.done
-                ? 'border-emerald-500/25 bg-emerald-500/12 text-emerald-700 hover:bg-emerald-500/18 dark:border-emerald-400/25 dark:bg-emerald-500/15 dark:text-emerald-300'
-                : 'border-border/80 bg-secondary/75 text-muted-foreground hover:bg-secondary hover:text-foreground',
-            )}
+        ) : (
+          <Button
+            variant="primary"
+            aria-label={`Copy instructions for ${name}`}
+            disabled={!prompt || copying || editing || loading}
+            onClick={() => void copy()}
           >
-            <span aria-hidden>{check.done ? '✓' : '○'}</span>
-            <span>{check.label}</span>
-          </button>
-        ))}
+            <Copy size={15} /> {copying ? 'Copying…' : 'Copy instructions'}
+          </Button>
+        )}
       </div>
-    </div>
+    </>
   )
 }

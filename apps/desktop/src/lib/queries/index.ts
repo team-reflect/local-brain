@@ -5,6 +5,7 @@
  * affected lists so the UI stays consistent.
  */
 export * from './keys'
+export * from './onboarding'
 export * from './brains'
 export * from './calendar'
 export * from './records'

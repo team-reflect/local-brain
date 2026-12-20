@@ -9,16 +9,31 @@ Use this after reading `skills/brain/SKILL.md`. This skill is for first setup or
 large historical imports where coverage matters. The goal is a useful typed
 personal intelligence database, not a dump of every byte.
 
+## Confirm scope before starting
+
+Honor the exact selection in the handoff. With no selected sources, stop
+without discovery, imports or scheduling. Confirm account identities, approved
+folders, the history window, task-producing versus context-only accounts, and
+project boundaries before writing. Never infer access from self addresses.
+The source recipes below are examples for approved sources only. For local
+files use the `file` source and preserve the absolute original path. Respect
+the semantic search setting, including in helpers that embed by default.
+A one-time backfill never authorizes a recurring task. For a separately requested
+daily sync, follow `brain-sync` after reporting the initial result.
+
 ## Non-Negotiables
 
-1. Verify the target brain and pass it to every write:
+1. Verify the absolute folder, stop on a mismatch and pin every command:
 
    ```bash
    export BRAIN_ROOT="/path/to/brain-folder"
+   test -f "$BRAIN_ROOT/brain.sqlite" || exit 1
+   brain --brain "$BRAIN_ROOT" --json path
    brain --brain "$BRAIN_ROOT" --json doctor
-   brain --brain "$BRAIN_ROOT" path
    brain --brain "$BRAIN_ROOT" --json contract
    ```
+
+   Require matching `brainRoot` and `dbPath`, with both `dbExists` and `dbOk` true.
 
 2. Use only the `brain` CLI for writes. Do not mutate SQLite directly.
 3. Enumerate source records first. Keyword search is a filter, not a coverage
@@ -51,6 +66,12 @@ personal intelligence database, not a dump of every byte.
 ```bash
 brain --brain "$BRAIN_ROOT" --json import-context --limit 300
 brain --brain "$BRAIN_ROOT" --json self show
+```
+
+After confirming scope, register only the sources approved for this import.
+Choose individual commands from these examples.
+
+```bash
 brain --brain "$BRAIN_ROOT" --json source ensure --slug gmail --name Gmail
 brain --brain "$BRAIN_ROOT" --json source ensure --slug granola --name Granola
 brain --brain "$BRAIN_ROOT" --json source ensure --slug reflect_notes --name "Reflect Notes"
@@ -200,13 +221,19 @@ import; use `brain suggest project` with evidence.
 
 ### Granola
 
-Enumerate all meetings in the date window. For each high-signal meeting:
+Check the connected account. Enumerate every page in the approved window.
+Match by stable upstream meeting ID. Check transcript coverage even when
+the meeting already exists. A title match or a limited recency search alone
+cannot establish completeness. Fetch all available pages with timestamps,
+following offsets while truncated. Keep missing or late transcripts in a retry
+list. Record complete, skipped with reason, unavailable or pending per meeting.
+For each high-signal meeting:
 
 ```bash
 brain --brain "$BRAIN_ROOT" --json import interaction --kind meeting \
   --title "Granola: <title>" \
   --summary "<concise digest>" \
-  --source granola --external-id <meeting-id> \
+  --source granola --external-kind meeting --external-id <meeting-id> --refresh \
   --participant "attendee:Name <email>" \
   --link project:<id>
 
@@ -298,8 +325,9 @@ brain --brain "$BRAIN_ROOT" --json import document \
 
 ### Calendar
 
-Enumerate events. Import only meaningful project/life context that is not already
-represented by Granola or email:
+Live Apple Calendar access in Today grants no permission for a historical
+import. Only enumerate events for a separately approved calendar backfill.
+Import meaningful context missing from meeting records and email.
 
 ```bash
 brain --brain "$BRAIN_ROOT" --json import interaction --kind event \

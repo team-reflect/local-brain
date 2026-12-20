@@ -15,6 +15,7 @@ mod devtools;
 mod embed;
 mod error;
 mod fs;
+mod onboarding;
 mod skill;
 mod window;
 
@@ -83,6 +84,8 @@ pub fn run() {
             db::db_query,
             db::db_execute,
             db::db_batch,
+            onboarding::setup_environment,
+            onboarding::sync_run_report,
             brains::list_brains,
             brains::active_brain,
             brains::open_brain,
