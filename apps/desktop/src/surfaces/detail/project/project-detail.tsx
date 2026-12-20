@@ -151,7 +151,7 @@ function ProjectDetailContent({ id }: { id: string }): ReactNode {
             className={cn('grid gap-y-section', split ? 'lb-project-columns' : 'grid-cols-1')}
           >
             <section
-              {...(split && workScroll)}
+              ref={workScroll}
               tabIndex={split ? 0 : undefined}
               aria-label="Project work"
               className="flex min-w-0 flex-col gap-section"
@@ -200,7 +200,7 @@ function ProjectDetailContent({ id }: { id: string }): ReactNode {
 
             {hasRightRail ? (
               <aside
-                {...(split && contextScroll)}
+                ref={contextScroll}
                 tabIndex={split ? 0 : undefined}
                 aria-label="Project context"
                 className="flex min-w-0 flex-col gap-section"
