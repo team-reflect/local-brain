@@ -1,9 +1,29 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { db, latestDailyBriefNote, saveDailyBriefNote } from '../index'
+import { briefSourceTitles, createDocument, createProject, db, execute, latestDailyBriefNote, saveDailyBriefNote } from '../index'
 import { freshDatabase, installSqliteBridge } from './sqlite-harness.mjs'
 
 describe('daily brief AI notes', () => {
   beforeEach(() => installSqliteBridge(freshDatabase()))
+
+  it('resolves titles only for existing, unarchived records of the cited kind', async () => {
+    const project = await createProject({ name: 'Shipping', status: 'active' })
+    const doc = await createDocument({ title: 'Packing list', kind: 'note', bodyText: 'One case.' })
+    const refs = [
+      { kind: 'project', id: project },
+      { kind: 'document', id: doc },
+      { kind: 'interaction', id: doc },
+      { kind: 'organization', id: 'missing' },
+      { kind: 'person', id: 'missing' },
+    ]
+    expect(await briefSourceTitles(refs)).toEqual({
+      [`project:${project}`]: 'Shipping',
+      [`document:${doc}`]: 'Packing list',
+    })
+    await execute(
+      db.updateTable('documents').set({ archivedAt: '2026-06-21T08:00:00.000Z' }).where('id', '=', doc),
+    )
+    expect(await briefSourceTitles(refs)).toEqual({ [`project:${project}`]: 'Shipping' })
+  })
 
   it('replaces the generated daily brief for a date and indexes only fresh chunks', async () => {
     await saveDailyBriefNote({

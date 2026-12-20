@@ -1,116 +1,16 @@
-import { useMemo, useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight, LoaderCircle, RefreshCw } from 'lucide-react'
-import type { DailyBriefNote } from '@local-brain/core'
-import { parseDailyBriefSections } from '../lib/brief-parser'
+import type { ReactNode } from 'react'
+import { LoaderCircle, RefreshCw } from 'lucide-react'
+import type { DailyBriefNote, Task } from '@local-brain/core'
+import { DailyBriefText } from './daily-brief-text'
 import { cn } from '../lib/utils'
 import { Alert } from './alert'
 import { Button } from './button'
-import { ChatMarkdown } from './chat/chat-markdown'
 import { Loading } from './loading'
-
-export {
-  cleanBriefMarkdown,
-  parseDailyBriefSections,
-  type BriefSection,
-  type ParsedBrief,
-} from '../lib/brief-parser'
-
-/**
- * Editorial daily brief renderer: keeps the primary section expanded in clean
- * `.lb-prose` typography and collapses secondary `##` sections into scannable
- * accordions with bullet-count badges.
- */
-export function BriefSections({ content }: { content: string }): ReactNode {
-  const parsed = useMemo(() => parseDailyBriefSections(content), [content])
-  const [openSections, setOpenSections] = useState<ReadonlySet<string>>(() => new Set())
-
-  const toggleSection = (id: string): void => {
-    setOpenSections((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }
-
-  if (parsed.sections.length === 0) {
-    return <ChatMarkdown text={parsed.intro || content} className="lb-prose text-sm" />
-  }
-
-  const [primarySection, ...secondarySections] = parsed.sections
-
-  return (
-    <div className="flex flex-col gap-3">
-      {parsed.intro ? <ChatMarkdown text={parsed.intro} className="lb-prose text-sm" /> : null}
-
-      {primarySection ? (
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-2">
-            <h3 className="text-[13px] font-semibold tracking-[-0.01em] text-foreground">
-              {primarySection.title}
-            </h3>
-            {primarySection.bulletCount > 0 ? (
-              <span className="lb-tabular select-none rounded-full border border-border/75 bg-secondary/75 px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
-                {primarySection.bulletCount}
-              </span>
-            ) : null}
-          </div>
-          <ChatMarkdown text={primarySection.body} className="lb-prose text-sm" />
-        </div>
-      ) : null}
-
-      {secondarySections.length > 0 ? (
-        <div className="divide-y divide-border/65 border-t border-border/65 pt-1">
-          {secondarySections.map((section) => {
-            const expanded = openSections.has(section.id)
-            return (
-              <div key={section.id} className="py-1">
-                <button
-                  type="button"
-                  aria-expanded={expanded}
-                  onClick={() => toggleSection(section.id)}
-                  className="flex w-full cursor-default select-none items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-foreground/[0.045]"
-                >
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    {expanded ? (
-                      <ChevronDown aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                    ) : (
-                      <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                    )}
-                    <span className="truncate text-[13px] font-medium text-foreground">
-                      {section.title}
-                    </span>
-                  </span>
-                  {section.bulletCount > 0 ? (
-                    <span
-                      className={cn(
-                        'lb-tabular shrink-0 rounded-full border px-1.5 py-0.5 font-mono text-[10px] leading-none',
-                        expanded
-                          ? 'border-primary/25 bg-accent/75 text-accent-foreground'
-                          : 'border-border/75 bg-secondary/70 text-muted-foreground',
-                      )}
-                    >
-                      {section.bulletCount}
-                    </span>
-                  ) : null}
-                </button>
-                {expanded ? (
-                  <div className="px-5 pt-1 pb-2">
-                    <ChatMarkdown text={section.body} className="lb-prose text-sm" />
-                  </div>
-                ) : null}
-              </div>
-            )
-          })}
-        </div>
-      ) : null}
-    </div>
-  )
-}
 
 /** Props for {@link DailyBriefPanel}. */
 export interface DailyBriefPanelProps {
   note: DailyBriefNote | null
+  tasks: readonly Task[] | undefined
   loading: boolean
   generating: boolean
   error: Error | null
@@ -127,6 +27,7 @@ export interface DailyBriefPanelProps {
 /** Daily brief with a timestamp and a compact regeneration button. */
 export function DailyBriefPanel({
   note,
+  tasks,
   loading,
   generating,
   error,
@@ -200,7 +101,7 @@ export function DailyBriefPanel({
   )
 
   return (
-    <section aria-label="Daily brief" className="flex flex-col gap-2">
+    <section aria-label="Daily brief" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2>Daily brief</h2>
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -253,12 +154,11 @@ export function DailyBriefPanel({
         ) : loading ? (
           <Loading />
         ) : hasBrief ? (
-          <BriefSections content={note.content} />
+          <DailyBriefText key={note.id} content={note.content} tasks={tasks} />
         ) : (
           <>
             <p className="max-w-md text-sm leading-6 text-muted-foreground">
-              Generate a grounded brief from recent email context, interactions, waiting items,
-              tasks, and active projects.
+              See what changed and what matters today.
             </p>
             {emptyAction}
           </>
@@ -269,9 +169,7 @@ export function DailyBriefPanel({
 }
 
 function formatGeneratedAt(value: string): string {
-  return new Date(value).toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
+  return new Date(value).toLocaleTimeString(undefined, {
     hour: 'numeric',
     minute: '2-digit',
   })

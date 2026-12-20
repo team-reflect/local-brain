@@ -10,6 +10,31 @@ import {
 import { renderWithProviders } from '../test/utils'
 
 describe('TodaySurface task completion', () => {
+  it('hides only the completed recommendation and restores it when the write rolls back', async () => {
+    const deferred = deferredCompletionWrite()
+    const writes = installMutableTaskBridge({
+      tasks: [rawTaskRow({ id: 't1', title: 'Send quote' }), rawTaskRow({ id: 't2', title: 'Check stock' })],
+      completionWrite: deferred.promise,
+      query: (sql) => sql.includes('from "ai_notes"') ? [{
+        id: 'saved',
+        content: 'The price changes tomorrow. [[record:task:t1]]\n\nStock is low. [[record:task:t2]]',
+      }] : undefined,
+    })
+    renderWithProviders(<TodaySurface />)
+    expect(await screen.findByText('2 sources')).toBeDefined()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Complete Send quote' }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(await screen.findByText('1 source')).toBeDefined()
+    expect(screen.queryByText('The price changes tomorrow.')).toBeNull()
+    expect(screen.getByText('Stock is low.')).toBeDefined()
+    await act(async () => {
+      deferred.reject(new Error('Write failed'))
+      await deferred.promise.catch(() => undefined)
+    })
+    expect(await screen.findByText('The price changes tomorrow.')).toBeDefined()
+    expect(await screen.findByText('2 sources')).toBeDefined()
+  })
+
   it('completes an open task from the Today row', async () => {
     const writes = installMutableTaskBridge({
       tasks: [rawTaskRow({ id: 'today-task', title: 'Prepare the daily update' })],

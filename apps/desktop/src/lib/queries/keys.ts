@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query'
 import type {
+  BriefReference,
   IntroPathOptions,
   IntroTarget,
   ListInteractionsOptions,
@@ -119,6 +120,7 @@ export const queryKeys = {
   chatConversations: () => ['chat-conversations'] as const,
   chatMessages: (conversationId: string | null) => ['chat-messages', conversationId] as const,
 
+  briefSources: (refs: readonly BriefReference[]) => ['daily-brief-note', 'sources', refs] as const,
   dailyBriefNote: (date?: string) =>
     date === undefined ? (['daily-brief-note'] as const) : (['daily-brief-note', date] as const),
   brainHealth: () => ['brain-health'] as const,

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { localDateString } from '@local-brain/core'
-import { DailyBriefPanel } from '../../components/brief-sections'
+import { DailyBriefPanel } from '../../components/daily-brief-panel'
 import { useInspector } from '../../components/inspector-sheet'
 import { SuggestionsList } from '../../components/suggestions-list'
 import {
@@ -152,6 +152,7 @@ function TodaySurfaceContent(): ReactNode {
         >
           <DailyBriefPanel
             note={dailyBrief.data ?? null}
+            tasks={tasks.data}
             loading={dailyBrief.isPending || (dailyBrief.isFetching && dailyBrief.data == null)}
             generating={generateBriefPending}
             error={generateBrief.error}

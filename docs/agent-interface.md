@@ -97,6 +97,16 @@ daily` as the complete context payload for generating a narrative daily brief
 outside Tauri, and persist it via `brain --json brief set --text-file brief.md`
 (keyed by `YYYY-MM-DD`, matching Desktop Today).
 
+Keep the saved Markdown to one to three independent sentences on separate
+lines, with at most 75 words total. Explain what changed or why timing
+matters. Today already displays the lists. End each line with the supporting
+`[[record:<kind>:<id>]]` citations, using exact SQLite IDs for `task`,
+`interaction`, `document`, `person`, `organization` or `project`. Include the
+task reference when recommending an action. These references travel with
+the Markdown on readback. Today groups them into one Sources disclosure and
+hides lines whose cited tasks have all closed, without rewriting the note.
+Older free-form Markdown remains readable.
+
 `brain show <kind> <id-or-name>` resolves `person`, `organization`, and `project`
 by exact ID first, then case-insensitive exact name/preferred-name/email/domain,
 then prefix/substring match (preferring active records with most recent activity).

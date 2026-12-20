@@ -167,7 +167,11 @@ export function groupLiveEventsByDay(
   today: string,
 ): EventDayGroup<LiveCalendarEvent>[] {
   return groupByLocalDay(events, today, {
-    dayKeyOf: (e) => localDayKeyFromTimestamp(e.startsAt),
+    dayKeyOf: (e) => {
+      const start = localDayKeyFromTimestamp(e.startsAt)
+      // EventKit includes trips that started before the selected window.
+      return start < today && localDayKeyFromTimestamp(e.endsAt - 1) >= today ? today : start
+    },
     compare: (a, b) => {
       if (a.allDay !== b.allDay) return a.allDay ? -1 : 1
       return a.startsAt !== b.startsAt ? a.startsAt - b.startsAt : a.title.localeCompare(b.title)
@@ -206,7 +210,7 @@ export function localCalendarDayKey(occurredAt: string): string {
 
 export function localDayKeyFromTimestamp(timestampMs: number): string {
   const date = new Date(timestampMs)
-  return Number.isNaN(date.getTime()) ? localDateString() : date.toLocaleDateString('en-CA')
+  return Number.isNaN(date.getTime()) ? localDateString() : localDateString(date)
 }
 
 export function formatDayEyebrow(dayKey: string): string {
@@ -231,4 +235,27 @@ export function formatLiveEventTime(event: LiveCalendarEvent): string {
   if (event.allDay) return 'All day'
   const date = new Date(event.startsAt)
   return Number.isNaN(date.getTime()) ? '—' : formatClockTime(date.getTime())
+}
+
+/** Local dates for multi-day events. All-day end dates are exclusive in EventKit. */
+export function liveEventDateSpan(event: LiveCalendarEvent): string | null {
+  if (!Number.isFinite(event.startsAt) || !Number.isFinite(event.endsAt)) return null
+  if (event.endsAt <= event.startsAt) return null
+  const end = event.allDay ? event.endsAt - 1 : event.endsAt
+  if (localDayKeyFromTimestamp(event.startsAt) === localDayKeyFromTimestamp(end)) return null
+  const startDate = new Date(event.startsAt)
+  const endDate = new Date(end)
+  return new Intl.DateTimeFormat(undefined, {
+    day: 'numeric',
+    month: 'short',
+    ...(startDate.getFullYear() !== endDate.getFullYear() ? { year: 'numeric' } : {}),
+  }).formatRange(startDate, endDate)
+}
+
+/** Countdown to the next timed event, rounded up to the next whole minute. */
+export function scheduleCountdown(startMs: number, nowMs: number): string {
+  const minutes = Math.ceil((startMs - nowMs) / 60_000)
+  const hours = Math.floor(minutes / 60)
+  const remainder = minutes % 60
+  return ['In', hours && `${hours} hr`, remainder && `${remainder} min`].filter(Boolean).join(' ')
 }

@@ -107,33 +107,57 @@ describe('TodaySurface daily brief', () => {
     expect(aiMocks.generateTodayDailyBrief).not.toHaveBeenCalled()
   })
 
-  it('expands primary brief section and collapses secondary sections with bullet counts', async () => {
-    const structuredBrief = [
+  it('keeps old sectioned briefs readable without repeating the lists or regenerating them', async () => {
+    const briefContent = [
       '# Daily Brief — Sunday, November 29',
-      '',
       '## Top Immediate Personal Priorities',
-      '- Confirm walkthrough (  due 2026-11-30  )',
-      '',
+      '- Confirm walkthrough',
       '## Key Waiting Items',
       '- Waiting on CPA estimate',
-      '- Waiting on plumber callback',
     ].join('\n')
-
-    installTodayBridge({ hasBrief: true, briefContent: structuredBrief })
+    installTodayBridge({ hasBrief: true, briefContent })
     renderWithProviders(<TodaySurface />)
 
-    expect(await screen.findByText('Top Immediate Personal Priorities')).not.toBeNull()
+    const summary = await screen.findByText('Full brief')
+    expect(summary.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByText(/Daily Brief — Sunday/)).toBeNull()
-    expect(screen.getByText('due 2026-11-30')).not.toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Key Waiting Items' })).toBeNull()
+    fireEvent.click(summary)
+    expect(summary.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByRole('heading', { name: 'Key Waiting Items' })).toBeDefined()
+    expect(screen.getByText('Waiting on CPA estimate')).toBeDefined()
+    expect(aiMocks.generateTodayDailyBrief).not.toHaveBeenCalled()
+  })
 
-    const waitingToggle = screen.getByRole('button', { name: /Key Waiting Items/ })
-    expect(waitingToggle.getAttribute('aria-expanded')).toBe('false')
-    expect(screen.queryByText('Waiting on CPA estimate')).toBeNull()
-
-    fireEvent.click(waitingToggle)
-    expect(waitingToggle.getAttribute('aria-expanded')).toBe('true')
-    expect(screen.getByText('Waiting on CPA estimate')).not.toBeNull()
-    expect(screen.getByText('Waiting on plumber callback')).not.toBeNull()
+  it('opens deduplicated real sources in the inspector, without exposing tokens or missing records', async () => {
+    installFakeBridge({
+      query: (sql) => {
+        if (isDailyBriefNoteQuery(sql)) {
+          return savedDailyBriefRows([
+            '**Call before noon.** [[record:document:doc]] [[record:interaction:mail]]',
+            'The office is closing early. [[record:interaction:mail]] [[record:document:gone]]',
+          ].join('\n'))
+        }
+        if (sql.includes('from "documents"')) return [{ id: 'doc', title: 'New office hours' }]
+        if (sql.startsWith('select "id", "title" from "interactions"')) {
+          return [{ id: 'mail', title: 'Updated invitation' }]
+        }
+        return []
+      },
+    })
+    renderWithProviders(
+      <InspectorSheetProvider renderers={{ interaction: (id) => <p>Opened {id}</p> }}>
+        <TodaySurface />
+      </InspectorSheetProvider>,
+    )
+    const summary = await screen.findByText('2 sources')
+    const brief = within(screen.getByLabelText('Daily brief'))
+    expect(brief.queryByText(/record:/)).toBeNull()
+    expect(summary.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(summary)
+    expect(brief.getByRole('button', { name: 'New office hours' })).toBeDefined()
+    fireEvent.click(brief.getByRole('button', { name: 'Updated invitation' }))
+    expect(await screen.findByText('Opened mail')).toBeDefined()
   })
 
   it('auto-generates when today has no saved brief', async () => {
@@ -180,7 +204,7 @@ describe('TodaySurface daily brief', () => {
     renderWithProviders(<TodaySurface />)
 
     expect(await screen.findByText('Could not load the daily brief.')).not.toBeNull()
-    expect(screen.queryByText(/Generate a grounded brief/)).toBeNull()
+    expect(screen.queryByText(/See what changed and what matters today/)).toBeNull()
     expect(screen.queryByRole('button', { name: 'Generate' })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
@@ -212,7 +236,7 @@ describe('TodaySurface daily brief', () => {
 
     expect(await screen.findByText('Could not load the daily brief.')).not.toBeNull()
     expect(screen.getByText('ship the launch checklist.')).not.toBeNull()
-    expect(screen.queryByText(/Generate a grounded brief/)).toBeNull()
+    expect(screen.queryByText(/See what changed and what matters today/)).toBeNull()
     expect(briefAttempts).toBe(2)
   })
 
@@ -526,7 +550,7 @@ describe('TodaySurface command center layout & interactions', () => {
     expect(toggleToday.getAttribute('aria-pressed')).toBe('true')
     expect(toggle7d.getAttribute('aria-pressed')).toBe('false')
     expect(toggle14d.getAttribute('aria-pressed')).toBe('false')
-    expect(screen.getByRole('button', { name: 'Show next 7 days' })).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Show next 7 days' })).toBeNull()
 
     fireEvent.click(toggle7d)
     expect(toggle7d.getAttribute('aria-pressed')).toBe('true')

@@ -284,16 +284,20 @@ items, recent interactions, active projects, and database health):
 brain --brain "$BRAIN_ROOT" --json report daily
 ```
 
-Write a concise, grounded Markdown brief to a scratch file (`brief.md`) that
-covers:
+Write one to three short, independent sentences of Markdown to `brief.md`
+(75 words at most). Start with what matters most and why now. Bold just the
+key phrase. Connect a change to a deadline, decision or something that can
+wait. Today already lists tasks, waiting items, activity and calendar events.
+Skip headings, lists, raw metadata and repeated rows. Include sync health
+in the run summary, mentioning a gap here only if it affects a decision.
 
-- **Today's schedule:** key upcoming meetings/events and prep needed.
-- **Top priorities:** high-leverage open tasks with concrete next steps.
-- **Waiting on:** items blocked on others that need a nudge.
-- **Notable updates:** key decisions, developments, or new commitments from
-  recent sources.
-- **Hygiene & sync health:** any stale sources, source access gaps, unembedded
-  chunks, or stale tasks needing user attention.
+Put each sentence on its own line. End it with the supporting SQLite records
+in the form `[[record:task:ID]]` or `[[record:interaction:ID]]`, replacing
+`ID` with the exact ID from the report or a verified local record. Include the
+task reference for task advice and keep unrelated tasks on separate lines so
+Today can hide completed work. Other supported kinds are `document`, `project`,
+`person` and `organization`. Never fabricate a reference or use an EventKit ID.
+If nothing needs attention, keep it to one sentence.
 
 Persist the brief so Desktop Today displays it immediately, then read it back
 to confirm:

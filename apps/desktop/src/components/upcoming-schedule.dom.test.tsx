@@ -8,6 +8,7 @@ import type {
   CalendarSettings,
   LiveCalendarEvent,
 } from '@local-brain/core'
+import { formatClockTime, liveEventDateSpan } from './upcoming-schedule-helpers'
 import { useRouter } from '../routing/router'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
 import { InspectorSheetProvider } from './inspector-sheet'
@@ -215,8 +216,20 @@ describe('live schedule helpers', () => {
       ...overrides,
     })
 
+    const trip = makeLive({
+      title: 'Trip', allDay: true,
+      startsAt: new Date(2026, 10, 28).getTime(),
+      endsAt: new Date(2026, 11, 3).getTime(),
+    })
+    const overnight = makeLive({
+      title: 'Overnight train', allDay: false,
+      startsAt: new Date(2026, 10, 30, 23).getTime(),
+      endsAt: new Date(2026, 11, 1, 6).getTime(),
+    })
     const groups = groupLiveEventsByDay(
       [
+        trip,
+        overnight,
         makeLive({ occurrenceKey: 'timed', title: 'Standup', startsAt: day1Timed, allDay: false }),
         makeLive({ occurrenceKey: 'all-day', title: 'Offsite', startsAt: day1AllDay, allDay: true }),
       ],
@@ -225,7 +238,15 @@ describe('live schedule helpers', () => {
 
     expect(groups).toHaveLength(1)
     expect(groups[0]?.dayBadge).toBe('Today')
-    expect(groups[0]?.events.map((e) => e.title)).toEqual(['Offsite', 'Standup'])
+    expect(groups[0]?.events.map((e) => e.title)).toEqual(['Trip', 'Offsite', 'Overnight train', 'Standup'])
+    expect(liveEventDateSpan(overnight)).toEqual(
+      new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' })
+        .formatRange(new Date(2026, 10, 30), new Date(2026, 11, 1)),
+    )
+    expect(liveEventDateSpan(trip)).toEqual(
+      new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' })
+        .formatRange(new Date(2026, 10, 28), new Date(2026, 11, 2)),
+    )
   })
 })
 
@@ -293,8 +314,10 @@ describe('UpcomingSchedule (live EventKit)', () => {
       calendarIds: ['cal-work'],
     })
 
-    // Populated Today view offers a direct footer action to expand to 7 days.
-    fireEvent.click(screen.getByRole('button', { name: 'Show next 7 days' }))
+    expect(screen.queryByRole('button', { name: 'Show next 7 days' })).toBeNull()
+    expect(screen.getByText('In 1 hr')).toBeDefined()
+    expect(screen.getByText(formatClockTime(new Date(2026, 11, 1, 11, 30).getTime()))).toBeDefined()
+    fireEvent.click(weekBtn)
 
     expect(await screen.findByText('Tomorrow Sync')).toBeDefined()
     expect(screen.queryByText('Next Week Planning')).toBeNull()
@@ -411,7 +434,7 @@ describe('UpcomingSchedule (live EventKit)', () => {
     await waitFor(() => expect(screen.queryByText('Day 2 Event')).toBeNull())
     expect(screen.getByText('Day 1 Event')).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Show fewer days' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Show next 7 days' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Show next 7 days' })).toBeNull()
 
     // Returning to 7d starts collapsed again rather than carrying over Show fewer days.
     fireEvent.click(weekBtn)

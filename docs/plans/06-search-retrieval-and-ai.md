@@ -222,6 +222,10 @@ Chat conversations, daily report/todo retrieval, and model boundary settings.
   list.
 - Daily brief retrieval includes relationship-linked waiting items, recent
   interactions, and upcoming important dates.
+- The desktop brief uses up to three independent sentences and 75 words.
+  Check each citation against the records provided to the model before
+  replacing a note. Resolve titles only for visible records. Never run the
+  model again simply because a task was completed.
 - Graph data can be generated from durable typed records without a separate graph table.
 - Asset search is navigational; factual report citations still come from
   document/interaction chunks.
