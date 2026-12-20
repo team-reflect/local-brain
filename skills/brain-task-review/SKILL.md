@@ -5,8 +5,9 @@ description: Reconcile Local Brain tasks against newer evidence, retire resolved
 
 # Task Reconciliation
 
-Read the installed `brain` skill and verify the intended brain with `brain
---brain <root> --json doctor` and `brain --brain <root> path`. All task writes
+Read the installed `brain` skill and confirm that `<root>/brain.sqlite` exists.
+Verify the intended brain with `brain --brain <root> --json path` and
+`brain --brain <root> --json doctor` before proceeding. All task writes
 use the CLI. The Python 3 stdlib helper below opens SQLite read-only for a
 complete snapshot and a readback audit; it never mutates tasks or infers closure.
 Local Brain installs this skill and its audit helper through Settings -> CLI &
@@ -18,8 +19,12 @@ move the manual directory aside first, then install through Settings.
 
 ## Review The Whole Backlog
 
-At the start of a daily import, snapshot the backlog into that run's scratch
-directory. Resolve `scripts/task_review.py` relative to this skill directory:
+At the start of a daily import, create a private run directory under the
+verified brain's scratch area, unique even for two retries on the same day.
+Snapshot the backlog there. Keep operational accounts designated context-only
+out of new task creation. Respect the user's own domain rules. A work-in-progress
+limit or stale age can flag tasks for review but never justifies cancellation.
+Resolve `scripts/task_review.py` relative to this skill directory.
 
 ```bash
 python3 <skill-dir>/scripts/task_review.py --brain <root> snapshot > tasks-before.json
@@ -42,7 +47,8 @@ new task created during the run. This includes undated and waiting tasks, old
 threads outside the daily source window, and tasks omitted by `plan-day` limits.
 Read the original obligation and newer relevant source text, not just task titles
 or AI summaries. Search across related conversations and records, not only the
-original thread. Follow linked source identities to live providers when needed.
+original thread. Follow linked source identities only within approved access.
+If a needed account, tool or time range is outside scope, report the gap.
 
 - **Done:** evidence establishes the actual requested outcome. A direct external
   reply can resolve a reply task; a forward to a colleague does not. Sending a
@@ -104,6 +110,10 @@ unresolved entries; exit 1 means incomplete reconciliation; exit 2 means a helpe
 or input error. Read the JSON even on exit 1. Fix missing/invalid entries; preserve
 real source gaps. This is a receipt check, not proof that an agent's reasoning is
 correct. Do not count a blanket unresolved disposition as a reviewed task.
+
+Correct malformed entries and rerun the audit. If access or evidence remains
+insufficient, retain `unresolved`, preserve the retry list and report partial
+coverage. Never change an outcome simply to make the audit pass.
 
 Report active before/after, done/cancelled/consolidated/updated/kept counts,
 reviewed versus required coverage, and unresolved gaps. If bounded source access

@@ -195,11 +195,8 @@ export function useRecheckCliAi() {
   })
 }
 
-// First-run onboarding (Plan 09). Completion is once per app install, NOT per
-// brain. Switching or creating a brain remounts the workspace keyed by the brain
-// path, so a per-brain `settings` row would re-show onboarding on every new or
-// different brain. We persist the flag in `localStorage`, which is scoped to the
-// desktop webview origin (the install/profile) and shared across every brain DB.
+// Opening an existing brain respects the install-wide completion flag. Creation
+// seeds this query with false for the new workspace only. Drafts are per folder.
 const FIRST_RUN_KEY = 'firstRun.completed'
 
 function readFirstRunCompleted(): boolean {
@@ -223,6 +220,7 @@ export function useFirstRun() {
   return useQuery({
     queryKey: queryKeys.firstRun(),
     queryFn: () => readFirstRunCompleted(),
+    staleTime: Infinity,
   })
 }
 

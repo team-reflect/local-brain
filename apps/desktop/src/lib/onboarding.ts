@@ -185,8 +185,7 @@ export function detectDefaultAgentTarget(
 }
 
 /**
- * Count sources that actually contain synced records (`count > 0`) rather than
- * counting seeded/registered empty source rows.
+ * Count populated recurring sources for brains without a saved handoff.
  */
 export function countSyncedSources(
   sources: readonly BrainHealthSource[] | undefined,
@@ -197,7 +196,7 @@ export function countSyncedSources(
   let syncedSourceCount = 0
   let syncedItemCount = 0
   for (const source of sources) {
-    if (source.count > 0) {
+    if (source.isRecurring !== false && source.count > 0) {
       syncedSourceCount += 1
       syncedItemCount += source.count
     }

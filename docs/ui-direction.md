@@ -13,12 +13,26 @@ the Reflect reference paths.
 
 Before the main shell appears, Local Brain follows Reflect Open's graph chooser pattern:
 
-- first run asks the user to choose or create a brain folder with the OS directory picker
+- first launch offers Personal in `~/Brains/Personal` with a visible Change action
+- the directory picker supports custom locations and opening an existing brain
+- creation requires a new or empty folder
 - returning launches auto-open the newest recent brain folder
 - failed opens return to the chooser with a clear error and recent folders still visible
 - the chooser opens folders, never individual SQLite files
 
-The chosen folder is the user's portable local brain root.
+The chosen folder is the user's portable local brain root. Each new brain
+opens a four-step guide for identity, assistant, sources and import review.
+The review shows the assistant, selected sources and history, daily time and
+zone or one-time choice, and destination. Editable rows return to the
+relevant choice. A successful copy switches to per-source progress.
+Finish later returns to the workspace. Today can resume that brain's saved
+choices. The existing Antigravity path replaces sources and review with a
+folder comparison and a reminder of where to check the task. A user-confirmed
+folder match gives no evidence about the last run.
+
+On an empty Today, the user can create a task or try a fictional sample brief
+and its source. The sample stays in memory. New records appear in setup
+progress with a link to an example. A daily report has its own status.
 
 ## Navigation
 

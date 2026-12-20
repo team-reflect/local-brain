@@ -22,15 +22,17 @@ export function BrainDialog({
   mode,
   onClose,
   onSwitched,
+  suggestedParent,
 }: {
   open: boolean
   mode: BrainDialogMode
   onClose: () => void
+  suggestedParent?: string | null
   onSwitched?: (brain: BrainInfo) => void
 }): ReactNode {
   const createBrain = useCreateBrain()
   const openBrain = useOpenBrain()
-  const [rootPath, setRootPath] = useState('')
+  const [rootPath, setRootPath] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [error, setError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -40,8 +42,8 @@ export function BrainDialog({
   const [openedFor, setOpenedFor] = useState<BrainDialogMode | null>(null)
   if (open && openedFor !== mode) {
     setOpenedFor(mode)
-    setRootPath('')
-    setName('')
+    setRootPath(null)
+    setName(mode === 'create' && suggestedParent ? 'Personal' : '')
     setError(null)
   } else if (!open && openedFor !== null) {
     setOpenedFor(null)
@@ -49,6 +51,12 @@ export function BrainDialog({
 
   const busy = createBrain.isPending || openBrain.isPending
   const isCreate = mode === 'create'
+
+  const safeName = name.trim().replace(/[\\/:]/g, '-')
+  const suggestedPath =
+    isCreate && suggestedParent && safeName && !/^\.+$/.test(safeName)
+      ? `${suggestedParent}/${safeName}`
+      : ''
 
   async function browse(): Promise<void> {
     setError(null)
@@ -62,7 +70,7 @@ export function BrainDialog({
 
   async function submit(): Promise<void> {
     setError(null)
-    const target = rootPath.trim()
+    const target = (rootPath ?? suggestedPath).trim()
     if (!target) {
       setError('Enter a path to the brain folder.')
       return
@@ -77,7 +85,9 @@ export function BrainDialog({
       onSwitched?.(brain)
       onClose()
     } catch (err) {
-      setError(isAppError(err) ? err.message : `Could not ${isCreate ? 'create' : 'open'} the brain.`)
+      setError(
+        isAppError(err) ? err.message : `Could not ${isCreate ? 'create' : 'open'} the brain.`,
+      )
     }
   }
 
@@ -98,8 +108,8 @@ export function BrainDialog({
           {error ? <Alert variant="error">{error}</Alert> : null}
           <p className="text-xs text-muted-foreground">
             {isCreate
-              ? 'Choose the folder for this brain. Local Brain creates brain.sqlite, assets, and support files inside it.'
-              : 'Choose a Local Brain folder. Empty folders are bootstrapped; existing brain folders are opened.'}
+              ? 'Choose an empty folder or enter a new folder path. Local Brain keeps your records and files there.'
+              : 'Choose the folder containing your brain. An empty folder starts a new brain.'}
           </p>
           {isCreate ? (
             <label className="flex flex-col gap-1">
@@ -116,7 +126,7 @@ export function BrainDialog({
             <div className="flex items-center gap-2">
               <Input
                 ref={inputRef}
-                value={rootPath}
+                value={rootPath ?? suggestedPath}
                 onChange={(event) => setRootPath(event.target.value)}
                 placeholder="/Users/you/Brains/Work"
                 spellCheck={false}

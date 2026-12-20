@@ -16,16 +16,23 @@ not store credentials or connector secrets inside the brain database.
 
 ## Preflight
 
-1. **Select and verify the target brain.** Read `brains.json` beside the
-   installed `brain` skill (`~/.agents/skills/brain/brains.json`) unless the
-   user passed `--brain <dir>` or `$BRAIN_ROOT`. Use the `isActive: true` entry
-   by default and verify it before writing:
+1. **Pin the destination.** For a scheduled run, require the saved absolute
+   folder, time zone, source accounts, task boundaries and approved tools.
+   Never substitute the currently active brain. For a manual run without an
+   explicit folder or `BRAIN_ROOT`, confirm the active entry in the installed
+   brain skill's `brains.json`. Stop on a missing folder or a mismatch.
+   Pass the verified folder to every command and helper, including examples
+   below that omit the global flag.
 
    ```bash
    export BRAIN_ROOT="/path/to/brain-folder"
+   test -f "$BRAIN_ROOT/brain.sqlite" || exit 1
+   brain --brain "$BRAIN_ROOT" --json path
    brain --brain "$BRAIN_ROOT" --json doctor
-   brain --brain "$BRAIN_ROOT" path
    ```
+
+   Compare `brainRoot` and `dbPath` with the pinned destination. Require
+   `dbExists` and `dbOk` to be true. A successful exit alone is insufficient.
 
 2. **Record the run watermark and read current context.** Save the current UTC
    timestamp (`RUN_START`) and pull existing sources, watermarks, accepted
@@ -36,9 +43,11 @@ not store credentials or connector secrets inside the brain database.
    brain --brain "$BRAIN_ROOT" --json maintenance health
    ```
 
-   Keep private scratch artifacts (such as task snapshots, review ledgers, and
-   draft brief markdown) in a temporary or import scratch directory outside the
-   brain SQLite database.
+   Set `BRIEF_DATE` to the scheduled local date (YYYY-MM-DD) in the saved
+   time zone. Keep the pre-run snapshot,
+   review ledger and brief in a private run-specific scratch folder, unique on
+   same-day retries. Check for concurrent imports before ingesting. If another
+   job is doing the same work, wait for its results or record a pending gap.
 
 3. **Snapshot the active task backlog before writes.** Follow the bundled
    `brain-task-review` skill and capture the pre-run snapshot so full-backlog
@@ -51,10 +60,14 @@ not store credentials or connector secrets inside the brain database.
 
 ## Stage 1: Delta Ingest + Embeddings
 
-Fetch **only new or updated records** since each source's watermark in
-`import-context` (or the previous sync run's checkpoint, with a small overlap
-window to avoid missing late-arriving updates). Adapt to whichever tools, CLIs,
-MCP servers, or local folders the user actually has configured and authorized.
+Use an approved deterministic importer where available. Limit it to the
+confirmed accounts and folders. For each source, fetch changes since its last
+successful check with an overlap for late arrivals. Page to the end or record
+the uncovered window. Inspect nested results by account and source even if
+the process returned success. On an authorization or OS permission error,
+identify the blocked tool, execution context and recovery step. Continue
+independent sources without broadening grants or bypassing permissions.
+Never treat an unavailable source as zero changes.
 
 Common recurring source lanes include:
 
@@ -63,7 +76,11 @@ Common recurring source lanes include:
   and active-project threads; skip 2FA codes, promos, automated alerts, and
   routine receipts.
 - **Meeting notes and transcripts** (e.g., Granola or local meeting recorders):
-  new meetings and transcripts since the meeting watermark.
+  page through a rolling catch-up window (for example 14 days within approved
+  history) and older pending gaps. Verify the account and compare stable
+  meeting IDs. Check transcript completeness separately, including known
+  meetings. Fetch all available pages with timestamps and offsets. Keep
+  truncated or late transcripts pending. See `brain-backfill` for the recipe.
 - **Notes and reference files** (e.g., Reflect, Obsidian, or watched local
   Markdown folders): files created or modified since the last run.
 - **Messaging** (e.g., read-only copies of local Apple Messages or WhatsApp
@@ -73,6 +90,8 @@ Common recurring source lanes include:
   Brain (`brain --json calendar` and Today), so do not batch-import routine
   calendar events into SQLite. Only import calendar items when capturing
   non-EventKit travel, lodging, or booking details that are not already stored.
+  Respect the Calendar switch. Label live, stored or unavailable coverage.
+  Never promise a Google Calendar import or infer free time from a fallback.
 
 Skip sensitive private material, secrets, or noisy automated digests rather
 than redacting imported bodies.
@@ -134,8 +153,10 @@ Keep entity hygiene tight during incremental sync:
 
 ### Local Embeddings
 
-After delta ingest completes, embed newly added chunks locally so hybrid search
-stays current:
+Only when semantic search is enabled, embed pending chunks locally. Skip
+model loading and downloads if disabled or unknown, including in import
+helpers. Avoid duplicate passes over already covered records. Include any
+later changes from synthesis and the brief in the final check:
 
 ```bash
 brain --brain "$BRAIN_ROOT" --json embed
@@ -149,9 +170,12 @@ note any remaining unembedded chunks in the run report.
 
 ### 1. Inspect Deltas, Incomplete Imports, and Today Context
 
-Pull the exact records that changed since the previous sync watermark (or
-`RUN_START` for just-imported items), check for recent incomplete imports left
-unfinished by an interrupted earlier run, and load current Today context:
+Keep source import checkpoints separate from the last successful synthesis.
+Take a UTC cutoff before review. Union IDs from all authorized background runs
+since the last completed review, this run's changes and unfinished records.
+Deduplicate by stable source identity. Read new evidence and update only
+affected records. Keep a retry ledger outside the database for incomplete
+work. Check for interrupted imports and load Today context:
 
 ```bash
 brain --brain "$BRAIN_ROOT" --json changes --since <watermark> --limit 100
@@ -167,7 +191,9 @@ interrupted imports. Note that `import-context` watermarks track the latest
 interaction timestamp (`occurred_at`/`created_at`) rather than import time, and
 `import audit --limit 100` is bounded to recent records and omits unfinalized
 records whose stage checks already pass — record any remaining coverage gaps in
-the run report.
+the run report. If any result page reaches its limit, continue within the
+approved window using a supported cursor or a larger bounded request. If
+that cannot cover the window, preserve the uncovered range for retry.
 
 ### 2. Extract High-Signal Commitments and Durable Memories
 
@@ -177,7 +203,9 @@ durable, high-signal intelligence — avoid noisy or speculative entries:
 - **AI notes:** Add or update concise summaries with
   `brain --brain "$BRAIN_ROOT" --json add ai-note --upsert ...` when an
   interaction or document warrants one.
-- **Tasks and waiting items:** Before creating a task, check active and
+- **Tasks and waiting items:** Exclude context-only accounts from new tasks.
+  Check the latest sent reply against the actual recipient and obligation.
+  Before creating a task, check active and
   terminal tasks in `tasks-before.json` so repeated reminders update existing
   work instead of creating duplicates. Cite exact chunk evidence on every write:
 
@@ -303,49 +331,59 @@ Persist the brief so Desktop Today displays it immediately, then read it back
 to confirm:
 
 ```bash
-brain --brain "$BRAIN_ROOT" --json brief set --text-file brief.md
-brain --brain "$BRAIN_ROOT" --json brief get
+brain --brain "$BRAIN_ROOT" --json brief set --date "$BRIEF_DATE" --text-file brief.md
+brain --brain "$BRAIN_ROOT" --json brief get --date "$BRIEF_DATE"
 ```
+
+Compare the saved date and body with the intended brief. Check
+`maintenance health`. Advance
+review progress only through the verified cutoff. Leave later arrivals for
+the next run. Preserve importers' latest checkpoints. Never advance past
+unfinished work without saving its exact retry list. A complete task audit
+does not establish import completeness or brief delivery.
 
 ## Setting Up a Recurring Schedule
 
-Only create or install a recurring schedule when the user explicitly asks to
-automate daily sync. Use whichever scheduler matches the user's primary agent
-environment. All options rely on the user's locally installed `brain` CLI,
-installed skills in `~/.agents/skills/`, and existing local agent authentication
-— do not embed API keys or credentials in schedule configs.
+Only schedule a daily sync when requested in a reviewed handoff or directly
+by the user. A one-time import or an empty source list creates no schedule.
+Check existing agent tasks and known background importers for the same
+folder and scope first. Preserve any existing task and its cadence. If
+coverage overlaps or cannot be checked, ask before creating another job.
 
-### Claude Code Scheduled Tasks
-
-In Claude Code, run `/schedule` (or create a recurring scheduled task) on a
-daily cadence (for example, `07:30` local time) with a prompt such as:
+For a new task, verify access to the installed `brain` CLI, the `brain`,
+`brain-sync` and `brain-task-review` skills, the audit helper and only the
+approved source tools and scratch paths. Use existing authentication. Never
+store credentials or grant unrestricted shell access. Use this recurring
+prompt after replacing the placeholders with the reviewed choices.
 
 ```text
-Use the brain, brain-sync, and brain-task-review skills to run today's
-incremental Local Brain sync across my connected sources, embed new chunks,
-reconcile open tasks, and save today's daily brief.
+Use brain, brain-sync and brain-task-review for incremental updates only.
+Verify <absolute brain folder> with doctor and path and pin every command.
+Use <approved sources, accounts and folders> and <task eligibility rules>.
+Respect <semantic search preference> and use <time zone> for the brief date.
+Include background imports and recovery work. Verify each source, record
+finalization, the task audit and the saved brief. Report incomplete work.
 ```
 
-### Codex Automations
+- **Antigravity** — Use `/schedule` with the chosen daily time and IANA zone
+  (for example `CRON_TZ=America/Chicago 45 7 * * *`). Pin the workspace to
+  the verified folder. Check each command and file grant for unattended use.
+- **Claude Code** — Use a scheduled task with the same workspace and scope.
+- **Codex** — Use a daily Automation with `$brain`, `$brain-sync` and
+  `$brain-task-review`, pinned to the chosen workspace.
 
-In the Codex desktop app, open **Automations**, create a recurring daily
-automation (for example, weekdays or daily at `07:30`), point it at a workspace
-or home directory with access to the user's local tools, and use a prompt
-referencing `$brain`, `$brain-sync`, and `$brain-task-review`.
-
-### Antigravity `/schedule`
-
-In Antigravity, trigger `/schedule` with a recurring cron expression (for
-example, `30 7 * * *` for 07:30 daily) and instruct the agent to execute the
-`brain-sync` and `brain-task-review` skills against the active brain in
-`~/.agents/skills/brain/brains.json`.
+Read back the saved schedule, destination and next run. Report this separately
+from the first import. A launch event alone cannot verify a completed sync.
 
 ### macOS `launchd` LaunchAgent
 
-For unattended headless runs on macOS, write a small executable wrapper script
+Only if explicitly chosen in place of an agent scheduler, write a small executable wrapper script
 (for example, `~/.local/bin/local-brain-sync.sh`) that puts `~/.local/bin` on
 `PATH` and invokes your locally authenticated `claude -p` or `codex exec` CLI,
-then schedule it with `~/Library/LaunchAgents/com.local-brain.sync.plist`:
+pin the same absolute workspace and instructions, and confirm the requested
+time matches local system time. Adapt the following sample to the reviewed
+schedule and replace both sample log paths with private paths in your home
+folder. Never overwrite an existing job.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -366,12 +404,12 @@ then schedule it with `~/Library/LaunchAgents/com.local-brain.sync.plist`:
     <key>Hour</key>
     <integer>7</integer>
     <key>Minute</key>
-    <integer>30</integer>
+    <integer>45</integer>
   </dict>
   <key>StandardOutPath</key>
-  <string>/tmp/local-brain-sync.out.log</string>
+  <string>/Users/example/Library/Logs/local-brain-sync.out.log</string>
   <key>StandardErrorPath</key>
-  <string>/tmp/local-brain-sync.err.log</string>
+  <string>/Users/example/Library/Logs/local-brain-sync.err.log</string>
 </dict>
 </plist>
 ```
@@ -384,6 +422,37 @@ launchctl kickstart -k "gui/$(id -u)/com.local-brain.sync"
 ```
 
 ## Run Report
+
+Report **complete**, **partial** or **failed**. Include zero-change successes,
+blocked accounts and any retry window. Preserve genuine unresolved tasks.
+When allowed, atomically replace `.local-brain/sync-report.json` under the
+verified brain after a daily run. This optional diagnostic is separate from
+the import ledger and checkpoints. Use a regular UTF-8 file up to 32 KiB,
+without credentials, message content or contact details. Omit the file if
+writing it is outside the approved grants. Example with fictional values:
+
+```json
+{
+  "version": 1,
+  "brainRoot": "/Users/example/Brains/Personal",
+  "finishedAt": "2026-12-20T13:50:00Z",
+  "nextRunAt": "2026-12-21T13:45:00Z",
+  "status": "partial",
+  "taskAudit": true,
+  "briefReadBack": true,
+  "sources": [
+    { "name": "Mail", "status": "ok", "detail": "4 updated" },
+    { "name": "Messages", "status": "blocked", "detail": "Check the runner’s file permissions." }
+  ]
+}
+```
+
+Use the canonical folder and ISO timestamps with offset. Use `null` if the
+next scheduled instant is unknown. Include every approved source/account
+(1–100 entries). Use `ok`, `blocked`, `partial` or `failed` per source with a
+short label (100 characters max) and detail (240 max). Only mark a run
+complete after every requested check passes. A missing report can only be
+detected by a later observer.
 
 Finish each sync run with a compact summary covering:
 

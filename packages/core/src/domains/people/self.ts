@@ -18,6 +18,8 @@ import { planUnresolvedParticipantRelink } from './relink-participants'
 export interface UpsertSelfProfileInput {
   fullName: string
   emails?: readonly string[] | undefined
+  /** Explicit removals from the reviewed form. Preserve handles added concurrently. */
+  removeEmails?: readonly string[]
 }
 
 /** Identifier of the created or updated self person record. */
@@ -59,8 +61,8 @@ function normalizeUniqueEmails(emails?: readonly string[]): string[] {
  * - When `emails` is omitted (`undefined`), existing `primary_email` and
  *   `person_emails` rows are left unchanged.
  * - When `emails` is an explicit empty array (`[]`), `people.primary_email` is
- *   cleared to `null` and stored `person_emails` rows for self are removed.
- * - When `emails` is non-empty, existing handles are preserved while missing
+ *   cleared to `null`. All handles are removed unless `removeEmails` limits removal.
+ * - When `emails` is non-empty, handles outside `removeEmails` are preserved while missing
  *   handles are inserted and the first unique normalized email becomes
  *   `people.primary_email` and the single `is_primary = 1` handle.
  */
@@ -124,9 +126,23 @@ async function runUpsertSelfProfile(
 
   const statements: Compilable[] = [...plannedUpdate.statements]
 
-  if (emailsProvided && emails.length === 0) {
+  const removed = normalizeUniqueEmails(input.removeEmails).filter((email) => !emails.includes(email))
+  if (emailsProvided && removed.length > 0) {
+    statements.push(
+      db.deleteFrom('personEmails').where('personId', '=', existing.id).where('normalizedEmail', 'in', removed),
+    )
+  }
+  if (emailsProvided && emails.length === 0 && input.removeEmails === undefined) {
     statements.push(db.deleteFrom('personEmails').where('personId', '=', existing.id))
-  } else if (emails.length > 0 && primaryEmail !== null) {
+  } else if (emailsProvided && primaryEmail === null) {
+    statements.push(
+      db
+        .updateTable('personEmails')
+        .set({ isPrimary: 0, updatedAt: nowIso() })
+        .where('personId', '=', existing.id)
+        .where('isPrimary', '=', 1),
+    )
+  } else if (primaryEmail !== null) {
     const currentEmails = await dbForDatabase(identity)
       .selectFrom('personEmails')
       .select(['id', 'normalizedEmail', 'isPrimary'])

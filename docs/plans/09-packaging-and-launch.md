@@ -35,11 +35,13 @@ update-path decision.
    - build-sidecar script before Tauri dev/build
    - verify the CLI runs from inside the packaged app
 3. Add first-run flow:
-   - choose or create a local brain folder with the OS directory picker
-   - bootstrap `brain.sqlite`, `assets/`, and `.local-brain/`
-   - record/open recent brain folders
-   - configure optional AI provider key
-   - optionally install agent skills
+   - suggest `~/Brains/Personal` and allow a different folder or an existing brain
+   - create only in a new or empty directory and maintain recent brains
+   - identify the user, choose an assistant and offer CLI and skill installation
+   - start without source grants and default to daily updates for selected sources
+   - review the folder, history, schedule and time zone before copying instructions
+   - support an existing Antigravity task without installing or scheduling anything
+   - let Today resume setup and show source progress separately from daily reports
 4. Add keyboard and accessibility pass:
    - sidebar
    - command palette
@@ -89,8 +91,8 @@ update-path decision.
 ## Acceptance Criteria
 
 - A technical user can install and launch the app.
-- The app asks for a brain folder on first run, creates the local brain layout there,
-  and imports a document or interaction.
+- A user can create a new brain, defer import, or hand off an approved scope
+  and open a newly imported document or interaction.
 - A relaunch auto-opens the newest recent brain folder or returns to the chooser if it
   cannot be opened.
 - The user can browse Today, Tasks, Network Graph/People/Organizations, and Projects.

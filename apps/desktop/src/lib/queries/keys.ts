@@ -19,6 +19,10 @@ import type {
  * without repeating string literals across hooks and surfaces.
  */
 export const queryKeys = {
+  setupEnvironment: () => ['setup-environment'] as const,
+  importProgress: (root: string, sources: readonly string[], since: string | null, folder: string | null) =>
+    ['import-progress', root, sources, since, folder] as const,
+  syncReport: (root: string) => ['sync-report', root] as const,
   brains: () => ['brains'] as const,
   activeBrain: () => ['active-brain'] as const,
 

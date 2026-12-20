@@ -3,6 +3,7 @@ export {
   parseEmailList,
   buildMcpSetupSnippet,
   buildSyncPrompt,
+  validSchedule,
   formatSyncScopeSummary,
   type OnboardingSourceId,
   type OnboardingSourceOption,
@@ -12,3 +13,4 @@ export {
   type SyncPromptInput,
   type McpSetupSnippet,
 } from './sync-prompt'
+export * from './progress'

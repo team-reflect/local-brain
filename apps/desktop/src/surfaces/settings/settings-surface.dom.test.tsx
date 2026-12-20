@@ -867,6 +867,13 @@ describe('SettingsSurface (Plan 08)', () => {
     expect(commands).not.toContain('embed_clear')
   })
 
+  it('shows keyword search without an indexing warning when semantic search is off', async () => {
+    installFakeBridge()
+    renderWithProviders(<SettingsSurface section="sync" />)
+    expect(await screen.findByText('Keyword search is ready.')).toBeDefined()
+    expect(screen.queryByText(/% indexed/)).toBeNull()
+  })
+
   it('renders Sync & automation with source lanes, Fresh/Stale pills, and local agent OS readiness', async () => {
     const now = Date.now()
     const recentIso = new Date(now - 2 * 60 * 60 * 1000).toISOString()
@@ -889,7 +896,8 @@ describe('SettingsSurface (Plan 08)', () => {
         }
         return undefined
       },
-      query: (sql) => {
+      query: (sql, params) => {
+        if (sql.includes('settings') && params[0] === 'embeddings.enabled') return [{ valueJson: 'true' }]
         if (sql.includes('from "sources"')) {
           return [
             { id: 's-gmail', slug: 'gmail_gws', name: 'Gmail' },

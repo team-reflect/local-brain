@@ -62,7 +62,7 @@ function isAccessBlocked(status: CalendarAuthorizationStatus | undefined): boole
  * calendars (auto-refreshing via `calendar:changed`) and falls back cleanly
  * to persisted SQLite upcoming events on unsupported platforms.
  */
-export function UpcomingSchedule(): ReactNode {
+export function UpcomingSchedule({ connectedOnly = false }: { connectedOnly?: boolean } = {}): ReactNode {
   const [days, setDays] = useState<ScheduleWindow>(1)
   const nowMs = useCurrentTimeMs()
   const today = localDateString(new Date(nowMs))
@@ -72,6 +72,7 @@ export function UpcomingSchedule(): ReactNode {
   const status = authQuery.data
   const openCalendarSettings = (): void => navigate({ kind: 'settings', section: 'calendar' })
 
+  if (connectedOnly && (status !== 'fullAccess' || !settingsQuery.data?.enabled)) return null
   if (status === 'unsupported') {
     return (
       <LegacyUpcomingSchedule

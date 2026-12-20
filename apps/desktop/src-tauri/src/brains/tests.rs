@@ -1088,6 +1088,17 @@ fn create_brain_does_not_switch_when_the_registry_persist_fails() {
 }
 
 #[test]
+fn create_brain_refuses_occupied_destinations() {
+    let dir = tempdir().unwrap();
+    let (db, _) = live_db(&dir.path().join("Old"));
+    let target = dir.path().join("Personal");
+    std::fs::create_dir_all(&target).unwrap();
+    std::fs::write(target.join("notes.md"), "keep").unwrap();
+    assert!(create_brain_impl(&db, &memory_state(), target.to_str().unwrap(), None).is_err());
+    assert!(!target.join("brain.sqlite").exists());
+}
+
+#[test]
 fn create_brain_keeps_the_file_on_success() {
     let dir = tempdir().unwrap();
     let old = dir.path().join("Old");

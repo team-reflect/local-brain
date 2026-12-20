@@ -12,7 +12,7 @@ describe('RouteContent', () => {
 
   it('renders the Today brief for the today route', async () => {
     renderWithProviders(<RouteContent route={{ kind: 'today' }} />)
-    expect(await screen.findByText(/Good (morning|afternoon|evening),/)).toBeDefined()
+    expect(await screen.findByText(/^Good (morning|afternoon|evening)$/)).toBeDefined()
     expect(screen.getByText(/brief/i)).toBeDefined()
   })
 

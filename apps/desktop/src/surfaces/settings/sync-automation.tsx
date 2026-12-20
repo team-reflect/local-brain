@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { AlertTriangle, CheckCircle2, Cpu, Database, RefreshCw, Terminal } from 'lucide-react'
 import { APPLE_CALENDAR_SOURCE_SLUG, type BrainHealthSource } from '@local-brain/core'
+import { SyncRunDetails } from '../../components/onboarding/sync-run-details'
 import { Badge, type BadgeTone } from '../../components/badge'
 import { Button } from '../../components/button'
 import { QueryError } from '../../components/query-error'
@@ -16,7 +17,7 @@ import {
   type SourceLaneState,
 } from '../../lib/brain-health'
 import { formatRelativeTimestamp } from '../../lib/date-format'
-import { useBrainHealth, useCliStatus, useSkillStatus } from '../../lib/queries'
+import { useActiveBrain, useBrainHealth, useCliStatus, useSkillStatus, useSyncRunReport, useEmbeddingsStatus } from '../../lib/queries'
 import { cn } from '../../lib/utils'
 import { useOnboardingModal } from '../../providers/onboarding-modal'
 
@@ -111,7 +112,10 @@ function cliReadiness(state: string | undefined): { label: string; tone: BadgeTo
  * alongside per-source sync freshness lanes.
  */
 export function SyncAutomationSettings(): ReactNode {
-  const { openOnboarding } = useOnboardingModal()
+  const { openOnboarding, draft } = useOnboardingModal()
+  const root = useActiveBrain().data?.rootPath
+  const report = useSyncRunReport(root ?? '')
+  const semanticOff = useEmbeddingsStatus().data?.enabled === false
   const healthQuery = useBrainHealth()
   const cliStatus = useCliStatus()
   const skillStatus = useSkillStatus()
@@ -153,6 +157,19 @@ export function SyncAutomationSettings(): ReactNode {
 
   return (
     <SettingsSection id="sync">
+      <div className="rounded-xl border border-border p-3 text-sm">
+        <SyncRunDetails
+          report={report.data}
+          isError={report.isError}
+          emptyMessage={
+            report.isPending
+              ? 'Checking for a daily report…'
+              : draft.matched
+                ? 'Managed in Antigravity · No daily run verified yet.'
+                : 'No daily run verified yet. Check your assistant for schedule details.'
+          }
+        />
+      </div>
       <div className="px-4 py-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -213,12 +230,12 @@ export function SyncAutomationSettings(): ReactNode {
                 Semantic index
               </span>
               {health ? (
-                <Badge tone={embeddingsLow ? 'warning' : 'success'}>
-                  {formatIndexCoverage(health)}
+                <Badge tone={semanticOff ? 'neutral' : embeddingsLow ? 'warning' : 'success'}>
+                  {semanticOff ? 'Off' : formatIndexCoverage(health)}
                 </Badge>
               ) : null}
             </div>
-            {health ? (
+            {semanticOff ? <p className="mt-1 text-xs text-muted-foreground">Keyword search is ready.</p> : health ? (
               <div className="mt-1.5 flex flex-col gap-1.5">
                 <p className="font-mono text-[11px] tabular-nums text-muted-foreground">
                   {health.embeddings.embeddedChunks.toLocaleString()} /{' '}

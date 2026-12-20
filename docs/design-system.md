@@ -5,6 +5,17 @@ the desktop background shows through the toolbar and sidebar. An inset
 opaque reading pane keeps long text, tables and form controls legible in both
 light and dark mode.
 
+## Guided setup
+
+Use the light or dark landscape only on the welcome window and the progress
+rail in setup. Give the first run the entire window. Reopened setup stays
+in a dialog above the current workspace. Place Open an existing brain at
+the top right of the welcome screen and group the suggested folder with
+Create my brain. At narrow widths, hide the
+rail and retain the step counter, Back and Finish later. Scroll the form
+independently of its actions. On step changes move keyboard focus to the
+heading. Use checkboxes for sources and a labeled switch for daily sync.
+
 ## Reference Sources
 
 The layout grammar and component ergonomics are adapted from Reflect Open's

@@ -8,7 +8,8 @@ import { open } from '@tauri-apps/plugin-dialog'
  * this module.
  */
 
-async function pickBrainDirectory(title: string): Promise<string | null> {
+/** Select a source or destination folder without opening it as a brain. */
+export async function pickBrainDirectory(title: string): Promise<string | null> {
   const selected = await open({
     multiple: false,
     directory: true,

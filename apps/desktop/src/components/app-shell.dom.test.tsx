@@ -126,6 +126,8 @@ vi.mock('../routing/router', () => ({
 }))
 
 vi.mock('../lib/queries', () => ({
+  useEmbeddingsStatus: () => ({ data: { enabled: false } }),
+  useActiveBrain: () => ({ data: { rootPath: '/test/brain' } }),
   useProjects: () => ({
     isLoading: false,
     data: [
@@ -159,6 +161,7 @@ vi.mock('../lib/queries', () => ({
     isLoading: false,
     data: true,
   }),
+  useUpsertSelfProfile: () => ({ isPending: false, error: null, mutate: vi.fn() }),
   useCompleteFirstRun: () => ({
     isPending: false,
     mutate: vi.fn(),
@@ -423,7 +426,7 @@ describe('AppShell', () => {
     expect(localStorage.getItem('layout.sidebarCollapsed')).toBe('false')
   })
 
-  it('mounts OnboardingModalProvider so child surfaces can open onboarding at a specific step', () => {
+  it('requires an assistant before a fresh source setup shortcut', () => {
     renderShell()
 
     const content = screen.getByTestId('route-content')
@@ -432,6 +435,6 @@ describe('AppShell', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open onboarding step 3' }))
 
     expect(content.getAttribute('data-onboarding-open')).toBe('true')
-    expect(content.getAttribute('data-onboarding-step')).toBe('3')
+    expect(content.getAttribute('data-onboarding-step')).toBe('2')
   })
 })

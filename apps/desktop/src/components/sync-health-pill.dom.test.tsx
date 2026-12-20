@@ -25,6 +25,7 @@ vi.mock('../providers/onboarding-modal', () => ({
 }))
 
 vi.mock('../lib/queries', () => ({
+  useEmbeddingsStatus: () => ({ data: { enabled: true } }),
   useBrainHealth: () => ({
     data: healthDataMock.current,
     isLoading: false,

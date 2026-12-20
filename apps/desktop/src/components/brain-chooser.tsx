@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from 'react'
-import { FolderOpen, FolderPlus } from 'lucide-react'
-import { useBrains, useOpenBrain } from '../lib/queries'
+import grove from '../../assets/app-icon-grove.svg'
+import { WindowDragRegion } from './window-drag-region'
+import { FolderOpen, ArrowRight } from 'lucide-react'
+import { useBrains, useCreateBrain, useOpenBrain, useSetupEnvironment } from '../lib/queries'
 import { errorMessage as formatErrorMessage } from '../lib/utils'
 import { Alert } from './alert'
 import { Button } from './button'
@@ -14,44 +16,66 @@ import { BrainSwatch } from './brain-swatch'
  */
 export function BrainChooser({ errorMessage }: { errorMessage?: string | null }): ReactNode {
   const brains = useBrains()
+  const create = useCreateBrain()
+  const home = useSetupEnvironment().data?.home
+  const parent = home ? `${home}/Brains` : null
+  const hasRecents = Boolean(brains.data?.length)
   const openBrain = useOpenBrain()
   const [dialog, setDialog] = useState<{ open: boolean; mode: BrainDialogMode }>({
     open: false,
     mode: 'open',
   })
   const openError = openBrain.isError ? formatErrorMessage(openBrain.error) : null
-  const visibleError = openError ?? errorMessage
+  const visibleError =
+    openError ?? (create.isError ? formatErrorMessage(create.error) : errorMessage)
 
   return (
-    <div className="flex h-full w-full items-center justify-center bg-background p-8">
-      <div className="w-full max-w-sm space-y-6">
-        <div className="space-y-1 text-center">
-          <h1 className="text-lg font-semibold text-foreground">Open a brain</h1>
-          <p className="text-sm text-muted-foreground">
-            A brain is a local folder with its SQLite database and assets. Pick a recent brain or
-            open another.
-          </p>
-        </div>
-
-        <div className="flex flex-col gap-2">
-          <Button variant="primary" className="w-full" onClick={() => setDialog({ open: true, mode: 'create' })}>
-            <FolderPlus className="size-4" aria-hidden />
-            New brain…
+    <div className="lb-welcome relative flex h-full w-full flex-col overflow-y-auto px-5 pt-[68px]">
+      <WindowDragRegion />
+      <div className="lb-welcome-body mx-auto my-auto flex w-full max-w-[460px] flex-col items-center text-center">
+        <img className="lb-grove-icon lb-welcome-icon" src={grove} alt="" />
+        <h1 className="mt-6 text-[clamp(28px,4vw,36px)] leading-[1.12] font-semibold tracking-[-0.034em] text-balance">
+          Welcome to Local Brain
+        </h1>
+        <p className="mt-3 max-w-[390px] text-[16px] leading-[1.45] text-pretty text-foreground/75">
+          Keep track of people, projects and commitments in one private place on your Mac.
+        </p>
+        <div className="mt-8 flex flex-col items-center gap-2.5">
+          <Button
+            variant="primary"
+            className="lb-welcome-create h-11 min-w-[204px] gap-2.5 pr-6 pl-7 text-[15px] font-semibold"
+            disabled={create.isPending || openBrain.isPending}
+            onClick={() => {
+              if (!parent || hasRecents) setDialog({ open: true, mode: 'create' })
+              else create.mutate({ rootPath: `${parent}/Personal`, name: 'Personal' })
+            }}
+          >
+            {create.isPending ? 'Creating…' : hasRecents ? 'New brain…' : 'Create my brain'}
+            <ArrowRight className="size-[17px]" aria-hidden />
           </Button>
-          <Button variant="outline" className="w-full" onClick={() => setDialog({ open: true, mode: 'open' })}>
-            <FolderOpen className="size-4" aria-hidden />
-            Open another brain…
-          </Button>
+          {!hasRecents && parent ? (
+            <div className="flex items-center gap-1 text-[13px] text-foreground/75 dark:text-white/90">
+              <span>~/Brains/Personal</span>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="px-1.5 text-[13px] text-primary hover:text-primary dark:text-white dark:underline dark:decoration-white/50 dark:underline-offset-2"
+                onClick={() => setDialog({ open: true, mode: 'create' })}
+              >
+                Change
+              </Button>
+            </div>
+          ) : null}
         </div>
 
         {visibleError ? (
-          <Alert variant="error" className="text-center">
+          <Alert variant="error" className="mt-5 text-center">
             {visibleError}
           </Alert>
         ) : null}
 
         {(brains.data?.length ?? 0) > 0 ? (
-          <div className="space-y-1">
+          <div className="mt-5 max-h-52 w-full space-y-1 overflow-auto rounded-xl bg-background/90 p-2">
             <p className="px-1 text-[11px] font-medium text-muted-foreground">Recent</p>
             <ul className="space-y-px">
               {brains.data?.map((brain) => (
@@ -63,8 +87,12 @@ export function BrainChooser({ errorMessage }: { errorMessage?: string | null })
                   >
                     <BrainSwatch color={brain.color} className="size-4" />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium text-foreground">{brain.name}</span>
-                      <span className="block truncate font-mono text-xs text-muted-foreground">{brain.rootPath}</span>
+                      <span className="block truncate text-sm font-medium text-foreground">
+                        {brain.name}
+                      </span>
+                      <span className="block truncate font-mono text-xs text-muted-foreground">
+                        {brain.rootPath}
+                      </span>
                     </span>
                   </button>
                 </li>
@@ -74,9 +102,21 @@ export function BrainChooser({ errorMessage }: { errorMessage?: string | null })
         ) : null}
       </div>
 
+      <header className="absolute top-4 right-5 z-40">
+        <Button
+          variant="ghost"
+          className="lb-welcome-open h-9 gap-2 px-3.5 text-[13px] text-foreground"
+          onClick={() => setDialog({ open: true, mode: 'open' })}
+        >
+          <FolderOpen className="size-4" strokeWidth={1.75} aria-hidden />
+          Open an existing brain
+        </Button>
+      </header>
+
       <BrainDialog
         open={dialog.open}
         mode={dialog.mode}
+        suggestedParent={parent}
         onClose={() => setDialog((current) => ({ ...current, open: false }))}
       />
     </div>
