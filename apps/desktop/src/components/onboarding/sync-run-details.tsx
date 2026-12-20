@@ -13,11 +13,43 @@ const states = {
 }
 
 /** Keep agent-reported coverage distinct from database activity and scheduler status. */
-export function SyncRunDetails({ report }: { report: SyncRunReport }): ReactNode {
+export function SyncRunDetails({
+  report,
+  isError,
+  emptyMessage,
+}: {
+  report: SyncRunReport | null | undefined
+  isError?: boolean
+  emptyMessage?: string | null
+}): ReactNode {
+  const state = report && syncRunState(report, Date.now())
+  const finished = report && new Date(report.finishedAt).toLocaleString()
+  return (
+    <>
+      <div aria-live="polite" aria-atomic="true">
+        {isError && <p>Couldn’t read the latest sync report.</p>}
+        {!isError && !report && emptyMessage && <p>{emptyMessage}</p>}
+        {state && <span className="sr-only">{states[state]} · {finished}</span>}
+      </div>
+      {report && state && finished && (
+        <SyncRunDialog report={report} state={state} finished={finished} />
+      )}
+    </>
+  )
+}
+
+function SyncRunDialog({
+  report,
+  state,
+  finished,
+}: {
+  report: SyncRunReport
+  state: keyof typeof states
+  finished: string
+}): ReactNode {
   const [open, setOpen] = useState(false)
-  const state = syncRunState(report, Date.now())
   const overdue = state === 'overdue'
-  const finished = new Date(report.finishedAt).toLocaleString()
+
   const next = report.nextRunAt && new Date(report.nextRunAt).toLocaleString()
   const StatusIcon = overdue ? Clock3 : state === 'complete' ? CheckCircle2 : TriangleAlert
   return (

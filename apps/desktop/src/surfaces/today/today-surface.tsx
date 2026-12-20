@@ -75,8 +75,6 @@ function TodaySurfaceContent(): ReactNode {
   const recentInteractions = useRecentInteractions(RECENT_INTERACTIONS_LIMIT)
   const cliDetection = useCliAiDetection()
   const dailyBrief = useDailyBriefNote(today)
-  const briefScroll = usePaneScroll('brief', !dailyBrief.isPending)
-  const actionScroll = usePaneScroll('actions', !tasks.isPending && !recentInteractions.isPending)
   const generateBrief = useGenerateDailyBrief(today)
   const generateBriefMutate = generateBrief.mutate
   const generateBriefPending = generateBrief.isPending
@@ -108,6 +106,11 @@ function TodaySurfaceContent(): ReactNode {
 
   const emptyStart = hasDraft && tasks.data?.length === 0 && recentInteractions.data?.length === 0 &&
     projects.data?.length === 0 && dailyBrief.data === null
+  const briefScroll = usePaneScroll('brief', !emptyStart && !dailyBrief.isPending)
+  const actionScroll = usePaneScroll(
+    'actions',
+    !emptyStart && !tasks.isPending && !recentInteractions.isPending,
+  )
 
   useEffect(() => {
     if (

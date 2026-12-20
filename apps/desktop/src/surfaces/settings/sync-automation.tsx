@@ -157,12 +157,18 @@ export function SyncAutomationSettings(): ReactNode {
 
   return (
     <SettingsSection id="sync">
-      <div className="rounded-xl border border-border p-3" aria-live="polite">
-        {report.data ? <SyncRunDetails report={report.data} /> :
-          <p className="text-sm">{report.isPending ? 'Checking for a daily report…' :
-            report.isError ? 'Couldn’t read the agent’s daily sync report.' :
-              draft.matched ? 'Managed in Antigravity · No daily run verified yet.' :
-                'No daily run verified yet. Check your assistant for schedule details.'}</p>}
+      <div className="rounded-xl border border-border p-3 text-sm">
+        <SyncRunDetails
+          report={report.data}
+          isError={report.isError}
+          emptyMessage={
+            report.isPending
+              ? 'Checking for a daily report…'
+              : draft.matched
+                ? 'Managed in Antigravity · No daily run verified yet.'
+                : 'No daily run verified yet. Check your assistant for schedule details.'
+          }
+        />
       </div>
       <div className="px-4 py-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">

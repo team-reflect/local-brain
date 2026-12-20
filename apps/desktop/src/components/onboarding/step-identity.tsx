@@ -40,22 +40,7 @@ export function StepIdentity(): ReactNode {
     return normalized.indexOf(email) !== index ? 'This address is already listed.' : null
   })
 
-  async function submit(): Promise<void> {
-    setChecked(true)
-    if (busy || loadError || invalidName || errors.some(Boolean)) return
-    if (name.trim() !== currentName || filled.join() !== current.join()) {
-      try {
-        await save.mutateAsync({
-          fullName: name.trim(),
-          emails: filled,
-          removeEmails: (addresses?.before ?? []).filter(
-            (email) => !filled.includes(email.toLowerCase()),
-          ),
-        })
-      } catch {
-        return
-      }
-    }
+  function advance(): void {
     updateDraft({
       step: 2,
       nameDraft: undefined,
@@ -64,13 +49,33 @@ export function StepIdentity(): ReactNode {
     })
   }
 
+  function submit(): void {
+    setChecked(true)
+    if (busy || loadError || invalidName || errors.some(Boolean)) return
+    if (name.trim() === currentName && filled.join() === current.join()) {
+      advance()
+      return
+    }
+    // A per-call callback is detached when Finish later unmounts this step.
+    save.mutate(
+      {
+        fullName: name.trim(),
+        emails: filled,
+        removeEmails: (addresses?.before ?? []).filter(
+          (email) => !filled.includes(email.toLowerCase()),
+        ),
+      },
+      { onSuccess: advance },
+    )
+  }
+
   return (
     <form
       className="flex min-h-0 flex-1 flex-col"
       noValidate
       onSubmit={(event) => {
         event.preventDefault()
-        void submit()
+        submit()
       }}
     >
       <div className="lb-setup-content space-y-6">

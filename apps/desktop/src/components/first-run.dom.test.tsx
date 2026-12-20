@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { CalendarAuthorizationStatus, CliAiDetection } from '@local-brain/core'
 import { OnboardingModalProvider, useOnboardingModal } from '../providers/onboarding-modal'
 import { useRouter } from '../routing/router'
@@ -19,6 +19,7 @@ interface TestBridgeConfig {
   skillState?: 'missing' | 'current' | 'stale' | 'conflict'
   cliInstallFailCount?: number
   failDbWrite?: boolean
+  pendingWrite?: Promise<number[]>
   targetDirOnPath?: boolean
   embeddingsUnsupported?: boolean
   brainReady?: Promise<void>
@@ -236,6 +237,7 @@ function installOnboardingBridge(config: TestBridgeConfig = {}): {
             },
           ]
         case 'db_batch': {
+          if (config.pendingWrite) return config.pendingWrite
           if (config.failDbWrite) {
             return Promise.reject(new Error('SQLite database is read-only'))
           }
@@ -385,6 +387,37 @@ describe('FirstRun guided onboarding', () => {
     expect(commands.some((c) => c.command === 'db_batch')).toBe(true)
     expect(readDraft(root)?.nameDraft).toBeUndefined()
     expect(readDraft(root)?.addresses).toBeUndefined()
+  })
+
+  it('leaves a reopened identity form alone when the previous save finishes', async () => {
+    let finish!: (affected: number[]) => void
+    const pendingWrite = new Promise<number[]>((resolve) => {
+      finish = resolve
+    })
+    const { commands } = installOnboardingBridge({ pendingWrite })
+    renderGuide()
+    const field = await screen.findByLabelText('Your name')
+    await waitFor(() => expect(field.matches(':disabled')).toBe(false))
+    fireEvent.change(field, { target: { value: 'Maya' } })
+    await click('Continue')
+    await waitFor(() => expect(commands.some((c) => c.command === 'db_batch')).toBe(true))
+    await click('Finish later')
+    await click('Resume')
+    const resumed = await screen.findByDisplayValue('Maya')
+    fireEvent.change(resumed, { target: { value: 'Maya Chen' } })
+    fireEvent.change(screen.getByLabelText('Email address (optional)'), {
+      target: { value: 'new@example.org' },
+    })
+    await act(async () => {
+      finish([1])
+      await pendingWrite
+    })
+    expect(screen.getByDisplayValue('Maya Chen')).toBeDefined()
+    expect(readDraft(root)).toMatchObject({
+      step: 1,
+      nameDraft: 'Maya Chen',
+      addresses: { values: ['new@example.org'] },
+    })
   })
 
   it('validates every address, removes a typo and writes only reviewed addresses', async () => {

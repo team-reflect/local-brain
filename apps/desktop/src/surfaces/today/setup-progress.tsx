@@ -62,16 +62,16 @@ export function SetupProgress({
           )}
           {readFailed && <p className="text-sm">Couldn’t check for new records.</p>}
         </div>
-        <div aria-live="polite">
-          {report.data ? (
-            <SyncRunDetails report={report.data} />
-          ) : report.isError ? (
-            <p className="text-xs">Couldn’t read the latest sync report.</p>
-          ) : (
-            (draft.matched || (draft.copiedAt && draft.cadence === 'daily')) && (
-              <p className="text-xs text-muted-foreground">No daily run verified yet.</p>
-            )
-          )}
+        <div className="text-xs text-muted-foreground">
+          <SyncRunDetails
+            report={report.data}
+            isError={report.isError}
+            emptyMessage={
+              !report.isPending && (draft.matched || (draft.copiedAt && draft.cadence === 'daily'))
+                ? 'No daily run verified yet.'
+                : null
+            }
+          />
         </div>
       </div>
       {readFailed && (
