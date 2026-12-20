@@ -64,6 +64,9 @@ path resolution, sidecar bundling, installation checks.
 - Agents can search records and produce cited reports from document or interaction
   chunks.
 - stdout carries data only; diagnostics and warnings go to stderr.
+- The [MCP server](../agent-interface.md#native-mcp-server) advertises a
+  read-only hint only after all modes of a tool have been checked for writes,
+  including indirect changes to files or caches.
 - `--json` output shapes are stable and snapshot-tested.
 - There is no top-level automation log table or UI surface for launch.
 - Recurring imports reconcile the full active task backlog, match new actions against

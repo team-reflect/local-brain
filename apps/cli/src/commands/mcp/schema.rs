@@ -26,6 +26,9 @@ pub(super) fn resource_definitions() -> Value {
 }
 
 pub(super) fn tool_definitions() -> Value {
+    // Opt in only when every mode is read-only. Semantic brain_retrieve can
+    // download the embedding model and remove older models from the cache.
+    let read_only = json!({ "readOnlyHint": true });
     json!([
         {
             "name": "brain_retrieve",
@@ -57,6 +60,7 @@ pub(super) fn tool_definitions() -> Value {
         },
         {
             "name": "brain_get_records",
+            "annotations": read_only,
             "description": "Load bounded record text and cited chunks for record refs returned by brain_retrieve.",
             "inputSchema": {
                 "type": "object",
@@ -83,6 +87,7 @@ pub(super) fn tool_definitions() -> Value {
         },
         {
             "name": "brain_search",
+            "annotations": read_only,
             "description": "Quick navigational search across people, organizations, projects, tasks, documents, interactions, assets, and tags.",
             "inputSchema": {
                 "type": "object",
@@ -95,6 +100,7 @@ pub(super) fn tool_definitions() -> Value {
         },
         {
             "name": "brain_show",
+            "annotations": read_only,
             "description": "Show detailed fields for a single Local Brain record by kind and ID (or name for person, organization, and project).",
             "inputSchema": {
                 "type": "object",
@@ -110,6 +116,7 @@ pub(super) fn tool_definitions() -> Value {
         },
         {
             "name": "brain_today",
+            "annotations": read_only,
             "description": "Actionable daily snapshot: overdue/today/soon/waiting tasks, upcoming events, recent high-signal interactions (<= now), latest daily brief, and brain health summary.",
             "inputSchema": {
                 "type": "object",
@@ -118,6 +125,7 @@ pub(super) fn tool_definitions() -> Value {
         },
         {
             "name": "brain_calendar",
+            "annotations": read_only,
             "description": "Chronological ascending events and meetings (live macOS EventKit when enabled and authorized, or SQLite database fallback) with location, start/end, CRM-resolved participants, summary/excerpt, and structured booking/lodging/flight metadata.",
             "inputSchema": {
                 "type": "object",
@@ -132,6 +140,7 @@ pub(super) fn tool_definitions() -> Value {
         },
         {
             "name": "brain_brief_get",
+            "annotations": read_only,
             "description": "Fetch the latest or date-specific daily_brief AI note.",
             "inputSchema": {
                 "type": "object",
@@ -142,6 +151,7 @@ pub(super) fn tool_definitions() -> Value {
         },
         {
             "name": "brain_health",
+            "annotations": read_only,
             "description": "Database health: byte size, entity counts, source freshness watermarks, embedding coverage, duplicate AI notes, stale tasks, and unresolved participants.",
             "inputSchema": {
                 "type": "object",
@@ -150,6 +160,7 @@ pub(super) fn tool_definitions() -> Value {
         },
         {
             "name": "brain_tasks_list",
+            "annotations": read_only,
             "description": "List tasks cleanly with project and assignee names. Supports filtering by status, project, and staleness.",
             "inputSchema": {
                 "type": "object",
@@ -236,6 +247,7 @@ pub(super) fn tool_definitions() -> Value {
         },
         {
             "name": "brain_intro_paths",
+            "annotations": read_only,
             "description": "Find ranked warm-intro paths from self to a target person or organization across explicit person relationships, small-group interactions, shared organizations, and shared projects.",
             "inputSchema": {
                 "type": "object",

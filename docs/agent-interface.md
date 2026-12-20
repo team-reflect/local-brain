@@ -147,15 +147,21 @@ then prefix/substring match (preferring active records with most recent activity
 
 Run `brain mcp` (with `--brain <dir>`, `$BRAIN_ROOT`, or falling back to the
 active entry in `~/.agents/skills/brain/brains.json`) to serve MCP JSON-RPC 2.0
-over stdin/stdout (all diagnostics go strictly to stderr). It exposes:
+over stdin/stdout. Diagnostics go to stderr. The server opens and migrates
+the database at startup. The hints in `tools/list` describe individual tool
+calls and do not enforce permissions.
 
-- Tools: `brain_retrieve` (supports `person`, `project`, `maxPerRecord`),
-  `brain_get_records`, `brain_search`, `brain_show` (supports ID or name),
-  `brain_today`, `brain_calendar`, `brain_brief_get`, `brain_health`,
-  `brain_tasks_list`, `brain_tasks_add`, `brain_tasks_update`,
-  `brain_tasks_complete`, `brain_remember`, `brain_intro_paths`,
-  `brain_add_relationship`.
-- Resources: `brain://today`, `brain://projects`, `brain://health`.
+- **Read-only** tools advertise `annotations.readOnlyHint: true`. They are
+  `brain_get_records`, `brain_search`, `brain_show` (ID or name), `brain_today`,
+  `brain_calendar`, `brain_brief_get`, `brain_health`, `brain_tasks_list` and
+  `brain_intro_paths`. Calendar and Today can read authorized EventKit data.
+- **Retrieval** supports `person`, `project` and `maxPerRecord`. Semantic
+  search can download a model and remove older cached models, so
+  `brain_retrieve` has no read-only hint even when called with `lexicalOnly`.
+- **Writes** include `brain_tasks_add`, `brain_tasks_update`,
+  `brain_tasks_complete`, `brain_remember` and `brain_add_relationship`.
+  These tools have no read-only hint.
+- **Resources** include `brain://today`, `brain://projects` and `brain://health`.
 
 ## Maintenance Commands
 
