@@ -145,7 +145,7 @@ function TodaySurfaceContent(): ReactNode {
 
       <div className="lb-today grid gap-section">
         <section
-          {...briefScroll}
+          ref={briefScroll}
           aria-label="Brief and schedule"
           tabIndex={0}
           className="flex min-w-0 flex-col"
@@ -173,7 +173,7 @@ function TodaySurfaceContent(): ReactNode {
         </section>
 
         <aside
-          {...actionScroll}
+          ref={actionScroll}
           aria-label="Action rail"
           tabIndex={0}
           className="flex min-w-0 flex-col gap-section"
