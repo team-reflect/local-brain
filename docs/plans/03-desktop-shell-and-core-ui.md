@@ -131,6 +131,9 @@ shared UI primitives, basic record detail pages.
 - A first-run user can choose a brain folder; a returning user auto-opens the newest
   recent brain or sees the chooser with recoverable errors.
 - Today reads like a generated operating brief, not just a task list.
+- Today and project details scroll each column independently. Back and
+  Forward restore each column's position. Stacked layouts and inspectors
+  use a single scroll area.
 - Sidebar matches [UI Direction](../ui-direction.md).
 - Graph renders a user-centered node map from seed data.
 - Ask shows starter questions on new threads and moves the composer below

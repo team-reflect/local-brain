@@ -305,10 +305,32 @@ html[data-window-focused='false'] .lb-sidebar-row[aria-current] > svg {
 }
 
 @container (min-width: 640px) {
-  .lb-today { grid-template-columns: minmax(0, 1.15fr) minmax(275px, 1fr); }
+  .lb-today-page { height: 100%; }
+  .lb-today {
+    @apply lb-scroll-columns;
+    grid-template-columns: minmax(0, 1.15fr) minmax(275px, 1fr);
+  }
   .lb-today > aside {
     border-left: var(--hairline) solid hsl(var(--border));
     padding-left: var(--spacing-section);
+  }
+}
+
+@container (min-width: 760px) {
+  .lb-project-page { height: 100%; }
+  .lb-project-page > header {
+    max-height: 40%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .lb-project-columns {
+    @apply lb-scroll-columns;
+    --pane-gap: clamp(20px, 3.5cqw, 36px);
+    grid-template-columns: minmax(0, 1.78fr) minmax(285px, 1fr);
+  }
+  .lb-project-columns > aside {
+    border-left: var(--hairline) solid hsl(var(--border) / .6);
+    padding-left: clamp(20px, 3.2cqw, 34px);
   }
 }
 

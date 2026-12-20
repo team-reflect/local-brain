@@ -272,10 +272,49 @@ function RouteProbe() {
   return <output data-testid="active-route">{JSON.stringify(route)}</output>
 }
 
+function TodayHistory() {
+  const { route, navigate } = useRouter()
+  return route.kind === 'today'
+    ? <TodaySurface />
+    : <button onClick={() => navigate({ kind: 'today' })}>Go to Today</button>
+}
+
 describe('TodaySurface command center layout & interactions', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     aiMocks.generateTodayDailyBrief.mockResolvedValue(savedDailyBriefRows()[0])
+  })
+
+  it('restores both pane positions on Back and starts fresh visits at the top', async () => {
+    window.history.replaceState(null, '', '/today')
+    installTodayBridge({ hasBrief: true })
+    renderWithProviders(<TodayHistory />)
+    const todayEntry = window.history.state
+
+    const brief = () => screen.getByRole('region', { name: 'Brief and schedule' })
+    const actions = () => screen.getByRole('complementary', { name: 'Action rail' })
+    await screen.findByText('Focus:')
+    expect(brief().tabIndex).toBe(0)
+    expect(actions().tabIndex).toBe(0)
+    expect(within(brief()).getByLabelText('Daily brief')).toBeDefined()
+    expect(within(brief()).getByLabelText('Upcoming schedule')).toBeDefined()
+    expect(within(actions()).getByLabelText('Recent activity')).toBeDefined()
+    const waiting = await within(actions()).findByLabelText('Waiting on')
+    fireEvent.scroll(brief(), { target: { scrollTop: 416 } })
+    fireEvent.scroll(actions(), { target: { scrollTop: 92 } })
+    fireEvent.click(within(waiting).getByRole('button', { name: 'View all' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Go to Today' }))
+    await screen.findByText('Focus:')
+    expect(brief().scrollTop).toBe(0)
+    expect(actions().scrollTop).toBe(0)
+
+    window.history.replaceState(todayEntry, '', '/today')
+    fireEvent.popState(window, { state: todayEntry })
+    await waitFor(() => {
+      expect(brief().scrollTop).toBe(416)
+      expect(actions().scrollTop).toBe(92)
+    })
   })
 
   it('greets by first name, omits BrainHealthStrip, and routes Quick Ask to /chat?q=...', async () => {

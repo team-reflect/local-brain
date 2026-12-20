@@ -21,6 +21,8 @@ interface RouterValue {
   canForward: boolean
   entryKey: string
   navigationType: NavigationType
+  /** In-memory scroll offsets for panes owned by the current history entry. */
+  paneScroll: Map<string, number>
 }
 
 export type NavigationType = 'initial' | 'push' | 'pop' | 'replace'
@@ -28,6 +30,7 @@ export type NavigationType = 'initial' | 'push' | 'pop' | 'replace'
 interface HistoryEntry {
   id: string
   route: Route
+  paneScroll: Map<string, number>
 }
 
 interface History {
@@ -51,6 +54,10 @@ interface BrowserHistoryMarker {
 function nextRouterId(prefix: 'entry' | 'session'): string {
   routerId += 1
   return `${prefix}-${Date.now().toString(36)}-${routerId.toString(36)}`
+}
+
+function createEntry(route: Route, id = nextRouterId('entry')): HistoryEntry {
+  return { id, route, paneScroll: new Map() }
 }
 
 function browserHistoryMarker(state: unknown): BrowserHistoryMarker | null {
@@ -102,7 +109,7 @@ export function RouterProvider({ children }: { children: ReactNode }): ReactElem
   const [initialSessionId] = useState(() => nextRouterId('session'))
   const sessionIdRef = useRef(initialSessionId)
   const [history, setHistory] = useState<History>(() => ({
-    stack: [{ id: nextRouterId('entry'), route: initialRoute() }],
+    stack: [createEntry(initialRoute())],
     index: 0,
     navigationType: 'initial',
   }))
@@ -120,7 +127,7 @@ export function RouterProvider({ children }: { children: ReactNode }): ReactElem
 
   const initializeBrowserHistory = useCallback((): void => {
     if (typeof window === 'undefined' || browserHistoryInitialized.current) return
-    const entry = historyRef.current.stack[0] ?? { id: nextRouterId('entry'), route: HOME_ROUTE }
+    const entry = historyRef.current.stack[0] ?? createEntry(HOME_ROUTE)
     window.history.replaceState(
       browserStateAt(
         { index: 0, entryId: entry.id, sessionId: sessionIdRef.current },
@@ -137,7 +144,7 @@ export function RouterProvider({ children }: { children: ReactNode }): ReactElem
     const active = current.stack[current.index]
     if (active && routesEqual(active.route, next)) return
 
-    const entry = { id: nextRouterId('entry'), route: next }
+    const entry = createEntry(next)
     const stack = [...current.stack.slice(0, current.index + 1), entry]
     const nextHistory: History = { stack, index: stack.length - 1, navigationType: 'push' }
     if (typeof window !== 'undefined') {
@@ -164,7 +171,7 @@ export function RouterProvider({ children }: { children: ReactNode }): ReactElem
       const active = current.stack[current.index]
       if (active && routesEqual(active.route, next)) return
 
-      const entry = { id: active?.id ?? nextRouterId('entry'), route: next }
+      const entry = createEntry(next, active?.id)
       const stack = current.stack.map((item, idx) => (idx === current.index ? entry : item))
       const nextHistory: History = {
         stack,
@@ -232,7 +239,7 @@ export function RouterProvider({ children }: { children: ReactNode }): ReactElem
       // switch, or provider remount. Adopt its URL as a new isolated history
       // root so an old numeric cursor can never collide with this workspace.
       sessionIdRef.current = nextRouterId('session')
-      const entry = { id: nextRouterId('entry'), route: nextRoute }
+      const entry = createEntry(nextRoute)
       const nextHistory: History = {
         stack: [entry],
         index: 0,
@@ -263,6 +270,7 @@ export function RouterProvider({ children }: { children: ReactNode }): ReactElem
       canForward: history.index < history.stack.length - 1,
       entryKey,
       navigationType: history.navigationType,
+      paneScroll: activeEntry?.paneScroll ?? new Map(),
     }),
     [
       route,
@@ -274,6 +282,7 @@ export function RouterProvider({ children }: { children: ReactNode }): ReactElem
       history.stack.length,
       history.navigationType,
       entryKey,
+      activeEntry,
     ],
   )
 

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { InspectorSheetProvider, useInspector } from '../../components/inspector-sheet'
 import { ToolbarSlots } from '../../components/workspace-toolbar'
+import { useRouter } from '../../routing/router'
 import { ProjectDetail } from './project'
 import { installFakeBridge, renderWithProviders } from '../../test/utils'
 
@@ -148,6 +149,55 @@ function installProjectBridge(overrides: Partial<ProjectRow> = {}, writes: strin
 }
 
 describe('ProjectDetail action-first 2-column workspace', () => {
+  it('keeps work and context scroll positions separate across project visits', async () => {
+    function ProjectHistory() {
+      const { route, navigate } = useRouter()
+      return (
+        <>
+          <button onClick={() => navigate({ kind: 'project', id: 'pr2' })}>Next project</button>
+          {route.kind === 'project' ? <ProjectDetail id={route.id} /> : null}
+        </>
+      )
+    }
+
+    window.history.replaceState(null, '', '/projects/pr1')
+    installProjectBridge()
+    renderWithProviders(<ProjectHistory />)
+    const firstEntry = window.history.state
+    const work = () => screen.getByRole('region', { name: 'Project work' })
+    const context = () => screen.getByRole('complementary', { name: 'Project context' })
+    await screen.findByText('Launch brief')
+    expect(work().tabIndex).toBe(0)
+    expect(context().tabIndex).toBe(0)
+    expect(within(work()).getByLabelText('Active tasks')).toBeDefined()
+    expect(within(work()).getByLabelText('Recent activity')).toBeDefined()
+    expect(within(context()).getByLabelText('Documents')).toBeDefined()
+    expect(within(context()).getByRole('button', { name: 'Project details' })).toBeDefined()
+
+    fireEvent.scroll(work(), { target: { scrollTop: 128 } })
+    fireEvent.scroll(context(), { target: { scrollTop: 326 } })
+    fireEvent.click(screen.getByRole('button', { name: 'Next project' }))
+    await screen.findByText('Launch brief')
+    expect(work().scrollTop).toBe(0)
+    expect(context().scrollTop).toBe(0)
+
+    window.history.replaceState(firstEntry, '', '/projects/pr1')
+    fireEvent.popState(window, { state: firstEntry })
+    await waitFor(() => {
+      expect(work().scrollTop).toBe(128)
+      expect(context().scrollTop).toBe(326)
+    })
+  })
+
+  it('keeps project details reachable without a context column', async () => {
+    installFakeBridge({ query: (sql) => sql.includes('from "projects"') ? [projectRow] : [] })
+    renderWithProviders(<ProjectDetail id="pr1" />)
+    await screen.findByText('No open tasks')
+    expect(screen.queryByLabelText('Project context')).toBeNull()
+    expect(screen.getByLabelText('Project work').tabIndex).toBe(-1)
+    expect(screen.getByRole('button', { name: 'Project details' })).toBeDefined()
+  })
+
   it('hides empty metadata rows by default, shows dates, and shows active tasks sorted before collapsed completed tasks', async () => {
     installProjectBridge({ target_date: '2026-12-31' })
     renderWithProviders(<ProjectDetail id="pr1" />)
@@ -316,6 +366,8 @@ describe('ProjectDetail action-first 2-column workspace', () => {
     const layoutGrid = document.querySelector('[data-layout="inspector"]')
     expect(layoutGrid).not.toBeNull()
     expect(screen.queryByRole('button', { name: 'Projects' })).toBeNull()
-    expect(layoutGrid?.className).not.toContain('lg:grid-cols-')
+    expect(screen.getByLabelText('Project work').tabIndex).toBe(-1)
+    expect((await screen.findByLabelText('Project context')).tabIndex).toBe(-1)
+    expect(layoutGrid?.className).not.toContain('lb-project-columns')
   })
 })
