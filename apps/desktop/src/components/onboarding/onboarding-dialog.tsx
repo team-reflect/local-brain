@@ -21,7 +21,7 @@ export function OnboardingDialog(): ReactNode {
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     if (open) heading.current?.focus()
-  }, [step, open])
+  }, [step, open, root])
   if (!open) return null
 
   const steps: [OnboardingStep, string][] = [
@@ -61,8 +61,9 @@ export function OnboardingDialog(): ReactNode {
             : 'h-[650px] w-[950px] max-w-[96vw] rounded-[22px]',
         )}
         onOpenAutoFocus={(event) => {
+          if (!heading.current) return
           event.preventDefault()
-          heading.current?.focus()
+          heading.current.focus()
         }}
       >
         <aside

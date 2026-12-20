@@ -11,6 +11,10 @@ export const agentNames: Record<OnboardingAgentTarget, string> = {
 const draftSchema = z
   .object({
     step: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
+    nameDraft: z.string().optional(),
+    addresses: z
+      .object({ before: z.array(z.string()), values: z.array(z.string()).min(1) })
+      .optional(),
     agent: z.enum(['antigravity', 'codex', 'claude', 'other']).nullable(),
     existing: z.boolean(),
     matched: z.boolean(),
@@ -31,7 +35,7 @@ const draftSchema = z
       (!v.sources.includes('files') || v.fileFolder !== null),
   )
 
-/** Local UI choices only. The identity stays in the brain and provider credentials stay external. */
+/** Per-brain setup choices and unsaved edits. Continue clears the identity fields. */
 export type SetupDraft = z.infer<typeof draftSchema>
 
 /** Default to daily updates, but only for sources the user actually selects. */

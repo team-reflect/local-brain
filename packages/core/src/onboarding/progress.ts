@@ -81,13 +81,17 @@ export interface ImportProgress {
   example: { kind: 'interaction' | 'document'; id: string } | null
 }
 
-/** Observe new parent records. Old activity, meeting dates and unrelated folders cannot complete setup. */
+/** Read new parent records only from the database associated with the requested brain. */
 export async function importProgress(
+  expectedDatabasePath: string,
   selected: readonly OnboardingSourceId[],
   since: string,
   folder: string | null,
 ): Promise<ImportProgress[]> {
   const identity = await activeDatabaseIdentity()
+  if (identity.databasePath !== expectedDatabasePath) {
+    throw new Error('The active brain changed before the import check started.')
+  }
   const db = dbForDatabase(identity)
   const sources = await db.selectFrom('sources').select(['id', 'slug']).execute()
   const result: ImportProgress[] = []

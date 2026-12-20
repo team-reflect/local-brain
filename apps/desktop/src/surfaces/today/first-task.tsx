@@ -2,13 +2,11 @@ import { useState, type ReactNode } from 'react'
 import { Plus } from 'lucide-react'
 import grove from '../../../assets/app-icon-grove.svg'
 import { Button } from '../../components/button'
-import { TaskCreateDialog } from '../../components/task-create-dialog'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../components/ui/dialog'
 import { Checkbox } from '../../components/ui/checkbox'
 
 /** Start with a real task or explore a fictional example held entirely in this view. */
-export function FirstTask({ onCreated }: { onCreated: (id: string) => void }): ReactNode {
-  const [creating, setCreating] = useState(false)
+export function FirstTask({ onCreate }: { onCreate: () => void }): ReactNode {
   const [preview, setPreview] = useState(false)
   const [done, setDone] = useState(false)
   return (
@@ -18,7 +16,7 @@ export function FirstTask({ onCreated }: { onCreated: (id: string) => void }): R
       <p className="max-w-80 text-balance text-muted-foreground">
         Start with one thing you want to remember. Your assistant can add more later.
       </p>
-      <Button className="mt-1" variant="primary" onClick={() => setCreating(true)}>
+      <Button className="mt-1" variant="primary" onClick={onCreate}>
         <Plus size={16} /> Add your first task
       </Button>
       <Button
@@ -31,9 +29,6 @@ export function FirstTask({ onCreated }: { onCreated: (id: string) => void }): R
       >
         Explore a sample brain
       </Button>
-      {creating && (
-        <TaskCreateDialog open compact onClose={() => setCreating(false)} onCreated={onCreated} />
-      )}
       <Dialog open={preview} onOpenChange={setPreview}>
         <DialogContent placement="center" className="w-[460px] max-w-[94vw] gap-4 p-6">
           <div>

@@ -175,6 +175,14 @@ describe('upsertSelfProfile (real SQLite)', () => {
     expect(await listPersonEmails(id)).toEqual([])
   })
 
+  it('clears the primary flag on handles preserved by an empty selection', async () => {
+    const fullName = 'Maya Chen'
+    const id = await upsertSelfProfile({ fullName, emails: ['maya@example.org'] })
+    await upsertSelfProfile({ fullName, emails: [], removeEmails: [] })
+    expect((await getSelf())?.primaryEmail).toBeNull()
+    expect(await listPersonEmails(id)).toMatchObject([{ email: 'maya@example.org', isPrimary: 0 }])
+  })
+
   it('removes only reviewed addresses and promotes the remaining primary', async () => {
     const fullName = 'A. Example'
     const id = await upsertSelfProfile({ fullName, emails: ['typo@example.org', 'keep@example.org', 'new@example.org'] })

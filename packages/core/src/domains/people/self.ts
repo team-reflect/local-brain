@@ -134,7 +134,15 @@ async function runUpsertSelfProfile(
   }
   if (emailsProvided && emails.length === 0 && input.removeEmails === undefined) {
     statements.push(db.deleteFrom('personEmails').where('personId', '=', existing.id))
-  } else if (emails.length > 0 && primaryEmail !== null) {
+  } else if (emailsProvided && primaryEmail === null) {
+    statements.push(
+      db
+        .updateTable('personEmails')
+        .set({ isPrimary: 0, updatedAt: nowIso() })
+        .where('personId', '=', existing.id)
+        .where('isPrimary', '=', 1),
+    )
+  } else if (primaryEmail !== null) {
     const currentEmails = await dbForDatabase(identity)
       .selectFrom('personEmails')
       .select(['id', 'normalizedEmail', 'isPrimary'])

@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { localDateString } from '@local-brain/core'
 import { DailyBriefPanel } from '../../components/daily-brief-panel'
 import { useInspector } from '../../components/inspector-sheet'
+import { TaskCreateDialog } from '../../components/task-create-dialog'
 import { SuggestionsList } from '../../components/suggestions-list'
 import {
   TaskCompletionFeedback,
@@ -60,6 +61,7 @@ export function TodaySurface(): ReactNode {
 function TodaySurfaceContent(): ReactNode {
   const { navigate } = useRouter()
   const { hasDraft, open: setupOpen } = useOnboardingModal()
+  const [creatingTask, setCreatingTask] = useState(false)
   const { openInspector } = useInspector()
   const feedback = useTaskCompletionFeedback()
   const completingIds = feedback?.completingIds
@@ -155,10 +157,18 @@ function TodaySurfaceContent(): ReactNode {
         }
       />
       <SetupChecklistCard />
+      {creatingTask && (
+        <TaskCreateDialog
+          open
+          compact
+          onClose={() => setCreatingTask(false)}
+          onCreated={(id) => openInspector({ kind: 'task', id })}
+        />
+      )}
 
       {emptyStart ? (
         <div className="min-h-0 overflow-y-auto">
-          <FirstTask onCreated={(id) => openInspector({ kind: 'task', id })} />
+          <FirstTask onCreate={() => setCreatingTask(true)} />
           <UpcomingSchedule connectedOnly />
         </div>
       ) : <div className="lb-today grid gap-section">

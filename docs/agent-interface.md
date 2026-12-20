@@ -30,9 +30,11 @@ skills into `~/.agents/skills`, and helps users configure recurring sync:
 ## Guided imports and daily reports
 
 Onboarding suggests a local folder and remembers setup choices per brain on
-this Mac. The identity record stays in SQLite. The assistant choice formats
-the handoff. Detecting Antigravity checks standard app locations only. It
-does not sign in, configure Ask, grant access or inspect tasks.
+this Mac. Unsaved name and address edits stay in the local setup draft until
+Continue validates them, saves the profile to SQLite and clears those edits.
+The assistant choice formats the handoff. Detecting Antigravity checks
+standard app locations only. It does not sign in, configure Ask, grant access
+or inspect tasks.
 
 Sources start unchecked. With at least one source the default request is
 daily at 07:45 in the computer's time zone. Review supports an explicit time

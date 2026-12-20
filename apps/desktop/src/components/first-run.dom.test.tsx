@@ -21,7 +21,8 @@ interface TestBridgeConfig {
   failDbWrite?: boolean
   targetDirOnPath?: boolean
   embeddingsUnsupported?: boolean
-  calendarStatus?: CalendarAuthorizationStatus
+  brainReady?: Promise<void>
+  calendarStatus?: CalendarAuthorizationStatus | Promise<CalendarAuthorizationStatus>
   calendarGrantOnRequest?: boolean
   syncedSources?: Array<{ id: string; slug: string; name: string; count: number }>
   onCommand?: (command: string, args: Record<string, unknown>) => void
@@ -98,7 +99,7 @@ function installOnboardingBridge(config: TestBridgeConfig = {}): {
   const commands: Array<{ command: string; args: Record<string, unknown> }> = []
   let cliState = config.cliState ?? 'missing'
   let skillState = config.skillState ?? 'missing'
-  let calendarStatus: CalendarAuthorizationStatus = config.calendarStatus ?? 'notDetermined'
+  let calendarStatus = config.calendarStatus ?? 'notDetermined'
   let calendarEnabled = false
   let embeddingsEnabled = false
   let remainingCliInstallFailures = config.cliInstallFailCount ?? 0
@@ -144,7 +145,7 @@ function installOnboardingBridge(config: TestBridgeConfig = {}): {
         case 'setup_environment':
           return { home: '/test', antigravityInstalled: config.antigravity === true }
         case 'active_brain':
-          return {
+          return Promise.resolve(config.brainReady).then(() => ({
             name: 'Personal',
             rootPath: '/Users/example/Brains/Personal',
             databasePath: '/Users/example/Brains/Personal/brain.sqlite',
@@ -154,7 +155,9 @@ function installOnboardingBridge(config: TestBridgeConfig = {}): {
             createdMs: 1_700_000_000_000,
             lastOpenedMs: 1_700_000_000_000,
             schemaVersion: 20,
-          }
+          }))
+        case 'active_database_identity':
+          return { databasePath: '/Users/example/Brains/Personal/brain.sqlite', generation: 1 }
         case 'database_path':
           return '/Users/example/Brains/Personal/brain.sqlite'
         case 'cli_ai_detect':
@@ -281,6 +284,7 @@ describe('FirstRun guided onboarding', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.unstubAllGlobals()
     store.clear()
   })
@@ -341,6 +345,46 @@ describe('FirstRun guided onboarding', () => {
     renderGuide()
     await click('Resume')
     await screen.findByText('Tell us about yourself')
+  })
+
+  it('focuses the heading when the brain becomes available after the dialog opens', async () => {
+    let ready!: () => void
+    const brainReady = new Promise<void>((resolve) => {
+      ready = resolve
+    })
+    installOnboardingBridge({ brainReady })
+    renderGuide()
+    await screen.findByText('Checking the active brain folder…')
+    ready()
+    const heading = await screen.findByRole('heading', { name: 'Tell us about yourself' })
+    await waitFor(() => expect(document.activeElement).toBe(heading))
+  })
+
+  it('resumes unsubmitted identity edits for this brain and clears them after saving', async () => {
+    const { commands } = installOnboardingBridge()
+    const mounted = renderGuide()
+    const field = await screen.findByLabelText('Your name')
+    await waitFor(() => expect(field.matches(':disabled')).toBe(false))
+    fireEvent.change(field, { target: { value: 'Maya' } })
+    fireEvent.change(screen.getByLabelText('Email address (optional)'), {
+      target: { value: 'maya@example' },
+    })
+    await click('Finish later')
+    expect(commands.some((c) => c.command === 'db_batch')).toBe(false)
+    expect(readDraft('/other')).toBeNull()
+    mounted.unmount()
+    renderGuide()
+    await click('Resume')
+    await screen.findByDisplayValue('Maya')
+    const email = screen.getByDisplayValue('maya@example')
+    await click('Continue')
+    await screen.findByText('Enter a complete email address.')
+    fireEvent.change(email, { target: { value: 'maya@example.org' } })
+    await click('Continue')
+    await screen.findByText('Connect your assistant')
+    expect(commands.some((c) => c.command === 'db_batch')).toBe(true)
+    expect(readDraft(root)?.nameDraft).toBeUndefined()
+    expect(readDraft(root)?.addresses).toBeUndefined()
   })
 
   it('validates every address, removes a typo and writes only reviewed addresses', async () => {
@@ -511,12 +555,35 @@ describe('FirstRun guided onboarding', () => {
     await openSources({ syncedSources: [{ id: 'file', slug: 'file', name: 'Files', count: 8 }] })
     fireEvent.click(screen.getByRole('checkbox', { name: 'Gmail' }))
     await click('Review import')
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const started = '2026-01-01T00:00:00.000Z'
+    vi.setSystemTime(new Date(started))
     await click('Copy instructions for Antigravity')
     await screen.findByText(/Couldn’t copy automatically/)
+    vi.setSystemTime(new Date('2026-01-01T00:05:00.000Z'))
     expect(readDraft(root)?.copiedAt).toBeNull()
     await click('I copied the instructions')
     await screen.findByText(/No new records yet/)
+    expect(readDraft(root)?.copiedAt).toBe(started)
     expect(screen.queryByText(/New records from every/)).toBeNull()
+  })
+
+  it('waits for settings before copying again and preserves the original handoff', async () => {
+    const copiedAt = '2026-01-01T00:00:00.000Z'
+    saveDraft(root, { ...newDraft(), agent: 'codex', step: 4, sources: ['gmail'], copiedAt })
+    let ready!: (value: CalendarAuthorizationStatus) => void
+    const calendarStatus = new Promise<CalendarAuthorizationStatus>((resolve) => {
+      ready = resolve
+    })
+    installOnboardingBridge({ calendarStatus })
+    renderGuide()
+    await click('Preview instructions')
+    expect(screen.getByRole('button', { name: 'Copy again' }).matches(':disabled')).toBe(true)
+    expect(screen.getByLabelText('Import instructions').matches(':disabled')).toBe(true)
+    ready('denied')
+    await click('Copy again')
+    expect(writeTextMock).toHaveBeenCalledOnce()
+    expect(readDraft(root)?.copiedAt).toBe(copiedAt)
   })
 
   it('leaves Settings on Finish later and opens Today after handoff', async () => {

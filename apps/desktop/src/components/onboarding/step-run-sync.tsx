@@ -46,7 +46,7 @@ export function StepRunSync({ root }: { root: string }): ReactNode {
   const auth = useCalendarAuthorization()
   const progress = useImportProgress(root, draft)
   const [preview, setPreview] = useState(false)
-  const [copyFailed, setCopyFailed] = useState(false)
+  const [manualCopyStart, setManualCopyStart] = useState<string | null>(null)
   const [copying, setCopying] = useState(false)
   const [editing, setEditing] = useState(false)
   const [time, setTime] = useState(draft.time)
@@ -84,12 +84,12 @@ export function StepRunSync({ root }: { root: string }): ReactNode {
     embeddings.isPending
 
   async function copy(): Promise<void> {
-    if (!prompt || copying || editing) return
+    if (!prompt || loading || copying || editing) return
     setCopying(true)
-    const started = new Date().toISOString()
+    const started = manualCopyStart ?? new Date().toISOString()
     const ok = await copyToClipboard(prompt)
     setCopying(false)
-    setCopyFailed(!ok)
+    setManualCopyStart(ok ? null : started)
     if (ok) {
       updateDraft({ copiedAt: draft.copiedAt ?? started })
       setPreview(false)
@@ -203,6 +203,7 @@ export function StepRunSync({ root }: { root: string }): ReactNode {
                     size="sm"
                     disabled={!validSchedule(time, zone)}
                     onClick={() => {
+                      setManualCopyStart(null)
                       updateDraft({ time, timeZone: zone, copiedAt: null })
                       setEditing(false)
                     }}
@@ -274,14 +275,15 @@ export function StepRunSync({ root }: { root: string }): ReactNode {
                   {daily && 'Existing schedules are preserved.'}
                 </p>
                 <Textarea
+                  disabled={loading}
                   className="min-h-48 text-xs"
                   readOnly
                   aria-label="Import instructions"
-                  value={prompt}
+                  value={loading ? 'Loading settings…' : prompt}
                   onFocus={(e) => e.currentTarget.select()}
                 />
                 {waiting && (
-                  <Button disabled={copying} onClick={() => void copy()}>
+                  <Button disabled={copying || loading} onClick={() => void copy()}>
                     Copy again
                   </Button>
                 )}
@@ -289,14 +291,15 @@ export function StepRunSync({ root }: { root: string }): ReactNode {
             )}
           </>
         )}
-        {copyFailed && (
+        {manualCopyStart && (
           <Alert variant="error">
             Couldn’t copy automatically. Select the instructions and copy them manually.
             <Button
               size="sm"
+              disabled={copying || loading || editing}
               onClick={() => {
-                updateDraft({ copiedAt: draft.copiedAt ?? new Date().toISOString() })
-                setCopyFailed(false)
+                updateDraft({ copiedAt: draft.copiedAt ?? manualCopyStart })
+                setManualCopyStart(null)
               }}
             >
               I copied the instructions

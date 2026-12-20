@@ -10,12 +10,11 @@ import { Input } from '../ui/input'
 
 /** Review individual addresses before updating the saved self profile. */
 export function StepIdentity(): ReactNode {
-  const { closeOnboarding, updateDraft } = useOnboardingModal()
+  const { draft, closeOnboarding, updateDraft } = useOnboardingModal()
   const self = useSelf()
   const saved = usePersonEmails(self.data?.id ?? '', Boolean(self.data))
   const save = useUpsertSelfProfile()
-  const [nameDraft, setName] = useState<string | null>(null)
-  const [addresses, setAddresses] = useState<{ before: string[]; values: string[] } | null>(null)
+  const { nameDraft, addresses } = draft
   const [checked, setChecked] = useState(false)
   const currentName = self.data?.fullName ?? ''
   const current = [
@@ -28,7 +27,7 @@ export function StepIdentity(): ReactNode {
   const name = nameDraft ?? currentName
   const emails = addresses?.values ?? (current.length ? current : [''])
   function setEmails(values: string[]): void {
-    setAddresses({ before: addresses?.before ?? current, values })
+    updateDraft({ addresses: { before: addresses?.before ?? current, values } })
   }
   const normalized = emails.map((email) => email.trim().toLowerCase())
   const filled = normalized.filter(Boolean)
@@ -59,7 +58,9 @@ export function StepIdentity(): ReactNode {
     }
     updateDraft({
       step: 2,
-      ...(nameDraft !== null || addresses !== null ? { copiedAt: null } : {}),
+      nameDraft: undefined,
+      addresses: undefined,
+      ...(nameDraft !== undefined || addresses ? { copiedAt: null } : {}),
     })
   }
 
@@ -83,7 +84,7 @@ export function StepIdentity(): ReactNode {
               placeholder="Full name"
               className="h-10"
               aria-invalid={checked && invalidName}
-              onChange={(event) => setName(event.target.value)}
+              onChange={(event) => updateDraft({ nameDraft: event.target.value })}
             />
           </label>
           {checked && invalidName && (

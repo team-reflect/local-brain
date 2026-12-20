@@ -8,6 +8,13 @@ interface Database {
 }
 
 describe('first import progress', () => {
+  it('rejects a switch before the initial database read', async () => {
+    mockReport(null)
+    await expect(
+      importProgress('/other/brain.sqlite', ['gmail'], '2026-01-02T01:00:00Z', null),
+    ).rejects.toThrow('active brain changed')
+  })
+
   it('counts new parent identities by selected source and folder, independent of meeting date', async () => {
     const harnessPath: string = '../db/sqlite-harness.mjs'
     const { freshDatabase, installSqliteBridge } = (await import(
@@ -34,12 +41,12 @@ describe('first import progress', () => {
           ('five', 'source_file', 'document', 'other', '6', '2026-01-03T00:00:00Z');
       `)
       const since = '2026-01-02T01:00:00Z'
-      expect(await importProgress(['gmail', 'files', 'granola'], since, '/notes/')).toEqual([
+      expect(await importProgress('/test/brain.sqlite', ['gmail', 'files', 'granola'], since, '/notes/')).toEqual([
         { source: 'gmail', count: 0, example: null },
         { source: 'files', count: 1, example: { kind: 'document', id: 'file' } },
         { source: 'granola', count: 1, example: { kind: 'interaction', id: 'meeting' } },
       ])
-      expect(await importProgress(['files'], since, null)).toEqual([
+      expect(await importProgress('/test/brain.sqlite', ['files'], since, null)).toEqual([
         { source: 'files', count: 0, example: null },
       ])
     } finally {
