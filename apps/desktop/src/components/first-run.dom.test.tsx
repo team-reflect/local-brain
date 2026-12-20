@@ -474,13 +474,18 @@ describe('FirstRun guided onboarding', () => {
       await click('Continue')
       await screen.findByText('Connect your assistant')
       expect(writes()).toHaveLength(2)
-      expect(writes()[1]?.args['statements']).toContainEqual(
+      const statements = writes()[1]?.args['statements']
+      const deleteEmail = expect.stringContaining('delete from "person_emails"')
+      expect(statements).toContainEqual(
+        expect.objectContaining({ sql: deleteEmail, params: ['me', 'old@example.org'] }),
+      )
+      expect(statements).not.toContainEqual(
         expect.objectContaining({
-          sql: expect.stringContaining('delete from "person_emails"'),
-          params: ['me', 'old@example.org'],
+          sql: deleteEmail,
+          params: expect.arrayContaining(['extra@example.org']),
         }),
       )
-      expect(JSON.stringify(writes()[1])).toContain('new@example.org')
+      expect(JSON.stringify(statements)).toContain('new@example.org')
     },
   )
 
