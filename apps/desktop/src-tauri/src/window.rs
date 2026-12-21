@@ -26,8 +26,8 @@ pub(crate) fn parse_window_theme(theme: Option<&str>) -> AppResult<Option<Theme>
 /// Synchronize the calling window's native theme and macOS backdrop vibrancy.
 ///
 /// On macOS, toggling `translucent` adds or removes the tagged behind-window
-/// `NSVisualEffectView` (`Sidebar`, `FollowsWindowActiveState`). On other
-/// platforms, only `set_theme` is applied and translucency is a clean no-op.
+/// `NSVisualEffectView` (`Popover`, `Active`). On other platforms, only
+/// `set_theme` is applied and translucency is a clean no-op.
 #[tauri::command]
 pub fn set_window_appearance(
     window: WebviewWindow,
@@ -48,16 +48,27 @@ pub fn set_window_appearance(
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+const MACOS_VIBRANCY_MATERIAL: window_vibrancy::NSVisualEffectMaterial =
+    window_vibrancy::NSVisualEffectMaterial::Popover;
+
+#[cfg(target_os = "macos")]
+const MACOS_VIBRANCY_STATE: window_vibrancy::NSVisualEffectState =
+    window_vibrancy::NSVisualEffectState::Active;
+
 /// Apply or remove the macOS `NSVisualEffectView` vibrancy backdrop on the main thread.
 ///
 /// Uses `window_vibrancy` directly rather than `window.set_effects(...)` because
 /// Tauri 2.11's `set_effects(None)` is a no-op on macOS and repeated
 /// `set_effects(Some(...))` calls stack duplicate `NSVisualEffectView` subviews.
 /// Clearing first in a single main-thread dispatch guarantees idempotent toggles.
+///
+/// Uses `Popover` + `Active` rather than `Sidebar` + `FollowsWindowActiveState`
+/// because macOS 26/27 renders `Sidebar` nearly opaque behind webviews and drops
+/// `FollowsWindowActiveState` to flat grey whenever the window loses focus
+/// (unfocused dimming is already handled in CSS via `data-window-focused`).
 #[cfg(target_os = "macos")]
 fn apply_macos_translucency(window: &WebviewWindow, translucent: bool) -> AppResult<()> {
-    use window_vibrancy::{NSVisualEffectMaterial, NSVisualEffectState};
-
     let handle = window.clone();
     window
         .run_on_main_thread(move || {
@@ -68,8 +79,8 @@ fn apply_macos_translucency(window: &WebviewWindow, translucent: bool) -> AppRes
             if translucent {
                 if let Err(err) = window_vibrancy::apply_vibrancy(
                     &handle,
-                    NSVisualEffectMaterial::Sidebar,
-                    Some(NSVisualEffectState::FollowsWindowActiveState),
+                    MACOS_VIBRANCY_MATERIAL,
+                    Some(MACOS_VIBRANCY_STATE),
                     None,
                 ) {
                     eprintln!("Could not apply macOS window vibrancy: {err}");
@@ -108,5 +119,25 @@ mod tests {
 
         let uppercase = parse_window_theme(Some("Dark")).unwrap_err();
         assert!(matches!(uppercase, AppError::Parse { .. }));
+    }
+
+    #[test]
+    fn tauri_conf_window_effects_match_runtime_vibrancy() {
+        let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json"))
+            .expect("valid tauri.conf.json");
+        let window_effects = &config["app"]["windows"][0]["windowEffects"];
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(
+                MACOS_VIBRANCY_MATERIAL,
+                window_vibrancy::NSVisualEffectMaterial::Popover
+            );
+            assert_eq!(
+                MACOS_VIBRANCY_STATE,
+                window_vibrancy::NSVisualEffectState::Active
+            );
+        }
+        assert_eq!(window_effects["effects"], serde_json::json!(["popover"]));
+        assert_eq!(window_effects["state"], serde_json::json!("active"));
     }
 }

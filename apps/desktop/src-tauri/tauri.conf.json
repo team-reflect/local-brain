@@ -23,8 +23,8 @@
         "hiddenTitle": true,
         "transparent": true,
         "windowEffects": {
-          "effects": ["sidebar"],
-          "state": "followsWindowActiveState"
+          "effects": ["popover"],
+          "state": "active"
         }
       }
     ],
