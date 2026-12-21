@@ -4,7 +4,7 @@ import { cn } from '../../lib/utils'
 
 /**
  * Standard text field (shadcn/ui `Input`, house style). Wraps the design-system
- * `controlClass` — neutral fill, blue focus ring — so every text input
+ * `controlClass` — neutral fill, themed focus ring — so every text input
  * shares one source of truth, and layers on `aria-invalid` error styling for
  * inline form validation. React 19 forwards `ref` as a normal prop.
  */

@@ -359,22 +359,27 @@
   }
 }
 
-/* A neutral page, one saturated accent and a lightly tinted window frame. */
 :root {
+  /* Gradient stops from assets/app-icon-grove.svg, in the theme's HSL channels. */
+  --lb-grove-violet: 253.78 95.15% 59.61%; /* #6336fa */
+  --lb-grove-deep: 247.78 77.14% 41.18%; /* #2d18ba */
+  --lb-grove-lavender: 250.84 83.84% 80.59%; /* #b3a4f7 */
+  --lb-grove-pale: 246.32 100% 92.55%; /* #ddd9ff */
+
   --background: 0 0% 100%;
   --foreground: 224 22% 12%;
   --card: 0 0% 100%;
   --card-foreground: var(--foreground);
   --popover: 0 0% 100%;
   --popover-foreground: var(--foreground);
-  --primary: 220 84% 48%;
+  --primary: var(--lb-grove-violet);
   --primary-foreground: 0 0% 100%;
   --secondary: 220 15% 95%;
   --secondary-foreground: 220 15% 26%;
   --muted: var(--secondary);
   --muted-foreground: 219 11% 40%;
-  --accent: 219 100% 94%;
-  --accent-foreground: 220 80% 40%;
+  --accent: 246 100% 95%;
+  --accent-foreground: var(--lb-grove-deep);
   --destructive: 0 72% 48%;
   --destructive-foreground: 0 0% 100%;
   --border: 220 18% 89%;
@@ -394,9 +399,11 @@
   --lb-toolbar-text: hsl(218 23% 32%);
   --lb-toolbar-track: hsl(219 43% 28% / .09);
   --lb-control-shadow: 0 1px 1px #081f5010, 0 2px 4px -2px #13276323;
-  --lb-add: #155ef5;
-  --lb-add-hover: #0d54ea;
-  --lb-add-down: #0846d4;
+  /* White glyphs and text need the same saturated fill in both appearances. */
+  --lb-accent-solid: hsl(var(--lb-grove-violet));
+  --lb-accent-pressed: hsl(var(--lb-grove-deep));
+  --lb-accent-hover: color-mix(in srgb, var(--lb-accent-solid) 65%, var(--lb-accent-pressed));
+  --lb-check-spark: #ffac3d;
   --lb-field: hsl(var(--background));
   --lb-segment: hsl(var(--card));
   --lb-scrollbar-thumb: 220 10% 78%;
@@ -414,13 +421,14 @@
   --foreground: 220 18% 96%;
   --card: 221 15% 16%;
   --popover: 222 16% 17%;
-  --primary: 216 100% 74%;
-  --primary-foreground: 220 60% 12%;
+  --primary: var(--lb-grove-lavender);
+  --primary-foreground: var(--background);
   --secondary: 222 13% 21%;
   --secondary-foreground: 220 12% 90%;
   --muted-foreground: 219 14% 71%;
-  --accent: 220 48% 28%;
-  --accent-foreground: 215 100% 84%;
+  --accent: 251 38% 26%;
+  --accent-foreground: var(--lb-grove-pale);
+  --lb-check-spark: #ffe077;
   --destructive: 0 69% 48%;
   --border: 220 10% 25%;
   --input: 220 10% 30%;
@@ -503,6 +511,7 @@ html[data-window-focused='false'] {
   --color-muted-foreground: hsl(var(--muted-foreground));
   --color-accent: hsl(var(--accent));
   --color-accent-foreground: hsl(var(--accent-foreground));
+  --color-check-spark: var(--lb-check-spark);
   --color-destructive: hsl(var(--destructive));
   --color-destructive-foreground: hsl(var(--destructive-foreground));
   --color-border: hsl(var(--border));

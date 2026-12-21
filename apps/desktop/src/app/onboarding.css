@@ -33,7 +33,7 @@
 .dark .lb-welcome-open:hover { background: rgb(255 255 255 / .15); }
 
 .lb-welcome-create {
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .2), 0 2px 4px rgb(20 49 148 / .13), 0 6px 16px -6px rgb(32 65 204 / .27);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .2), 0 2px 4px hsl(var(--primary) / .13), 0 6px 16px -6px hsl(var(--primary) / .27);
 }
 
 .lb-welcome button {

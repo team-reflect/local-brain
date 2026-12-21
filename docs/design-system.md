@@ -1,6 +1,7 @@
 # Design System
 
-Local Brain uses system typography and a single royal blue accent. On macOS
+Local Brain uses system typography and the violet palette from its
+[Grove icon](../apps/desktop/assets/app-icon-grove.svg). On macOS
 the desktop background shows through the toolbar and sidebar. An inset
 opaque reading pane keeps long text, tables and form controls legible in both
 light and dark mode.
@@ -43,8 +44,9 @@ Core qualities:
 - **Calm:** tiered translucency that lets desktop wallpaper tone breathe softly
   through without sacrificing text contrast, backed by crisp hairline borders
   and solid fallbacks.
-- **Focused accent:** royal blue marks primary actions, focus, the selected navigation
-  icon and citations. Project swatches and status dots keep their own colors.
+- **Grove violet** marks primary actions, keyboard focus, the
+  selected navigation icon and citations. Project swatches, custom brain
+  colors and status dots keep their own colors.
 - **Demonstrable:** Graph and detail pages make the brain legible quickly.
 - **Agent-aware:** recent changes, citations, and reports are easy to inspect.
 
@@ -80,10 +82,15 @@ toolbar share the macOS `NSVisualEffectView` Popover material in its active
 state with a transparent shell frame so desktop wallpaper tone shows through
 in both light and dark mode. Use the same material at launch and after
 appearance changes. Solid mode, Reduce Transparency and Increase Contrast use
-an opaque frame. Floating overlays use backdrop blur. Keep the blue Add button
+an opaque frame. Floating overlays use backdrop blur. Keep the violet Add button
 flat with a white, unscaled plus so its edges stay crisp when pressed.
 
-- Use `--primary` and `--primary-foreground` together for filled actions.
+- Pair `--primary` with `--primary-foreground` for filled actions. The icon's
+  sky violet (`#6336fa`) takes white text in light mode. Its hillside lavender
+  (`#b3a4f7`) takes dark text in dark mode.
+- Use `--lb-accent-solid` for fills that keep white content in both modes,
+  including Add, Ask messages, the selected directory row and the Graph's
+  central node. Reserve the sun's gold for decorative task-completion sparks.
 - Use `--secondary` for search, input and segmented control backgrounds.
 - Use `--lb-sidebar-selection` for the current row and `--lb-sidebar-hover`
   for pointer feedback. Keep project colors visible in both states.
@@ -172,7 +179,7 @@ Installed at startup via `installNativeChromeBehaviors()` in
 
 - Center a new Ask composer in a 590-point column. Keep attachment, model and
   send controls inside the field. In an active thread, align the composer with
-  the 736-point reading column. Use blue for the user's messages and plain
+  the 736-point reading column. Use violet for the user's messages and plain
   text for answers. Keep approval controls next to the requested action.
 - When the reading pane has at least 640 points of content width, Today
   shows two independently scrolling columns. The left column contains a
@@ -186,7 +193,7 @@ Installed at startup via `installNativeChromeBehaviors()` in
   edge. Keep row shortcuts reachable by keyboard.
 - Use the same contact initials across task rows, calendar results, Network
   and Graph. People have round monograms. Organizations use a tinted square
-  with a building symbol. The selected directory row uses blue and white.
+  with a building symbol. The selected directory row uses white on violet.
   Keep the 54-point directory row and the virtual scroll estimate in sync.
 - Let the graph fill the reading pane. Float search and Filters above it,
   with record counts and zoom below. Preserve legibility in dense graphs by
@@ -203,9 +210,9 @@ Installed at startup via `installNativeChromeBehaviors()` in
 
 ### Button (`components/button.tsx`)
 
-Variants: `primary` (solid blue),
-`secondary` (soft blue), `outline` (glass-friendly hairline border), `ghost`
-(subtle translucent hover wash), `destructive`. Uses `cursor-default`,
+Variants include `primary` (solid accent), `secondary` (soft tint),
+`outline` (glass-friendly hairline border), `ghost` (subtle translucent
+hover wash) and `destructive`. Uses `cursor-default`,
 `select-none`, and subtle pointer-down scale feedback. Icon-only buttons need
 `aria-label`.
 
@@ -224,7 +231,7 @@ frosted backdrop scrims, and native macOS menu row hover/focus washes. Preserve
 ### Inputs
 
 Use `controlClass` from `lib/ui.ts` (built on `lb-glass-input`) with quiet
-`sectionLabel` field labels and blue focus rings. Disabled fields use a muted
+`sectionLabel` field labels and accent focus rings. Disabled fields use a muted
 surface and reduced opacity.
 
 ### Interaction Feedback

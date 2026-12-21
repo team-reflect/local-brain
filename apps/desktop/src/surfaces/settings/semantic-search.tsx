@@ -122,7 +122,7 @@ export function SemanticSearchSettings(): ReactNode {
                       ? 'text-destructive'
                       : status.ready
                         ? 'text-emerald-600 dark:text-emerald-400'
-                        : 'text-blue-600 dark:text-blue-400',
+                        : 'text-primary',
                   )}
                 >
                   {status.backfillError

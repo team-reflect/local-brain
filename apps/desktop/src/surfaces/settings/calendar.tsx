@@ -128,8 +128,8 @@ function CalendarSwitch({
       <span
         aria-hidden
         className={cn(
-          'pointer-events-none block size-3.5 rounded-full bg-white shadow-xs transition-transform',
-          checked ? 'translate-x-4' : 'translate-x-0.5',
+          'pointer-events-none block size-3.5 rounded-full shadow-xs transition-transform',
+          checked ? 'translate-x-4 bg-primary-foreground' : 'translate-x-0.5 bg-white',
         )}
       />
     </button>

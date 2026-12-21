@@ -46,7 +46,7 @@ export function SetupIcon({
         aria-hidden
         className={cn(
           tile,
-          id === 'files' ? 'bg-blue-100 text-blue-600' : 'bg-green-500 text-white',
+          id === 'files' ? 'bg-accent text-primary' : 'bg-green-500 text-white',
         )}
         style={style}
       >

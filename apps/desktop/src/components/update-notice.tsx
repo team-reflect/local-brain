@@ -36,7 +36,7 @@ export function UpdateNotice(): ReactNode {
       <button
         type="button"
         onClick={() => void action()}
-        className="lb-sidebar-row bg-primary/[0.08] text-primary hover:bg-primary/[0.14]"
+        className="lb-sidebar-row bg-primary/[0.08] text-accent-foreground hover:bg-primary/[0.14]"
       >
         <Icon className="size-4 justify-self-center" />
         <span className="truncate text-[13px] font-medium">{label}</span>

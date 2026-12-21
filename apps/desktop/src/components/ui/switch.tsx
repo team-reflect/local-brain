@@ -15,7 +15,7 @@ export function Switch({
         className,
       )}
     >
-      <SwitchPrimitive.Thumb className="size-4 rounded-full bg-white shadow transition-transform data-[state=checked]:translate-x-4 motion-reduce:transition-none" />
+      <SwitchPrimitive.Thumb className="size-4 rounded-full bg-white shadow transition-transform data-[state=checked]:translate-x-4 data-[state=checked]:bg-primary-foreground motion-reduce:transition-none" />
     </SwitchPrimitive.Root>
   )
 }
