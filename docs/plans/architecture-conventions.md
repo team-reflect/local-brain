@@ -341,7 +341,7 @@ storage model.
 
 Theme reusable primitives through `globals.css` and window layout through
 `shell.css`. Follow the [Design System](../design-system.md) for system type,
-royal blue accents, native vibrancy and solid fallbacks.
+Grove violet accents, native vibrancy and solid fallbacks.
 
 ## Agent Access
 

@@ -241,10 +241,10 @@ html[data-window-focused='false'] .lb-sidebar-row[aria-current] > svg {
 /* Keep the glyph on the pixel grid during press and release. */
 .lb-toolbar-action {
   color: white;
-  background: var(--lb-add);
+  background: var(--lb-accent-solid);
 }
-.lb-toolbar-action:hover { background: var(--lb-add-hover); }
-.lb-toolbar-action:active { background: var(--lb-add-down); }
+.lb-toolbar-action:hover { background: var(--lb-accent-hover); }
+.lb-toolbar-action:active { background: var(--lb-accent-pressed); }
 
 .lb-search-trigger {
   margin-left: auto;
@@ -402,7 +402,7 @@ html[data-window-focused='false'] .lb-sidebar-row[aria-current] > svg {
 }
 .lb-workspace [data-slot='bubble'] .lb-question,
 .lb-compose-field button[type='submit']:enabled {
-  background-color: var(--lb-add);
+  background-color: var(--lb-accent-solid);
   color: white;
 }
 
@@ -457,7 +457,7 @@ html[data-window-focused='false'] .lb-sidebar-row[aria-current] > svg {
 }
 
 .lb-directory [aria-rowindex]:has([aria-current]) {
-  background: var(--lb-add);
+  background: var(--lb-accent-solid);
   color: white;
 }
 .lb-directory [aria-current] .text-muted-foreground { color: rgb(255 255 255 / .9); }

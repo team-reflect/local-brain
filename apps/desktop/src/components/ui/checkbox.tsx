@@ -4,10 +4,8 @@ import { CheckIcon } from 'lucide-react'
 import { cn } from '../../lib/utils'
 
 /**
- * Checkbox (shadcn/ui pattern over `radix-ui`'s `Checkbox`). Replaces the raw
- * `<input type="checkbox">` controls that each picked their own indigo accent, so
- * every checkbox shares one square-with-indigo-fill style and a consistent focus
- * ring. Controlled via `checked` + `onCheckedChange`.
+ * Radix checkbox with the shared primary fill and focus ring.
+ * Controlled via `checked` + `onCheckedChange`.
  */
 function Checkbox({ className, ...props }: ComponentProps<typeof CheckboxPrimitive.Root>): ReactNode {
   return (

@@ -711,6 +711,8 @@ Before opening a PR:
 - Did you inspect `file` output for source, PNG, ICO, and ICNS files?
 - Did you unpack `icon.icns` with `iconutil -c iconset`?
 - Did you preview `app-icon-processed.png`?
+- If the palette changed, do the [desktop accents](design-system.md#theme-and-material)
+  still match the artwork and keep text legible in both modes?
 - Did you include all modified generated icon files?
 - Did you avoid committing scratch files?
 - For release-bound icon changes, did you run `pnpm --filter @local-brain/desktop tauri build`?

@@ -187,7 +187,7 @@ function ScheduleListBodyContent({
                     className={cn(
                       'rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none',
                       group.dayBadge === 'Today'
-                        ? 'bg-primary/12 text-primary'
+                        ? 'bg-primary/12 text-accent-foreground'
                         : 'bg-secondary text-muted-foreground',
                     )}
                   >
@@ -255,7 +255,7 @@ function ScheduleListBodyContent({
                                 {item.title}
                               </span>
                               {isOngoing ? (
-                                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/12 px-1.5 py-0.5 text-[10px] font-medium leading-none text-primary">
+                                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/12 px-1.5 py-0.5 text-[10px] font-medium leading-none text-accent-foreground">
                                   <span aria-hidden className="size-1.5 rounded-full bg-primary" />
                                   Now
                                 </span>
@@ -305,7 +305,7 @@ function ScheduleListBodyContent({
                             ) : null}
                           </div>
                           {countdown ? (
-                            <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                            <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-accent-foreground">
                               {countdown}
                             </span>
                           ) : null}

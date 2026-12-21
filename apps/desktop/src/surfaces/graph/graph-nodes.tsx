@@ -25,7 +25,7 @@ export const STRENGTH_FILTER_OPTIONS: ReadonlyArray<{
 
 /** Default accents for graph records and edges. */
 export const KIND_COLOR: Record<GraphFilterKind, string> = {
-  self: '#155ef5',
+  self: 'var(--lb-accent-solid)',
   person: '#3b82f6',
   organization: '#8b5cf6',
   project: '#10b981',

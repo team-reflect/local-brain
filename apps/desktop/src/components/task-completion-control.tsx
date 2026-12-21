@@ -36,7 +36,7 @@ interface CheckSparkSpec {
 // 6 radial micro-sparks bounded <= 16.5px from checkbox center so they never clip inside tight tables.
 const CHECK_SPARKS: readonly CheckSparkSpec[] = [
   {
-    className: 'h-[2.5px] w-[2.5px] bg-primary',
+    className: 'h-[2.5px] w-[2.5px] bg-check-spark',
     style: { '--lb-sx': '4.3px', '--lb-sy': '-13.3px' },
   },
   {
@@ -48,7 +48,7 @@ const CHECK_SPARKS: readonly CheckSparkSpec[] = [
     style: { '--lb-sx': '9.4px', '--lb-sy': '9.0px' },
   },
   {
-    className: 'h-[3.5px] w-[1.5px] bg-primary',
+    className: 'h-[3.5px] w-[1.5px] bg-check-spark',
     style: { '--lb-sx': '-4.3px', '--lb-sy': '13.3px', '--lb-rot': '18deg' },
   },
   {
