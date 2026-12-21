@@ -76,11 +76,12 @@ for color values.
 
 `ThemeProvider` stores the theme (System, Light or Dark) and window material
 (Translucent or Solid) and synchronizes both with Tauri. The sidebar and
-toolbar share the macOS `NSVisualEffectView` Sidebar material with a light
-neutral tint. Use the same material at launch and after appearance changes.
-Solid mode, Reduce Transparency and Increase Contrast use an opaque frame.
-Floating overlays use backdrop blur. Keep the blue Add button flat with a
-white, unscaled plus so its edges stay crisp when pressed.
+toolbar share the macOS `NSVisualEffectView` Popover material in its active
+state with a transparent shell frame so desktop wallpaper tone shows through
+in both light and dark mode. Use the same material at launch and after
+appearance changes. Solid mode, Reduce Transparency and Increase Contrast use
+an opaque frame. Floating overlays use backdrop blur. Keep the blue Add button
+flat with a white, unscaled plus so its edges stay crisp when pressed.
 
 - Use `--primary` and `--primary-foreground` together for filled actions.
 - Use `--secondary` for search, input and segmented control backgrounds.

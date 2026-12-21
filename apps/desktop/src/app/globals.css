@@ -447,9 +447,10 @@
 }
 
 /* WebKit can ignore both forms of a media query it doesn't recognize.
-   Start with the native Mac material and opt out on a positive match. */
+   Let the native Mac material show cleanly with no tint veil, and opt back
+   into an opaque surface on a positive accessibility match. */
 html[data-translucent='true'] .lb-window-rim {
-  --lb-sidebar-surface-bg: hsl(var(--lb-sidebar) / .2);
+  --lb-sidebar-surface-bg: transparent;
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
