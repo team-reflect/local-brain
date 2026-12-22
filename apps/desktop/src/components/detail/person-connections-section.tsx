@@ -3,6 +3,7 @@ import { formatRelationshipKindLabel, type PersonRelationshipView } from '@local
 import { ArrowLeft, ArrowRight, FileText, Plus, Trash2 } from 'lucide-react'
 import {
   useDeletePersonRelationship,
+  usePeople,
   usePersonConnections,
   usePersonRelationships,
 } from '../../lib/queries'
@@ -68,6 +69,8 @@ function PersonConnections({
 
   const relationshipsQuery = usePersonRelationships(personId)
   const connectionsQuery = usePersonConnections(personId, { limit: 6, excludeExplicit: true })
+  // Observed here too so the form's people list stays cached while the form is closed.
+  usePeople({}, isAdding)
   const remove = useDeletePersonRelationship()
 
   const explicitRelationships = relationshipsQuery.data ?? []
