@@ -7,12 +7,12 @@ import {
   assertActiveDatabaseIdentity,
   type DatabaseIdentity,
 } from '../../db/identity'
-import { planPersonInsert, planPersonUpdate } from '../../db/profile-records'
 import { nowIso } from '../../db/time'
 import { createSerialQueue } from '../../serial-queue'
 import { normalizeEmail, squish } from '../../text/normalize'
 import { requireText } from '../../validation'
 import { getSelf } from './getters'
+import { planPersonInsert, planPersonUpdate } from './profile-records'
 import { planUnresolvedParticipantRelink } from './relink-participants'
 
 /** Input for creating or updating the brain's single `is_self = 1` profile. */
