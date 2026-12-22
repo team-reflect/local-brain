@@ -13,6 +13,7 @@ use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::iter;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -57,6 +58,35 @@ impl CliAiProvider {
 
     pub fn binary_name(self) -> &'static str {
         self.id()
+    }
+
+    fn display_name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude CLI",
+            Self::Codex => "Codex CLI",
+        }
+    }
+
+    fn install_hint(self) -> &'static str {
+        match self {
+            Self::Claude => CLAUDE_INSTALL_HINT,
+            Self::Codex => CODEX_INSTALL_HINT,
+        }
+    }
+
+    /// Subcommand that reports whether the CLI is signed in.
+    fn auth_status_args(self) -> [&'static str; 2] {
+        match self {
+            Self::Claude => ["auth", "status"],
+            Self::Codex => ["login", "status"],
+        }
+    }
+
+    fn parse_auth_status(self, stdout: &str, stderr: &str, success: bool) -> AuthCheckResult {
+        match self {
+            Self::Claude => parse_claude_auth_status(stdout, stderr, success),
+            Self::Codex => parse_codex_login_status(stdout, stderr, success),
+        }
     }
 }
 
@@ -225,11 +255,7 @@ pub async fn cli_ai_start(
     let provider = request.provider;
     let custom_path = request.binary_path.clone();
     let resolve_result = tauri::async_runtime::spawn_blocking(move || {
-        let base_path = build_enriched_path(
-            env::var_os("PATH").as_deref(),
-            login_shell_path().as_deref(),
-            home_dir().as_deref(),
-        );
+        let base_path = runtime_enriched_path();
         let resolved = resolve_binary(provider.binary_name(), custom_path.as_deref(), &base_path)?;
         let run_path = prepend_parent_dir(&base_path, &resolved);
         Ok::<_, AppError>((resolved, run_path))
@@ -309,17 +335,18 @@ pub fn cli_ai_cancel(state: State<'_, CliAiState>, run_id: String) -> AppResult<
 }
 
 fn detect_all(claude_path: Option<String>, codex_path: Option<String>) -> CliAiDetection {
-    let enriched_path = build_enriched_path(
-        env::var_os("PATH").as_deref(),
-        login_shell_path().as_deref(),
-        home_dir().as_deref(),
-    );
+    let enriched_path = runtime_enriched_path();
 
     thread::scope(|scope| {
-        let claude_handle =
-            scope.spawn(|| detect_claude(claude_path.as_deref(), enriched_path.as_os_str()));
-        let codex_handle =
-            scope.spawn(|| detect_codex(codex_path.as_deref(), enriched_path.as_os_str()));
+        let claude_handle = scope.spawn(|| {
+            detect_provider(
+                CliAiProvider::Claude,
+                claude_path.as_deref(),
+                &enriched_path,
+            )
+        });
+        let codex_handle = scope
+            .spawn(|| detect_provider(CliAiProvider::Codex, codex_path.as_deref(), &enriched_path));
 
         let claude = claude_handle.join().unwrap_or_else(|_| {
             missing_status(
@@ -351,44 +378,29 @@ fn missing_status(provider: CliAiProvider, detail: String) -> CliAgentStatus {
     }
 }
 
-fn detect_claude(custom_path: Option<&str>, enriched_path: &OsStr) -> CliAgentStatus {
-    let binary = match resolve_binary("claude", custom_path, enriched_path) {
+fn detect_provider(
+    provider: CliAiProvider,
+    custom_path: Option<&str>,
+    enriched_path: &OsStr,
+) -> CliAgentStatus {
+    let binary = match resolve_binary(provider.binary_name(), custom_path, enriched_path) {
         Ok(path) => path,
         Err(err) => {
             let detail = if non_empty_trimmed(custom_path).is_some() {
                 err.to_string()
             } else {
-                CLAUDE_INSTALL_HINT.to_string()
+                provider.install_hint().to_string()
             };
-            return missing_status(CliAiProvider::Claude, detail);
+            return missing_status(provider, detail);
         }
     };
 
     let run_path = prepend_parent_dir(enriched_path, &binary);
-    let version = probe_version(&binary, &run_path, true);
-
-    let mut cmd = Command::new(&binary);
-    cmd.args(["auth", "status"])
-        .current_dir(env::temp_dir())
-        .env("PATH", &run_path)
-        .env_remove("CLAUDECODE");
-
-    let auth = match run_command_with_timeout(&mut cmd, AUTH_STATUS_TIMEOUT) {
-        Ok(output) => parse_claude_auth_status(
-            &String::from_utf8_lossy(&output.stdout),
-            &String::from_utf8_lossy(&output.stderr),
-            output.status.success(),
-        ),
-        Err(CommandRunError::TimedOut) => AuthCheckResult::unauthenticated(
-            "Timed out checking Claude CLI auth status. Run `claude auth status` in your terminal.",
-        ),
-        Err(CommandRunError::Io(err)) => {
-            AuthCheckResult::unauthenticated(format!("Could not run `claude auth status`: {err}"))
-        }
-    };
+    let version = probe_version(provider, &binary, &run_path);
+    let auth = check_auth(provider, &binary, &run_path);
 
     CliAgentStatus {
-        id: CliAiProvider::Claude.id().to_string(),
+        id: provider.id().to_string(),
         installed: true,
         authenticated: auth.authenticated,
         available: auth.authenticated,
@@ -399,61 +411,46 @@ fn detect_claude(custom_path: Option<&str>, enriched_path: &OsStr) -> CliAgentSt
     }
 }
 
-fn detect_codex(custom_path: Option<&str>, enriched_path: &OsStr) -> CliAgentStatus {
-    let binary = match resolve_binary("codex", custom_path, enriched_path) {
-        Ok(path) => path,
-        Err(err) => {
-            let detail = if non_empty_trimmed(custom_path).is_some() {
-                err.to_string()
-            } else {
-                CODEX_INSTALL_HINT.to_string()
-            };
-            return missing_status(CliAiProvider::Codex, detail);
-        }
-    };
-
-    let run_path = prepend_parent_dir(enriched_path, &binary);
-    let version = probe_version(&binary, &run_path, false);
-
-    let mut cmd = Command::new(&binary);
-    cmd.args(["login", "status"])
-        .current_dir(env::temp_dir())
-        .env("PATH", &run_path);
-
-    let auth = match run_command_with_timeout(&mut cmd, AUTH_STATUS_TIMEOUT) {
-        Ok(output) => parse_codex_login_status(
-            &String::from_utf8_lossy(&output.stdout),
-            &String::from_utf8_lossy(&output.stderr),
-            output.status.success(),
-        ),
-        Err(CommandRunError::TimedOut) => AuthCheckResult::unauthenticated(
-            "Timed out checking Codex CLI login status. Run `codex login status` in your terminal.",
-        ),
-        Err(CommandRunError::Io(err)) => {
-            AuthCheckResult::unauthenticated(format!("Could not run `codex login status`: {err}"))
-        }
-    };
-
-    CliAgentStatus {
-        id: CliAiProvider::Codex.id().to_string(),
-        installed: true,
-        authenticated: auth.authenticated,
-        available: auth.authenticated,
-        binary_path: Some(binary.display().to_string()),
-        version,
-        auth_summary: auth.auth_summary,
-        detail: auth.detail,
-    }
-}
-
-fn probe_version(binary: &Path, enriched_path: &OsStr, strip_claudecode: bool) -> Option<String> {
+/// Base command for running `provider`'s CLI. Claude runs drop `CLAUDECODE`,
+/// which marks a process as nested inside another Claude Code session.
+fn provider_command(provider: CliAiProvider, binary: &Path, run_path: &OsStr) -> Command {
     let mut cmd = Command::new(binary);
-    cmd.arg("--version")
-        .current_dir(env::temp_dir())
-        .env("PATH", enriched_path);
-    if strip_claudecode {
+    cmd.env("PATH", run_path);
+    if provider == CliAiProvider::Claude {
         cmd.env_remove("CLAUDECODE");
     }
+    cmd
+}
+
+fn check_auth(provider: CliAiProvider, binary: &Path, run_path: &OsStr) -> AuthCheckResult {
+    let mut cmd = provider_command(provider, binary, run_path);
+    cmd.args(provider.auth_status_args())
+        .current_dir(env::temp_dir());
+    match run_command_with_timeout(&mut cmd, AUTH_STATUS_TIMEOUT) {
+        Ok(output) => provider.parse_auth_status(
+            &String::from_utf8_lossy(&output.stdout),
+            &String::from_utf8_lossy(&output.stderr),
+            output.status.success(),
+        ),
+        Err(err) => auth_check_failure(provider, err),
+    }
+}
+
+fn auth_check_failure(provider: CliAiProvider, err: CommandRunError) -> AuthCheckResult {
+    let subcommand = provider.auth_status_args().join(" ");
+    let command = format!("{} {subcommand}", provider.binary_name());
+    AuthCheckResult::unauthenticated(match err {
+        CommandRunError::TimedOut => format!(
+            "Timed out checking {} {subcommand}. Run `{command}` in your terminal.",
+            provider.display_name()
+        ),
+        CommandRunError::Io(err) => format!("Could not run `{command}`: {err}"),
+    })
+}
+
+fn probe_version(provider: CliAiProvider, binary: &Path, run_path: &OsStr) -> Option<String> {
+    let mut cmd = provider_command(provider, binary, run_path);
+    cmd.arg("--version").current_dir(env::temp_dir());
     let output = run_command_with_timeout(&mut cmd, VERSION_TIMEOUT).ok()?;
     if !output.status.success() {
         return None;
@@ -668,38 +665,26 @@ fn login_shell_path() -> Option<OsString> {
     }
 }
 
+/// This process's `PATH`, then the login shell's, then common install dirs.
+fn runtime_enriched_path() -> OsString {
+    build_enriched_path(
+        env::var_os("PATH").as_deref(),
+        login_shell_path().as_deref(),
+        home_dir().as_deref(),
+    )
+}
+
 fn build_enriched_path(
     process_path: Option<&OsStr>,
     shell_path: Option<&OsStr>,
     home: Option<&Path>,
 ) -> OsString {
-    let mut entries: Vec<PathBuf> = Vec::new();
-    let mut seen: HashSet<PathBuf> = HashSet::new();
-
-    let mut push_unique = |dir: PathBuf| {
-        if dir.as_os_str().is_empty() {
-            return;
-        }
-        if seen.insert(dir.clone()) {
-            entries.push(dir);
-        }
-    };
-
-    if let Some(path) = process_path {
-        for dir in env::split_paths(path) {
-            push_unique(dir);
-        }
-    }
-    if let Some(path) = shell_path {
-        for dir in env::split_paths(path) {
-            push_unique(dir);
-        }
-    }
-    for dir in common_bin_dirs(home) {
-        push_unique(dir);
-    }
-
-    env::join_paths(entries)
+    let dirs = process_path
+        .into_iter()
+        .chain(shell_path)
+        .flat_map(env::split_paths)
+        .chain(common_bin_dirs(home));
+    join_unique_dirs(dirs)
         .unwrap_or_else(|_| process_path.map(OsStr::to_os_string).unwrap_or_default())
 }
 
@@ -707,17 +692,14 @@ fn prepend_parent_dir(base_path: &OsStr, binary: &Path) -> OsString {
     let Some(parent) = binary.parent().filter(|p| !p.as_os_str().is_empty()) else {
         return base_path.to_os_string();
     };
-    let mut entries: Vec<PathBuf> = Vec::new();
-    let mut seen: HashSet<PathBuf> = HashSet::new();
-    let parent_buf = parent.to_path_buf();
-    seen.insert(parent_buf.clone());
-    entries.push(parent_buf);
-    for dir in env::split_paths(base_path) {
-        if !dir.as_os_str().is_empty() && seen.insert(dir.clone()) {
-            entries.push(dir);
-        }
-    }
-    env::join_paths(entries).unwrap_or_else(|_| base_path.to_os_string())
+    let dirs = iter::once(parent.to_path_buf()).chain(env::split_paths(base_path));
+    join_unique_dirs(dirs).unwrap_or_else(|_| base_path.to_os_string())
+}
+
+/// Join `dirs` as a `PATH`, dropping empty entries and later duplicates.
+fn join_unique_dirs(dirs: impl Iterator<Item = PathBuf>) -> Result<OsString, env::JoinPathsError> {
+    let mut seen = HashSet::new();
+    env::join_paths(dirs.filter(|dir| !dir.as_os_str().is_empty() && seen.insert(dir.clone())))
 }
 
 fn expand_tilde(raw: &str, home: Option<&Path>) -> PathBuf {
@@ -1046,16 +1028,12 @@ fn run_cli_worker(
         }
     };
 
-    let mut cmd = Command::new(binary_path);
+    let mut cmd = provider_command(request.provider, binary_path, enriched_path);
     cmd.args(&args)
         .current_dir(temp_dir.path())
-        .env("PATH", enriched_path)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if request.provider == CliAiProvider::Claude {
-        cmd.env_remove("CLAUDECODE");
-    }
 
     let mut child = match cmd.spawn() {
         Ok(child) => child,
@@ -1193,10 +1171,7 @@ fn format_process_failure(
     stderr: &str,
 ) -> String {
     let summary = summarize_stderr(stderr);
-    let name = match provider {
-        CliAiProvider::Claude => "Claude CLI",
-        CliAiProvider::Codex => "Codex CLI",
-    };
+    let name = provider.display_name();
 
     if let Some(summary) = summary {
         return summary;
@@ -2265,10 +2240,7 @@ mod tests {
     #[cfg(unix)]
     fn detect(provider: CliAiProvider, custom_path: Option<&Path>, path: &str) -> CliAgentStatus {
         let custom_path = custom_path.map(|path| path.to_str().unwrap());
-        match provider {
-            CliAiProvider::Claude => detect_claude(custom_path, OsStr::new(path)),
-            CliAiProvider::Codex => detect_codex(custom_path, OsStr::new(path)),
-        }
+        detect_provider(provider, custom_path, OsStr::new(path))
     }
 
     #[test]
@@ -2398,6 +2370,34 @@ esac
                 "{detail}"
             );
         }
+    }
+
+    #[test]
+    fn describes_auth_probe_timeouts_per_provider() {
+        let detail = |provider| {
+            auth_check_failure(provider, CommandRunError::TimedOut)
+                .detail
+                .unwrap()
+        };
+        assert_eq!(
+            detail(CliAiProvider::Claude),
+            "Timed out checking Claude CLI auth status. Run `claude auth status` in your terminal."
+        );
+        assert_eq!(
+            detail(CliAiProvider::Codex),
+            "Timed out checking Codex CLI login status. Run `codex login status` in your terminal."
+        );
+    }
+
+    #[test]
+    fn only_claude_commands_drop_the_nested_session_marker() {
+        let drops_marker = |provider| {
+            provider_command(provider, Path::new("cli"), OsStr::new("/bin"))
+                .get_envs()
+                .any(|(key, value)| key == "CLAUDECODE" && value.is_none())
+        };
+        assert!(drops_marker(CliAiProvider::Claude));
+        assert!(!drops_marker(CliAiProvider::Codex));
     }
 
     // -----------------------------------------------------------------------
