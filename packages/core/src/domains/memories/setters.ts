@@ -3,7 +3,7 @@ import { db, dbForDatabase } from '../../db/client'
 import { batch, execute } from '../../db/commands'
 import { activeDatabaseIdentity, type DatabaseIdentity } from '../../db/identity'
 import { newId } from '../../db/id'
-import { archiveRecord, type NewRecord, type RecordPatch } from '../../db/records'
+import { archiveRecord, updateRecord, type NewRecord, type RecordPatch } from '../../db/records'
 import { nowIso } from '../../db/time'
 import { contentChunkProjection } from '../../ingest/content-projection'
 import { createSerialQueue } from '../../serial-queue'
@@ -169,37 +169,20 @@ export function updateMemory(
 ): Promise<number> {
   return runMemoryWriteExclusive(async () => {
     const identity = expectedIdentity ?? (await activeDatabaseIdentity())
-    const values: MemoryPatch = { ...patch }
-    if (patch.claim !== undefined) {
-      values.claim = normalizeClaim(patch.claim)
-      const duplicateId = await findActiveMemoryByClaim(values.claim, identity)
-      if (duplicateId && duplicateId !== id) {
-        throw new ValidationError('An active memory with this claim already exists.')
-      }
-    }
-    if (values.claim === undefined) {
-      return execute(
-        db
-          .updateTable('memories')
-          .set({ ...values, updatedAt: nowIso() })
-          .where('id', '=', id),
-        identity,
-      )
+    if (patch.claim === undefined) return updateRecord('memories', id, patch, identity)
+
+    const values = { ...patch, claim: normalizeClaim(patch.claim) }
+    const duplicateId = await findActiveMemoryByClaim(values.claim, identity)
+    if (duplicateId && duplicateId !== id) {
+      throw new ValidationError('An active memory with this claim already exists.')
     }
     const existing = await dbForDatabase(identity)
       .selectFrom('memories')
       .select('id')
       .where('id', '=', id)
       .executeTakeFirst()
-    if (!existing) {
-      return execute(
-        db
-          .updateTable('memories')
-          .set({ ...values, updatedAt: nowIso() })
-          .where('id', '=', id),
-        identity,
-      )
-    }
+    // Never project chunks for a missing row; the plain update reports 0 rows.
+    if (!existing) return updateRecord('memories', id, values, identity)
 
     const projection = await contentChunkProjection('memory', id, values.claim, {
       databaseIdentity: identity,

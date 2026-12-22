@@ -194,18 +194,6 @@ export interface PersonRelationshipPatch {
   sourceId?: string | null
 }
 
-export interface ValidatedPersonRelationshipPatch {
-  kind?: string
-  direction?: RelationshipDirection
-  strength?: number | null
-  confidence?: number | null
-  startedOn?: string | null
-  endedOn?: string | null
-  notes?: string | null
-  evidenceRefId?: string | null
-  sourceId?: string | null
-}
-
 /** Normalize and validate an upsert payload for `person_relationships`. */
 export function validateNewPersonRelationship(
   input: NewPersonRelationship,
@@ -239,8 +227,8 @@ export function validateNewPersonRelationship(
 /** Normalize and validate a partial update payload for `person_relationships`. */
 export function validatePersonRelationshipPatch(
   patch: PersonRelationshipPatch,
-): ValidatedPersonRelationshipPatch {
-  const clean: ValidatedPersonRelationshipPatch = {}
+): PersonRelationshipPatch {
+  const clean: PersonRelationshipPatch = {}
   if (patch.kind !== undefined) {
     clean.kind = normalizeRelationshipKind(patch.kind)
   }

@@ -1,3 +1,5 @@
+import type { TieEvidence } from './friend-graph'
+
 export interface IntroTarget {
   kind: 'person' | 'organization'
   id: string
@@ -28,21 +30,11 @@ export interface IntroTargetAffiliation {
   weight: number
 }
 
-export interface IntroPathHop {
+export interface IntroPathHop extends TieEvidence {
   fromPersonId: string
   toPersonId: string
   fromName: string
   toName: string
-  score: number
-  strength: number
-  summary: string
-  explicitKinds: string[]
-  sharedInteractionCount: number
-  smallGroupInteractionCount: number
-  latestInteractionId: string | null
-  latestInteractionTitle: string | null
-  sharedOrganizations: string[]
-  sharedProjects: string[]
 }
 
 export interface IntroPath {
@@ -82,21 +74,11 @@ export interface PersonConnectionsOptions {
   excludeExplicit?: boolean
 }
 
-export interface PersonConnectionSummary {
+export interface PersonConnectionSummary extends TieEvidence {
   personId: string
   name: string
   headline: string | null
   relationshipStrength: number | null
-  score: number
-  strength: number
-  summary: string
-  explicitKinds: string[]
-  sharedInteractionCount: number
-  smallGroupInteractionCount: number
-  latestInteractionId: string | null
-  latestInteractionTitle: string | null
-  sharedOrganizations: string[]
-  sharedProjects: string[]
   isSelf: boolean
   isMutualWithSelf: boolean
   selfTieScore: number | null

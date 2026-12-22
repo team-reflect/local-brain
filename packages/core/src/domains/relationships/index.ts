@@ -41,7 +41,6 @@ export {
   type NewPersonRelationship,
   type ValidatedPersonRelationship,
   type PersonRelationshipPatch,
-  type ValidatedPersonRelationshipPatch,
 } from './validators'
 export {
   getPersonRelationship,

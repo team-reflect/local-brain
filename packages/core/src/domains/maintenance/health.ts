@@ -79,12 +79,6 @@ interface SourceStatRow {
   latestAt: string | null
 }
 
-interface SourceAggregate {
-  sourceId: string
-  count: number
-  latestAt: string | null
-}
-
 interface SourceFreshnessSummary {
   staleSourceCount: number
   latestSyncAt: string | null
@@ -119,8 +113,8 @@ function isRecurringSource(slug: string): boolean {
 function aggregateSourceStats(
   interactionStats: readonly SourceStatRow[],
   documentStats: readonly SourceStatRow[],
-): Map<string, SourceAggregate> {
-  const statsBySource = new Map<string, SourceAggregate>()
+): Map<string, SourceStatRow> {
+  const statsBySource = new Map<string, SourceStatRow>()
   for (const row of [...interactionStats, ...documentStats]) {
     const existing = statsBySource.get(row.sourceId)
     const rowCount = Number(row.count ?? 0)
@@ -160,7 +154,7 @@ function parseLiveCalendarEnabled(rawValueJson: string | undefined): boolean {
 
 function buildHealthSources(
   sourcesList: readonly SourceRow[],
-  statsBySource: ReadonlyMap<string, SourceAggregate>,
+  statsBySource: ReadonlyMap<string, SourceStatRow>,
   nowMs: number,
 ): BrainHealthSource[] {
   return sourcesList

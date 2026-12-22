@@ -58,15 +58,10 @@ export function setTaskCompleted(
   completedAt = nowIso(),
   expectedIdentity?: DatabaseIdentity,
 ): Promise<number> {
-  return execute(
-    db
-      .updateTable('tasks')
-      .set({
-        status: completed ? 'done' : 'open',
-        completedAt: completed ? completedAt : null,
-        updatedAt: nowIso(),
-      })
-      .where('id', '=', id),
+  return updateRecord(
+    'tasks',
+    id,
+    { status: completed ? 'done' : 'open', completedAt: completed ? completedAt : null },
     expectedIdentity,
   )
 }
