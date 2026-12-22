@@ -13,6 +13,7 @@ import { Button } from '../../components/button'
 import { QueryError } from '../../components/query-error'
 import { SettingsSection } from '../../components/settings/section'
 import { Checkbox } from '../../components/ui/checkbox'
+import { isCalendarAccessBlocked, isCalendarConnected } from '../../lib/calendar-access'
 import {
   CALENDAR_AUTH_KEY,
   CALENDAR_LIVE_EVENTS_PREFIX,
@@ -62,17 +63,13 @@ export function groupCalendarsBySource(calendars: readonly CalendarInfo[]): Cale
     }))
 }
 
-function isAccessBlocked(status: CalendarAuthorizationStatus | undefined): boolean {
-  return status === 'denied' || status === 'restricted' || status === 'writeOnly'
-}
-
 function statusBadgeForCalendar(
   status: CalendarAuthorizationStatus | undefined,
   enabled: boolean,
 ): { label: string; tone: BadgeTone } | null {
   if (status === undefined) return null
   if (status === 'unsupported') return { label: 'Unavailable', tone: 'neutral' }
-  if (isAccessBlocked(status)) return { label: 'Access denied', tone: 'warning' }
+  if (isCalendarAccessBlocked(status)) return { label: 'Access denied', tone: 'warning' }
   if (status === 'fullAccess' && enabled) return { label: 'Connected', tone: 'success' }
   return { label: 'Not connected', tone: 'neutral' }
 }
@@ -154,8 +151,8 @@ export function CalendarSettings(): ReactNode {
   const status = authQuery.data
   const enabled = settingsQuery.data?.enabled ?? false
   const archivePastEvents = settingsQuery.data?.archivePastEvents ?? true
-  const isConnected = status === 'fullAccess' && enabled
-  const blocked = isAccessBlocked(status)
+  const isConnected = isCalendarConnected(status, settingsQuery.data)
+  const blocked = isCalendarAccessBlocked(status)
 
   const calendarsQuery = useCalendars(isConnected)
   useCalendarChangeSubscription(isConnected)

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { AlertTriangle, CheckCircle2, Cpu, Database, RefreshCw, Terminal } from 'lucide-react'
-import { APPLE_CALENDAR_SOURCE_SLUG, type BrainHealthSource } from '@local-brain/core'
+import type { BrainHealthSource } from '@local-brain/core'
 import { SyncRunDetails } from '../../components/onboarding/sync-run-details'
 import { Badge, type BadgeTone } from '../../components/badge'
 import { Button } from '../../components/button'
@@ -13,7 +13,7 @@ import {
   EMBEDDING_COVERAGE_ATTENTION_THRESHOLD,
   formatIndexCoverage,
   formatSyncFreshness,
-  sortSourcesForDisplay,
+  partitionSourceLanes,
   type SourceLaneState,
 } from '../../lib/brain-health'
 import { formatRelativeTimestamp } from '../../lib/date-format'
@@ -134,22 +134,10 @@ export function SyncAutomationSettings(): ReactNode {
     health.embeddings.totalChunks > 0 &&
     coveragePct < EMBEDDING_COVERAGE_ATTENTION_THRESHOLD
 
-  const sortedSources = health ? sortSourcesForDisplay(health.sources) : []
-  const showLiveCalendar = health?.liveCalendarEnabled === true
-  const archivedAppleCalendarSource = showLiveCalendar
-    ? sortedSources.find(
-        (source) => source.slug.trim().toLowerCase() === APPLE_CALENDAR_SOURCE_SLUG,
-      )
-    : undefined
-  const archivedCalendarCount = archivedAppleCalendarSource?.count ?? 0
-  const visibleSources = showLiveCalendar
-    ? sortedSources.filter(
-        (source) => source.slug.trim().toLowerCase() !== APPLE_CALENDAR_SOURCE_SLUG,
-      )
-    : sortedSources
-  const staleSources = visibleSources.filter((source) => classifySourceLane(source) === 'stale')
-  const nonStaleSources = visibleSources.filter((source) => classifySourceLane(source) !== 'stale')
-  const totalLaneCount = visibleSources.length + (showLiveCalendar ? 1 : 0)
+  const lanes = partitionSourceLanes(health ?? { sources: [] })
+  const { showLiveCalendar } = lanes
+  const archivedCalendarCount = lanes.archivedCalendar?.count ?? 0
+  const totalLaneCount = lanes.visible.length + (showLiveCalendar ? 1 : 0)
   const liveCalendarDetail =
     archivedCalendarCount > 0
       ? `Read live via macOS EventKit · ${archivedCalendarCount.toLocaleString()} past ${archivedCalendarCount === 1 ? 'event' : 'events'} archived`
@@ -322,7 +310,7 @@ export function SyncAutomationSettings(): ReactNode {
             aria-label="Synced source lanes"
             className="mt-3 divide-y divide-border/70 rounded-lg border border-border bg-background/50"
           >
-            {staleSources.map((source) => renderSourceLaneItem(source))}
+            {lanes.stale.map((source) => renderSourceLaneItem(source))}
             {showLiveCalendar ? (
               <li
                 key="__live_apple_calendar__"
@@ -350,7 +338,7 @@ export function SyncAutomationSettings(): ReactNode {
                 </div>
               </li>
             ) : null}
-            {nonStaleSources.map((source) => renderSourceLaneItem(source))}
+            {lanes.nonStale.map((source) => renderSourceLaneItem(source))}
           </ul>
         )}
       </div>
