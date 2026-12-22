@@ -278,9 +278,10 @@ brain --brain "$BRAIN_ROOT" --json maintenance stale-tasks \
 
 Age alone never proves a task is done. Review stale items against recent
 records: close or cancel those backed by evidence, keep still-valid
-obligations, and archive genuinely abandoned undated items only with a clear
-reason (`--archive --reason "..."`) or surface them for user review in the
-daily brief.
+obligations, and cancel genuinely abandoned undated items only with a clear
+reason (`tasks update <id> --status cancelled --description ... --evidence ...`)
+or surface them for user review in the daily brief. Do not use `stale-tasks
+--archive` here: it records no evidence, so the task audit cannot verify it.
 
 ### 4. Finalize Newly Imported Records
 
