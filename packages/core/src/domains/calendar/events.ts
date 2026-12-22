@@ -80,6 +80,11 @@ const DEFAULT_RANGE_LIMIT = 50
 const MAX_RANGE_LIMIT = 200
 const EMAIL_QUERY_BATCH_SIZE = 200
 
+/** Stable key for one occurrence of a (possibly recurring) event; also its durable external id. */
+export function calendarOccurrenceKey(event: Pick<CalendarEvent, 'id' | 'startsAt'>): string {
+  return `${event.id}:${event.startsAt}`
+}
+
 /** True when the current user explicitly declined this event. */
 export function isDeclinedByCurrentUser(event: CalendarEvent): boolean {
   return event.attendees.some(
@@ -142,7 +147,7 @@ export function filterDisplayableCalendarEvents(events: readonly CalendarEvent[]
       continue
     }
 
-    const occurrenceKey = `${event.id}:${event.startsAt}`
+    const occurrenceKey = calendarOccurrenceKey(event)
     const semanticKey = `${event.title.trim().toLowerCase()}|${event.allDay ? '1' : '0'}|${event.startsAt}|${event.endsAt}`
 
     let existingIndex = byOccurrenceKey.get(occurrenceKey)
@@ -318,7 +323,7 @@ async function enrichDisplayableCalendarEvents(
     const meetingUrl = extractMeetingUrl(event)
     return {
       ...event,
-      occurrenceKey: `${event.id}:${event.startsAt}`,
+      occurrenceKey: calendarOccurrenceKey(event),
       meetingUrl,
       displayLocation: resolveDisplayLocation(event.location, meetingUrl),
       cleanNotes: cleanCalendarNotes(event.notes),

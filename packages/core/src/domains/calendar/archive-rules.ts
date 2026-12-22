@@ -12,6 +12,10 @@ import { cleanCalendarNotes, extractMeetingUrl, resolveDisplayLocation } from '.
  * helpers for selective Apple Calendar archival.
  */
 
+/** `sources` row identity for events archived from macOS Apple Calendar. */
+export const APPLE_CALENDAR_SOURCE_SLUG = 'apple_calendar'
+export const APPLE_CALENDAR_SOURCE_NAME = 'Apple Calendar'
+
 const CROSS_SOURCE_MATCH_WINDOW_MS = 15 * 60_000
 const MIN_MEANINGFUL_NOTES_CHARS = 20
 
