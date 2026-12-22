@@ -8,30 +8,23 @@ import {
   TextSearch,
   type LucideIcon,
 } from 'lucide-react'
-import { cn } from '../../lib/utils'
-import type { ChatSource } from './chat-sources'
 import {
   isToolPartInterrupted,
   isToolPartPending,
   toolNameFromPart,
   type ToolApprovalResponse,
   type ToolPart,
-} from './chat-tool-state'
+} from '../../lib/ai/ui-message-utils'
+import { cn } from '../../lib/utils'
+import type { ChatSource } from './chat-sources'
 import { ChatToolSources } from './chat-tool-sources'
 import { ChatWriteToolChip, isWriteToolName } from './chat-write-tool-chip'
 
+// The chat session provider still imports these from here.
 export {
-  isToolPartAwaitingApproval,
-  isToolPartInterrupted,
-  isToolPartPending,
   messageHasAwaitingToolApproval,
-  toolNameFromPart,
-} from './chat-tool-state'
-export type {
-  ToolApprovalResponse,
-  ToolPart,
-  ToolPartPendingOptions,
-} from './chat-tool-state'
+  type ToolApprovalResponse,
+} from '../../lib/ai/ui-message-utils'
 
 /** A small inline spinner — 12 px, no dependency. */
 function Spinner(): ReactNode {

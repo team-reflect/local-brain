@@ -4,12 +4,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { installFakeBridge, renderWithProviders } from '../../test/utils'
 import {
-  ChatToolChip,
   isToolPartAwaitingApproval,
   isToolPartPending,
   toolNameFromPart,
   type ToolPart,
-} from './chat-tool-chip'
+} from '../../lib/ai/ui-message-utils'
+import { ChatToolChip } from './chat-tool-chip'
 
 function renderChip(part: ToolPart): void {
   render(<ChatToolChip part={part} />)

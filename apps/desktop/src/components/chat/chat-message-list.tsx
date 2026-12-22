@@ -1,6 +1,10 @@
 import { memo, useCallback, useMemo, type ReactNode } from 'react'
 import type { UIMessage } from 'ai'
-import { asToolPart } from '../../lib/ai/ui-message-utils'
+import {
+  asToolPart,
+  toolNameFromPart,
+  type ToolApprovalResponse,
+} from '../../lib/ai/ui-message-utils'
 import { useRouter } from '../../routing/router'
 import { useInspector } from '../inspector-sheet'
 import { Bubble, BubbleContent } from '../ui/bubble'
@@ -22,10 +26,9 @@ import {
   routeForChatSource,
   type ChatSource,
 } from './chat-sources'
-import { ChatToolChip, type ToolApprovalResponse } from './chat-tool-chip'
+import { ChatToolChip } from './chat-tool-chip'
 import { inspectorTargetForChatSource } from './chat-tool-sources'
 import { isWriteToolName } from './chat-write-tool-chip'
-import { toolNameFromPart } from './chat-tool-state'
 import { ChatUserAttachments } from './chat-user-attachments'
 
 /** Scrollable conversation with validated sources and approval-gated tool requests. */

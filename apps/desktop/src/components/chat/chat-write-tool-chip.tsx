@@ -1,15 +1,15 @@
 import type { ReactNode } from 'react'
 import { Check, PencilLine, X } from 'lucide-react'
 import { isChatWriteToolName } from '@local-brain/core'
-import { useTask } from '../../lib/queries'
-import { cn } from '../../lib/utils'
-import { Button } from '../button'
 import {
   isToolPartAwaitingApproval,
   isToolPartPending,
   type ToolApprovalResponse,
   type ToolPart,
-} from './chat-tool-state'
+} from '../../lib/ai/ui-message-utils'
+import { useTask } from '../../lib/queries'
+import { cn } from '../../lib/utils'
+import { Button } from '../button'
 
 const WRITE_TOOL_LABEL: Record<string, string> = {
   create_task: 'Create task',
