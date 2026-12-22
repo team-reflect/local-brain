@@ -268,10 +268,12 @@ pub async fn cli_ai_start(
                 run_id: run_id.clone(),
                 active_run: Arc::clone(&active_run),
             };
+            let event_name = format!("cli-ai:{run_id}");
             run_cli_worker(
-                app,
-                active_run,
-                &run_id,
+                |event| {
+                    let _ = app.emit(&event_name, &event);
+                },
+                &active_run,
                 &request,
                 &binary_path,
                 &enriched_path,
@@ -996,19 +998,15 @@ fn wait_for_active_child(active_run: &ActiveRun) -> Option<ExitStatus> {
     }
 }
 
+/// Run the CLI to completion, reporting streamed output and the final `Done`
+/// or `Error` event through `emit`.
 fn run_cli_worker(
-    app: AppHandle,
-    active_run: Arc<ActiveRun>,
-    run_id: &str,
+    emit: impl Fn(CliAiEvent),
+    active_run: &ActiveRun,
     request: &CliAiStartRequest,
     binary_path: &Path,
     enriched_path: &OsStr,
 ) {
-    let event_name = format!("cli-ai:{run_id}");
-    let emit = |event: CliAiEvent| {
-        let _ = app.emit(&event_name, &event);
-    };
-
     if active_run.is_cancelled() {
         emit(CliAiEvent::Error {
             message: "Cancelled.".to_string(),
@@ -1128,7 +1126,7 @@ fn run_cli_worker(
         }
     }
 
-    let exit_status = wait_for_active_child(&active_run);
+    let exit_status = wait_for_active_child(active_run);
 
     // Give stderr a brief grace window to flush EOF after the child exits, but
     // never block indefinitely if an inherited helper keeps stderr open or the
@@ -2241,6 +2239,309 @@ mod tests {
 
         let resolved = resolve_binary("codex", None, &enriched).unwrap();
         assert_eq!(resolved, codex_bin);
+    }
+
+    // -----------------------------------------------------------------------
+    // Detection against fake CLIs
+    // -----------------------------------------------------------------------
+
+    /// Install an executable shell script named `name`. A child process does
+    /// the copy so no writable descriptor can leak into a concurrently forked
+    /// test process, which would make running the script fail with `ETXTBSY`.
+    #[cfg(unix)]
+    fn install_script(dir: &Path, name: &str, script: &str) -> PathBuf {
+        let source = dir.join(format!("{name}.source"));
+        let target = dir.join(name);
+        fs::write(&source, script).unwrap();
+        let status = Command::new("/bin/sh")
+            .args(["-c", "cp \"$1\" \"$2\" && chmod 755 \"$2\"", "sh"])
+            .args([&source, &target])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        target
+    }
+
+    #[cfg(unix)]
+    fn detect(provider: CliAiProvider, custom_path: Option<&Path>, path: &str) -> CliAgentStatus {
+        let custom_path = custom_path.map(|path| path.to_str().unwrap());
+        match provider {
+            CliAiProvider::Claude => detect_claude(custom_path, OsStr::new(path)),
+            CliAiProvider::Codex => detect_codex(custom_path, OsStr::new(path)),
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn detects_signed_in_clis_with_their_own_directory_first_on_path() {
+        let temp = TempDir::new().unwrap();
+        let claude = install_script(
+            temp.path(),
+            "claude",
+            r#"#!/bin/sh
+case "$*" in
+  "--version") echo; echo "  ${PATH%%:*}  "; echo "trailing" ;;
+  "auth status") echo '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}' ;;
+  *) exit 9 ;;
+esac
+"#,
+        );
+        assert_eq!(
+            detect(CliAiProvider::Claude, Some(&claude), "/usr/bin:/bin"),
+            CliAgentStatus {
+                id: "claude".to_string(),
+                installed: true,
+                authenticated: true,
+                available: true,
+                binary_path: Some(claude.display().to_string()),
+                version: Some(temp.path().display().to_string()),
+                auth_summary: Some("Claude Max (claude.ai)".to_string()),
+                detail: None,
+            }
+        );
+
+        let codex = install_script(
+            temp.path(),
+            "codex",
+            r#"#!/bin/sh
+case "$*" in
+  "--version") echo "codex-cli 1.2.3" ;;
+  "login status") echo "Logged in using ChatGPT" >&2 ;;
+  *) exit 9 ;;
+esac
+"#,
+        );
+        // No custom path: found by searching the supplied PATH.
+        let search_path = format!("{}:/usr/bin:/bin", temp.path().display());
+        assert_eq!(
+            detect(CliAiProvider::Codex, None, &search_path),
+            CliAgentStatus {
+                id: "codex".to_string(),
+                installed: true,
+                authenticated: true,
+                available: true,
+                binary_path: Some(codex.display().to_string()),
+                version: Some("codex-cli 1.2.3".to_string()),
+                auth_summary: Some("Logged in using ChatGPT".to_string()),
+                detail: None,
+            }
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn detects_signed_out_clis_whose_version_probe_fails() {
+        let temp = TempDir::new().unwrap();
+        let script = "#!/bin/sh\necho nope\nexit 1\n";
+        for (provider, hint) in [
+            (CliAiProvider::Claude, CLAUDE_LOGIN_HINT),
+            (CliAiProvider::Codex, CODEX_LOGIN_HINT),
+        ] {
+            let binary = install_script(temp.path(), provider.id(), script);
+            assert_eq!(
+                detect(provider, Some(&binary), "/usr/bin:/bin"),
+                CliAgentStatus {
+                    id: provider.id().to_string(),
+                    installed: true,
+                    authenticated: false,
+                    available: false,
+                    binary_path: Some(binary.display().to_string()),
+                    version: None,
+                    auth_summary: None,
+                    detail: Some(hint.to_string()),
+                }
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn reports_missing_and_unrunnable_clis() {
+        let temp = TempDir::new().unwrap();
+        for (provider, install_hint, auth_command) in [
+            (
+                CliAiProvider::Claude,
+                CLAUDE_INSTALL_HINT,
+                "claude auth status",
+            ),
+            (
+                CliAiProvider::Codex,
+                CODEX_INSTALL_HINT,
+                "codex login status",
+            ),
+        ] {
+            let empty_path = temp.path().join("empty").display().to_string();
+            assert_eq!(
+                detect(provider, None, &empty_path),
+                missing_status(provider, install_hint.to_string())
+            );
+
+            let missing = temp.path().join("missing");
+            assert_eq!(
+                detect(provider, Some(&missing), &empty_path),
+                missing_status(
+                    provider,
+                    format!(
+                        "Configured `{}` binary not found or not executable: {}",
+                        provider.id(),
+                        missing.display()
+                    )
+                )
+            );
+
+            let broken = install_script(temp.path(), provider.id(), "#!/no/such/interpreter\n");
+            let status = detect(provider, Some(&broken), &empty_path);
+            assert!(status.installed && !status.available);
+            let detail = status.detail.unwrap();
+            assert!(
+                detail.starts_with(&format!("Could not run `{auth_command}`: ")),
+                "{detail}"
+            );
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Worker runs against fake CLIs
+    // -----------------------------------------------------------------------
+
+    #[cfg(unix)]
+    fn run_worker(request: &CliAiStartRequest, script: &str, run: &ActiveRun) -> Vec<CliAiEvent> {
+        let temp = TempDir::new().unwrap();
+        let binary = install_script(temp.path(), request.provider.id(), script);
+        let events = Mutex::new(Vec::new());
+        run_cli_worker(
+            |event| events.lock().unwrap().push(event),
+            run,
+            request,
+            &binary,
+            OsStr::new("/usr/bin:/bin"),
+        );
+        events.into_inner().unwrap()
+    }
+
+    fn text_delta(text: &str) -> CliAiEvent {
+        CliAiEvent::TextDelta {
+            text: text.to_string(),
+        }
+    }
+
+    fn error(message: &str) -> CliAiEvent {
+        CliAiEvent::Error {
+            message: message.to_string(),
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn worker_streams_claude_output_and_passes_the_prompt_on_stdin() {
+        let script = r#"#!/bin/sh
+prompt=$(cat)
+echo '{"type":"system","model":"claude-test"}'
+echo "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"$prompt\"}}}"
+echo '{"type":"result","subtype":"success","usage":{"input_tokens":3,"output_tokens":4}}'
+echo "ignored after a terminal event" >&2
+exit 7
+"#;
+        let mut request = sample_request(CliAiProvider::Claude);
+        request.prompt = "ping".to_string();
+        assert_eq!(
+            run_worker(&request, script, &ActiveRun::new()),
+            vec![
+                text_delta("ping"),
+                CliAiEvent::Done {
+                    text: "ping".to_string(),
+                    model: Some("claude-test".to_string()),
+                    input_tokens: Some(3),
+                    output_tokens: Some(4),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn worker_completes_codex_from_partial_output_and_writes_the_schema_file() {
+        // `--output-schema <path>` is followed by the final `-` argument.
+        let script = r#"#!/bin/sh
+while [ $# -gt 2 ]; do shift; done
+schema=$(cat "$1")
+prompt=$(cat | tr '\n' '|')
+echo "{\"type\":\"item.delta\",\"item_type\":\"agent_message\",\"delta\":\"$schema/$prompt\"}"
+"#;
+        let mut request = sample_request(CliAiProvider::Codex);
+        request.prompt = "ping".to_string();
+        request.system = Some("be brief".to_string());
+        request.model = Some(" gpt-test ".to_string());
+        request.json_schema = Some("schema-body".to_string());
+        let text = "schema-body/be brief||---||ping";
+        assert_eq!(
+            run_worker(&request, script, &ActiveRun::new()),
+            vec![
+                text_delta(text),
+                CliAiEvent::Done {
+                    text: text.to_string(),
+                    model: Some("gpt-test".to_string()),
+                    input_tokens: None,
+                    output_tokens: None,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn worker_reports_process_failures() {
+        let claude = sample_request(CliAiProvider::Claude);
+        let codex = sample_request(CliAiProvider::Codex);
+        let cases = [
+            (
+                &claude,
+                "exit 0",
+                "Claude CLI exited without producing a response.",
+            ),
+            (&codex, "exit 3", "Codex CLI exited with status code 3."),
+            (&claude, "kill -9 $$", "Claude CLI terminated unexpectedly."),
+            (&claude, "echo 'bad flag' >&2; exit 2", "bad flag"),
+            // Codex keeps its last recoverable error ahead of stderr.
+            (
+                &codex,
+                r#"echo '{"type":"error","message":"rate limited"}'; echo noise >&2; exit 1"#,
+                "rate limited",
+            ),
+        ];
+        for (request, body, message) in cases {
+            let script = format!("#!/bin/sh\n{body}\n");
+            assert_eq!(
+                run_worker(request, &script, &ActiveRun::new()),
+                vec![error(message)]
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn worker_reports_cancellation_before_and_during_a_run() {
+        let request = sample_request(CliAiProvider::Claude);
+        let cancelled = ActiveRun::new();
+        cancelled.cancel();
+        assert_eq!(
+            run_worker(&request, "#!/bin/sh\nexit 0\n", &cancelled),
+            vec![error("Cancelled.")]
+        );
+
+        let run = ActiveRun::new();
+        let started = Instant::now();
+        let events = thread::scope(|scope| {
+            scope.spawn(|| {
+                while run.child.lock().unwrap().is_none() {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                run.cancel();
+            });
+            run_worker(&request, "#!/bin/sh\nexec sleep 30\n", &run)
+        });
+        assert_eq!(events, vec![error("Cancelled.")]);
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     // -----------------------------------------------------------------------
