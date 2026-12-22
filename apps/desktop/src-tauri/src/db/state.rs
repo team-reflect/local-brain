@@ -132,7 +132,7 @@ impl DbState {
     }
 
     /// The startup brain-load failure, if the remembered brain could not open.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub fn startup_error(&self) -> AppResult<Option<String>> {
         Ok(self.lock()?.startup_error.clone())
     }
@@ -159,7 +159,6 @@ impl DbState {
     }
 
     /// The root path of the currently open brain.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn active_root_path(&self) -> AppResult<PathBuf> {
         Ok(self.active_paths()?.root_path)
     }

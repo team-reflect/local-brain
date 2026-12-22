@@ -169,8 +169,9 @@ fn open_registry_raw(path: &Path) -> Result<Connection, RegistryOpenError> {
 }
 
 /// Open (creating if needed) the registry database at `path` with the shared
-/// WAL + busy-timeout settings, and ensure its schema.
-#[cfg_attr(not(test), allow(dead_code))]
+/// WAL + busy-timeout settings, and ensure its schema. Tests only: the app
+/// opens through [`open_resilient`].
+#[cfg(test)]
 pub(super) fn open_registry(path: &Path) -> AppResult<Connection> {
     open_registry_raw(path).map_err(RegistryOpenError::into_app_error)
 }

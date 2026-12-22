@@ -50,9 +50,9 @@ fn apply_install_from_status(paths: &SkillPaths, status: &SkillStatus) -> AppRes
     }
 }
 
-/// Install managed skills without manifest sync (used by unit tests and
-/// `install_and_sync_locked`). Caller holds `SKILL_LOCK` in production.
-#[cfg_attr(not(test), allow(dead_code))]
+/// Install managed skills without manifest sync, so tests can set up skill
+/// files alone. Production installs go through [`install_and_sync_locked`].
+#[cfg(test)]
 pub(super) fn install_for(paths: &SkillPaths) -> AppResult<SkillStatus> {
     let status = status_for(paths)?;
     if !paths.supported || status.install_state == SkillInstallState::Current {
