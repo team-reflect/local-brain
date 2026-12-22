@@ -2148,4 +2148,130 @@ mod tests {
         assert!(summary.contains("Close friend") && summary.contains("Cofounder"));
         assert_eq!(paths[1]["targetPerson"]["id"], "p-sarah");
     }
+
+    #[test]
+    fn large_projects_link_seeds_and_existing_pairs_but_not_every_member() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        seed_basic_people(&conn);
+        // Maya reaches self only through a small shared org, and Employee 5 only
+        // through an open task, so both must be seeds before the large project is
+        // expanded. Dan and Zoe are linked to each other but not to self.
+        conn.execute_batch(
+            "INSERT INTO organizations (id, name) VALUES ('org-small', 'Small');
+             INSERT INTO affiliations (id, person_id, organization_id, is_current) VALUES
+               ('aff-self', 'p-self', 'org-small', 1),
+               ('aff-maya', 'p-maya', 'org-small', 1);
+             INSERT INTO person_relationships (id, from_person_id, to_person_id, kind, direction, strength)
+               VALUES ('r-dz', 'p-dan', 'p-zoe', 'friend', 'undirected', 4);
+             INSERT INTO projects (id, name) VALUES ('proj-mega', 'Mega');
+             INSERT INTO project_people (id, project_id, person_id) VALUES
+               ('pp-maya', 'proj-mega', 'p-maya'),
+               ('pp-sarah', 'proj-mega', 'p-sarah'),
+               ('pp-dan', 'proj-mega', 'p-dan'),
+               ('pp-zoe', 'proj-mega', 'p-zoe');",
+        )
+        .unwrap();
+        for i in 0..100 {
+            conn.execute(
+                "INSERT INTO people (id, full_name) VALUES (?1, ?1)",
+                params![format!("p-emp-{i}")],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO project_people (id, project_id, person_id)
+                 VALUES (?1, 'proj-mega', ?2)",
+                params![format!("pp-emp-{i}"), format!("p-emp-{i}")],
+            )
+            .unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO tasks (id, title, status) VALUES ('t-1', 'Call', 'open');
+             INSERT INTO task_people (id, task_id, person_id) VALUES ('tp-1', 't-1', 'p-emp-5');",
+        )
+        .unwrap();
+
+        let as_of = "2026-06-20T00:00:00Z";
+        let projects_between = |focus: Option<&str>, a: &str, b: &str| {
+            load_tie_graph(&conn, as_of, focus)
+                .unwrap()
+                .edges
+                .get(&ordered_pair(a, b))
+                .map(|edge| edge.shared_projects.clone())
+        };
+        let mega = Some(vec!["Mega".to_string()]);
+        assert_eq!(projects_between(None, "p-maya", "p-sarah"), mega);
+        assert_eq!(projects_between(None, "p-emp-5", "p-emp-0"), mega);
+        assert_eq!(projects_between(None, "p-dan", "p-zoe"), mega);
+        assert_eq!(projects_between(None, "p-emp-0", "p-emp-1"), None);
+        assert_eq!(
+            projects_between(Some("p-emp-1"), "p-emp-0", "p-emp-1"),
+            mega
+        );
+    }
+
+    #[test]
+    fn single_participant_interactions_count_as_one_to_one_with_self() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        seed_basic_people(&conn);
+        conn.execute_batch(
+            "INSERT INTO interactions (id, kind, title, occurred_at) VALUES
+               ('i-old', 'call', 'Older', '2026-06-01T10:00:00Z'),
+               ('i-new', 'call', 'Newer', '2026-06-10T10:00:00Z'),
+               ('i-raw', 'call', 'Unlinked', '2026-06-11T10:00:00Z');
+             INSERT INTO interaction_participants (id, interaction_id, person_id) VALUES
+               ('ip-1', 'i-old', 'p-dan'),
+               ('ip-2', 'i-new', 'p-dan');
+             INSERT INTO interaction_participants (id, interaction_id, display_name)
+               VALUES ('ip-3', 'i-raw', 'Somebody');",
+        )
+        .unwrap();
+
+        let graph = load_tie_graph(&conn, "2026-06-20T00:00:00Z", None).unwrap();
+        assert_eq!(graph.edges.len(), 1);
+        let edge = &graph.edges[&ordered_pair("p-self", "p-dan")];
+        // Two calls within 30 days at full one-to-one weight: 2 * 1.0 * 18.
+        assert_eq!(edge.score, 36);
+        assert_eq!(edge.shared_interaction_count, 2);
+        assert_eq!(edge.small_group_interaction_count, 2);
+        assert_eq!(edge.latest_interaction_title.as_deref(), Some("Newer"));
+    }
+
+    #[test]
+    fn ambiguous_targets_list_candidates_at_each_match_stage() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO people (id, full_name) VALUES
+               ('p1', 'Sam Lee'), ('p2', 'Sam Lee'), ('p3', 'Pat Moss'), ('p4', 'Pat Voss');
+             INSERT INTO organizations (id, name) VALUES
+               ('o1', 'Acme'), ('o2', 'Acme'), ('o3', 'Beta One'), ('o4', 'Beta Two');",
+        )
+        .unwrap();
+        for i in 0..8 {
+            conn.execute(
+                "INSERT INTO organizations (id, name) VALUES (?1, ?2)",
+                params![format!("x{i}"), format!("Unit {i} Group")],
+            )
+            .unwrap();
+        }
+        for (target, expected) in [
+            ("Sam Lee", "ambiguous person reference 'Sam Lee' matched multiple records: Sam Lee (person:p1), Sam Lee (person:p2); specify by person:<id> or email"),
+            ("pat", "ambiguous person reference 'pat' matched multiple records: Pat Moss (person:p3), Pat Voss (person:p4); specify by person:<id> or email"),
+            ("oss", "ambiguous person reference 'oss' matched multiple records: Pat Moss (person:p3), Pat Voss (person:p4); specify by person:<id> or email"),
+            ("acme", "ambiguous organization reference 'acme' matched multiple records: Acme (organization:o1), Acme (organization:o2); specify by organization:<id> or domain"),
+            ("beta", "ambiguous organization reference 'beta' matched multiple records: Beta One (organization:o3), Beta Two (organization:o4); specify by organization:<id> or domain"),
+            ("group", "ambiguous organization reference 'group' matched multiple records: Unit 0 Group (organization:x0), Unit 1 Group (organization:x1), Unit 2 Group (organization:x2), Unit 3 Group (organization:x3), Unit 4 Group (organization:x4), Unit 5 Group (organization:x5), and 2 more; specify by organization:<id> or domain"),
+            ("organization:zz", "organization 'organization:zz' not found"),
+            ("org:", "invalid organization reference 'org:' (empty id)"),
+            ("nobody", "could not find a person or organization matching 'nobody'"),
+        ] {
+            let args = IntroArgs {
+                target,
+                kind: None,
+                max_hops: 2,
+                limit: 5,
+            };
+            let err = intro_paths_value(&conn, args).unwrap_err();
+            assert_eq!(err.to_string(), expected);
+        }
+    }
 }
