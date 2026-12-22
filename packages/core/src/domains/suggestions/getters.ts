@@ -44,61 +44,53 @@ export function parseSuggestionPayload(raw: string | null): SuggestionPayload | 
   }
 }
 
-/** Resolve a cited `{recordType, recordId}` to a human title for the card. */
-async function resolveLinkTitle(recordType: string, recordId: string): Promise<string> {
-  const untitled = '(untitled)'
-  switch (recordType) {
-    case 'person': {
-      const row = await db
-        .selectFrom('people')
-        .select('fullName as title')
-        .where('id', '=', recordId)
-        .executeTakeFirst()
-      return row?.title ?? untitled
-    }
-    case 'organization': {
-      const row = await db
-        .selectFrom('organizations')
-        .select('name as title')
-        .where('id', '=', recordId)
-        .executeTakeFirst()
-      return row?.title ?? untitled
-    }
-    case 'project': {
-      const row = await db
-        .selectFrom('projects')
-        .select('name as title')
-        .where('id', '=', recordId)
-        .executeTakeFirst()
-      return row?.title ?? untitled
-    }
-    case 'task': {
-      const row = await db
-        .selectFrom('tasks')
-        .select('title as title')
-        .where('id', '=', recordId)
-        .executeTakeFirst()
-      return row?.title ?? untitled
-    }
-    case 'document': {
-      const row = await db
-        .selectFrom('documents')
-        .select('title as title')
-        .where('id', '=', recordId)
-        .executeTakeFirst()
-      return row?.title ?? untitled
-    }
-    case 'interaction': {
-      const row = await db
-        .selectFrom('interactions')
-        .select('title as title')
-        .where('id', '=', recordId)
-        .executeTakeFirst()
-      return row?.title ?? untitled
-    }
-    default:
-      return untitled
+const UNTITLED = '(untitled)'
+
+interface TitleRow {
+  id: string
+  title: string | null
+}
+
+/** Batched title lookup per citable record type. Archived records still resolve. */
+const TITLE_QUERIES: Readonly<Record<string, (ids: readonly string[]) => Promise<TitleRow[]>>> = {
+  person: (ids) =>
+    db.selectFrom('people').select(['id', 'fullName as title']).where('id', 'in', ids).execute(),
+  organization: (ids) =>
+    db.selectFrom('organizations').select(['id', 'name as title']).where('id', 'in', ids).execute(),
+  project: (ids) =>
+    db.selectFrom('projects').select(['id', 'name as title']).where('id', 'in', ids).execute(),
+  task: (ids) => db.selectFrom('tasks').select(['id', 'title']).where('id', 'in', ids).execute(),
+  document: (ids) =>
+    db.selectFrom('documents').select(['id', 'title']).where('id', 'in', ids).execute(),
+  interaction: (ids) =>
+    db.selectFrom('interactions').select(['id', 'title']).where('id', 'in', ids).execute(),
+}
+
+type LinkRef = Pick<SuggestionLink, 'recordType' | 'recordId'>
+
+function linkKey(link: LinkRef): string {
+  return `${link.recordType}\0${link.recordId}`
+}
+
+/** Titles of cited records keyed by {@link linkKey}, one query per record type present. */
+async function loadLinkTitles(links: readonly LinkRef[]): Promise<Map<string, string>> {
+  const idsByType = new Map<string, Set<string>>()
+  for (const { recordType, recordId } of links) {
+    const ids = idsByType.get(recordType) ?? new Set<string>()
+    ids.add(recordId)
+    idsByType.set(recordType, ids)
   }
+
+  const titles = new Map<string, string>()
+  await Promise.all(
+    [...idsByType].map(async ([recordType, ids]) => {
+      const rows = (await TITLE_QUERIES[recordType]?.([...ids])) ?? []
+      for (const { id, title } of rows) {
+        if (title !== null) titles.set(linkKey({ recordType, recordId: id }), title)
+      }
+    }),
+  )
+  return titles
 }
 
 /**
@@ -112,32 +104,36 @@ export async function listOpenSuggestions(): Promise<CurationSuggestion[]> {
     .where('status', '=', 'open')
     .orderBy('createdAt', 'desc')
     .execute()
+  if (rows.length === 0) return []
 
-  return Promise.all(
-    rows.map(async (row) => {
-      const linkRows = await db
-        .selectFrom('suggestionLinks')
-        .select(['recordType', 'recordId'])
-        .where('suggestionId', '=', row.id)
-        .orderBy('createdAt', 'asc')
-        .execute()
-      const links = await Promise.all(
-        linkRows.map(async (link) => ({
-          recordType: link.recordType,
-          recordId: link.recordId,
-          title: await resolveLinkTitle(link.recordType, link.recordId),
-        })),
-      )
-      return {
-        id: row.id,
-        kind: row.kind,
-        title: row.title,
-        rationale: row.rationale,
-        status: row.status,
-        payload: parseSuggestionPayload(row.payloadJson),
-        links,
-        createdAt: row.createdAt,
-      }
-    }),
-  )
+  const linkRows = await db
+    .selectFrom('suggestionLinks')
+    .select(['suggestionId', 'recordType', 'recordId'])
+    .where(
+      'suggestionId',
+      'in',
+      rows.map((row) => row.id),
+    )
+    .orderBy('createdAt', 'asc')
+    .execute()
+  const titles = await loadLinkTitles(linkRows)
+
+  const linksBySuggestion = new Map<string, SuggestionLink[]>()
+  for (const link of linkRows) {
+    const { suggestionId, recordType, recordId } = link
+    const links = linksBySuggestion.get(suggestionId) ?? []
+    links.push({ recordType, recordId, title: titles.get(linkKey(link)) ?? UNTITLED })
+    linksBySuggestion.set(suggestionId, links)
+  }
+
+  return rows.map((row) => ({
+    id: row.id,
+    kind: row.kind,
+    title: row.title,
+    rationale: row.rationale,
+    status: row.status,
+    payload: parseSuggestionPayload(row.payloadJson),
+    links: linksBySuggestion.get(row.id) ?? [],
+    createdAt: row.createdAt,
+  }))
 }
