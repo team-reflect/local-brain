@@ -26,7 +26,7 @@ pub fn run(cli: Cli) -> Result<(), CliError> {
         Command::Path => status::path(&storage, json),
         Command::Status => status::status(&storage, json),
         Command::Doctor => status::doctor(&storage, json),
-        Command::Contract => contract::contract(&storage, json),
+        Command::Contract => contract::contract(&storage),
 
         Command::Add { what } => {
             let mut conn = db::open(&db_path)?;
@@ -273,12 +273,12 @@ pub fn run(cli: Cli) -> Result<(), CliError> {
         }
         Command::Show { kind, id } => {
             let conn = db::open_existing(&db_path)?;
-            read::show(&conn, json, &kind, &id)
+            read::show(&conn, &kind, &id)
         }
 
         Command::Today => {
             let conn = db::open_existing(&db_path)?;
-            report::today_brief(&conn, json)
+            report::today_brief(&conn)
         }
         Command::Calendar(a) => {
             let conn = db::open_existing(&db_path)?;
@@ -311,7 +311,7 @@ pub fn run(cli: Cli) -> Result<(), CliError> {
         Command::Maintenance { what } => match what {
             MaintenanceCommand::Health => {
                 let conn = db::open_existing(&db_path)?;
-                maintenance::health(&conn, Some(&db_path), json)
+                maintenance::health(&conn, Some(&db_path))
             }
             MaintenanceCommand::DedupeNotes(a) => {
                 let mut conn = db::open_existing(&db_path)?;
@@ -363,13 +363,13 @@ pub fn run(cli: Cli) -> Result<(), CliError> {
         Command::Report { what } => {
             let conn = db::open_existing(&db_path)?;
             match what {
-                ReportCommand::Daily => report::report_daily(&conn, json),
+                ReportCommand::Daily => report::today_brief(&conn),
             }
         }
         Command::Tasks { what } => match what {
             TasksCommand::PlanDay { limit } => {
                 let conn = db::open_existing(&db_path)?;
-                report::plan_day(&conn, json, limit)
+                report::plan_day(&conn, limit)
             }
             TasksCommand::Update(a) => {
                 let mut conn = db::open(&db_path)?;
@@ -382,13 +382,13 @@ pub fn run(cli: Cli) -> Result<(), CliError> {
         },
         Command::Changes(a) => {
             let conn = db::open_existing(&db_path)?;
-            report::changes(&conn, json, &a.since, a.limit)
+            report::changes(&conn, &a.since, a.limit)
         }
         Command::ImportContext(a) => {
             // A priming command: tolerate a brand-new brain (create + migrate like
             // `status`) so "run this first" works before any data exists.
             let conn = db::open(&db_path)?;
-            report::import_context(&conn, json, a.limit)
+            report::import_context(&conn, a.limit)
         }
         Command::Graph(a) => {
             if a.center != "self" {
@@ -398,7 +398,7 @@ pub fn run(cli: Cli) -> Result<(), CliError> {
                 )));
             }
             let conn = db::open_existing(&db_path)?;
-            graph_cmd::graph(&conn, json)
+            graph_cmd::graph(&conn)
         }
         Command::Intro(a) => {
             let conn = db::open_existing(&db_path)?;

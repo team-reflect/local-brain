@@ -7,7 +7,7 @@ use crate::error::CliError;
 use crate::output::print_json;
 
 /// `brain contract` — a compact, machine-readable guide for local agents.
-pub fn contract(storage: &StoragePaths, _json: bool) -> Result<(), CliError> {
+pub fn contract(storage: &StoragePaths) -> Result<(), CliError> {
     print_json(&json!({
         "name": "brain",
         "version": env!("CARGO_PKG_VERSION"),

@@ -1243,7 +1243,7 @@ mod tests {
         assert_eq!(cal["events"][0]["confirmationCode"], "BA190XYZ");
         assert_eq!(cal["events"][1]["id"], "ev-dinner");
 
-        let brief = daily_brief_value(&conn, None).unwrap();
+        let brief = daily_brief_value(&conn).unwrap();
         assert_eq!(brief["calendarSource"], "database");
         let upcoming = brief["upcomingEvents"].as_array().unwrap();
         assert_eq!(upcoming.len(), 2);

@@ -43,7 +43,7 @@ pub(super) fn handle_tool_call(
         "brain_get_records" => tool_get_records(conn, args),
         "brain_search" => tool_search(conn, args),
         "brain_show" => tool_show(conn, args),
-        "brain_today" => daily_brief_value(conn, Some(db_path)),
+        "brain_today" => daily_brief_value(conn),
         "brain_calendar" => tool_calendar(conn, args),
         "brain_brief_get" => tool_brief_get(conn, args),
         "brain_health" => health_value(conn, Some(db_path)),

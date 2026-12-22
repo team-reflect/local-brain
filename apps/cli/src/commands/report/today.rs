@@ -5,20 +5,20 @@
 //! - `brain import-context`
 
 use std::collections::HashMap;
-use std::path::Path;
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 use super::calendar::upcoming_events;
 use super::{
-    clip_text, emit, interaction_excerpt, interaction_participants, soon_cutoff,
+    clip_text, interaction_excerpt, interaction_participants, soon_cutoff,
     INTERACTION_EXCERPT_CHARS,
 };
 use crate::commands::add::get_daily_brief_value;
 use crate::commands::maintenance::health_summary_for_today;
 use crate::commands::{now_iso, today};
 use crate::error::CliError;
+use crate::output::print_json;
 use crate::text::truncate_to_char_boundary;
 
 const RECENT_CHANGE_DAYS: i64 = 2;
@@ -399,7 +399,7 @@ fn active_projects(conn: &Connection, limit: i64) -> Result<Vec<Value>, CliError
 
 /// Build the daily brief value shared by `brain today`, `brain report daily`,
 /// and `brain mcp`.
-pub fn daily_brief_value(conn: &Connection, db_path: Option<&Path>) -> Result<Value, CliError> {
+pub fn daily_brief_value(conn: &Connection) -> Result<Value, CliError> {
     let generated_at = now_iso(conn)?;
     let today = today(conn)?;
     let cutoff = soon_cutoff(conn, 7)?;
@@ -436,7 +436,7 @@ pub fn daily_brief_value(conn: &Connection, db_path: Option<&Path>) -> Result<Va
     let user_name = self_user_name(conn)?;
     let active_projects = active_projects(conn, 12)?;
     let latest_daily_brief = get_daily_brief_value(conn, None)?;
-    let health = health_summary_for_today(conn, db_path)?;
+    let health = health_summary_for_today(conn)?;
     Ok(json!({
         "generatedAt": generated_at,
         "date": today,
@@ -463,18 +463,14 @@ pub fn daily_brief_value(conn: &Connection, db_path: Option<&Path>) -> Result<Va
     }))
 }
 
-pub fn today_brief(conn: &Connection, json: bool) -> Result<(), CliError> {
-    let brief = daily_brief_value(conn, None)?;
-    emit(json, &brief)
-}
-
-pub fn report_daily(conn: &Connection, json: bool) -> Result<(), CliError> {
-    let brief = daily_brief_value(conn, None)?;
-    emit(json, &brief)
+/// `brain today` and `brain report daily`. Like the other report commands here,
+/// it prints the same JSON with or without `--json`.
+pub fn today_brief(conn: &Connection) -> Result<(), CliError> {
+    print_json(&daily_brief_value(conn)?)
 }
 
 /// `brain tasks plan-day` — a prioritized todo list (overdue → today → soon → open).
-pub fn plan_day(conn: &Connection, json: bool, limit: usize) -> Result<(), CliError> {
+pub fn plan_day(conn: &Connection, limit: usize) -> Result<(), CliError> {
     let today = today(conn)?;
     let cutoff = soon_cutoff(conn, 7)?;
     let mut tasks = fetch_open_tasks(conn)?;
@@ -505,13 +501,13 @@ pub fn plan_day(conn: &Connection, json: bool, limit: usize) -> Result<(), CliEr
             task_json(t, bucket_for(t, &today, &cutoff), assignees)
         })
         .collect();
-    emit(json, &json!({ "tasks": plan }))
+    print_json(&json!({ "tasks": plan }))
 }
 
 /// `brain changes --since <iso>` — records created/updated at or after a timestamp.
-pub fn changes(conn: &Connection, json: bool, since: &str, limit: usize) -> Result<(), CliError> {
+pub fn changes(conn: &Connection, since: &str, limit: usize) -> Result<(), CliError> {
     let out = recent_changes_since(conn, since, None, limit)?;
-    emit(json, &json!({ "since": since, "changes": out }))
+    print_json(&json!({ "since": since, "changes": out }))
 }
 
 fn collect_strings(conn: &Connection, sql: &str, id: &str) -> Result<Vec<String>, CliError> {
@@ -531,7 +527,7 @@ fn collect_strings(conn: &Connection, sql: &str, id: &str) -> Result<Vec<String>
 ///   * `imports` — the latest imported interaction per source (an incremental
 ///     watermark to resume from),
 ///   * `counts` — orientation totals.
-pub fn import_context(conn: &Connection, json: bool, limit: usize) -> Result<(), CliError> {
+pub fn import_context(conn: &Connection, limit: usize) -> Result<(), CliError> {
     let limit = limit as i64;
 
     let self_value = match conn
@@ -666,18 +662,15 @@ pub fn import_context(conn: &Connection, json: bool, limit: usize) -> Result<(),
         "openSuggestions": count("SELECT COUNT(*) FROM suggestions WHERE status = 'open'")?,
     });
 
-    emit(
-        json,
-        &json!({
-            "self": self_value,
-            "sources": sources,
-            "projects": projects,
-            "organizations": organizations,
-            "openSuggestions": open_suggestions,
-            "imports": imports,
-            "counts": counts,
-        }),
-    )
+    print_json(&json!({
+        "self": self_value,
+        "sources": sources,
+        "projects": projects,
+        "organizations": organizations,
+        "openSuggestions": open_suggestions,
+        "imports": imports,
+        "counts": counts,
+    }))
 }
 
 #[cfg(test)]

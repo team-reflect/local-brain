@@ -279,14 +279,8 @@ pub fn show_value(conn: &Connection, kind: &str, id_or_name: &str) -> Result<Val
 }
 
 /// `brain show <kind> <id-or-name>` — a record's core fields plus its linked neighborhood.
-pub fn show(conn: &Connection, json: bool, kind: &str, id: &str) -> Result<(), CliError> {
-    let record = show_value(conn, kind, id)?;
-    if json {
-        print_json(&record)
-    } else {
-        println!("{}", serde_json::to_string_pretty(&record)?);
-        Ok(())
-    }
+pub fn show(conn: &Connection, kind: &str, id: &str) -> Result<(), CliError> {
+    print_json(&show_value(conn, kind, id)?)
 }
 
 fn fetch_person(conn: &Connection, id: &str) -> Result<Option<Value>, CliError> {

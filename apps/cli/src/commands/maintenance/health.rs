@@ -208,11 +208,9 @@ pub fn health_value(conn: &Connection, db_path: Option<&Path>) -> Result<Value, 
 }
 
 /// Compact health summary embedded in `brain today` / `brain report daily`.
-pub fn health_summary_for_today(
-    conn: &Connection,
-    db_path: Option<&Path>,
-) -> Result<Value, CliError> {
-    let full = health_value(conn, db_path)?;
+pub fn health_summary_for_today(conn: &Connection) -> Result<Value, CliError> {
+    // The summary omits `dbBytes`, so the database path is irrelevant here.
+    let full = health_value(conn, None)?;
     let stale_sources =
         stale_sources_summary(full["sources"].as_array().map(Vec::as_slice).unwrap_or(&[]));
     Ok(json!({
@@ -227,18 +225,8 @@ pub fn health_summary_for_today(
 }
 
 /// CLI entrypoint for `brain maintenance health`.
-pub fn health(
-    conn: &Connection,
-    db_path: Option<&Path>,
-    json_output: bool,
-) -> Result<(), CliError> {
-    let value = health_value(conn, db_path)?;
-    if json_output {
-        print_json(&value)
-    } else {
-        println!("{}", serde_json::to_string_pretty(&value)?);
-        Ok(())
-    }
+pub fn health(conn: &Connection, db_path: Option<&Path>) -> Result<(), CliError> {
+    print_json(&health_value(conn, db_path)?)
 }
 
 #[cfg(test)]

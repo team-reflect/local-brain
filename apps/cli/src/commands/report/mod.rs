@@ -18,13 +18,12 @@ use serde_json::{json, Value};
 
 use crate::commands::add::text::squish as compact_text;
 use crate::error::CliError;
-use crate::output::print_json;
 
 pub use calendar::{
     calendar, calendar_value, list_calendars as calendar_list_calendars, read_calendar_settings,
     CalendarArgs, CalendarSource,
 };
-pub use today::{changes, daily_brief_value, import_context, plan_day, report_daily, today_brief};
+pub use today::{changes, daily_brief_value, import_context, plan_day, today_brief};
 
 pub(super) const INTERACTION_EXCERPT_CHARS: usize = 900;
 
@@ -170,14 +169,4 @@ pub(super) fn interaction_participants(
     })?;
     rows.collect::<rusqlite::Result<_>>()
         .map_err(CliError::from)
-}
-
-/// Emit a report payload either as compact JSON (stdout data) or pretty-printed
-/// JSON for human inspection.
-pub(super) fn emit(json: bool, value: &Value) -> Result<(), CliError> {
-    if json {
-        return print_json(value);
-    }
-    println!("{}", serde_json::to_string_pretty(value)?);
-    Ok(())
 }

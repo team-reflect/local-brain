@@ -314,7 +314,7 @@ fn derive_memory_edges(
     Ok(edges)
 }
 
-pub fn graph(conn: &Connection, json: bool) -> Result<(), CliError> {
+pub fn graph(conn: &Connection) -> Result<(), CliError> {
     let self_id: Option<String> = conn
         .query_row(
             "SELECT id FROM people WHERE is_self = 1 LIMIT 1",
@@ -450,16 +450,9 @@ pub fn graph(conn: &Connection, json: bool) -> Result<(), CliError> {
         self_id.as_deref(),
     ));
 
-    let graph = json!({
+    print_json(&json!({
         "selfId": self_id,
         "nodes": nodes,
         "edges": edges,
-    });
-
-    if json {
-        print_json(&graph)
-    } else {
-        println!("{}", serde_json::to_string_pretty(&graph)?);
-        Ok(())
-    }
+    }))
 }

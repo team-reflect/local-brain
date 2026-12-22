@@ -20,7 +20,7 @@ pub(super) fn handle_resource_read(
         return jsonrpc_error(id, -32602, "missing resource uri");
     };
     let result = match uri {
-        "brain://today" => daily_brief_value(conn, Some(db_path)),
+        "brain://today" => daily_brief_value(conn),
         "brain://projects" => projects_resource(conn),
         "brain://health" => health_value(conn, Some(db_path)),
         other => {
