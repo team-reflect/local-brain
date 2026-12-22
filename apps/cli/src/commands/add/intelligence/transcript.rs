@@ -165,6 +165,7 @@ pub fn add_transcript(
             kind: &identity_kind,
             external_id: args.external_id,
             url: args.recording_url,
+            matched_existing: false,
             force_duplicate: false,
         },
     )?;

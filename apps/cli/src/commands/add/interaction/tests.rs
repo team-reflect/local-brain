@@ -302,6 +302,10 @@ fn parse_participant_keeps_usernames_apart_from_phones() {
     assert_eq!(handle("from:Bob <bob1>"), "bob1");
     assert_eq!(handle("from:Slack <U02AB>"), "u02ab");
     assert_eq!(handle("from:Ada <+1 (512) 555-0199>"), "15125550199");
+    assert_eq!(handle("from:Ada <tel:+15125550199>"), "15125550199");
+    assert_eq!(handle("from:Ada <whatsapp:+15125550199>"), "15125550199");
+    assert_eq!(handle("from:Ada <512 555 0199 ext. 12>"), "512555019912");
+    assert_eq!(handle("from:Gamer <12345xena9>"), "12345xena9");
 }
 
 fn event_args<'a>(occurred_at: Option<&'a str>, refresh: bool) -> AddInteractionArgs<'a> {

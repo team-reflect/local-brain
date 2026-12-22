@@ -122,6 +122,7 @@ pub fn add_document(
                     kind: &identity_kind,
                     external_id: args.external_id,
                     url: args.original_url,
+                    matched_existing: true,
                     force_duplicate: false,
                 },
             )?;
@@ -175,6 +176,7 @@ pub fn add_document(
             kind: &identity_kind,
             external_id: args.external_id,
             url: args.original_url,
+            matched_existing: false,
             force_duplicate,
         },
     )?;

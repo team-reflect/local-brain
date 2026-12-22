@@ -27,13 +27,29 @@ pub(crate) struct RelinkResult {
     pub merged_rows: usize,
 }
 
-/// The digits of a phone handle. A handle with letters is a username:
+/// The digits of a phone handle, which may carry a scheme ("tel:+1555…") or an
+/// extension ("555 0100 ext. 12"). Any other handle with letters is a username:
 /// reducing "alice1" to "1" would merge unrelated people.
 fn phone_handle(raw: &str) -> Option<String> {
-    if raw.contains('@') || raw.chars().any(char::is_alphabetic) {
+    let lower = raw.trim().to_lowercase();
+    let number = ["tel:", "sms:", "whatsapp:"]
+        .iter()
+        .find_map(|scheme| lower.strip_prefix(scheme))
+        .unwrap_or(&lower);
+    if number.contains('@') {
         return None;
     }
-    normalize_phone(Some(raw))
+    if let Some(letters_at) = number.find(char::is_alphabetic) {
+        let (phone, suffix) = number.split_at(letters_at);
+        let extension = ["extension", "ext", "x"]
+            .iter()
+            .find_map(|label| suffix.strip_prefix(label))?;
+        let has_phone = phone.chars().filter(char::is_ascii_digit).count() >= 5;
+        if !has_phone || extension.chars().any(char::is_alphabetic) {
+            return None;
+        }
+    }
+    normalize_phone(Some(number))
 }
 
 /// The lookup form of a raw participant handle: digits for a phone, otherwise the

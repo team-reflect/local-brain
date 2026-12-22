@@ -1400,6 +1400,45 @@ fn parallel_imports_of_one_record_do_not_fork_it() {
 }
 
 #[test]
+fn reimport_survives_a_key_an_older_version_gave_away() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    let import = [
+        "--json",
+        "import",
+        "interaction",
+        "--title",
+        "Kickoff",
+        "--text",
+        "Agenda",
+        "--source",
+        "granola",
+        "--external-id",
+        "m1",
+    ];
+    let id = run_json(&db, &import)["id"].clone();
+    let document = run_json(
+        &db,
+        &[
+            "--json", "import", "document", "--title", "Notes", "--text", "",
+        ],
+    );
+    Connection::open(&db)
+        .unwrap()
+        .execute(
+            "UPDATE external_identities SET entity_type = 'document', entity_id = ?1",
+            [document["id"].as_str().unwrap()],
+        )
+        .unwrap();
+
+    let out = run(&db, &import);
+    assert!(out.status.success());
+    let again: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!((&again["id"], &again["isDuplicate"]), (&id, &true.into()));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--external-kind"));
+}
+
+#[test]
 fn one_external_key_cannot_be_taken_by_another_record_type() {
     let dir = TempDir::new().unwrap();
     let db = db_path(&dir);

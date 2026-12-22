@@ -132,10 +132,11 @@ fn apply_person_merge(
     super::contacts::materialize_primary_handles(conn, from_person_id)?;
     super::contacts::materialize_primary_handles(conn, to_person_id)?;
 
-    // When both hold a current job the target's stands, and the source's title or
-    // department would describe a different employer.
-    let fill_current_role = !(has_current_affiliation(conn, from_person_id)?
-        && has_current_affiliation(conn, to_person_id)?);
+    // A current affiliation defines the whole role. Mixing in a title or department
+    // from the other person would describe a different employer, so the loose role
+    // columns are only filled when neither person has one.
+    let target_had_current = has_current_affiliation(conn, to_person_id)?;
+    let fill_current_role = !target_had_current && !has_current_affiliation(conn, from_person_id)?;
     let source_role = CurrentRole::load(conn, from_person_id)?;
 
     // Snapshot the fields that describe the pre-merge source/target before any
@@ -163,11 +164,20 @@ fn apply_person_merge(
     super::contacts::normalize_primary_phone(conn, to_person_id)?;
     let target_role = CurrentRole::load(conn, to_person_id)?;
     let affiliations = move_affiliations(conn, from_person_id, to_person_id)?;
-    if has_current_affiliation(conn, to_person_id)? {
+    if !target_had_current && has_current_affiliation(conn, to_person_id)? {
+        // The target takes over the source's current job, title and all.
+        target_role.complete_current_affiliation(conn, to_person_id)?;
         sync_person_current_affiliation(conn, to_person_id)?;
+        let merged_role = CurrentRole::load(conn, to_person_id)?;
+        if let Some(title) = target_role.title_replaced_by(&merged_role) {
+            warnings.push(format!(
+                "current title '{title}' was replaced by the source's current job"
+            ));
+        }
+    } else {
+        // Moving rows resyncs both people, which blanks roles no affiliation backs.
+        target_role.restore(conn, to_person_id)?;
     }
-    // Moving rows resyncs both people, which blanks roles no affiliation backs.
-    target_role.restore(conn, to_person_id)?;
     source_role.restore(conn, from_person_id)?;
     let person_relationships = move_person_relationships(conn, from_person_id, to_person_id)?;
     let participants = move_relation(conn, &PARTICIPANTS, from_person_id, to_person_id)?;

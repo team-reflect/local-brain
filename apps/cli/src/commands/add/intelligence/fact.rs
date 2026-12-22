@@ -215,6 +215,7 @@ pub fn add_fact(
             kind: &identity_kind,
             external_id: args.external_id,
             url: None,
+            matched_existing: false,
             force_duplicate: false,
         },
     )?;

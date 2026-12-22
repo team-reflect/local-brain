@@ -242,7 +242,8 @@ export function recordDateClauses(
   filters: Pick<ChunkFilters, 'after' | 'before' | 'afterDay' | 'beforeDay'>,
 ): RawBuilder<unknown>[] {
   const clauses: RawBuilder<unknown>[] = []
-  const isDay = sql`(length(${date}) = 10 OR ${plansByDay})`
+  // At most ten characters: a stored year or month (`2026`, `2026-05`) has no time either.
+  const isDay = sql`(length(${date}) <= 10 OR ${plansByDay})`
   if (filters.after) {
     clauses.push(
       filters.afterDay

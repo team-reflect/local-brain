@@ -2369,6 +2369,99 @@ fn merge_does_not_mix_two_current_jobs() {
 }
 
 #[test]
+fn merge_takes_over_a_current_job_whole() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    seed_merge_pair(&db);
+    // The target's role has no affiliation behind it; the source holds a real job.
+    exec(
+        &db,
+        "UPDATE people SET current_title = 'Engineer', current_department = 'Platform'
+           WHERE id = 't';
+         INSERT INTO affiliations (id, person_id, organization_id, title, is_current)
+           VALUES ('a1', 's', 'beta', 'CTO', 1);",
+    );
+    let merged = merge_s_into_t(&db);
+    assert_eq!(texts(&db, &format!("{ROLE}'t'")), ["beta|CTO|-|-"]);
+    assert!(merged["warnings"].to_string().contains("Engineer"));
+
+    // Enriching something else must not write a stale title into the job.
+    run_json(
+        &db,
+        &["--json", "enrich", "person", "t", "--seniority", "exec"],
+    );
+    assert_eq!(texts(&db, "SELECT title FROM affiliations"), ["CTO"]);
+}
+
+#[test]
+fn merge_completes_an_untitled_job_from_the_targets_role() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    seed_merge_pair(&db);
+    exec(
+        &db,
+        "UPDATE people SET current_title = 'CTO' WHERE id = 't';
+         INSERT INTO affiliations (id, person_id, organization_id, department, is_current)
+           VALUES ('a1', 's', 'beta', 'Eng', 1);",
+    );
+    merge_s_into_t(&db);
+    assert_eq!(texts(&db, &format!("{ROLE}'t'")), ["beta|CTO|Eng|-"]);
+}
+
+#[test]
+fn a_past_title_does_not_relabel_the_current_job() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    seed_merge_pair(&db);
+    let affiliate = |extra: &[&str]| {
+        let base = ["--json", "affiliate", "--person", "t", "--org", "acme"];
+        run_json(&db, &[&base[..], extra].concat());
+    };
+    affiliate(&["--current"]);
+    affiliate(&["--title", "Intern"]);
+    assert_eq!(
+        texts(
+            &db,
+            "SELECT COALESCE(title, '-') || is_current FROM affiliations ORDER BY is_current"
+        ),
+        ["Intern0", "-1"]
+    );
+}
+
+#[test]
+fn enriching_back_to_an_earlier_title_keeps_its_details() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    seed_merge_pair(&db);
+    exec(
+        &db,
+        "INSERT INTO affiliations
+           (id, person_id, organization_id, title, department, seniority, is_current)
+         VALUES ('a1', 't', 'acme', 'Sales Lead', 'Sales', NULL, 0),
+                ('a2', 't', 'acme', 'Engineer', 'Eng', 'senior', 1);",
+    );
+    run_json(
+        &db,
+        &[
+            "--json",
+            "enrich",
+            "person",
+            "t",
+            "--current-title",
+            "Sales Lead",
+        ],
+    );
+    assert_eq!(
+        texts(&db, &format!("{ROLE}'t'")),
+        ["acme|Sales Lead|Sales|-"]
+    );
+    assert_eq!(
+        texts(&db, "SELECT department FROM affiliations ORDER BY id"),
+        ["Sales", "Eng"]
+    );
+}
+
+#[test]
 fn merge_carries_details_of_a_duplicate_affiliation() {
     let dir = TempDir::new().unwrap();
     let db = db_path(&dir);

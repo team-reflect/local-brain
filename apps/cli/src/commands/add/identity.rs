@@ -167,6 +167,8 @@ pub(super) struct ExternalIdentityWrite<'a> {
     pub url: Option<&'a str>,
     /// True for `--allow-duplicate` forks: never claim or re-point an existing
     /// identity, only insert when the (source, kind, external_id) row is free.
+    /// The write enriches a record that was already stored, rather than a new one.
+    pub matched_existing: bool,
     pub force_duplicate: bool,
 }
 
@@ -215,7 +217,7 @@ pub(super) fn insert_record_provenance(
 
 /// Upsert the `(source, kind, external_id)` identity for `entity_id`, honoring
 /// the active/archived and forced-duplicate rules described inline. Errors when an
-/// active record of another type owns the key; call it inside the write's
+/// active record of another type owns the key of a new record; call it inside the write's
 /// transaction so nothing is left behind.
 pub(super) fn insert_external_identity(
     conn: &Connection,
@@ -228,6 +230,7 @@ pub(super) fn insert_external_identity(
         kind,
         external_id,
         url,
+        matched_existing,
         force_duplicate,
     } = write;
     let (Some(source_id), Some(external_id)) = (
@@ -253,6 +256,16 @@ pub(super) fn insert_external_identity(
     };
     if let Some((owner_type, owner_id)) = owner.filter(|(owner_type, _)| owner_type != entity_type)
     {
+        if owner_is_live && matched_existing {
+            // Older versions let a second record type take over the key, so an
+            // unchanged re-import can still arrive here. It found its record by
+            // other means; failing it would stop every later sync.
+            eprintln!(
+                "warning: external id '{external_id}' (kind '{kind}') belongs to {owner_type} \
+                 {owner_id}, not this {entity_type}; use a distinct --external-kind to track both"
+            );
+            return Ok(());
+        }
         if owner_is_live {
             // One key maps to one record. Keeping the old owner silently would
             // leave this record without an identity, so its next re-import would

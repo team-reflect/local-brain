@@ -131,6 +131,7 @@ pub fn add_person(conn: &mut Connection, json: bool, args: AddPersonArgs) -> Res
                     kind: &kind,
                     external_id: args.external_id,
                     url: args.original_url,
+                    matched_existing: true,
                     force_duplicate: false,
                 },
             )?;
@@ -178,6 +179,7 @@ pub fn add_person(conn: &mut Connection, json: bool, args: AddPersonArgs) -> Res
             kind: &kind,
             external_id: args.external_id,
             url: args.original_url,
+            matched_existing: false,
             force_duplicate,
         },
     )?;
@@ -295,6 +297,7 @@ pub fn add_person_from_email(
                 kind: "contact",
                 external_id: args.external_id,
                 url: None,
+                matched_existing: true,
                 force_duplicate: false,
             },
         )?;
@@ -339,6 +342,7 @@ pub fn add_person_from_email(
             kind: "contact",
             external_id: args.external_id,
             url: None,
+            matched_existing: false,
             force_duplicate: false,
         },
     )?;

@@ -96,7 +96,10 @@ pub(super) fn upsert_affiliation(
                 "SELECT id FROM affiliations
                  WHERE person_id = ?1 AND organization_id = ?2
                    AND (title = ?3
-                        OR (COALESCE(trim(title), '') = '' AND COALESCE(trim(ended_on), '') = ''))
+                        -- The caller's current row was demoted above, so one that is
+                        -- still current is another job this title does not describe.
+                        OR (COALESCE(trim(title), '') = '' AND COALESCE(trim(ended_on), '') = ''
+                            AND is_current = 0))
                  ORDER BY title = ?3 DESC, created_at, id
                  LIMIT 1",
                 params![args.person_id, args.organization_id, title],

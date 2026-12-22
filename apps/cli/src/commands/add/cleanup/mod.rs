@@ -164,6 +164,43 @@ impl CurrentRole {
         )?)
     }
 
+    /// Fill the blanks of the person's current affiliation from this role, when both
+    /// describe the same job: no other employer or title is recorded here.
+    fn complete_current_affiliation(
+        &self,
+        conn: &Connection,
+        person_id: &str,
+    ) -> Result<(), CliError> {
+        // OR IGNORE: another row may already hold that title at this employer.
+        conn.execute(
+            "UPDATE OR IGNORE affiliations
+             SET title = COALESCE(NULLIF(trim(title), ''), ?3),
+                 department = COALESCE(NULLIF(trim(department), ''), ?4),
+                 role_family = COALESCE(NULLIF(trim(role_family), ''), ?5),
+                 seniority = COALESCE(NULLIF(trim(seniority), ''), ?6),
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE person_id = ?1
+               AND is_current = 1
+               AND (?2 IS NULL OR organization_id = ?2)
+               AND (?3 IS NULL OR COALESCE(trim(title), '') IN ('', ?3))",
+            params![
+                person_id,
+                self.organization_id,
+                normalize_optional(self.title.as_deref()),
+                normalize_optional(self.department.as_deref()),
+                normalize_optional(self.role_family.as_deref()),
+                normalize_optional(self.seniority.as_deref()),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// This role's title, if `merged` no longer has it.
+    fn title_replaced_by(&self, merged: &Self) -> Option<String> {
+        normalize_optional(self.title.as_deref())
+            .filter(|title| normalize_optional(merged.title.as_deref()).as_ref() != Some(title))
+    }
+
     /// Put the snapshot back, leaving columns it had blank as the sync set them.
     /// A current affiliation still decides the organization.
     fn restore(&self, conn: &Connection, person_id: &str) -> Result<(), CliError> {

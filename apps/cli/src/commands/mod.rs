@@ -280,9 +280,15 @@ pub(crate) fn utc_timestamp_arg(
 
 /// SQL for the Julian day of a stored date expression, so values with different
 /// UTC offsets compare chronologically. Dates are stored as given, so one that
-/// SQLite cannot parse in full falls back to its day rather than to NULL.
+/// SQLite cannot parse in full falls back to its day rather than to NULL. A bare
+/// year needs its own case: SQLite reads "2026" as a day number, not a year.
 pub(crate) fn julian_day_sql(expr: &str) -> String {
-    format!("COALESCE(julianday({expr}), julianday(substr({expr} || '-01', 1, 10)))")
+    format!(
+        "CASE length({expr})
+           WHEN 4 THEN julianday({expr} || '-01-01')
+           ELSE COALESCE(julianday({expr}), julianday(substr({expr} || '-01', 1, 10)))
+         END"
+    )
 }
 
 /// Compute a person's most recent non-archived past interaction timestamp
@@ -387,4 +393,29 @@ pub fn to_like_pattern_lower(raw: &str) -> Option<String> {
         return None;
     }
     Some(like_escaped(&needle.to_lowercase()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn julian_day_reads_partial_dates_as_dates() {
+        let conn = Connection::open_in_memory().unwrap();
+        let day = |value: &str| -> Option<f64> {
+            conn.query_row(
+                &format!("SELECT {}", julian_day_sql("?1")),
+                params![value],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(day("2026"), day("2026-01-01"));
+        assert_eq!(day("2026-05"), day("2026-05-01"));
+        assert_eq!(
+            day("2026-05-01T00:00:00-08:00"),
+            day("2026-05-01T08:00:00Z")
+        );
+        assert_eq!(day("someday"), None);
+    }
 }

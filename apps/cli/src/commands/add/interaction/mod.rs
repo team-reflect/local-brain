@@ -268,6 +268,7 @@ fn enrich_existing_interaction(
             kind: enrichment.identity_kind,
             external_id: args.external_id,
             url: args.original_url,
+            matched_existing: true,
             force_duplicate: false,
         },
     )?;
@@ -486,6 +487,7 @@ pub fn add_interaction(
             kind: &identity_kind,
             external_id: args.external_id,
             url: args.original_url,
+            matched_existing: false,
             force_duplicate,
         },
     )?;

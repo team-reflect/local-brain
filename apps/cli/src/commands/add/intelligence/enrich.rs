@@ -136,7 +136,7 @@ pub fn enrich_person(
     .into_iter()
     .any(|value| normalize_optional(value).is_some())
     {
-        write_role_to_current_affiliation(&tx, args.id)?;
+        write_role_to_current_affiliation(&tx, &args)?;
     }
     let text = person_profile_text(&tx, args.id)?;
     let count = replace_chunks(&tx, "person", args.id, &text)?;
@@ -161,7 +161,11 @@ pub fn enrich_person(
 /// Carry the person's enriched role onto their current affiliation, if any. The
 /// `people` role columns are a cache that every affiliation write recomputes, so an
 /// enrichment stored only there would be lost.
-fn write_role_to_current_affiliation(conn: &Connection, person_id: &str) -> Result<(), CliError> {
+fn write_role_to_current_affiliation(
+    conn: &Connection,
+    args: &EnrichPersonArgs,
+) -> Result<(), CliError> {
+    let person_id = args.id;
     let current: Option<(String, String, bool)> = conn
         .query_row(
             "SELECT id, organization_id, is_primary FROM affiliations
@@ -173,7 +177,7 @@ fn write_role_to_current_affiliation(conn: &Connection, person_id: &str) -> Resu
     let Some((mut affiliation_id, organization_id, is_primary)) = current else {
         return Ok(());
     };
-    let (title, department, role_family, seniority): (
+    let (title, mut department, mut role_family, mut seniority): (
         Option<String>,
         Option<String>,
         Option<String>,
@@ -211,6 +215,10 @@ fn write_role_to_current_affiliation(conn: &Connection, person_id: &str) -> Resu
             },
         )?;
         affiliation_id = titled_id;
+        // That row keeps its own details: the cached ones describe the role left.
+        department = args.current_department.map(str::to_string);
+        role_family = args.role_family.map(str::to_string);
+        seniority = args.seniority.map(str::to_string);
     }
     conn.execute(
         "UPDATE affiliations
