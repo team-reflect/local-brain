@@ -273,8 +273,7 @@ pub(crate) fn delete_record_chunks_and_vectors(
     record_id: &str,
     preserve_cited: bool,
 ) -> Result<(usize, usize), CliError> {
-    let embeddings_removed = brain_embed::delete_record_embeddings(conn, record_type, record_id)
-        .map_err(|err| CliError::Runtime(err.to_string()))?;
+    let embeddings_removed = brain_embed::delete_record_embeddings(conn, record_type, record_id)?;
     let chunks_removed = if preserve_cited {
         conn.execute(
             "DELETE FROM content_chunks
@@ -303,8 +302,7 @@ pub(crate) fn delete_chunks_by_ids(
     if chunk_ids.is_empty() {
         return Ok((0, 0));
     }
-    let embeddings_removed = brain_embed::delete_chunks(conn, chunk_ids)
-        .map_err(|err| CliError::Runtime(err.to_string()))?;
+    let embeddings_removed = brain_embed::delete_chunks(conn, chunk_ids)?;
     let mut chunks_removed = 0usize;
     let mut stmt = conn.prepare_cached("DELETE FROM content_chunks WHERE id = ?1")?;
     for chunk_id in chunk_ids {

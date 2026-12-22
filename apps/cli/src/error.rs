@@ -98,6 +98,12 @@ impl From<brain_schema::SchemaError> for CliError {
     }
 }
 
+impl From<brain_embed::EmbedError> for CliError {
+    fn from(err: brain_embed::EmbedError) -> Self {
+        CliError::Runtime(err.to_string())
+    }
+}
+
 impl From<rusqlite::Error> for CliError {
     fn from(err: rusqlite::Error) -> Self {
         CliError::Runtime(err.to_string())

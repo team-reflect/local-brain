@@ -29,7 +29,7 @@ pub struct EmbedRunArgs {
 
 /// `brain embed --status` — read-only embedding coverage without loading the model.
 pub fn status(conn: &Connection, json: bool) -> Result<(), CliError> {
-    let summary = embedding_status(conn).map_err(|err| CliError::Runtime(err.to_string()))?;
+    let summary = embedding_status(conn)?;
     if json {
         print_json(&serde_json::to_value(&summary)?)
     } else {
@@ -82,25 +82,25 @@ fn run_inner<E: TextEmbedder>(
     if args.rebuild {
         diag("clearing existing embeddings for rebuild...");
         let tx = conn.transaction()?;
-        cleared = clear_embeddings(&tx).map_err(|err| CliError::Runtime(err.to_string()))?;
+        cleared = clear_embeddings(&tx)?;
         tx.commit()?;
     }
 
     // Fast path: check once before paying model startup cost. If nothing needs
     // inference, prune any orphans without loading the model.
-    ensure_chunk_hashes(conn).map_err(|err| CliError::Runtime(err.to_string()))?;
-    let before = embedding_status(conn).map_err(|err| CliError::Runtime(err.to_string()))?;
+    ensure_chunk_hashes(conn)?;
+    let before = embedding_status(conn)?;
     if before.pending_chunks == 0 || args.limit == Some(0) {
         let pruned_orphans = if before.orphan_embeddings > 0 {
             let tx = conn.transaction()?;
-            let count = prune_orphans(&tx).map_err(|err| CliError::Runtime(err.to_string()))?;
+            let count = prune_orphans(&tx)?;
             tx.commit()?;
             count
         } else {
             0
         };
         let after = if pruned_orphans > 0 {
-            embedding_status(conn).map_err(|err| CliError::Runtime(err.to_string()))?
+            embedding_status(conn)?
         } else {
             before.clone()
         };
@@ -127,8 +127,7 @@ fn run_inner<E: TextEmbedder>(
             args.batch_size,
             args.limit,
             Some(&mut on_progress),
-        )
-        .map_err(|err| CliError::Runtime(err.to_string()))?
+        )?
     } else {
         if !supported() {
             return Err(CliError::Runtime(
@@ -172,8 +171,7 @@ fn run_inner<E: TextEmbedder>(
             args.batch_size,
             args.limit,
             Some(&mut on_progress),
-        )
-        .map_err(|err| CliError::Runtime(err.to_string()))?
+        )?
     };
 
     summary.pruned += cleared;
