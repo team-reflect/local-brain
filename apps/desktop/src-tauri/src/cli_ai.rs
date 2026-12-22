@@ -147,6 +147,14 @@ pub enum CliAiEvent {
     },
 }
 
+impl CliAiEvent {
+    fn cancelled() -> Self {
+        Self::Error {
+            message: "Cancelled.".to_string(),
+        }
+    }
+}
+
 struct ActiveRun {
     cancelled: AtomicBool,
     child: Mutex<Option<Child>>,
@@ -166,10 +174,7 @@ impl ActiveRun {
 
     fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
-        let mut guard = self
-            .child
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = lock_recovering(&self.child);
         if let Some(child) = guard.as_mut() {
             let _ = child.kill();
         }
@@ -182,10 +187,12 @@ pub struct CliAiState {
     runs: Arc<Mutex<HashMap<String, Arc<ActiveRun>>>>,
 }
 
-fn lock_runs(
-    runs: &Mutex<HashMap<String, Arc<ActiveRun>>>,
-) -> MutexGuard<'_, HashMap<String, Arc<ActiveRun>>> {
-    runs.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+/// Lock `mutex`, ignoring poisoning: everything guarded here stays valid if a
+/// holder panics, and cancellation and cleanup must still work afterwards.
+fn lock_recovering<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn remove_run_if_owned(
@@ -193,7 +200,7 @@ fn remove_run_if_owned(
     run_id: &str,
     expected: &Arc<ActiveRun>,
 ) {
-    let mut map = lock_runs(runs);
+    let mut map = lock_recovering(runs);
     if map
         .get(run_id)
         .is_some_and(|current| Arc::ptr_eq(current, expected))
@@ -243,7 +250,7 @@ pub async fn cli_ai_start(
 
     let active_run = Arc::new(ActiveRun::new());
     {
-        let mut runs = lock_runs(&state.runs);
+        let mut runs = lock_recovering(&state.runs);
         if runs.contains_key(&run_id) {
             return Err(AppError::parse(format!(
                 "CLI AI run '{run_id}' is already active"
@@ -274,12 +281,7 @@ pub async fn cli_ai_start(
 
     if active_run.is_cancelled() {
         remove_run_if_owned(&state.runs, &run_id, &active_run);
-        let _ = app.emit(
-            &format!("cli-ai:{run_id}"),
-            &CliAiEvent::Error {
-                message: "Cancelled.".to_string(),
-            },
-        );
+        let _ = app.emit(&format!("cli-ai:{run_id}"), &CliAiEvent::cancelled());
         return Ok(());
     }
 
@@ -327,7 +329,7 @@ pub fn cli_ai_cancel(state: State<'_, CliAiState>, run_id: String) -> AppResult<
     if trimmed.is_empty() {
         return Ok(());
     }
-    let active = lock_runs(&state.runs).get(trimmed).cloned();
+    let active = lock_recovering(&state.runs).get(trimmed).cloned();
     if let Some(run) = active {
         run.cancel();
     }
@@ -926,9 +928,7 @@ fn read_bounded_and_drain_into(mut reader: impl Read, max_bytes: usize, captured
         match reader.read(&mut chunk) {
             Ok(0) => break,
             Ok(n) => {
-                let mut guard = captured
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut guard = lock_recovering(captured);
                 if guard.len() < max_bytes {
                     let remaining = max_bytes - guard.len();
                     guard.extend_from_slice(&chunk[..n.min(remaining)]);
@@ -951,10 +951,7 @@ fn read_bounded_and_drain(reader: impl Read, max_bytes: usize) -> Vec<u8> {
 fn wait_for_active_child(active_run: &ActiveRun) -> Option<ExitStatus> {
     loop {
         let state = {
-            let mut guard = active_run
-                .child
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut guard = lock_recovering(&active_run.child);
             let child = guard.as_mut()?;
             if active_run.is_cancelled() {
                 let _ = child.kill();
@@ -990,9 +987,7 @@ fn run_cli_worker(
     enriched_path: &OsStr,
 ) {
     if active_run.is_cancelled() {
-        emit(CliAiEvent::Error {
-            message: "Cancelled.".to_string(),
-        });
+        emit(CliAiEvent::cancelled());
         return;
     }
 
@@ -1050,16 +1045,11 @@ fn run_cli_worker(
     let stderr = child.stderr.take();
 
     {
-        let mut guard = active_run
-            .child
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = lock_recovering(&active_run.child);
         if active_run.is_cancelled() {
             let _ = child.kill();
             let _ = child.wait();
-            emit(CliAiEvent::Error {
-                message: "Cancelled.".to_string(),
-            });
+            emit(CliAiEvent::cancelled());
             return;
         }
         *guard = Some(child);
@@ -1082,8 +1072,7 @@ fn run_cli_worker(
     });
 
     let requested_model = non_empty_trimmed(request.model.as_deref()).map(ToOwned::to_owned);
-    let mut claude_parser = ClaudeStreamParser::new(requested_model.clone());
-    let mut codex_parser = CodexStreamParser::new(requested_model);
+    let mut parser = StreamParser::new(request.provider, requested_model);
 
     if let Some(pipe) = stdout {
         let reader = BufReader::new(pipe);
@@ -1094,11 +1083,7 @@ fn run_cli_worker(
             let Ok(line) = line else {
                 break;
             };
-            let events = match request.provider {
-                CliAiProvider::Claude => claude_parser.parse_line(&line),
-                CliAiProvider::Codex => codex_parser.parse_line(&line),
-            };
-            for event in events {
+            for event in parser.parse_line(&line) {
                 emit(event);
             }
         }
@@ -1112,55 +1097,25 @@ fn run_cli_worker(
     if !active_run.is_cancelled() {
         let _ = stderr_done_rx.recv_timeout(STDERR_DRAIN_GRACE);
     }
-    let stderr_text = {
-        let guard = stderr_captured
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        String::from_utf8_lossy(&guard).into_owned()
-    };
+    let stderr_text = String::from_utf8_lossy(&lock_recovering(&stderr_captured)).into_owned();
 
-    let (terminal_emitted, full_text, model, input_tokens, output_tokens, diagnostic_error) =
-        match request.provider {
-            CliAiProvider::Claude => (
-                claude_parser.terminal_emitted,
-                claude_parser.full_text,
-                claude_parser.model,
-                claude_parser.input_tokens,
-                claude_parser.output_tokens,
-                None,
-            ),
-            CliAiProvider::Codex => (
-                codex_parser.terminal_emitted,
-                codex_parser.full_text,
-                codex_parser.model,
-                codex_parser.input_tokens,
-                codex_parser.output_tokens,
-                codex_parser.last_error,
-            ),
-        };
+    let (output, stream_error) = parser.finish();
 
-    if terminal_emitted {
+    if output.terminal_emitted {
         return;
     }
 
     if active_run.is_cancelled() {
-        emit(CliAiEvent::Error {
-            message: "Cancelled.".to_string(),
-        });
+        emit(CliAiEvent::cancelled());
         return;
     }
 
-    if exit_status.is_some_and(|status| status.success()) && !full_text.is_empty() {
-        emit(CliAiEvent::Done {
-            text: full_text,
-            model,
-            input_tokens,
-            output_tokens,
-        });
+    if exit_status.is_some_and(|status| status.success()) && !output.full_text.is_empty() {
+        emit(output.done_event());
         return;
     }
 
-    let message = diagnostic_error
+    let message = stream_error
         .unwrap_or_else(|| format_process_failure(request.provider, exit_status, &stderr_text));
     emit(CliAiEvent::Error { message });
 }
@@ -1207,22 +1162,20 @@ fn summarize_stderr(stderr: &str) -> Option<String> {
     }
 }
 
-/// Stateful JSONL parser for `claude -p --output-format stream-json --verbose
-/// --include-partial-messages`.
-struct ClaudeStreamParser {
+/// What a run has produced so far, accumulated by its stream parser.
+struct RunOutput {
     full_text: String,
-    assistant_fallback_text: String,
     model: Option<String>,
     input_tokens: Option<u64>,
     output_tokens: Option<u64>,
+    /// Whether the stream itself already reported `Done` or `Error`.
     terminal_emitted: bool,
 }
 
-impl ClaudeStreamParser {
+impl RunOutput {
     fn new(requested_model: Option<String>) -> Self {
         Self {
             full_text: String::new(),
-            assistant_fallback_text: String::new(),
             model: requested_model,
             input_tokens: None,
             output_tokens: None,
@@ -1230,28 +1183,112 @@ impl ClaudeStreamParser {
         }
     }
 
-    fn parse_line(&mut self, line: &str) -> Vec<CliAiEvent> {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || !trimmed.starts_with('{') {
-            return Vec::new();
+    fn record_model(&mut self, model: Option<&Value>) {
+        if let Some(model) = non_empty_json_str(model) {
+            self.model = Some(model.to_string());
         }
-        let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
+    }
+
+    fn record_input_tokens(&mut self, usage: Option<&Value>) {
+        if let Some(count) = token_count(usage, "input_tokens") {
+            self.input_tokens = Some(count);
+        }
+    }
+
+    fn record_output_tokens(&mut self, usage: Option<&Value>) {
+        if let Some(count) = token_count(usage, "output_tokens") {
+            self.output_tokens = Some(count);
+        }
+    }
+
+    fn record_usage(&mut self, usage: Option<&Value>) {
+        self.record_input_tokens(usage);
+        self.record_output_tokens(usage);
+    }
+
+    fn done_event(&self) -> CliAiEvent {
+        CliAiEvent::Done {
+            text: self.full_text.clone(),
+            model: self.model.clone(),
+            input_tokens: self.input_tokens,
+            output_tokens: self.output_tokens,
+        }
+    }
+}
+
+fn token_count(usage: Option<&Value>, key: &str) -> Option<u64> {
+    usage?.get(key)?.as_u64()
+}
+
+/// Parse one JSONL line, ignoring blank lines and non-JSON diagnostics.
+fn parse_json_line(line: &str) -> Option<Value> {
+    let trimmed = line.trim();
+    if !trimmed.starts_with('{') {
+        return None;
+    }
+    serde_json::from_str(trimmed).ok()
+}
+
+/// The JSONL parser for the provider being run.
+enum StreamParser {
+    Claude(ClaudeStreamParser),
+    Codex(CodexStreamParser),
+}
+
+impl StreamParser {
+    fn new(provider: CliAiProvider, requested_model: Option<String>) -> Self {
+        match provider {
+            CliAiProvider::Claude => Self::Claude(ClaudeStreamParser::new(requested_model)),
+            CliAiProvider::Codex => Self::Codex(CodexStreamParser::new(requested_model)),
+        }
+    }
+
+    fn parse_line(&mut self, line: &str) -> Vec<CliAiEvent> {
+        match self {
+            Self::Claude(parser) => parser.parse_line(line),
+            Self::Codex(parser) => parser.parse_line(line),
+        }
+    }
+
+    /// The accumulated output, plus the last error the stream reported without
+    /// treating it as terminal.
+    fn finish(self) -> (RunOutput, Option<String>) {
+        match self {
+            Self::Claude(parser) => (parser.output, None),
+            Self::Codex(parser) => (parser.output, parser.last_error),
+        }
+    }
+}
+
+/// Stateful JSONL parser for `claude -p --output-format stream-json --verbose
+/// --include-partial-messages`.
+struct ClaudeStreamParser {
+    output: RunOutput,
+    assistant_fallback_text: String,
+}
+
+impl ClaudeStreamParser {
+    fn new(requested_model: Option<String>) -> Self {
+        Self {
+            output: RunOutput::new(requested_model),
+            assistant_fallback_text: String::new(),
+        }
+    }
+
+    fn parse_line(&mut self, line: &str) -> Vec<CliAiEvent> {
+        let Some(value) = parse_json_line(line) else {
             return Vec::new();
         };
 
         match value.get("type").and_then(Value::as_str) {
             Some("system") => {
-                if let Some(model) = non_empty_json_str(value.get("model")) {
-                    self.model = Some(model.to_string());
-                }
+                self.output.record_model(value.get("model"));
                 Vec::new()
             }
             Some("stream_event") => self.handle_stream_event(&value),
             Some("assistant") => {
                 if let Some(message) = value.get("message") {
-                    if let Some(model) = non_empty_json_str(message.get("model")) {
-                        self.model = Some(model.to_string());
-                    }
+                    self.output.record_model(message.get("model"));
                     if let Some(text) = extract_content_blocks_text(message.get("content")) {
                         if !text.is_empty() {
                             self.assistant_fallback_text = text;
@@ -1272,16 +1309,8 @@ impl ClaudeStreamParser {
         match event.get("type").and_then(Value::as_str) {
             Some("message_start") => {
                 if let Some(message) = event.get("message") {
-                    if let Some(model) = non_empty_json_str(message.get("model")) {
-                        self.model = Some(model.to_string());
-                    }
-                    if let Some(input) = message
-                        .get("usage")
-                        .and_then(|u| u.get("input_tokens"))
-                        .and_then(Value::as_u64)
-                    {
-                        self.input_tokens = Some(input);
-                    }
+                    self.output.record_model(message.get("model"));
+                    self.output.record_input_tokens(message.get("usage"));
                 }
                 Vec::new()
             }
@@ -1292,7 +1321,7 @@ impl ClaudeStreamParser {
                 if delta.get("type").and_then(Value::as_str) == Some("text_delta") {
                     if let Some(text) = delta.get("text").and_then(Value::as_str) {
                         if !text.is_empty() {
-                            self.full_text.push_str(text);
+                            self.output.full_text.push_str(text);
                             return vec![CliAiEvent::TextDelta {
                                 text: text.to_string(),
                             }];
@@ -1302,13 +1331,7 @@ impl ClaudeStreamParser {
                 Vec::new()
             }
             Some("message_delta") => {
-                if let Some(output) = event
-                    .get("usage")
-                    .and_then(|u| u.get("output_tokens"))
-                    .and_then(Value::as_u64)
-                {
-                    self.output_tokens = Some(output);
-                }
+                self.output.record_output_tokens(event.get("usage"));
                 Vec::new()
             }
             _ => Vec::new(),
@@ -1316,21 +1339,14 @@ impl ClaudeStreamParser {
     }
 
     fn handle_result(&mut self, value: &Value) -> Vec<CliAiEvent> {
-        if self.model.is_none() {
+        if self.output.model.is_none() {
             if let Some(model_usage) = value.get("modelUsage").and_then(Value::as_object) {
                 if let Some(model) = model_usage.keys().find(|k| !k.trim().is_empty()) {
-                    self.model = Some(model.clone());
+                    self.output.model = Some(model.clone());
                 }
             }
         }
-        if let Some(usage) = value.get("usage") {
-            if let Some(input) = usage.get("input_tokens").and_then(Value::as_u64) {
-                self.input_tokens = Some(input);
-            }
-            if let Some(output) = usage.get("output_tokens").and_then(Value::as_u64) {
-                self.output_tokens = Some(output);
-            }
-        }
+        self.output.record_usage(value.get("usage"));
 
         let is_error = value
             .get("is_error")
@@ -1342,20 +1358,20 @@ impl ClaudeStreamParser {
                 .is_some_and(|s| s.starts_with("error"));
 
         if is_error {
-            self.terminal_emitted = true;
+            self.output.terminal_emitted = true;
             let message = extract_claude_error(value);
             return vec![CliAiEvent::Error { message }];
         }
 
         let mut events = Vec::new();
         if let Some(structured) = extract_structured_output(value.get("structured_output")) {
-            if self.full_text.is_empty() {
+            if self.output.full_text.is_empty() {
                 events.push(CliAiEvent::TextDelta {
                     text: structured.clone(),
                 });
             }
-            self.full_text = structured;
-        } else if self.full_text.is_empty() {
+            self.output.full_text = structured;
+        } else if self.output.full_text.is_empty() {
             let fallback = non_empty_json_str(value.get("result"))
                 .map(ToOwned::to_owned)
                 .or_else(|| {
@@ -1366,18 +1382,13 @@ impl ClaudeStreamParser {
                     }
                 });
             if let Some(text) = fallback {
-                self.full_text = text.clone();
+                self.output.full_text = text.clone();
                 events.push(CliAiEvent::TextDelta { text });
             }
         }
 
-        self.terminal_emitted = true;
-        events.push(CliAiEvent::Done {
-            text: self.full_text.clone(),
-            model: self.model.clone(),
-            input_tokens: self.input_tokens,
-            output_tokens: self.output_tokens,
-        });
+        self.output.terminal_emitted = true;
+        events.push(self.output.done_event());
         events
     }
 }
@@ -1422,42 +1433,28 @@ fn extract_claude_error(value: &Value) -> String {
 
 /// Stateful JSONL parser for `codex exec --json`.
 struct CodexStreamParser {
-    full_text: String,
+    output: RunOutput,
     current_item_id: Option<String>,
     current_item_emitted: String,
-    model: Option<String>,
-    input_tokens: Option<u64>,
-    output_tokens: Option<u64>,
     last_error: Option<String>,
-    terminal_emitted: bool,
 }
 
 impl CodexStreamParser {
     fn new(requested_model: Option<String>) -> Self {
         Self {
-            full_text: String::new(),
+            output: RunOutput::new(requested_model),
             current_item_id: None,
             current_item_emitted: String::new(),
-            model: requested_model,
-            input_tokens: None,
-            output_tokens: None,
             last_error: None,
-            terminal_emitted: false,
         }
     }
 
     fn parse_line(&mut self, line: &str) -> Vec<CliAiEvent> {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || !trimmed.starts_with('{') {
-            return Vec::new();
-        }
-        let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
+        let Some(value) = parse_json_line(line) else {
             return Vec::new();
         };
 
-        if let Some(model) = non_empty_json_str(value.get("model")) {
-            self.model = Some(model.to_string());
-        }
+        self.output.record_model(value.get("model"));
 
         match value.get("type").and_then(Value::as_str) {
             Some("item.delta") => self.handle_item_delta(&value),
@@ -1470,27 +1467,15 @@ impl CodexStreamParser {
                 Vec::new()
             }
             Some("turn.failed") => {
-                self.terminal_emitted = true;
+                self.output.terminal_emitted = true;
                 vec![CliAiEvent::Error {
                     message: extract_codex_error(&value),
                 }]
             }
             Some("turn.completed") => {
-                if let Some(usage) = value.get("usage") {
-                    if let Some(input) = usage.get("input_tokens").and_then(Value::as_u64) {
-                        self.input_tokens = Some(input);
-                    }
-                    if let Some(output) = usage.get("output_tokens").and_then(Value::as_u64) {
-                        self.output_tokens = Some(output);
-                    }
-                }
-                self.terminal_emitted = true;
-                vec![CliAiEvent::Done {
-                    text: self.full_text.clone(),
-                    model: self.model.clone(),
-                    input_tokens: self.input_tokens,
-                    output_tokens: self.output_tokens,
-                }]
+                self.output.record_usage(value.get("usage"));
+                self.output.terminal_emitted = true;
+                vec![self.output.done_event()]
             }
             _ => Vec::new(),
         }
@@ -1520,7 +1505,7 @@ impl CodexStreamParser {
             }
             self.switch_item_if_needed(item_id);
             self.current_item_emitted.push_str(delta_text);
-            self.full_text.push_str(delta_text);
+            self.output.full_text.push_str(delta_text);
             return vec![CliAiEvent::TextDelta {
                 text: delta_text.to_string(),
             }];
@@ -1591,7 +1576,7 @@ impl CodexStreamParser {
         }
 
         self.current_item_emitted.push_str(&delta);
-        self.full_text.push_str(&delta);
+        self.output.full_text.push_str(&delta);
         vec![CliAiEvent::TextDelta { text: delta }]
     }
 }
@@ -1843,7 +1828,7 @@ mod tests {
                 output_tokens: Some(34),
             }]
         );
-        assert!(parser.terminal_emitted);
+        assert!(parser.output.terminal_emitted);
     }
 
     #[test]
@@ -1872,7 +1857,7 @@ mod tests {
         parser.parse_line(
             r#"{"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":42,"output_tokens":1}}}}"#,
         );
-        assert_eq!(parser.output_tokens, None);
+        assert_eq!(parser.output.output_tokens, None);
     }
 
     #[test]
@@ -1945,7 +1930,7 @@ mod tests {
                 message: "Authentication expired".to_string()
             }]
         );
-        assert!(parser.terminal_emitted);
+        assert!(parser.output.terminal_emitted);
 
         let mut parser_errors = ClaudeStreamParser::new(None);
         let err_events = parser_errors.parse_line(
@@ -2000,7 +1985,7 @@ mod tests {
                 output_tokens: Some(55),
             }]
         );
-        assert!(parser.terminal_emitted);
+        assert!(parser.output.terminal_emitted);
     }
 
     #[test]
@@ -2117,13 +2102,13 @@ mod tests {
                 message: "Rate limit hit".to_string()
             }]
         );
-        assert!(p1.terminal_emitted);
+        assert!(p1.output.terminal_emitted);
 
         // Top-level `error` is kept as a diagnostic and does not abort a subsequent retry.
         let mut p2 = CodexStreamParser::new(None);
         let err = p2.parse_line(r#"{"type":"error","message":"Transient reconnect"}"#);
         assert!(err.is_empty());
-        assert!(!p2.terminal_emitted);
+        assert!(!p2.output.terminal_emitted);
         assert_eq!(p2.last_error.as_deref(), Some("Transient reconnect"));
 
         let delta = p2.parse_line(
@@ -2145,7 +2130,7 @@ mod tests {
                 output_tokens: None,
             }]
         );
-        assert!(p2.terminal_emitted);
+        assert!(p2.output.terminal_emitted);
     }
 
     #[test]
@@ -2162,13 +2147,13 @@ mod tests {
         let runs = Mutex::new(HashMap::new());
         let first = Arc::new(ActiveRun::new());
         let second = Arc::new(ActiveRun::new());
-        lock_runs(&runs).insert("run-1".to_string(), Arc::clone(&second));
+        lock_recovering(&runs).insert("run-1".to_string(), Arc::clone(&second));
 
         remove_run_if_owned(&runs, "run-1", &first);
-        assert!(lock_runs(&runs).contains_key("run-1"));
+        assert!(lock_recovering(&runs).contains_key("run-1"));
 
         remove_run_if_owned(&runs, "run-1", &second);
-        assert!(!lock_runs(&runs).contains_key("run-1"));
+        assert!(!lock_recovering(&runs).contains_key("run-1"));
     }
 
     #[test]
