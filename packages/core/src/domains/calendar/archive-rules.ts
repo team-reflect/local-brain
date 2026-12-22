@@ -2,7 +2,7 @@ import { newId } from '../../db/id'
 import { localDateString } from '../../db/time'
 import { normalizeText } from '../../ingest/chunk'
 import type { CalendarAttendee, CalendarEvent } from '../../ipc/calendar'
-import { normalizeEmail, normalizeName, trimToNull } from '../../text/normalize'
+import { normalizeEmail, normalizeName, squish, trimToNull } from '../../text/normalize'
 import { addLocalDays, startOfLocalDay } from './date-range'
 import { isDeclinedByCurrentUser, type ResolvedCalendarPerson } from './events'
 import { cleanCalendarNotes, extractMeetingUrl, resolveDisplayLocation } from './notes'
@@ -297,6 +297,9 @@ export function matchesExistingCandidate(
     return normalizedEventTitle.length > 0 && normalizedEventTitle === candidate.normalizedTitle
   }
 
+  // A date-only row parses as UTC midnight, which is an arbitrary local time and
+  // can land on an unrelated meeting.
+  if (candidate.isAllDay) return false
   if (candidate.occurredAtMs === null) return false
   const startDiff = Math.abs(candidate.occurredAtMs - event.startsAt)
   if (startDiff > CROSS_SOURCE_MATCH_WINDOW_MS) return false
@@ -323,6 +326,11 @@ export function matchesExistingCandidate(
     if (candidate.nonSelfPersonIds.has(personId)) return true
   }
   return false
+}
+
+/** Identity of one meeting regardless of which calendar's copy it came from. */
+export function calendarCopyKey(title: string, startsAt: number, endsAt: number): string {
+  return `${squish(title).toLowerCase()}|${startsAt}|${endsAt}`
 }
 
 export function effectiveEventEndMs(event: CalendarEvent): number {

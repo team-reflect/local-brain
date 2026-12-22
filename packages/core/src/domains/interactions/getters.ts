@@ -1,4 +1,4 @@
-import type { Selectable } from 'kysely'
+import { sql, type RawBuilder, type Selectable } from 'kysely'
 import type {
   InteractionEventBookings,
   InteractionEventDetails,
@@ -8,6 +8,7 @@ import type {
   People,
 } from '@local-brain/db'
 import { db } from '../../db/client'
+import { julianDaySql } from '../../db/julian-day'
 import { DAY_MS, localDateString, nowIso } from '../../db/time'
 import { parseChannelFromMetadata, selectUpcomingCandidates } from './upcoming-events'
 
@@ -97,6 +98,13 @@ const MIN_UPCOMING_DAYS = 1
 const MAX_UPCOMING_DAYS = 365
 const UPCOMING_INTERACTION_KINDS = ['event', 'meeting'] as const
 
+const occurredDay = julianDaySql(sql.ref('interactions.occurred_at'))
+
+/** An instant comparison: stored timestamps may carry offsets, so text order is not time order. */
+function occurredRelativeTo(operator: '<=' | '>=', instant: string): RawBuilder<boolean> {
+  return sql<boolean>`${occurredDay} ${sql.raw(operator)} julianday(${instant})`
+}
+
 /** Interactions ordered by occurrence (newest first, or soonest first for `timeframe: 'upcoming'`). */
 export function listInteractions(options: ListInteractionsOptions = {}): Promise<Interaction[]> {
   let query = db.selectFrom('interactions').selectAll()
@@ -110,20 +118,20 @@ export function listInteractions(options: ListInteractionsOptions = {}): Promise
   const timeframe = options.timeframe ?? 'all'
   if (timeframe === 'past') {
     const cutoff = options.asOf ?? nowIso()
-    query = query.where('occurredAt', 'is not', null).where('occurredAt', '<=', cutoff)
+    query = query.where(occurredRelativeTo('<=', cutoff))
   } else if (timeframe === 'upcoming') {
     const cutoff = options.asOf ?? nowIso()
-    query = query.where('occurredAt', 'is not', null).where('occurredAt', '>=', cutoff)
+    query = query.where(occurredRelativeTo('>=', cutoff))
   }
 
   if (options.before !== undefined) {
-    query = query.where('occurredAt', 'is not', null).where('occurredAt', '<=', options.before)
+    query = query.where(occurredRelativeTo('<=', options.before))
   }
   if (options.after !== undefined) {
-    query = query.where('occurredAt', 'is not', null).where('occurredAt', '>=', options.after)
+    query = query.where(occurredRelativeTo('>=', options.after))
   }
 
-  query = query.orderBy('occurredAt', timeframe === 'upcoming' ? 'asc' : 'desc')
+  query = query.orderBy(occurredDay, timeframe === 'upcoming' ? 'asc' : 'desc')
   if (options.limit !== undefined) {
     query = query.limit(options.limit)
   }

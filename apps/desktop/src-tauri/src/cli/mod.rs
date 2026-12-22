@@ -14,6 +14,8 @@ use crate::blocking::run_blocking;
 use crate::error::AppResult;
 use install::{install_for, runtime_paths, status_for, uninstall_for};
 
+pub(crate) use shell_path::user_shell_path;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CliInstallState {

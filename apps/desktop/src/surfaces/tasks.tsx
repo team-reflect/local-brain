@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Plus } from 'lucide-react'
 import {
   isTaskStale,
-  localDateString,
   type Project,
   type Task,
   type TaskStatus,
@@ -12,6 +11,7 @@ import { Button } from '../components/button'
 import { EmptyState } from '../components/empty-state'
 import { useInspector } from '../components/inspector-sheet'
 import { Loading } from '../components/loading'
+import { useToday } from '../components/schedule-time-indicator'
 import { QueryError } from '../components/query-error'
 import {
   TaskCompletionFeedback,
@@ -41,6 +41,7 @@ import {
 import { isArchivedProject } from '../lib/project-status'
 import { errorMessage } from '../lib/utils'
 import type { TaskRouteView } from '../routing/route'
+import { useRouter } from '../routing/router'
 import {
   computeSnoozeDate,
   groupActiveTasks,
@@ -68,6 +69,7 @@ export function TasksSurface({ initialView }: { initialView?: TaskRouteView | un
 }
 
 function TasksSurfaceContent({ initialView }: { initialView?: TaskRouteView | undefined }): ReactNode {
+  const { replace } = useRouter()
   const [view, setView] = useState<TaskView>(initialView ?? 'active')
   const [projectFilter, setProjectFilter] = useState<string>(PROJECT_FILTER_ALL)
   const [createOpen, setCreateOpen] = useState(false)
@@ -78,7 +80,7 @@ function TasksSurfaceContent({ initialView }: { initialView?: TaskRouteView | un
   const clearAllCompleting = feedback?.clearAllCompleting
   const isExitingView = view === 'active' || view === 'waiting' || view === 'stale'
 
-  const today = localDateString()
+  const today = useToday()
   const tasks = useTasks()
   const projects = useProjects()
   const archive = useArchiveTask()
@@ -87,7 +89,7 @@ function TasksSurfaceContent({ initialView }: { initialView?: TaskRouteView | un
   const bulkCancelStale = useBulkArchiveStaleTasks()
 
   useEffect(() => {
-    if (initialView) setView(initialView)
+    setView(initialView ?? 'active')
   }, [initialView])
 
   useEffect(() => {
@@ -164,6 +166,8 @@ function TasksSurfaceContent({ initialView }: { initialView?: TaskRouteView | un
   const handleViewChange = (nextView: TaskView): void => {
     clearAllCompleting?.()
     setView(nextView)
+    // Keep the route on the selected tab, so links to another view always navigate.
+    replace(nextView === 'active' ? { kind: 'tasks' } : { kind: 'tasks', view: nextView })
   }
 
   const handleConfirmCancelStale = (onSuccess: () => void): void => {

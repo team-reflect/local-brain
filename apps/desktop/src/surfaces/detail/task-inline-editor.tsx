@@ -5,6 +5,7 @@ import { InlineEditableTextarea } from '../../components/inline-edit-textarea'
 import { TaskCompletionControl } from '../../components/task-completion-control'
 import { COMPLETION_EXIT_LINGER_MS } from '../../components/task-completion-feedback'
 import { Input } from '../../components/ui/input'
+import { localCalendarDay } from '../../lib/date-format'
 import { useProjects, type TaskWithIdentity } from '../../lib/queries'
 import { isTerminalTaskStatus } from '../../lib/task-utils'
 import { cn } from '../../lib/utils'
@@ -61,7 +62,7 @@ export function TaskInlineEditor({ task }: { task: TaskWithIdentity }): ReactNod
       status,
       completedAt:
         status === 'done'
-          ? form.completedAt || task.completedAt?.slice(0, 10) || todayDate()
+          ? form.completedAt || localCalendarDay(task.completedAt) || todayDate()
           : '',
     })
   }

@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import type { CliAiDetection } from '@local-brain/core'
+import { useState } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { useQueryClient } from '@tanstack/react-query'
+import type { BrainInfo, CliAiDetection } from '@local-brain/core'
 import { InspectorSheetProvider } from '../components/inspector-sheet'
 import { TodaySurface } from './today'
+import { queryKeys } from '../lib/queries/keys'
 import { useRouter } from '../routing/router'
 import { SIGNED_IN_CLI, cliAiDetection } from '../test/fixtures'
+import { rawTaskRow } from '../test/task-completion-fixtures'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
 
 const aiMocks = vi.hoisted(() => ({
@@ -277,6 +281,123 @@ describe('TodaySurface daily brief', () => {
 
     expect(await screen.findByRole('button', { name: 'Configure AI' })).not.toBeNull()
     expect(aiMocks.generateTodayDailyBrief).not.toHaveBeenCalled()
+  })
+})
+
+function brainInfo(rootPath: string): BrainInfo {
+  return {
+    rootPath,
+    databasePath: `${rootPath}/brain.sqlite`,
+    assetsPath: `${rootPath}/assets`,
+    name: 'Brain',
+    color: 'indigo',
+    createdMs: 1,
+    lastOpenedMs: 2,
+    isActive: true,
+    schemaVersion: 1,
+  }
+}
+
+function VisitToday() {
+  const queryClient = useQueryClient()
+  const [visible, setVisible] = useState(true)
+  return (
+    <>
+      <button onClick={() => setVisible(!visible)}>Toggle Today</button>
+      <button
+        onClick={() => queryClient.setQueryData(queryKeys.activeBrain(), brainInfo('/brains/second'))}
+      >
+        Switch brain
+      </button>
+      {visible ? <TodaySurface /> : null}
+    </>
+  )
+}
+
+describe('automatic daily brief generation', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    installFakeBridge({
+      respond: (command) => {
+        if (command === 'cli_ai_detect') return makeDetection(true)
+        if (command === 'active_brain') return brainInfo('/brains/first')
+        return undefined
+      },
+    })
+  })
+
+  async function revisitToday(): Promise<void> {
+    fireEvent.click(screen.getByText('Toggle Today'))
+    expect(screen.queryByLabelText('Daily brief')).toBeNull()
+    fireEvent.click(screen.getByText('Toggle Today'))
+    await screen.findByLabelText('Daily brief')
+  }
+
+  it('shows the running generation after leaving and returning instead of starting another', async () => {
+    aiMocks.generateTodayDailyBrief.mockImplementation(() => new Promise(() => {}))
+    renderWithProviders(<VisitToday />)
+    await waitFor(() => expect(aiMocks.generateTodayDailyBrief).toHaveBeenCalledTimes(1))
+
+    await revisitToday()
+    expect(await screen.findByRole('status', { name: 'Generating daily brief' })).toBeDefined()
+    expect(aiMocks.generateTodayDailyBrief).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not retry a failed automatic run on the next visit, but a manual one works', async () => {
+    aiMocks.generateTodayDailyBrief.mockRejectedValue(new Error('Usage limit reached'))
+    renderWithProviders(<VisitToday />)
+    expect(await screen.findByText('Usage limit reached')).toBeDefined()
+
+    await revisitToday()
+    const generate = await screen.findByRole('button', { name: 'Generate' })
+    await waitFor(() => expect(generate).toHaveProperty('disabled', false))
+    expect(screen.getByText('Usage limit reached')).toBeDefined()
+    expect(aiMocks.generateTodayDailyBrief).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(generate)
+    await waitFor(() => expect(aiMocks.generateTodayDailyBrief).toHaveBeenCalledTimes(2))
+  })
+
+  it('starts again after a brain switch abandoned the automatic run', async () => {
+    aiMocks.generateTodayDailyBrief.mockRejectedValueOnce({
+      kind: 'stale',
+      message: 'The active brain changed.',
+    })
+    renderWithProviders(<VisitToday />)
+    await waitFor(() => expect(aiMocks.generateTodayDailyBrief).toHaveBeenCalledTimes(2))
+  })
+
+  it('generates once for each brain', async () => {
+    aiMocks.generateTodayDailyBrief.mockImplementation(() => new Promise(() => {}))
+    renderWithProviders(<VisitToday />)
+    await waitFor(() => expect(aiMocks.generateTodayDailyBrief).toHaveBeenCalledTimes(1))
+
+    fireEvent.click(screen.getByText('Switch brain'))
+    await waitFor(() => expect(aiMocks.generateTodayDailyBrief).toHaveBeenCalledTimes(2))
+  })
+})
+
+describe('Today across midnight', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('moves the header and due dates to the new day while the window stays open', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date(2026, 11, 22, 23, 58, 30) })
+    installFakeBridge({
+      query: (sql) =>
+        sql.includes('from "tasks"')
+          ? [{ ...rawTaskRow({ due_at: '2026-12-22', title: 'Due the 22nd' }), project_name: null }]
+          : [],
+    })
+    renderWithProviders(<TodaySurface />)
+    const row = await screen.findByText('Due the 22nd')
+    const dayTile = document.querySelector('.lb-day-tile')
+    expect(dayTile?.textContent).toContain('22')
+    expect(screen.queryByText('Overdue')).toBeNull()
+
+    await act(() => vi.advanceTimersByTimeAsync(2 * 60_000))
+    expect(dayTile?.textContent).toContain('23')
+    expect(row.isConnected).toBe(true)
+    expect(screen.getByText('Overdue')).toBeDefined()
   })
 })
 

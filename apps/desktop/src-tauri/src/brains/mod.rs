@@ -25,7 +25,7 @@ use state::{create_brain_impl, edit_metadata, forget_brain_impl, open_brain_impl
 use types::{require_color, BrainMetadataEdit};
 
 pub use state::BrainState;
-pub(crate) use state::{list_brain_infos, open_root_for_brain};
+pub(crate) use state::{list_brain_infos, open_startup_brain};
 pub(crate) use types::now_ms;
 pub use types::BrainInfo;
 
@@ -51,8 +51,8 @@ pub async fn active_brain(
     run_blocking("active brain", move || brains.active_info(&db)).await
 }
 
-/// Open or bootstrap a brain root directory and make it active. Errors leave
-/// the current brain untouched.
+/// Open an existing folder as a brain and make it active; an empty folder starts
+/// a new brain. Errors leave the current brain untouched.
 #[tauri::command]
 pub async fn open_brain(
     db: State<'_, DbState>,

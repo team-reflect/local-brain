@@ -17,5 +17,7 @@ export interface SearchOptions {
   limit?: number
   /** Restrict to a subset of record kinds. */
   kinds?: readonly RecordKind[]
+  /** Restrict interactions to these kinds (e.g. `email`), ignoring case. */
+  interactionKinds?: readonly string[]
   now?: Date
 }

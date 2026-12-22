@@ -22,13 +22,26 @@ use install::{install_and_sync_locked, uninstall_for};
 
 pub use catalog::SkillStatus;
 pub(crate) use catalog::{runtime_paths, SkillPaths};
-pub(crate) use manifest::{sync_brain_manifest, sync_brain_manifest_from_infos};
+pub(crate) use manifest::sync_brain_manifest;
 
 /// Serializes all skill file mutations and `brains.json` manifest syncs so
 /// concurrent switches, renames, installs, and uninstalls never race.
 ///
 /// Never acquire `DbState` or `BrainState` locks while holding `SKILL_LOCK`.
 static SKILL_LOCK: Mutex<()> = Mutex::new(());
+
+/// Held from reading the brain list until `brains.json` is written, so an older
+/// list can never be written last.
+///
+/// Outermost lock: take it before `DbState`, `BrainState`, or `SKILL_LOCK`,
+/// never while holding one of them.
+static MANIFEST_LOCK: Mutex<()> = Mutex::new(());
+
+pub(super) fn lock_manifest() -> AppResult<MutexGuard<'static, ()>> {
+    MANIFEST_LOCK
+        .lock()
+        .map_err(|_| AppError::io("the brain manifest lock was poisoned by an earlier panic"))
+}
 
 pub(super) fn lock_skill_io() -> AppResult<MutexGuard<'static, ()>> {
     SKILL_LOCK
@@ -55,6 +68,7 @@ pub async fn skill_install(
     run_blocking("skill install", move || {
         // Query the brain catalogue before acquiring SKILL_LOCK so skill IO
         // never nests with DB/registry locks.
+        let _manifest = lock_manifest()?;
         let infos = brains::list_brain_infos(&db, &brains)?;
         let paths = runtime_paths();
         let _guard = lock_skill_io()?;
@@ -92,7 +106,7 @@ mod tests {
         install_and_sync_locked, install_for, restore_file_snapshot, snapshot_install_files,
         uninstall_for,
     };
-    use super::manifest::sync_brain_manifest_from_infos;
+    use super::manifest::{sync_brain_manifest_from_infos, sync_listed_brain_manifest};
     use super::runtime_paths;
     use crate::brains::BrainInfo;
 
@@ -780,5 +794,44 @@ mod tests {
         fs::write(install_target(&paths, brain_skill()), BRAIN_SKILL_SOURCE).unwrap();
 
         assert!(uninstall_for(&paths).is_err());
+    }
+
+    /// `brain mcp` and the brain skill follow the active entry in `brains.json`.
+    #[test]
+    fn overlapping_manifest_syncs_never_write_the_older_list_last() {
+        let temp = TempDir::new().unwrap();
+        let paths = paths_for(temp.path());
+        install_for(&paths).unwrap();
+        let infos = |home_active: bool| {
+            vec![
+                brain_info(&temp.path().join("Home"), "Home", home_active),
+                brain_info(&temp.path().join("Work"), "Work", !home_active),
+            ]
+        };
+
+        std::thread::scope(|scope| {
+            let (done, second_finished) = std::sync::mpsc::channel();
+            sync_listed_brain_manifest(&paths, || {
+                // The user switches brains after this sync read the list. Give
+                // that switch's own sync every chance to overtake this one.
+                let paths = &paths;
+                scope.spawn(move || {
+                    sync_listed_brain_manifest(paths, || Ok(infos(false))).unwrap();
+                    let _ = done.send(());
+                });
+                let _ = second_finished.recv_timeout(std::time::Duration::from_millis(200));
+                Ok(infos(true))
+            })
+            .unwrap();
+        });
+
+        let manifest = read_brains_manifest(&brain_manifest_target(&paths, brain_skill())).unwrap();
+        let active: Vec<_> = manifest
+            .brains
+            .iter()
+            .filter(|brain| brain.is_active)
+            .map(|brain| brain.name.as_str())
+            .collect();
+        assert_eq!(active, ["Work"]);
     }
 }

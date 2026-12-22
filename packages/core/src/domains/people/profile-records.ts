@@ -5,6 +5,7 @@ import type { DatabaseIdentity } from '../../db/identity'
 import { nowIso } from '../../db/time'
 import { contentChunkProjection } from '../../ingest/content-projection'
 import { PERSON_PROFILE_COLUMNS, personProfileText } from '../../ingest/entity-profile'
+import { planNewPersonHandles } from './handles'
 import {
   validateNewPerson,
   validatePersonPatch,
@@ -26,8 +27,8 @@ export function changesPersonProfile(patch: PersonPatch): boolean {
 }
 
 /**
- * Validate a new person and compile the insert + profile `content_chunks`
- * statements for inclusion in an atomic `batch(...)`.
+ * Validate a new person and compile the insert, its primary email/phone handle
+ * rows, and profile `content_chunks` statements for inclusion in an atomic `batch(...)`.
  */
 export async function planPersonInsert(
   input: NewPerson,
@@ -44,6 +45,7 @@ export async function planPersonInsert(
     clean,
     statements: [
       db.insertInto('people').values({ ...clean, id }),
+      ...(await planNewPersonHandles(id, clean, identity)),
       ...projection.statements,
     ],
   }
@@ -53,7 +55,8 @@ export async function planPersonInsert(
  * Validate a person patch and compile the update + profile `content_chunks`
  * statements for inclusion in an atomic `batch(...)`. Returns `null` if a
  * profile patch targets a person that does not exist in `identity`; other
- * patches are planned without reading the row.
+ * patches are planned without reading the row. Handle rows are the caller's to
+ * sync: the self profile and a primary-handle patch follow different rules.
  */
 export async function planPersonUpdate(
   id: string,

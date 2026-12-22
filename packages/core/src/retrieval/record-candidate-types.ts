@@ -45,6 +45,9 @@ export interface RecordCandidateSearchOptions {
   after?: string
   /** Inclusive upper bound on the record's canonical ISO 8601 date. */
   before?: string
+  /** Local days `after`/`before` were expanded from; matched against date-only values. */
+  afterDay?: string
+  beforeDay?: string
   /** Relevance by default, or explicit chronological ordering. */
   sort?: SortMode
   /** Every typed ref must be related to a candidate (AND semantics). */

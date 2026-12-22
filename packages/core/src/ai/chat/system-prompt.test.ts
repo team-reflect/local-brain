@@ -135,4 +135,33 @@ describe('buildChatSystemPrompt', () => {
       prompt.indexOf('Lead with open commitments.'),
     )
   })
+
+  it('never cuts an emoji in half when shortening brain values', () => {
+    const prompt = buildChatSystemPrompt({
+      today: '2026-06-19',
+      overview: makeOverview({
+        self: {
+          recordId: 'person-self',
+          name: 'Alex Example',
+          preferredName: 'Alex',
+          headline: `${'a'.repeat(158)}😀 and more`,
+        },
+      }),
+    })
+
+    expect(prompt).toContain(`${'a'.repeat(158)}…`)
+    expect(JSON.stringify(prompt)).not.toMatch(/\\ud83d/i)
+  })
+
+  it('names the time zone that date filters and UTC timestamps relate to', () => {
+    const prompt = buildChatSystemPrompt({
+      today: '2026-06-19',
+      timeZone: 'America/Los_Angeles',
+      overview: null,
+    })
+    expect(prompt).toContain('America/Los_Angeles')
+
+    const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+    expect(buildChatSystemPrompt({ today: '2026-06-19', overview: null })).toContain(deviceZone)
+  })
 })

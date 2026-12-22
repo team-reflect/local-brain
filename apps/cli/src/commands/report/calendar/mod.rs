@@ -6,6 +6,7 @@
 mod db;
 mod dedupe;
 mod live;
+mod range;
 mod settings;
 #[cfg(test)]
 mod tests;
@@ -14,12 +15,11 @@ use brain_calendar::CalendarAuthorizationStatus;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
-use super::soon_cutoff;
-use crate::commands::{inclusive_upper_bound, today};
 use crate::error::CliError;
 use crate::output::print_json;
 
-use live::{fetch_live_events, local_soon_cutoff, local_today};
+use live::fetch_live_events;
+use range::resolve_calendar_range;
 pub use settings::read_calendar_settings;
 
 /// Source selector for `brain calendar` and `brain_calendar` MCP.
@@ -81,20 +81,11 @@ pub(super) fn upcoming_events(
     limit: i64,
 ) -> Result<(Vec<Value>, &'static str), CliError> {
     let settings = read_calendar_settings(conn);
+    let range = resolve_calendar_range(conn, None, None)?;
     if settings.enabled
         && brain_calendar::authorization_status() == CalendarAuthorizationStatus::FullAccess
     {
-        let after = local_today(conn)?;
-        let before = local_soon_cutoff(conn, 14)?;
-        match fetch_live_events(
-            conn,
-            &settings,
-            &after,
-            &before,
-            None,
-            limit.max(0) as usize,
-            true,
-        ) {
+        match fetch_live_events(conn, &settings, &range, None, limit.max(0) as usize, true) {
             Ok(events) => return Ok((events, "eventkit")),
             Err(err) => {
                 warn_live_fallback(&err);
@@ -102,7 +93,7 @@ pub(super) fn upcoming_events(
         }
     }
 
-    Ok((db::upcoming_events(conn, limit)?, "database"))
+    Ok((db::upcoming_events(conn, &range, limit)?, "database"))
 }
 
 /// Build the payload for `brain calendar calendars` / `brain calendar --list-calendars`.
@@ -172,6 +163,7 @@ pub fn list_calendars(conn: &Connection, json_output: bool) -> Result<(), CliErr
 pub fn calendar_value(conn: &Connection, args: CalendarArgs<'_>) -> Result<Value, CliError> {
     let limit = if args.limit == 0 { 30 } else { args.limit };
     let query = args.query.map(str::trim).filter(|s| !s.is_empty());
+    let range = resolve_calendar_range(conn, args.after, args.before)?;
 
     let settings = read_calendar_settings(conn);
     let auth_status = brain_calendar::authorization_status();
@@ -191,31 +183,12 @@ pub fn calendar_value(conn: &Connection, args: CalendarArgs<'_>) -> Result<Value
         }
     };
 
-    let explicit_after = args.after.map(str::trim).filter(|s| !s.is_empty());
-    let explicit_before = args.before.map(str::trim).filter(|s| !s.is_empty());
-
     if use_live {
-        let live_after = match explicit_after {
-            Some(v) => v.to_string(),
-            None => local_today(conn)?,
-        };
-        let live_before = match explicit_before {
-            Some(v) => v.to_string(),
-            None => local_soon_cutoff(conn, 14)?,
-        };
-        match fetch_live_events(
-            conn,
-            &settings,
-            &live_after,
-            &live_before,
-            query,
-            limit,
-            false,
-        ) {
+        match fetch_live_events(conn, &settings, &range, query, limit, false) {
             Ok(events) => {
                 return Ok(json!({
-                    "after": live_after,
-                    "before": live_before,
+                    "after": range.after,
+                    "before": range.before,
                     "query": query,
                     "calendarSource": "eventkit",
                     "count": events.len(),
@@ -229,18 +202,10 @@ pub fn calendar_value(conn: &Connection, args: CalendarArgs<'_>) -> Result<Value
         }
     }
 
-    let after = match explicit_after {
-        Some(v) => v.to_string(),
-        None => today(conn)?,
-    };
-    let before = match explicit_before {
-        Some(v) => v.to_string(),
-        None => soon_cutoff(conn, 14)?,
-    };
-    let events = db::calendar_events(conn, &after, inclusive_upper_bound(&before), query, limit)?;
+    let events = db::calendar_events(conn, &range, query, limit)?;
     Ok(json!({
-        "after": after,
-        "before": before,
+        "after": range.after,
+        "before": range.before,
         "query": query,
         "calendarSource": "database",
         "count": events.len(),

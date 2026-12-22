@@ -4,8 +4,9 @@
 use rusqlite::{params, Connection};
 
 use super::identity::{
-    external_kind, find_duplicate, find_external_identity, insert_external_identity,
-    insert_record_provenance, source_id, ExternalIdentityWrite, RecordProvenanceWrite,
+    external_kind, find_duplicate, find_external_identity, find_unclaimed_duplicate,
+    has_external_key, insert_external_identity, insert_record_provenance, source_id,
+    ExternalIdentityWrite, RecordProvenanceWrite,
 };
 use super::links::{chunk_count, insert_chunks, insert_links, replace_chunks};
 use super::report_record;
@@ -49,23 +50,31 @@ pub fn add_document(
         ));
     }
     let hash = content_hash(&body);
-    let source_id = source_id(conn, args.source_slug)?;
+    let tx = conn.transaction()?;
+    let source_id = source_id(&tx, args.source_slug)?;
     let identity_kind = external_kind(args.external_kind);
     let existing_by_external = find_external_identity(
-        conn,
+        &tx,
         "document",
         source_id.as_deref(),
         &identity_kind,
         args.external_id,
     )?;
-    let existing_by_hash = find_duplicate(conn, "documents", &hash)?;
+    // Every title-only document hashes the same empty body, so that hash
+    // identifies nothing.
+    let existing_by_hash = if body.is_empty() {
+        None
+    } else if has_external_key(source_id.as_deref(), args.external_id) {
+        find_unclaimed_duplicate(&tx, "document", &hash)?
+    } else {
+        find_duplicate(&tx, "documents", &hash)?
+    };
     let matched_by_external = existing_by_external.is_some();
     let existing = existing_by_external
         .as_deref()
         .or(existing_by_hash.as_deref());
     if let Some(existing) = existing {
         if !args.allow_duplicate {
-            let tx = conn.transaction()?;
             let chunk_count = if matched_by_external && !body.is_empty() {
                 tx.execute(
                     "UPDATE documents
@@ -100,6 +109,7 @@ pub fn add_document(
                     kind: &identity_kind,
                     external_id: args.external_id,
                     url: args.original_url,
+                    matched_existing: true,
                     force_duplicate: false,
                 },
             )?;
@@ -123,7 +133,6 @@ pub fn add_document(
         Some(body.as_str())
     };
     let id = new_id();
-    let tx = conn.transaction()?;
     tx.execute(
         "INSERT INTO documents
            (id, title, kind, body_text, original_path, original_url, content_hash)
@@ -149,6 +158,7 @@ pub fn add_document(
             kind: &identity_kind,
             external_id: args.external_id,
             url: args.original_url,
+            matched_existing: false,
             force_duplicate,
         },
     )?;

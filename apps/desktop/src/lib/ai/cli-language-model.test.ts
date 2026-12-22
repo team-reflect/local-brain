@@ -191,7 +191,65 @@ describe('createToolCallStreamParser', () => {
   })
 })
 
+describe('tool calls after inline code', () => {
+  const toolCall = '<tool_call>{"name":"search_records","arguments":{"query":"Ana"}}</tool_call>'
+
+  function parseEverySplit(text: string): Array<{ visible: string; toolCalls: number }> {
+    return Array.from({ length: text.length }, (_, split) => {
+      let visible = ''
+      let toolCalls = 0
+      const parser = createToolCallStreamParser({
+        allowedToolNames: new Set(['search_records']),
+        onEvent: (event) => {
+          if (event.type === 'text') visible += event.delta
+          else toolCalls += 1
+        },
+      })
+      parser.push(text.slice(0, split))
+      parser.push(text.slice(split))
+      parser.flush()
+      return { visible, toolCalls }
+    })
+  }
+
+  it.each(['\n\n', '\r\n\r\n', '\n \t\n'])(
+    'runs a tool call after an unmatched backtick and a blank line (%j)',
+    (blankLine) => {
+      const prose = `a stray \` in it.${blankLine}`
+      for (const result of parseEverySplit(`${prose}${toolCall}`)) {
+        expect(result).toEqual({ visible: prose, toolCalls: 1 })
+      }
+    },
+  )
+
+  it.each([
+    ['inline code over a soft line break', `like \`this\r\n${toolCall}\` here`],
+    ['a fence nested in a list', `- Example:\n\n    \`\`\`\n    a\n\n    ${toolCall}\n    \`\`\``],
+  ])('still ignores a tool call inside %s', (_name, text) => {
+    for (const result of parseEverySplit(text)) {
+      expect(result).toEqual({ visible: text, toolCalls: 0 })
+    }
+  })
+})
+
 describe('serializeCliPrompt & normalizeStructuredJsonOutput', () => {
+  it('says that an attached image cannot be seen', () => {
+    const { prompt } = serializeCliPrompt([
+      {
+        role: 'user',
+        content: [
+          { type: 'file', mediaType: 'image/png', filename: 'shot.png', data: 'AAAA' },
+          { type: 'text', text: 'What is this?' },
+        ],
+      },
+    ])
+
+    expect(prompt).toContain('attached an image named "shot.png"')
+    expect(prompt).toContain('not visible to you')
+    expect(prompt).toContain('What is this?')
+    expect(prompt).not.toContain('AAAA')
+  })
+
   it('extracts system messages and preserves multi-turn tool call and result history', () => {
     const serialized = serializeCliPrompt([
       { role: 'system', content: 'You are Local Brain.' },

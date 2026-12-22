@@ -351,6 +351,26 @@ describe('Plan 06 agent report endpoints', () => {
     expect(plan[0].title).toBe('Overdue thing')
   })
 
+  it('puts work scheduled for today in Today unless it is already overdue', async () => {
+    const now = new Date(2026, 5, 17, 12)
+    await createTask({ title: 'Due later', scheduledFor: '2026-06-17', dueAt: '2026-07-07' })
+    await createTask({ title: 'Due soon', scheduledFor: '2026-06-17', dueAt: '2026-06-20' })
+    await createTask({ title: 'Slipped', scheduledFor: '2026-06-15', dueAt: '2026-06-20' })
+    await createTask({ title: 'Overdue', scheduledFor: '2026-06-17', dueAt: '2026-06-16' })
+    await createTask({ title: 'Soon', scheduledFor: '2026-06-18', dueAt: '2026-06-20' })
+
+    const buckets = Object.fromEntries(
+      (await planDay({ now })).map((task) => [task.title, task.bucket]),
+    )
+    expect(buckets).toEqual({
+      'Due later': 'today',
+      'Due soon': 'today',
+      Slipped: 'today',
+      Overdue: 'overdue',
+      Soon: 'soon',
+    })
+  })
+
   it('includes imported email context beyond the email title', async () => {
     const existingSource = await db
       .selectFrom('sources')

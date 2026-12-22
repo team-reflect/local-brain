@@ -246,6 +246,7 @@ describe('PersonConnectionsSection', () => {
         kind: 'close_friend',
         strength: 5,
         notes: 'Collaborated on proofs',
+        endedOn: null,
       })
     })
   })
@@ -311,5 +312,23 @@ describe('PersonConnectionsSection', () => {
     await waitFor(() =>
       expect(screen.queryByRole('form', { name: 'Add connection' })).toBeNull(),
     )
+  })
+
+  it('leaves blank strength and notes out so re-adding a pair cannot erase them', async () => {
+    renderWithProviders(
+      <PersonConnectionsSection personId="p1" personName="Ada Lovelace" onOpenPerson={vi.fn()} />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Add connection' }))
+    fireEvent.change(screen.getByLabelText('Person'), { target: { value: 'p2' } })
+    fireEvent.change(screen.getByLabelText('Connection notes'), { target: { value: '   ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(upsertMutateAsync).toHaveBeenCalledOnce())
+    expect(upsertMutateAsync.mock.calls[0]?.[0]).toStrictEqual({
+      fromPersonId: 'p1',
+      toPersonId: 'p2',
+      kind: 'friend',
+      endedOn: null,
+    })
   })
 })

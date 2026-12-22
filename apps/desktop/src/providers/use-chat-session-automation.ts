@@ -8,6 +8,7 @@ import type {
   ChatSurfaceRouterBridge,
   PendingAskState,
   ProviderSetupState,
+  ThreadResetOptions,
 } from './chat-session-types'
 import { clearPendingAskQuery, readPendingAskQuery } from './pending-ask-query'
 
@@ -47,7 +48,7 @@ export interface ChatSessionAutomationParams {
   routerBridgeRef: { current: ChatSurfaceRouterBridge | null }
   setActiveConversationId: (next: string | undefined) => void
   setHydratedConversationId: (next: string | null) => void
-  resetThreadForNewChat: (options: { clearComposer: boolean }) => void
+  resetThreadForNewChat: (options: ThreadResetOptions) => void
   submitText: (rawText: string) => Promise<void>
 }
 
@@ -86,13 +87,13 @@ export function useChatSessionAutomation(params: ChatSessionAutomationParams): v
       const detail = (event as CustomEvent<unknown>).detail
       const nextQuery = typeof detail === 'string' ? detail.trim() : ''
       if (!nextQuery) return
-      clearPendingAskQuery()
+      clearPendingAskQuery(routerBridgeRef.current)
       autoResumeHandledRef.current = true
       setPendingAsk({ query: nextQuery, freshThreadReady: false })
     }
     window.addEventListener(ASK_QUERY_EVENT, onAskQuery)
     return () => window.removeEventListener(ASK_QUERY_EVENT, onAskQuery)
-  }, [autoResumeHandledRef, setPendingAsk, surfaceMountCount])
+  }, [autoResumeHandledRef, routerBridgeRef, setPendingAsk, surfaceMountCount])
 
   useEffect(() => {
     if (surfaceMountCount === 0 || autoResumeHandledRef.current) return
@@ -120,7 +121,7 @@ export function useChatSessionAutomation(params: ChatSessionAutomationParams): v
       sessionCounterRef.current += 1
       setActiveConversationId(latest.id)
       setHydratedConversationId(null)
-      routerBridgeRef.current?.navigate({ kind: 'chat', conversationId: latest.id })
+      routerBridgeRef.current?.replace({ kind: 'chat', conversationId: latest.id })
     }
   }, [
     activeConversationId,
@@ -144,7 +145,7 @@ export function useChatSessionAutomation(params: ChatSessionAutomationParams): v
   useEffect(() => {
     if (surfaceMountCount === 0 || !pendingAsk) return
     if (providerSetupState === 'missing' || providerSetupState === 'error') {
-      clearPendingAskQuery()
+      clearPendingAskQuery(routerBridgeRef.current)
       setPendingAsk(null)
       return
     }
@@ -152,7 +153,7 @@ export function useChatSessionAutomation(params: ChatSessionAutomationParams): v
 
     if (!pendingAsk.freshThreadReady) {
       if (matchesOpeningTextOnlyQuestion(messagesRef.current, pendingAsk.query)) {
-        clearPendingAskQuery()
+        clearPendingAskQuery(routerBridgeRef.current)
         setPendingAsk(null)
         const bridge = routerBridgeRef.current
         if (
@@ -161,7 +162,7 @@ export function useChatSessionAutomation(params: ChatSessionAutomationParams): v
           bridge.route.kind === 'chat' &&
           bridge.route.conversationId !== activeConversationIdRef.current
         ) {
-          bridge.navigate({ kind: 'chat', conversationId: activeConversationIdRef.current })
+          bridge.replace({ kind: 'chat', conversationId: activeConversationIdRef.current })
         }
         return
       }
@@ -175,7 +176,7 @@ export function useChatSessionAutomation(params: ChatSessionAutomationParams): v
 
     if (composerPending) return
     const queryToSend = pendingAsk.query
-    clearPendingAskQuery()
+    clearPendingAskQuery(routerBridgeRef.current)
     setPendingAsk(null)
     void submitText(queryToSend)
   }, [

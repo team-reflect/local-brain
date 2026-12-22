@@ -8,8 +8,8 @@ use super::identity::source_id;
 use super::links::resolve_evidence_chunk_id;
 use super::person::require_self_person_id;
 use super::text::normalize_optional;
-use crate::commands::parse_evidence_ref;
 use crate::commands::record_ref::parse_record_ref;
+use crate::commands::{escape_like_chars, parse_evidence_ref};
 use crate::error::CliError;
 use crate::id::new_id;
 use crate::output::print_json;
@@ -221,11 +221,13 @@ pub(crate) fn resolve_active_person_id(conn: &Connection, raw: &str) -> Result<S
         "SELECT id, full_name
          FROM people
          WHERE archived_at IS NULL
-           AND (lower(full_name) LIKE ?1 OR lower(COALESCE(preferred_name, '')) LIKE ?1)
+           AND (lower(full_name) LIKE ?1 ESCAPE '\\'
+                OR lower(COALESCE(preferred_name, '')) LIKE ?1 ESCAPE '\\')
          ORDER BY full_name ASC, id ASC
          LIMIT 5",
     )?;
-    for pattern in [format!("{lower}%"), format!("%{lower}%")] {
+    let escaped = escape_like_chars(&lower);
+    for pattern in [format!("{escaped}%"), format!("%{escaped}%")] {
         let matches: Vec<(String, String)> = like_stmt
             .query_map(params![pattern], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<Vec<_>, _>>()?;
@@ -1175,7 +1177,6 @@ mod tests {
         assert_eq!(updated["toPersonId"], bob);
     }
 
-    /// `%` and `_` in a name act as LIKE wildcards here, unlike in `brain show`.
     #[test]
     fn person_references_fall_back_to_prefix_then_substring_and_reject_ambiguity() {
         let conn = brain_schema::open_in_memory().unwrap();
@@ -1186,7 +1187,12 @@ mod tests {
         assert_eq!(resolve("person:p-02-bob").unwrap(), bob);
         assert_eq!(resolve("ali").unwrap(), alice, "prefix");
         assert_eq!(resolve("chen").unwrap(), alice, "substring");
-        assert_eq!(resolve("b_b").unwrap(), bob, "underscore wildcard");
+        for literal in ["b_b", "%", "_"] {
+            assert!(
+                matches!(resolve(literal), Err(CliError::NotFound(_))),
+                "{literal} is not a wildcard"
+            );
+        }
         assert_eq!(
             resolve("al").unwrap_err().to_string(),
             "ambiguous person reference 'al' matched multiple people: \

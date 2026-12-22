@@ -6,12 +6,15 @@
 //! `--json` for stable camelCase machine output, and typed exit codes (see
 //! `error::CliError`).
 
+// First, because its `println!` applies to the modules after it.
+#[macro_use]
+mod output;
+
 mod cli;
 mod commands;
 mod db;
 mod error;
 mod id;
-mod output;
 mod text;
 
 use std::process::ExitCode;

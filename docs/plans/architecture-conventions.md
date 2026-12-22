@@ -270,7 +270,7 @@ drain it later. Do not introduce a local HTTP server unless a native inbox canno
 
 - FTS5 is the first search path.
 - Embeddings are additive and should degrade cleanly to lexical search.
-- App writes maintain `content_chunks` for documents, interactions, memories, and
+- App writes maintain `content_chunks` for documents, interactions, memories, tasks, and
   profile-bearing person/organization updates in the source transaction. CLI import/
   enrichment also maintains chunks for its supported entity projections (including
   organization profiles, transcripts, AI notes, and facts).

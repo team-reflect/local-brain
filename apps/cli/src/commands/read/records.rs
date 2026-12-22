@@ -110,17 +110,12 @@ fn record_header(
     record_type: &str,
     record_id: &str,
 ) -> Result<Option<RecordHeader>, CliError> {
+    // Driven by the ref, not by its chunks: a record without text (most people,
+    // for example) still exists.
     let sql = format!(
-        "WITH selected_chunk AS (
-           SELECT *
-           FROM content_chunks
-           WHERE record_type = ?1 AND record_id = ?2
-           ORDER BY chunk_index ASC
-           LIMIT 1
-         )
-         SELECT {CHUNK_RECORD_TITLE} AS title,
+        "SELECT {CHUNK_RECORD_TITLE} AS title,
                 {CHUNK_RECORD_DATE} AS record_date
-         FROM selected_chunk cc
+         FROM (SELECT ?1 AS record_type, ?2 AS record_id) cc
          {CHUNK_RECORD_JOINS}
          WHERE {CHUNK_VISIBILITY_FILTER}
          LIMIT 1"
@@ -147,12 +142,15 @@ fn record_chunks(
         params![record_type, record_id],
         |row| row.get::<_, i64>(0),
     )? as usize;
-    let rows = if chunk_ids.is_empty() {
-        chunks_by_record(conn, record_type, record_id)?
-    } else {
-        chunks_around_ids(conn, record_type, record_id, chunk_ids)?
-    };
-    let (chunks, truncated_by_budget) = fit_chunks(rows, max_chars);
+    let mut rows = chunks_around_ids(conn, record_type, record_id, chunk_ids)?;
+    // The ids may all belong to another record in the same request.
+    if rows.is_empty() {
+        rows = chunks_by_record(conn, record_type, record_id)?;
+    }
+    // Spend the budget on the cited chunks before their neighbours.
+    rows.sort_by_key(|(id, index, _)| (!chunk_ids.contains(&id.as_str()), *index));
+    let (mut chunks, truncated_by_budget) = fit_chunks(rows, max_chars);
+    chunks.sort_by_key(|chunk| chunk["chunkIndex"].as_i64());
     let returned = chunks.len();
     Ok((chunks, truncated_by_budget || total > returned))
 }
@@ -180,6 +178,9 @@ fn chunks_around_ids(
     record_id: &str,
     chunk_ids: &[&str],
 ) -> Result<Vec<(String, i64, String)>, CliError> {
+    if chunk_ids.is_empty() {
+        return Ok(Vec::new());
+    }
     let id_placeholders = placeholders(chunk_ids.len());
     let index_sql = format!(
         "SELECT chunk_index

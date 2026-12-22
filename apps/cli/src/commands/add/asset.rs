@@ -238,10 +238,10 @@ pub fn add_asset(
         original_filename.as_deref(),
         &bytes,
     )?;
-    if let Some(existing) = find_duplicate_asset(conn, &hash)? {
+    let tx = conn.transaction()?;
+    if let Some(existing) = find_duplicate_asset(&tx, &hash)? {
         if !args.allow_duplicate {
             ensure_asset_file(assets_path, &existing.storage_path, &bytes)?;
-            let tx = conn.transaction()?;
             let linked =
                 insert_asset_links(&tx, &existing.id, &args.links, args.role, args.caption)?;
             if let Some((text, source)) = asset_text.as_ref() {
@@ -257,7 +257,7 @@ pub fn add_asset(
     let prefix = hash.get(0..2).unwrap_or("00");
     let default_storage_path = format!("assets/objects/{prefix}/{hash}-{filename}");
     let needs_unique_name =
-        args.allow_duplicate || storage_path_exists(conn, &default_storage_path)?;
+        args.allow_duplicate || storage_path_exists(&tx, &default_storage_path)?;
     let stored_name = if needs_unique_name {
         format!("{hash}-{id}-{filename}")
     } else {
@@ -270,7 +270,6 @@ pub fn add_asset(
         .canonicalize()
         .ok()
         .map(|path| path.display().to_string());
-    let tx = conn.transaction()?;
     tx.execute(
         "INSERT INTO assets (
            id, kind, mime_type, byte_size, content_hash, storage_path,

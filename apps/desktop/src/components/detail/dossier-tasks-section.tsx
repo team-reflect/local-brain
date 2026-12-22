@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
-import { isOpenTaskStatus, type LinkedRecord, type LinkedTask } from '@local-brain/core'
+import { isOpenTaskStatus, type LinkedTask } from '@local-brain/core'
 import { ChevronDown, ChevronRight } from 'lucide-react'
+import { Alert } from '../alert'
 import { Section } from '../section'
 import {
   TaskCompletionFeedback,
@@ -8,11 +9,12 @@ import {
   useTaskCompletionFeedback,
 } from '../task-completion-feedback'
 import { TaskList } from '../tasks'
+import { useUnlinkFeedback, type UnlinkHandler } from '../use-unlink-feedback'
 
 interface DossierTasksSectionProps {
   title?: string
   tasks: readonly LinkedTask[]
-  onUnlink?: (record: LinkedRecord) => void
+  onUnlink?: UnlinkHandler
   onOpenTask?: (task: LinkedTask) => void
 }
 
@@ -34,6 +36,7 @@ function DossierTasksSectionContent({
   onOpenTask,
 }: DossierTasksSectionProps): ReactNode {
   const [showCompleted, setShowCompleted] = useState(false)
+  const { unlink, error: unlinkError } = useUnlinkFeedback(onUnlink)
   const feedback = useTaskCompletionFeedback()
   const completingIds = feedback?.completingIds
   const completingStatuses = feedback?.completingStatuses
@@ -49,6 +52,7 @@ function DossierTasksSectionContent({
     <Section title={activeTasks.length > 0 ? title : 'Tasks'}>
       <div className="flex flex-col gap-2">
         <TaskCompletionFeedback />
+        {unlinkError ? <Alert variant="error">{unlinkError}</Alert> : null}
 
         {activeTasks.length > 0 ? (
           <TaskList showProjectLabel
@@ -57,7 +61,7 @@ function DossierTasksSectionContent({
             completingStatuses={completingStatuses}
             exitOnComplete
             {...(onOpenTask ? { onOpen: onOpenTask } : {})}
-            {...(onUnlink ? { onUnlink } : {})}
+            {...(unlink ? { onUnlink: unlink } : {})}
           />
         ) : null}
 
@@ -86,7 +90,7 @@ function DossierTasksSectionContent({
               <TaskList showProjectLabel
                 tasks={completedTasks}
                 {...(onOpenTask ? { onOpen: onOpenTask } : {})}
-                {...(onUnlink ? { onUnlink } : {})}
+                {...(unlink ? { onUnlink: unlink } : {})}
               />
             ) : null}
           </div>

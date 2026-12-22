@@ -1,7 +1,7 @@
 //! Loads the friend graph: every active person plus one scored edge per pair
 //! linked by relationships, interactions, organizations, or projects.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -267,7 +267,9 @@ fn add_interaction_signals(
     signals: &mut SignalsByPair,
 ) -> Result<(), CliError> {
     let interactions = load_past_interactions(conn, as_of)?;
-    let mut participants: HashMap<String, InteractionParticipants> = HashMap::new();
+    // Ordered by interaction id: the float weights are summed and rounded, so a
+    // varying order would change scores between runs.
+    let mut participants: BTreeMap<String, InteractionParticipants> = BTreeMap::new();
     let mut stmt = conn.prepare(
         "SELECT id, interaction_id, person_id
          FROM interaction_participants",

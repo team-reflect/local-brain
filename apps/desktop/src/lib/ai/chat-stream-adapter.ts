@@ -6,6 +6,7 @@ import {
   type UIMessageChunk,
 } from 'ai'
 import type { DatabaseIdentity } from '@local-brain/core'
+import { errorMessage } from '../utils'
 import { generateAndPersistConversationTitle } from './conversation-title'
 import { persistAssistantForTurn, type AssistantPersistenceTurn } from './chat-persistence'
 import type { ChatTurnLifecycle } from './chat-turn-lifecycle'
@@ -100,7 +101,7 @@ export function createResponseUIStream({
   turnIdentity,
   responseTurn,
   lifecycle,
-  shouldGenerateTitle,
+  replaceableTitle,
   titleUserText,
   abortSignal,
   onConversationTitleUpdated,
@@ -116,14 +117,16 @@ export function createResponseUIStream({
   turnIdentity: DatabaseIdentity
   responseTurn: AssistantPersistenceTurn
   lifecycle: ChatTurnLifecycle
-  shouldGenerateTitle: boolean
+  replaceableTitle: string | null
   titleUserText: string
   abortSignal?: AbortSignal
   onConversationTitleUpdated: ((conversationId: string) => void) | undefined
   onTurnFinished: ((conversationId: string) => void) | undefined
 }): ReadableStream<UIMessageChunk> {
   const latest = messages[messages.length - 1]
+  let failureText: string | null = null
   const stream = createUIMessageStream<UIMessage>({
+    onError: errorMessage,
     originalMessages: [...messages],
     generateId: () => turnResponseId,
     execute: async ({ writer }) => {
@@ -142,6 +145,7 @@ export function createResponseUIStream({
             awaitingApproval = true
             lifecycle.recordApprovalLease(value.approvalId, turnIdentity)
           }
+          if (value.type === 'error') failureText = value.errorText
           if (value.type === 'error' || value.type === 'abort') {
             lifecycle.markFailed()
           }
@@ -160,19 +164,25 @@ export function createResponseUIStream({
           writer.write(value)
         }
       } catch (error) {
+        failureText = errorMessage(error)
         lifecycle.markFailed()
         throw error
       }
     },
     onFinish: async ({ responseMessage, finishReason, isAborted }) => {
       const aborted = isAborted || Boolean(abortSignal?.aborted)
+      // A failure before the first step has no finish reason, only its error text.
+      const failure = aborted
+        ? null
+        : (failureText ??
+          (finishReason === 'error' ? 'The model response ended with an error.' : null))
       const status =
-        finishReason === 'error'
+        failure !== null
           ? 'error'
           : messageHasAwaitingToolApproval(responseMessage)
             ? 'streaming'
             : 'done'
-      const failedResponse = aborted || lifecycle.isFailed() || finishReason === 'error'
+      const failedResponse = aborted || lifecycle.isFailed() || failure !== null
       try {
         if (failedResponse) lifecycle.revokeResponseApprovals()
         if (trigger === 'regenerate-message' && failedResponse) {
@@ -184,7 +194,7 @@ export function createResponseUIStream({
           responseMessage,
           label,
           status,
-          finishReason === 'error' ? 'The model response ended with an error.' : null,
+          failure,
           turnIdentity,
           responseTurn,
         )
@@ -195,13 +205,14 @@ export function createResponseUIStream({
       }
       const assistantText = uiMessageText(responseMessage)
       if (
-        shouldGenerateTitle &&
-        finishReason !== 'error' &&
+        replaceableTitle !== null &&
+        failure === null &&
         (!aborted || assistantText.trim().length > 0)
       ) {
         generateAndPersistConversationTitle({
           assistantText,
           conversationId: chatId,
+          fallbackTitle: replaceableTitle,
           model,
           onUpdated: onConversationTitleUpdated,
           userText: titleUserText,

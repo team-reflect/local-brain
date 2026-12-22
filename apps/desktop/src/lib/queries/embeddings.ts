@@ -13,6 +13,7 @@ import {
 import {
   activeBackfillCount,
   EMBEDDINGS_CATCH_UP_REFETCH_MS,
+  isDatabaseLockedMessage,
   runGuardedBackfill,
 } from '../embeddings-sync-controller'
 import { invalidateQueryKeys, queryKeys } from './keys'
@@ -57,16 +58,30 @@ export function embeddingsRefetchInterval(data: EmbeddingsStatus | undefined): n
   return EMBEDDINGS_CATCH_UP_REFETCH_MS
 }
 
+/**
+ * Read the status, ignoring a database lock that an earlier version stored as a
+ * permanent failure; the next clean pass clears it from settings.
+ */
+async function readEmbeddingsStatus(): Promise<EmbeddingsStatus> {
+  const status = await getEmbeddingsStatus()
+  return status.backfillError !== null && isDatabaseLockedMessage(status.backfillError)
+    ? { ...status, backfillError: null }
+    : status
+}
+
 export function useEmbeddingsStatus() {
   return useQuery({
     queryKey: EMBEDDINGS_STATUS_KEY,
-    queryFn: getEmbeddingsStatus,
+    queryFn: readEmbeddingsStatus,
     refetchInterval: (query) => embeddingsRefetchInterval(query.state.data),
     refetchIntervalInBackground: true,
   })
 }
 
-/** Turn semantic search on/off. Enabling also kicks off the model load. */
+/**
+ * Turn semantic search on/off. Enabling also kicks off the model load and stays
+ * pending until it settles, so a rejected load surfaces as the mutation's error.
+ */
 export function useSetEmbeddingsEnabled() {
   const queryClient = useQueryClient()
   return useMutation({
@@ -76,6 +91,22 @@ export function useSetEmbeddingsEnabled() {
       if (enabled) {
         await setBackfillError(null, identity)
         await setLastBackfillAttemptDay(null, identity)
+        // `embedEnsure` resolves only after the whole model download. Show the
+        // committed state now: `loading` starts the fast poll that reports real
+        // progress. An older in-flight read must not overwrite it.
+        await queryClient.cancelQueries({ queryKey: EMBEDDINGS_STATUS_KEY })
+        queryClient.setQueryData<EmbeddingsStatus>(EMBEDDINGS_STATUS_KEY, (current) =>
+          current && {
+            ...current,
+            enabled: true,
+            backfillError: null,
+            lastBackfillAttemptDay: null,
+            runtime:
+              current.runtime.status === 'uninitialized' || current.runtime.status === 'failed'
+                ? { status: 'loading' }
+                : current.runtime,
+          },
+        )
         await embedEnsure()
       }
     },

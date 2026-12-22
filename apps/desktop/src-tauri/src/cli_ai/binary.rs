@@ -1,7 +1,4 @@
 //! CLI binary lookup and the enriched `PATH` it searches.
-//!
-//! The login shell probed here is non-interactive, unlike the one in
-//! `crate::cli::shell_path`, so the two can report different `PATH`s.
 
 use std::collections::HashSet;
 use std::env;
@@ -9,14 +6,11 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::iter;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::Duration;
+use std::sync::Mutex;
 
-use super::non_empty_trimmed;
-use super::process::run_command_with_timeout;
+use super::{lock_recovering, non_empty_trimmed, CliAiProvider};
+use crate::cli::user_shell_path;
 use crate::error::{AppError, AppResult};
-
-const LOGIN_SHELL_TIMEOUT: Duration = Duration::from_secs(3);
 
 fn home_dir() -> Option<PathBuf> {
     env::var_os("HOME")
@@ -38,32 +32,51 @@ fn common_bin_dirs(home: Option<&Path>) -> Vec<PathBuf> {
     dirs
 }
 
-fn login_shell_path() -> Option<OsString> {
-    let shell = env::var_os("SHELL")
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| OsString::from("/bin/zsh"));
-    let mut cmd = Command::new(shell);
-    cmd.args(["-lc", "printf %s \"$PATH\""]);
-    let output = run_command_with_timeout(&mut cmd, LOGIN_SHELL_TIMEOUT).ok()?;
-    if !output.status.success() {
-        return None;
+/// The last shell `PATH` probe that succeeded. Interactive shell startup can
+/// take seconds, too long to repeat before every chat message.
+static SHELL_PATH: Mutex<Option<OsString>> = Mutex::new(None);
+
+fn refresh_shell_path() -> Option<OsString> {
+    let path = user_shell_path();
+    if path.is_some() {
+        lock_recovering(&SHELL_PATH).clone_from(&path);
     }
-    let path = String::from_utf8(output.stdout).ok()?;
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(OsString::from(trimmed))
-    }
+    path
 }
 
-/// This process's `PATH`, then the login shell's, then common install dirs.
-pub(super) fn runtime_enriched_path() -> OsString {
+/// The enriched `PATH` from a fresh probe of the user's shell.
+pub(super) fn probe_enriched_path() -> OsString {
+    enriched_path_with_shell(refresh_shell_path().as_deref())
+}
+
+/// This process's `PATH`, then `shell_path`, then common install dirs.
+fn enriched_path_with_shell(shell_path: Option<&OsStr>) -> OsString {
     build_enriched_path(
         env::var_os("PATH").as_deref(),
-        login_shell_path().as_deref(),
+        shell_path,
         home_dir().as_deref(),
     )
+}
+
+/// Resolve the CLI to run and the `PATH` to run it with, probing the user's
+/// shell again only when the remembered `PATH` does not have the CLI.
+pub(super) fn resolve_run_binary(
+    provider: CliAiProvider,
+    custom_path: Option<&str>,
+) -> AppResult<(PathBuf, OsString)> {
+    let resolve = |shell_path: Option<&OsStr>| {
+        let base_path = enriched_path_with_shell(shell_path);
+        let resolved = resolve_binary(provider.binary_name(), custom_path, &base_path)?;
+        let run_path = prepend_parent_dir(&base_path, &resolved);
+        Ok((resolved, run_path))
+    };
+    let remembered = lock_recovering(&SHELL_PATH).clone();
+    if let Some(shell_path) = remembered {
+        if let Ok(found) = resolve(Some(&shell_path)) {
+            return Ok(found);
+        }
+    }
+    resolve(refresh_shell_path().as_deref())
 }
 
 fn build_enriched_path(

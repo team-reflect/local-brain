@@ -19,7 +19,13 @@ struct McpClient {
 
 impl McpClient {
     fn spawn_with_brain(brain_root: &Path) -> Self {
-        Self::spawn(Command::new(BIN).arg("--brain").arg(brain_root).arg("mcp"))
+        Self::spawn(
+            Command::new(BIN)
+                .arg("--brain")
+                .arg(brain_root)
+                .arg("mcp")
+                .stderr(Stdio::piped()),
+        )
     }
 
     fn spawn_with_home_manifest(home_dir: &Path) -> Self {
@@ -28,7 +34,8 @@ impl McpClient {
                 .arg("mcp")
                 .env("HOME", home_dir)
                 .env_remove("BRAIN_ROOT")
-                .env_remove("BRAIN_DB"),
+                .env_remove("BRAIN_DB")
+                .stderr(Stdio::piped()),
         )
     }
 
@@ -36,7 +43,6 @@ impl McpClient {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
             .spawn()
             .expect("spawn brain mcp");
         let stdin = child.stdin.take().unwrap();
@@ -97,6 +103,19 @@ impl McpClient {
             .as_str()
             .expect("tool text content");
         serde_json::from_str(text).expect("tool JSON text")
+    }
+
+    /// Call a tool that must fail, returning its error text.
+    fn call_tool_error(&mut self, name: &str, arguments: Value) -> String {
+        let resp = self.request(
+            "tools/call",
+            json!({ "name": name, "arguments": arguments }),
+        );
+        assert_eq!(resp["result"]["isError"], true, "{name}: {resp}");
+        resp["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_string()
     }
 
     fn close(mut self) {
@@ -545,4 +564,194 @@ fn mcp_resolves_active_brain_from_brains_json_manifest() {
 
     assert!(active_brain.join("brain.sqlite").is_file());
     assert!(!inactive_brain.join("brain.sqlite").is_file());
+}
+
+#[test]
+fn tool_arguments_of_the_wrong_type_are_errors() {
+    let dir = TempDir::new().unwrap();
+    let mut client = McpClient::spawn_with_brain(&dir.path().join("brain"));
+
+    for (tool, arguments, name) in [
+        (
+            "brain_tasks_add",
+            json!({"title": "T", "priority": "1"}),
+            "priority",
+        ),
+        (
+            "brain_tasks_add",
+            json!({"title": "T", "priority": 1.5}),
+            "priority",
+        ),
+        (
+            "brain_tasks_add",
+            json!({"title": "T", "dueAt": 20260601}),
+            "dueAt",
+        ),
+        (
+            "brain_tasks_add",
+            json!({"title": "T", "due_at": "2026-06-01"}),
+            "due_at",
+        ),
+        (
+            "brain_remember",
+            json!({"claim": "c", "confidence": "0.4"}),
+            "confidence",
+        ),
+        ("brain_tasks_list", json!({"limit": "5"}), "limit"),
+        ("brain_tasks_list", json!({"limit": -5}), "limit"),
+        (
+            "brain_tasks_list",
+            json!("{\"status\":\"done\"}"),
+            "arguments",
+        ),
+        (
+            "brain_retrieve",
+            json!({"query": "x", "lexicalOnly": "yes"}),
+            "lexicalOnly",
+        ),
+        (
+            "brain_retrieve",
+            json!({"query": "x", "after": "yesterday"}),
+            "after",
+        ),
+        (
+            "brain_calendar",
+            json!({"source": "db", "before": "soon"}),
+            "before",
+        ),
+    ] {
+        let message = client.call_tool_error(tool, arguments.clone());
+        assert!(
+            message.contains(&format!("'{name}'")),
+            "{arguments}: {message}"
+        );
+    }
+    let listed = client.call_tool("brain_tasks_list", json!({"status": "all"}));
+    assert_eq!(listed["count"], 0, "a rejected call must not write");
+
+    // Null means absent, whole floats are integers, and reads ignore extra names.
+    client.call_tool(
+        "brain_tasks_add",
+        json!({"title": "T", "priority": 2.0, "dueAt": null, "note": null}),
+    );
+    client.call_tool("brain_tasks_add", json!({"title": "U"}));
+    let listed = client.call_tool("brain_tasks_list", json!({"limit": 1.0, "extra": true}));
+    assert_eq!(listed["count"], 1);
+    let listed = client.call_tool("brain_tasks_list", Value::Null);
+    assert_eq!(listed["count"], 2);
+    assert!(listed["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|task| task["title"] == "T" && task["priority"] == 2));
+    client.close();
+}
+
+#[test]
+fn stale_days_never_returns_closed_tasks() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("brain");
+    let mut client = McpClient::spawn_with_brain(&root);
+    client.call_tool("brain_tasks_add", json!({"title": "Open"}));
+    client.call_tool(
+        "brain_tasks_add",
+        json!({"title": "Done", "status": "done"}),
+    );
+    rusqlite::Connection::open(root.join("brain.sqlite"))
+        .unwrap()
+        .execute(
+            "UPDATE tasks SET updated_at = '2020-01-01T00:00:00.000Z'",
+            [],
+        )
+        .unwrap();
+    let listed = client.call_tool(
+        "brain_tasks_list",
+        json!({"status": "all", "staleDays": 30}),
+    );
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["tasks"][0]["title"], "Open");
+    client.close();
+}
+
+#[test]
+fn a_line_that_is_not_utf8_gets_a_parse_error_and_serving_continues() {
+    let dir = TempDir::new().unwrap();
+    let mut client = McpClient::spawn_with_brain(&dir.path().join("brain"));
+    client.stdin.write_all(b"{\"id\": \"\xff\xfe\"}\n").unwrap();
+    let mut line = String::new();
+    client.stdout.read_line(&mut line).unwrap();
+    let response: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(response["error"]["code"], -32700);
+    assert_eq!(client.request("ping", json!({}))["result"], json!({}));
+    client.close();
+}
+
+#[test]
+fn initialize_answers_with_a_version_the_server_implements() {
+    let dir = TempDir::new().unwrap();
+    let mut client = McpClient::spawn_with_brain(&dir.path().join("brain"));
+    for (requested, answered) in [
+        (json!("2025-06-18"), "2025-06-18"),
+        (json!("2025-11-25"), "2025-11-25"),
+        // Requires batches, which the server rejects.
+        (json!("2025-03-26"), "2024-11-05"),
+        (json!("1999-01-01"), "2024-11-05"),
+        (json!("2999-01-01"), "2025-11-25"),
+        (Value::Null, "2024-11-05"),
+    ] {
+        let response = client.request("initialize", json!({"protocolVersion": requested}));
+        assert_eq!(
+            response["result"]["protocolVersion"], answered,
+            "{requested}"
+        );
+    }
+    client.close();
+}
+
+#[test]
+fn a_failed_model_load_is_not_retried_on_every_search() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("brain");
+    std::fs::create_dir_all(&root).unwrap();
+    {
+        let conn = brain_schema::open_and_migrate(&root.join("brain.sqlite")).unwrap();
+        conn.execute_batch(
+            "INSERT INTO documents (id, title) VALUES ('d1', 'Budget');
+             INSERT INTO content_chunks (id, record_type, record_id, chunk_index, text, content_hash)
+             VALUES ('c1', 'document', 'd1', 0, 'budget', 'h1');",
+        )
+        .unwrap();
+        brain_embed::apply_chunks(
+            &conn,
+            &[brain_embed::EmbeddedChunk {
+                chunk_id: "c1".into(),
+                content_hash: "h1".into(),
+                model_id: brain_embed::MODEL_ID.into(),
+                vector: vec![0.5; brain_embed::VECTOR_DIM],
+            }],
+        )
+        .unwrap();
+    }
+    // A models directory below a regular file cannot be created, so loading fails
+    // before any download starts.
+    let blocker = dir.path().join("file");
+    std::fs::write(&blocker, "").unwrap();
+    let stderr_path = dir.path().join("stderr");
+    let mut client = McpClient::spawn(
+        Command::new(BIN)
+            .arg("--brain")
+            .arg(&root)
+            .arg("mcp")
+            .env("HF_HOME", blocker.join("models"))
+            .env("HF_ENDPOINT", "http://127.0.0.1:9")
+            .stderr(std::fs::File::create(&stderr_path).unwrap()),
+    );
+    for _ in 0..3 {
+        let found = client.call_tool("brain_retrieve", json!({"query": "budget"}));
+        assert_eq!(found["mode"], "lexical");
+        assert_eq!(found["count"], 1);
+    }
+    client.close();
+    let stderr = std::fs::read_to_string(&stderr_path).unwrap();
+    assert_eq!(stderr.matches("lexical").count(), 1, "{stderr}");
 }

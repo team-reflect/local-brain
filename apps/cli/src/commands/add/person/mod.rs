@@ -77,8 +77,9 @@ struct PersonWrite<'a> {
     current: bool,
 }
 
-/// Enrich the matched person `id`: add handles, fill blank profile fields, and
-/// record the identity and affiliation. The name is never changed.
+/// Enrich the matched person `id`: add handles, fill blank profile fields, record
+/// the identity and affiliation, and rebuild their search text. The name is never
+/// changed.
 fn enrich_person(conn: &Connection, id: &str, write: PersonWrite<'_>) -> Result<(), CliError> {
     insert_person_handles(conn, id, write.emails, write.phones, write.source_id)?;
     super::fill_blanks(
@@ -104,6 +105,7 @@ fn enrich_person(conn: &Connection, id: &str, write: PersonWrite<'_>) -> Result<
             kind: write.external_kind,
             external_id: write.external_id,
             url: write.original_url,
+            matched_existing: true,
             force_duplicate: false,
         },
     )?;
@@ -115,7 +117,9 @@ fn enrich_person(conn: &Connection, id: &str, write: PersonWrite<'_>) -> Result<
         write.title,
         write.role,
         write.current,
-    )
+    )?;
+    super::refresh_person_chunks(conn, id)?;
+    Ok(())
 }
 
 /// Insert a new person with its handles, identity, and affiliation, returning the
@@ -153,6 +157,7 @@ fn create_person(
             kind: write.external_kind,
             external_id: write.external_id,
             url: write.original_url,
+            matched_existing: false,
             force_duplicate,
         },
     )?;
@@ -175,22 +180,18 @@ pub fn add_person(conn: &mut Connection, json: bool, args: AddPersonArgs) -> Res
     }
     let emails = normalize_email_handles(args.emails.iter().copied());
     let phones = normalize_values(args.phones.iter().copied(), normalize_optional);
-    let source_id = source_id(conn, args.source_slug)?;
+    let tx = conn.transaction()?;
+    let source_id = source_id(&tx, args.source_slug)?;
     let kind = external_kind(args.external_kind);
 
-    let existing_by_external = find_external_identity(
-        conn,
-        "person",
-        source_id.as_deref(),
-        &kind,
-        args.external_id,
-    )?;
+    let existing_by_external =
+        find_external_identity(&tx, "person", source_id.as_deref(), &kind, args.external_id)?;
     if !args.allow_duplicate {
-        guard_external_person_match(conn, existing_by_external.as_deref(), full_name, &emails)?;
+        guard_external_person_match(&tx, existing_by_external.as_deref(), full_name, &emails)?;
     }
     let existing = match existing_by_external {
         Some(id) => Some(id),
-        None => find_duplicate_person(conn, full_name, &emails)?,
+        None => find_duplicate_person(&tx, full_name, &emails)?,
     };
     let write = PersonWrite {
         full_name,
@@ -211,7 +212,6 @@ pub fn add_person(conn: &mut Connection, json: bool, args: AddPersonArgs) -> Res
         role: args.role,
         current: args.current,
     };
-    let tx = conn.transaction()?;
     match existing {
         Some(existing) if !args.allow_duplicate => {
             enrich_person(&tx, &existing, write)?;
@@ -249,15 +249,16 @@ pub fn add_person_from_email(
     if !assessment.should_create_person {
         return report_person_assessment(json, None, false, false, &assessment);
     }
-    let source_id = source_id(conn, args.source_slug)?;
+    let tx = conn.transaction()?;
+    let source_id = source_id(&tx, args.source_slug)?;
     let emails = normalize_email_handles([args.email]);
     let phones = normalize_values(args.phone, normalize_optional);
     let existing_by_email = match emails.first() {
-        Some(email) => find_person_by_normalized_email(conn, &email.normalized)?,
+        Some(email) => find_person_by_normalized_email(&tx, &email.normalized)?,
         None => None,
     };
     let existing_by_external = find_external_identity(
-        conn,
+        &tx,
         "person",
         source_id.as_deref(),
         "contact",
@@ -275,14 +276,14 @@ pub fn add_person_from_email(
         }
     }
     guard_external_person_match(
-        conn,
+        &tx,
         existing_by_external.as_deref(),
         &assessment.normalized_name,
         &emails,
     )?;
     let existing = match existing_by_email.or(existing_by_external) {
         Some(id) => Some(id),
-        None => find_duplicate_person(conn, &assessment.normalized_name, &emails)?,
+        None => find_duplicate_person(&tx, &assessment.normalized_name, &emails)?,
     };
     let write = PersonWrite {
         full_name: &assessment.normalized_name,
@@ -303,7 +304,6 @@ pub fn add_person_from_email(
         role: None,
         current: args.current,
     };
-    let tx = conn.transaction()?;
     if let Some(existing) = existing {
         enrich_person(&tx, &existing, write)?;
         tx.commit()?;

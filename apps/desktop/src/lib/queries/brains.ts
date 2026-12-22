@@ -14,7 +14,8 @@ import {
 import { clearChatApprovalLeases } from '../ai/chat-approval'
 import { clearDraft } from '../setup-draft'
 import { writeSetupStripDismissed } from '../onboarding'
-import { queryKeys } from './keys'
+import { HOME_ROUTE, routeFromPath, routeToPath, type Route } from '../../routing/route'
+import { invalidateQueryKeys, queryKeys } from './keys'
 
 /**
  * Hooks for the top-level brain picker. Switching the active brain (open/create)
@@ -49,6 +50,21 @@ export function useActiveBrain() {
   return useQuery({ queryKey: ACTIVE_BRAIN_KEY, queryFn: activeBrain })
 }
 
+/** Whether a route names a record that exists only in the brain it was opened from. */
+function isBrainRecordRoute(route: Route): boolean {
+  return 'id' in route || (route.kind === 'chat' && route.conversationId !== undefined)
+}
+
+/**
+ * Send a record URL home. The remounted router starts from the current URL, and
+ * the record it names belongs to the brain being left.
+ */
+function leaveBrainRecordRoute(): void {
+  const route = routeFromPath(window.location.pathname + window.location.search)
+  if (!isBrainRecordRoute(route)) return
+  window.history.replaceState(window.history.state, '', routeToPath(HOME_ROUTE))
+}
+
 /**
  * Apply a brain switch to the cache. The Rust side has already repointed the
  * live connection at the new brain, so any brain-scoped cache we still hold is
@@ -56,6 +72,10 @@ export function useActiveBrain() {
  * serving the cached old-brain rows until background refetches finish, so the UI
  * can render old-brain tasks/people (with ids that may collide with the new
  * brain's) while reads and writes already hit the new database.
+ *
+ * A record route from the previous brain is reset first, because the remounted
+ * router reads the URL (reopening the active brain remounts nothing, so its route
+ * is left alone).
  *
  * So we (1) seed `active-brain` with the freshly returned info, which makes
  * {@link App} re-key its workspace on the new root immediately, (2) coherently
@@ -74,6 +94,8 @@ function useApplyBrainSwitch() {
   const queryClient = useQueryClient()
   return (brain: BrainInfo) => {
     clearChatApprovalLeases()
+    const previous = queryClient.getQueryData<BrainInfo | null>(ACTIVE_BRAIN_KEY)
+    if (previous?.rootPath !== brain.rootPath) leaveBrainRecordRoute()
     queryClient.setQueryData(ACTIVE_BRAIN_KEY, brain)
     queryClient.setQueryData<BrainInfo[]>(BRAINS_KEY, (list) => seedActiveBrain(list, brain))
     queryClient.removeQueries({ predicate: (query) => !isBrainPickerQuery(query.queryKey) })
@@ -132,10 +154,9 @@ export function useRenameBrain() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (vars: { rootPath: string; name: string }) => renameBrain(vars.rootPath, vars.name),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: BRAINS_KEY })
-      void queryClient.invalidateQueries({ queryKey: ACTIVE_BRAIN_KEY })
-    },
+    // Stay pending until the new name is readable, so callers can drop a draft
+    // without flashing the old one.
+    onSuccess: () => invalidateQueryKeys(queryClient, [BRAINS_KEY, ACTIVE_BRAIN_KEY]),
   })
 }
 

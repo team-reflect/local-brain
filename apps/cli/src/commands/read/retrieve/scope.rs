@@ -4,9 +4,9 @@ use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection};
 
 use super::RetrieveArgs;
 use crate::commands::read::query::{
-    find_id, is_retrievable_record_type, placeholders, CHUNK_RECORD_DATE,
+    chunk_record_day_sql, find_id, is_retrievable_record_type, placeholders,
 };
-use crate::commands::{inclusive_upper_bound, to_like_pattern_lower};
+use crate::commands::{inclusive_upper_bound, to_like_pattern_lower, utc_timestamp_arg};
 use crate::error::CliError;
 
 /// Pre-resolved `(record_type -> record_ids)` candidate scope built once per
@@ -518,14 +518,18 @@ pub(super) fn retrieval_filter(
 
     if let Some(after) = args.after {
         has_unpushed_filter = true;
-        clauses.push(format!("{CHUNK_RECORD_DATE} >= ?"));
-        params.push(SqlValue::from(after.to_string()));
+        clauses.push(format!("{} >= julianday(?)", chunk_record_day_sql()));
+        params.push(SqlValue::from(utc_timestamp_arg(conn, "after", after)?));
     }
 
     if let Some(before) = args.before {
         has_unpushed_filter = true;
-        clauses.push(format!("{CHUNK_RECORD_DATE} <= ?"));
-        params.push(SqlValue::from(inclusive_upper_bound(before)));
+        clauses.push(format!("{} <= julianday(?)", chunk_record_day_sql()));
+        params.push(SqlValue::from(utc_timestamp_arg(
+            conn,
+            "before",
+            &inclusive_upper_bound(before.trim()),
+        )?));
     }
 
     let is_impossible = scope.as_ref().is_some_and(ResolvedScope::is_empty);

@@ -43,6 +43,18 @@ describe('matchPerson', () => {
     expect(matchPerson({ fullName: 'A. Rivera', primaryEmail: 'ALEX@northwind.com' }, candidates)).toBe('p1')
   })
 
+  it('matches a secondary email, but prefers whoever has it as primary', () => {
+    const shared = [
+      { id: 'p1', fullName: 'Robert Smith', primaryEmail: 'bob@work.com', otherEmails: ['bob@home.com'] },
+      { id: 'p2', fullName: 'Ann Smith', primaryEmail: 'ann@home.com' },
+    ]
+    const bob = { fullName: 'Bob Smith', primaryEmail: 'Bob@Home.com' }
+    expect(matchPerson(bob, shared)).toBe('p1')
+    expect(
+      matchPerson(bob, [...shared, { id: 'p3', fullName: 'B', primaryEmail: 'bob@home.com' }]),
+    ).toBe('p3')
+  })
+
   it('falls back to a normalized name match', () => {
     expect(matchPerson({ fullName: 'dana  scully', primaryEmail: null }, candidates)).toBe('p2')
   })

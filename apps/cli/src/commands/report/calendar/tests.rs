@@ -3,10 +3,12 @@ use brain_calendar::{
 };
 use rusqlite::params;
 
-use super::live::{format_epoch_ms_iso, format_live_calendar_events, parse_bound_to_epoch_ms};
+use super::live::format_live_calendar_events;
+use super::range::{format_epoch_ms_iso, parse_bound_to_epoch_ms, shift_day};
 use super::settings::CalendarSettings;
 use super::*;
 use crate::commands::report::daily_brief_value;
+use crate::commands::today;
 
 #[test]
 fn calendar_and_upcoming_events_deduplicate_overlapping_calendar_prefixed_rows() {
@@ -45,11 +47,12 @@ fn calendar_and_upcoming_events_deduplicate_overlapping_calendar_prefixed_rows()
     )
     .unwrap();
 
+    // Date bounds are local days, so allow for any offset from the UTC times.
     let cal = calendar_value(
         &conn,
         CalendarArgs {
-            after: Some(&when_day),
-            before: Some(&when_day),
+            after: Some(&shift_day(&conn, &when_day, -1).unwrap()),
+            before: Some(&shift_day(&conn, &when_day, 1).unwrap()),
             limit: 10,
             query: None,
             source: CalendarSource::Auto,
@@ -107,12 +110,160 @@ fn epoch_ms_formatting_and_bound_parsing_roundtrip() {
     let conn = brain_schema::open_in_memory().unwrap();
     assert_eq!(format_epoch_ms_iso(0.0), "1970-01-01T00:00:00.000Z");
     // Leap day 2024-02-29T12:34:56.789Z
-    let ms = parse_bound_to_epoch_ms(&conn, "2024-02-29T12:34:56.789Z", false).unwrap();
+    let ms = parse_bound_to_epoch_ms(&conn, "after", "2024-02-29T12:34:56.789Z", false).unwrap();
     assert_eq!(format_epoch_ms_iso(ms), "2024-02-29T12:34:56.789Z");
 
-    let day_start = parse_bound_to_epoch_ms(&conn, "2026-12-01", false).unwrap();
-    let day_end = parse_bound_to_epoch_ms(&conn, "2026-12-01", true).unwrap();
+    let day_start = parse_bound_to_epoch_ms(&conn, "after", "2026-12-01", false).unwrap();
+    let day_end = parse_bound_to_epoch_ms(&conn, "after", "2026-12-01", true).unwrap();
     assert_eq!((day_end - day_start).round() as i64, 86_399_999);
+}
+
+fn shifted_today(conn: &Connection, days: i64) -> String {
+    shift_day(conn, &today(conn).unwrap(), days).unwrap()
+}
+
+#[test]
+fn calendar_range_is_anchored_to_the_given_bound() {
+    let conn = brain_schema::open_in_memory().unwrap();
+    let labels = |after: Option<&str>, before: Option<&str>| {
+        let range = resolve_calendar_range(&conn, after, before).unwrap();
+        (range.after, range.before)
+    };
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    let day = |days| shifted_today(&conn, days);
+
+    assert_eq!(labels(None, None), (day(0), day(14)));
+    assert_eq!(
+        labels(Some("2027-02-01"), None),
+        pair("2027-02-01", "2027-02-15")
+    );
+    assert_eq!(
+        labels(None, Some("2020-11-30")),
+        pair("2020-11-16", "2020-11-30")
+    );
+    assert_eq!(labels(None, Some(&day(40))), (day(0), day(40)));
+    assert_eq!(labels(Some(" "), Some(&day(0))), (day(0), day(0)));
+
+    for (after, before) in [
+        (Some("2026-06-02"), Some("2026-06-01")),
+        (Some("next tuesday"), None),
+        (None, Some("2026-02-30")),
+    ] {
+        assert!(resolve_calendar_range(&conn, after, before).is_err());
+    }
+}
+
+#[test]
+fn timestamp_bound_without_an_offset_is_local_time() {
+    let conn = brain_schema::open_in_memory().unwrap();
+    let ms = |value| parse_bound_to_epoch_ms(&conn, "after", value, false).unwrap();
+    assert_eq!(ms("2026-12-01T00:00:00"), ms("2026-12-01"));
+    assert_eq!(ms("2026-12-01T09:00:00+0900"), ms("2026-12-01T00:00:00Z"));
+}
+
+#[test]
+fn stored_events_overlap_the_window_by_local_day_and_instant() {
+    let conn = brain_schema::open_in_memory().unwrap();
+    // UTC timestamps for the given local times, as an importer would store them.
+    let utc = |local: &str| {
+        format_epoch_ms_iso(parse_bound_to_epoch_ms(&conn, "after", local, false).unwrap())
+    };
+    let add = |id: &str, start: &str, end: Option<&str>| {
+        conn.execute(
+            "INSERT INTO interactions (id, kind, title, occurred_at, ended_at)
+             VALUES (?1, 'event', ?1, ?2, ?3)",
+            params![id, start, end],
+        )
+        .unwrap();
+    };
+    add("stay", "2026-12-20", Some("2026-12-27"));
+    add("checked-out", "2026-12-15", Some("2026-12-21"));
+    add("all-day", "2026-12-22", None);
+    add("evening", &utc("2026-12-22T23:30:00"), None);
+    add("next-morning", &utc("2026-12-23T00:30:00"), None);
+    add(
+        "overnight",
+        &utc("2026-12-21T22:00:00"),
+        Some(&utc("2026-12-22T06:00:00")),
+    );
+    add(
+        "ends-at-midnight",
+        &utc("2026-12-21T22:00:00"),
+        Some(&utc("2026-12-22T00:00:00")),
+    );
+    add("odd-zone", "2026-12-22T19:00:00 PST", None);
+
+    let value = calendar_value(
+        &conn,
+        CalendarArgs {
+            after: Some("2026-12-22"),
+            before: Some("2026-12-22"),
+            source: CalendarSource::Db,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let ids: Vec<&str> = value["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| event["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["stay", "overnight", "all-day", "odd-zone", "evening"]);
+}
+
+#[test]
+fn upcoming_events_include_a_stay_in_progress() {
+    let conn = brain_schema::open_in_memory().unwrap();
+    conn.execute(
+        "INSERT INTO interactions (id, kind, title, occurred_at, ended_at)
+         VALUES ('stay', 'event', 'Cabin', ?1, ?2)",
+        params![shifted_today(&conn, -2), shifted_today(&conn, 5)],
+    )
+    .unwrap();
+    let (events, source) = upcoming_events(&conn, 10).unwrap();
+    assert_eq!(source, "database");
+    assert_eq!(events.len(), 1);
+}
+
+#[test]
+fn live_all_day_events_report_local_dates_and_queries_fold_case() {
+    let conn = brain_schema::open_in_memory().unwrap();
+    let local = |value, end| parse_bound_to_epoch_ms(&conn, "after", value, end).unwrap();
+    let event = CalendarEvent {
+        id: "holiday".into(),
+        calendar_id: "cal".into(),
+        calendar_title: "Personal".into(),
+        calendar_source: "iCloud".into(),
+        calendar_color: None,
+        title: "\u{c9}lise birthday".into(),
+        starts_at: local("2026-12-25", false),
+        ends_at: local("2026-12-26", true),
+        all_day: true,
+        recurring: false,
+        availability: CalendarAvailability::Free,
+        canceled: false,
+        location: None,
+        url: None,
+        notes: None,
+        organizer: None,
+        attendees: vec![],
+    };
+    for query in [None, Some("\u{e9}lise"), Some("\u{c9}LISE")] {
+        for compact in [true, false] {
+            let formatted = format_live_calendar_events(
+                &conn,
+                std::slice::from_ref(&event),
+                query,
+                10,
+                compact,
+            )
+            .unwrap();
+            assert_eq!(formatted.len(), 1, "{query:?}");
+            assert_eq!(formatted[0]["occurredAt"], "2026-12-25");
+            assert_eq!(formatted[0]["endedAt"], "2026-12-26");
+        }
+    }
 }
 
 #[test]
@@ -137,8 +288,9 @@ fn live_event_formatting_filters_canceled_declined_and_resolves_people() {
     )
     .unwrap();
 
-    let base_start = parse_bound_to_epoch_ms(&conn, "2026-12-02T15:00:00Z", false).unwrap();
-    let base_end = parse_bound_to_epoch_ms(&conn, "2026-12-02T15:30:00Z", false).unwrap();
+    let base_start =
+        parse_bound_to_epoch_ms(&conn, "after", "2026-12-02T15:00:00Z", false).unwrap();
+    let base_end = parse_bound_to_epoch_ms(&conn, "after", "2026-12-02T15:30:00Z", false).unwrap();
 
     let events = vec![
         CalendarEvent {
@@ -294,7 +446,7 @@ fn compact_live_events_keep_their_smaller_shape_and_organizer_rules() {
                 person("host@example.com", false),
             ],
         ),
-        // Only ASCII case is folded, so these stay two people.
+        // Accented letters fold too, so this is one person.
         event(
             "accented",
             Some(person("\u{c9}lodie@example.com", false)),
@@ -336,7 +488,7 @@ fn compact_live_events_keep_their_smaller_shape_and_organizer_rules() {
     };
     assert_eq!(roles(0), ["attendee"]);
     assert_eq!(roles(1), ["attendee", "organizer"]);
-    assert_eq!(roles(2), ["organizer", "attendee"]);
+    assert_eq!(roles(2), ["organizer"]);
 
     let limited = format_live_calendar_events(&conn, &events, None, 2, true).unwrap();
     assert_eq!(limited.len(), 2);

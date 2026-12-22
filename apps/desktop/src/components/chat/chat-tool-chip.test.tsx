@@ -40,6 +40,7 @@ function renderTaskChip(
   renderWithProviders(
     <ChatToolChip
       part={part}
+      settled
       {...(options.onApprovalResponse ? { onApprovalResponse: options.onApprovalResponse } : {})}
     />,
   )
@@ -525,6 +526,7 @@ describe('ChatToolChip — write tools', () => {
             input: { id: 'task-1' },
             approval: { id: 'approval-cached' },
           }}
+          settled
         />
       </QueryClientProvider>,
     )
@@ -636,6 +638,7 @@ describe('ChatToolChip — write tools', () => {
           input: { title: 'Send budget', status: 'open', dueAt: '2026-06-24' },
           approval: { id: 'approval-1' },
         }}
+        settled
         onApprovalResponse={onApprovalResponse}
       />,
     )
@@ -658,6 +661,29 @@ describe('ChatToolChip — write tools', () => {
     expect(onApprovalResponse).toHaveBeenCalledWith({ id: 'approval-1', approved: true })
     fireEvent.click(screen.getByRole('button', { name: /Deny create task/ }))
     expect(onApprovalResponse).toHaveBeenCalledWith({ id: 'approval-1', approved: false })
+  })
+
+  it('shows the request but accepts no decision until the reply settles', () => {
+    const onApprovalResponse = vi.fn()
+    render(
+      <ChatToolChip
+        part={{
+          type: 'tool-create_task',
+          state: 'approval-requested',
+          input: { title: 'Send budget' },
+          approval: { id: 'approval-1' },
+        }}
+        onApprovalResponse={onApprovalResponse}
+      />,
+    )
+
+    expect(screen.getByText('Send budget')).not.toBeNull()
+    for (const button of screen.getAllByRole('button')) {
+      expect(button).toHaveProperty('disabled', true)
+      expect(button.getAttribute('title')).toBe('Available when the reply finishes')
+      fireEvent.click(button)
+    }
+    expect(onApprovalResponse).not.toHaveBeenCalled()
   })
 
   it('renders memory approvals with nested subject fields', () => {

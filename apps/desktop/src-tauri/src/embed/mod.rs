@@ -31,8 +31,8 @@ pub fn embed_status(state: State<'_, EmbedState>) -> AppResult<EmbedStatus> {
 /// Identity of the database an embedding pass is about to inspect. Every later
 /// derived-index write must present this same path + generation.
 #[tauri::command]
-pub fn embed_database_identity(db: State<'_, DbState>) -> AppResult<ActiveDatabaseIdentity> {
-    db.active_database_identity()
+pub async fn embed_database_identity(db: State<'_, DbState>) -> AppResult<ActiveDatabaseIdentity> {
+    crate::db::active_database_identity(db).await
 }
 
 /// Ensure the model is loaded, downloading it on first use. Idempotent: a

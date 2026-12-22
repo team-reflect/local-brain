@@ -1,7 +1,7 @@
-//! Declarative one-to-many relation specs, generic count/move engine, and
+//! Declarative one-to-many relation specs, the generic move engine, and the
 //! contact-handle merge classifier for person merges.
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, types::Value as SqlValue, Connection, OptionalExtension};
 
 use super::super::contacts::{active_contact_owner_excluding, person_has_handle, ContactKind};
 use crate::error::CliError;
@@ -12,22 +12,23 @@ pub(super) struct MoveStats {
     pub(super) merged: usize,
 }
 
-/// Declarative description of a one-to-many relation a person merge can move from
-/// the source person onto the target. A single spec drives BOTH the dry-run
-/// estimate ([`count_relation`]) and the applied move ([`move_relation`]), so the
-/// two can never disagree about what counts as a duplicate.
+/// Declarative description of a one-to-many relation a merge can move from the
+/// source record onto the target with [`move_relation`].
 pub(super) struct RelationSpec {
     pub(super) table: &'static str,
     pub(super) person_col: &'static str,
     pub(super) filters: &'static [(&'static str, &'static str)],
     pub(super) dedup_cols: &'static [&'static str],
+    /// Descriptive columns the surviving row takes from a collapsed duplicate when
+    /// its own are blank. Columns in one group only make sense together.
+    pub(super) fill_groups: &'static [&'static [&'static str]],
 }
 
 impl RelationSpec {
-    fn filter_clause(&self, alias: &str) -> String {
+    fn filter_clause(&self) -> String {
         self.filters
             .iter()
-            .map(|(col, value)| format!(" AND {alias}{col} = '{value}'"))
+            .map(|(col, value)| format!(" AND {col} = '{value}'"))
             .collect()
     }
 }
@@ -37,61 +38,74 @@ pub(super) const PARTICIPANTS: RelationSpec = RelationSpec {
     person_col: "person_id",
     filters: &[],
     dedup_cols: &["interaction_id"],
+    fill_groups: &[
+        &["role"],
+        &["handle", "normalized_handle"],
+        &["display_name"],
+        &["source_id"],
+    ],
 };
 pub(super) const DOCUMENT_LINKS: RelationSpec = RelationSpec {
     table: "document_people",
     person_col: "person_id",
     filters: &[],
     dedup_cols: &["document_id"],
+    fill_groups: &[&["role"]],
 };
 pub(super) const PROJECT_LINKS: RelationSpec = RelationSpec {
     table: "project_people",
     person_col: "person_id",
     filters: &[],
     dedup_cols: &["project_id"],
+    fill_groups: &[&["role"]],
 };
 pub(super) const TASK_LINKS: RelationSpec = RelationSpec {
     table: "task_people",
     person_col: "person_id",
     filters: &[],
     dedup_cols: &["task_id"],
+    fill_groups: &[&["role"]],
 };
 pub(super) const ASSET_LINKS: RelationSpec = RelationSpec {
     table: "asset_links",
     person_col: "record_id",
     filters: &[("record_type", "person")],
     dedup_cols: &["asset_id", "role"],
+    fill_groups: &[&["caption"], &["sort_order"]],
 };
 pub(super) const MEMORY_LINKS: RelationSpec = RelationSpec {
     table: "memory_links",
     person_col: "record_id",
     filters: &[("record_type", "person")],
     dedup_cols: &["memory_id", "role"],
+    fill_groups: &[],
 };
 pub(super) const TAGGINGS: RelationSpec = RelationSpec {
     table: "taggings",
     person_col: "record_id",
     filters: &[("record_type", "person")],
     dedup_cols: &["tag_id"],
-};
-pub(super) const AFFILIATIONS: RelationSpec = RelationSpec {
-    table: "affiliations",
-    person_col: "person_id",
-    filters: &[],
-    dedup_cols: &["organization_id", "title"],
-};
-pub(super) const EXTERNAL_IDENTITIES: RelationSpec = RelationSpec {
-    table: "external_identities",
-    person_col: "entity_id",
-    filters: &[("entity_type", "person")],
-    dedup_cols: &["source_id", "kind", "external_id"],
+    fill_groups: &[&["source_id"]],
 };
 pub(super) const EVIDENCE_REFS: RelationSpec = RelationSpec {
     table: "evidence_refs",
     person_col: "subject_id",
     filters: &[("subject_type", "person")],
-    dedup_cols: &["chunk_id", "quote_start", "quote_end"],
+    // `note` tells apart relationships cited from one chunk.
+    dedup_cols: &["chunk_id", "quote_start", "quote_end", "note"],
+    fill_groups: &[],
 };
+
+pub(super) const SUGGESTION_LINKS: RelationSpec = RelationSpec {
+    table: "suggestion_links",
+    person_col: "record_id",
+    filters: &[("record_type", "person")],
+    dedup_cols: &["suggestion_id"],
+    fill_groups: &[&["role"]],
+};
+
+/// [`RelationSpec::fill_groups`] for the email and phone handle tables.
+const CONTACT_FILL_GROUPS: &[&[&str]] = &[&["label"], &["source_id"]];
 
 pub(super) fn count(conn: &Connection, sql: &str, args: &[&str]) -> Result<usize, CliError> {
     let value: i64 = conn.query_row(sql, rusqlite::params_from_iter(args.iter()), |row| {
@@ -100,50 +114,79 @@ pub(super) fn count(conn: &Connection, sql: &str, args: &[&str]) -> Result<usize
     Ok(value as usize)
 }
 
-/// Dry-run estimate for one relation: how many rows would move versus collapse
-/// into an existing target row.
-pub(super) fn count_relation(
+/// Point everything citing evidence ref `from_id` at `to_id`, so deleting the
+/// former does not clear the citation.
+pub(super) fn repoint_evidence_ref(
     conn: &Connection,
-    spec: &RelationSpec,
-    from_person_id: &str,
-    to_person_id: &str,
-) -> Result<MoveStats, CliError> {
-    let total_sql = format!(
-        "SELECT COUNT(*) FROM {table} WHERE {person_col} = ?1{filters}",
-        table = spec.table,
-        person_col = spec.person_col,
-        filters = spec.filter_clause(""),
-    );
-    let dedup_match = spec
-        .dedup_cols
-        .iter()
-        .map(|col| format!("COALESCE(target.{col}, '') = COALESCE(source.{col}, '')"))
-        .collect::<Vec<_>>()
-        .join(" AND ");
-    let duplicate_sql = format!(
-        "SELECT COUNT(*)
-         FROM {table} source
-         WHERE source.{person_col} = ?1{source_filters}
-           AND EXISTS (
-             SELECT 1 FROM {table} target
-             WHERE target.{person_col} = ?2{target_filters}
-               AND {dedup_match}
-           )",
-        table = spec.table,
-        person_col = spec.person_col,
-        source_filters = spec.filter_clause("source."),
-        target_filters = spec.filter_clause("target."),
-    );
-    let total = count(conn, &total_sql, &[from_person_id])?;
-    let merged = count(conn, &duplicate_sql, &[from_person_id, to_person_id])?;
-    Ok(MoveStats {
-        moved: total.saturating_sub(merged),
-        merged,
-    })
+    from_id: &str,
+    to_id: &str,
+) -> Result<(), CliError> {
+    for table in ["person_relationships", "affiliations"] {
+        conn.execute(
+            &format!("UPDATE {table} SET evidence_ref_id = ?2 WHERE evidence_ref_id = ?1"),
+            params![from_id, to_id],
+        )?;
+    }
+    Ok(())
+}
+
+/// Delete a row of `table` that duplicates `survivor_id`, first handing over
+/// whatever the survivor lacks (see [`RelationSpec::fill_groups`]).
+pub(super) fn collapse_duplicate_row(
+    conn: &Connection,
+    table: &str,
+    fill_groups: &[&[&str]],
+    duplicate_id: &str,
+    survivor_id: &str,
+) -> Result<usize, CliError> {
+    if table == EVIDENCE_REFS.table {
+        repoint_evidence_ref(conn, duplicate_id, survivor_id)?;
+    }
+    let mut fills = Vec::with_capacity(fill_groups.len());
+    for group in fill_groups {
+        let values = conn.query_row(
+            &format!("SELECT {} FROM {table} WHERE id = ?1", group.join(", ")),
+            params![duplicate_id],
+            |row| {
+                (0..group.len())
+                    .map(|index| row.get::<_, SqlValue>(index))
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            },
+        )?;
+        fills.push((group, values));
+    }
+    // Delete before filling: the duplicate may hold a unique key being handed over.
+    let deleted = conn.execute(
+        &format!("DELETE FROM {table} WHERE id = ?1"),
+        params![duplicate_id],
+    )?;
+    for (group, values) in fills {
+        let set = group
+            .iter()
+            .enumerate()
+            .map(|(index, col)| format!("{col} = ?{}", index + 2))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let blank = group
+            .iter()
+            .map(|col| format!("COALESCE(trim({col}), '') = ''"))
+            .collect::<Vec<_>>()
+            .join(" AND ");
+        // OR IGNORE: a third row already recording this participant handle and role
+        // keeps it, and the merge goes on.
+        let mut fill_params = vec![SqlValue::from(survivor_id.to_string())];
+        fill_params.extend(values);
+        conn.execute(
+            &format!("UPDATE OR IGNORE {table} SET {set} WHERE id = ?1 AND {blank}"),
+            rusqlite::params_from_iter(fill_params),
+        )?;
+    }
+    Ok(deleted)
 }
 
 /// Apply one relation move: re-point each source row to the target, or delete it
-/// when the target already owns an equivalent row (per the spec's dedup columns).
+/// when the target already owns an equivalent row (per the spec's dedup columns),
+/// after filling that row's blanks from it.
 pub(super) fn move_relation(
     conn: &Connection,
     spec: &RelationSpec,
@@ -155,7 +198,7 @@ pub(super) fn move_relation(
         "SELECT id, {key_cols} FROM {table} WHERE {person_col} = ?1{filters} ORDER BY {key_cols}, id",
         table = spec.table,
         person_col = spec.person_col,
-        filters = spec.filter_clause(""),
+        filters = spec.filter_clause(),
     );
     let rows = {
         let mut stmt = conn.prepare(&select_sql)?;
@@ -178,13 +221,13 @@ pub(super) fn move_relation(
         .map(|(index, col)| format!("COALESCE({col}, '') = COALESCE(?{}, '')", index + 2))
         .collect::<Vec<_>>()
         .join(" AND ");
-    let exists_sql = format!(
-        "SELECT EXISTS(SELECT 1 FROM {table} WHERE {person_col} = ?1{filters} AND {dedup_match})",
+    let survivor_sql = format!(
+        "SELECT id FROM {table} WHERE {person_col} = ?1{filters} AND {dedup_match}
+         ORDER BY created_at, id LIMIT 1",
         table = spec.table,
         person_col = spec.person_col,
-        filters = spec.filter_clause(""),
+        filters = spec.filter_clause(),
     );
-    let delete_sql = format!("DELETE FROM {} WHERE id = ?1", spec.table);
     let update_sql = format!(
         "UPDATE {table} SET {person_col} = ?2 WHERE id = ?1",
         table = spec.table,
@@ -193,18 +236,21 @@ pub(super) fn move_relation(
 
     let mut stats = MoveStats::default();
     for (id, keys) in rows {
-        let mut exists_params: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(keys.len() + 1);
-        exists_params.push(&to_person_id);
+        let mut survivor_params: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(keys.len() + 1);
+        survivor_params.push(&to_person_id);
         for key in &keys {
-            exists_params.push(key);
+            survivor_params.push(key);
         }
-        let exists: bool = conn.query_row(
-            &exists_sql,
-            rusqlite::params_from_iter(exists_params),
-            |row| row.get(0),
-        )?;
-        if exists {
-            stats.merged += conn.execute(&delete_sql, params![id])?;
+        let survivor: Option<String> = conn
+            .query_row(
+                &survivor_sql,
+                rusqlite::params_from_iter(survivor_params),
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(survivor) = survivor {
+            stats.merged +=
+                collapse_duplicate_row(conn, spec.table, spec.fill_groups, &id, &survivor)?;
         } else {
             stats.moved += conn.execute(&update_sql, params![id, to_person_id])?;
         }
@@ -292,6 +338,7 @@ pub(super) fn apply_contact_decisions(
     decisions: &[ContactDecision],
 ) -> Result<(), CliError> {
     let table = kind.table;
+    let normalized_col = kind.normalized_col;
     for decision in decisions {
         match decision.action {
             ContactAction::Move => {
@@ -303,10 +350,14 @@ pub(super) fn apply_contact_decisions(
                 )?;
             }
             ContactAction::Merge => {
-                conn.execute(
-                    &format!("DELETE FROM {table} WHERE id = ?1"),
-                    params![decision.id],
+                let survivor: String = conn.query_row(
+                    &format!(
+                        "SELECT id FROM {table} WHERE person_id = ?1 AND {normalized_col} = ?2"
+                    ),
+                    params![to_person_id, decision.normalized],
+                    |row| row.get(0),
                 )?;
+                collapse_duplicate_row(conn, table, CONTACT_FILL_GROUPS, &decision.id, &survivor)?;
             }
             ContactAction::Skip(_) => {}
         }

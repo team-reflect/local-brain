@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use tempfile::TempDir;
 
-use super::process::{provider_command, POLL_INTERVAL};
+use super::process::{kill_tree, provider_command, POLL_INTERVAL};
 use super::stream::StreamParser;
 use super::{
     lock_recovering, non_empty_trimmed, ActiveRun, CliAiEvent, CliAiProvider, CliAiStartRequest,
@@ -118,7 +118,7 @@ fn wait_for_active_child(active_run: &ActiveRun) -> Option<ExitStatus> {
             let mut guard = lock_recovering(&active_run.child);
             let child = guard.as_mut()?;
             if active_run.is_cancelled() {
-                let _ = child.kill();
+                kill_tree(child);
             }
             match child.try_wait() {
                 Ok(Some(status)) => {
@@ -194,8 +194,12 @@ pub(super) fn run_cli_worker(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    let mut child = match cmd.spawn() {
-        Ok(child) => child,
+    let (stdin, stdout, stderr) = match active_run.spawn(&mut cmd) {
+        Ok(Some(pipes)) => pipes,
+        Ok(None) => {
+            emit(CliAiEvent::cancelled());
+            return;
+        }
         Err(err) => {
             emit(CliAiEvent::Error {
                 message: format!("Could not start `{}`: {err}", binary_path.display()),
@@ -203,21 +207,6 @@ pub(super) fn run_cli_worker(
             return;
         }
     };
-
-    let stdin = child.stdin.take();
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-
-    {
-        let mut guard = lock_recovering(&active_run.child);
-        if active_run.is_cancelled() {
-            let _ = child.kill();
-            let _ = child.wait();
-            emit(CliAiEvent::cancelled());
-            return;
-        }
-        *guard = Some(child);
-    }
 
     let _stdin_thread = thread::spawn(move || {
         if let Some(mut pipe) = stdin {
@@ -332,7 +321,7 @@ mod tests {
     use std::time::Instant;
 
     #[cfg(unix)]
-    use super::super::test_support::{install_script, text_delta};
+    use super::super::test_support::{install_script, shell, text_delta};
     use super::*;
 
     fn sample_request(provider: CliAiProvider) -> CliAiStartRequest {
@@ -565,5 +554,81 @@ echo "{\"type\":\"item.delta\",\"item_type\":\"agent_message\",\"delta\":\"$sche
         });
         assert_eq!(events, vec![error("Cancelled.")]);
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// npm's `codex` is a script that runs the real binary as a child sharing
+    /// its stdout.
+    #[test]
+    #[cfg(unix)]
+    fn cancel_kills_the_program_behind_a_launcher() {
+        let run = ActiveRun::new();
+        let (_, stdout, _) = run
+            .spawn(&mut shell(
+                "(echo started; sleep 30 && echo ran to completion) & wait",
+            ))
+            .unwrap()
+            .expect("not cancelled yet");
+        let mut lines = BufReader::new(stdout.unwrap()).lines();
+        assert_eq!(lines.next().unwrap().unwrap(), "started");
+
+        let cancelled_at = Instant::now();
+        run.cancel();
+
+        assert!(lines.next().is_none(), "the real program kept running");
+        assert!(cancelled_at.elapsed() < Duration::from_secs(15));
+        assert!(wait_for_active_child(&run).is_some());
+        assert!(run.child.lock().unwrap().is_none());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn cancel_reaches_the_program_after_its_launcher_exited() {
+        let run = ActiveRun::new();
+        let (_, stdout, _) = run
+            .spawn(&mut shell(
+                "(echo started; sleep 30 && echo ran to completion) & exit 0",
+            ))
+            .unwrap()
+            .expect("not cancelled yet");
+        let mut lines = BufReader::new(stdout.unwrap()).lines();
+        assert_eq!(lines.next().unwrap().unwrap(), "started");
+
+        let cancelled_at = Instant::now();
+        run.cancel();
+
+        assert!(lines.next().is_none(), "the real program kept running");
+        assert!(cancelled_at.elapsed() < Duration::from_secs(15));
+        let _ = wait_for_active_child(&run);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_run_cancelled_before_it_starts_never_spawns() {
+        let run = ActiveRun::new();
+        run.cancel();
+        assert!(run.spawn(&mut shell("exit 0")).unwrap().is_none());
+    }
+
+    /// The worker reads the real program's stdout, so it can only finish once
+    /// that program is gone too.
+    #[test]
+    #[cfg(unix)]
+    fn worker_finishes_promptly_when_a_launched_program_is_cancelled() {
+        let request = sample_request(CliAiProvider::Codex);
+        let run = ActiveRun::new();
+        let started = Instant::now();
+        let events = thread::scope(|scope| {
+            scope.spawn(|| {
+                while run.child.lock().unwrap().is_none() {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                // Let the launcher start its program first.
+                thread::sleep(Duration::from_millis(200));
+                run.cancel();
+            });
+            run_worker(&request, "#!/bin/sh\nsleep 30 &\nwait\n", &run)
+        });
+        assert_eq!(events, vec![error("Cancelled.")]);
+        assert!(started.elapsed() < Duration::from_secs(15));
     }
 }

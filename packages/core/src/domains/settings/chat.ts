@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { aiProviderIdSchema } from '../../ai/provider-catalog'
 import type { DatabaseIdentity } from '../../db/identity'
 import { trimToNull } from '../../text/normalize'
+import { safeSlice } from '../../text/safe-slice'
 import { getSettingRaw } from './getters'
 import { setSetting } from './setters'
 
@@ -18,7 +19,7 @@ export const CHAT_SYSTEM_PROMPT_MAX_LENGTH = 20_000
 
 /** Canonicalize a user-configured chat system prompt before storing or sending it. */
 export function normalizeChatSystemPrompt(prompt: string): string {
-  return prompt.trim().slice(0, CHAT_SYSTEM_PROMPT_MAX_LENGTH)
+  return safeSlice(prompt.trim(), CHAT_SYSTEM_PROMPT_MAX_LENGTH)
 }
 
 const nullableTrimmedModelSchema = z

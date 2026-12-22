@@ -7,6 +7,8 @@ import {
   useUnlinkMemory,
 } from '../lib/queries'
 import { titleCaseToken } from '../lib/title-case'
+import { errorMessage } from '../lib/utils'
+import { Alert } from './alert'
 import { Badge } from './badge'
 import { CitationList } from './citation-list'
 import { Section } from './section'
@@ -16,37 +18,57 @@ interface CorrectionContext {
   recordId: string
 }
 
-/** Unlink the claim from this record, or archive it everywhere. */
-function MemoryCorrectionActions({
-  memoryId,
-  correction,
-  className,
-}: {
-  memoryId: string
-  correction: CorrectionContext
-  className: string
-}): ReactNode {
+interface MemoryActions {
+  unlink: () => void
+  archive: () => void
+}
+
+/**
+ * Corrections for one claim: unlink it from this record, or archive it everywhere.
+ * `actions` is null when the list is read-only; the card shows `error`.
+ */
+function useMemoryCorrections(
+  memoryId: string,
+  correction: CorrectionContext | undefined,
+): { actions: MemoryActions | null; error: Error | null } {
   const archive = useArchiveMemory()
   const unlink = useUnlinkMemory()
 
+  return {
+    actions: correction
+      ? {
+          unlink: () =>
+            unlink.mutate({
+              memoryId,
+              recordType: correction.recordType,
+              recordId: correction.recordId,
+            }),
+          archive: () => archive.mutate(memoryId),
+        }
+      : null,
+    error: unlink.error ?? archive.error,
+  }
+}
+
+function MemoryCorrectionActions({
+  actions,
+  className,
+}: {
+  actions: MemoryActions
+  className: string
+}): ReactNode {
   return (
     <div className={className}>
       <button
         type="button"
-        onClick={() =>
-          unlink.mutate({
-            memoryId,
-            recordType: correction.recordType,
-            recordId: correction.recordId,
-          })
-        }
+        onClick={actions.unlink}
         className="text-muted-foreground hover:text-destructive"
       >
         Unlink
       </button>
       <button
         type="button"
-        onClick={() => archive.mutate(memoryId)}
+        onClick={actions.archive}
         className="text-muted-foreground hover:text-destructive"
       >
         Archive
@@ -64,6 +86,8 @@ function MemoryCard({
 }): ReactNode {
   const citations = useCitationsForSubject('memory', memory.id)
   const removeEvidence = useRemoveEvidenceRef()
+  const { actions, error: correctionError } = useMemoryCorrections(memory.id, correction)
+  const error = correctionError ?? removeEvidence.error
 
   return (
     <li className="flex flex-col gap-1.5">
@@ -77,14 +101,14 @@ function MemoryCard({
             ) : null}
           </div>
         </div>
-        {correction ? (
+        {actions ? (
           <MemoryCorrectionActions
-            memoryId={memory.id}
-            correction={correction}
+            actions={actions}
             className="flex shrink-0 items-center gap-2 text-[11px]"
           />
         ) : null}
       </div>
+      {error ? <Alert variant="error">{errorMessage(error)}</Alert> : null}
       {citations.data ? (
         <CitationList
           title="Evidence"
@@ -103,6 +127,8 @@ function CompactMemoryCard({
   memory: Memory
   correction?: CorrectionContext | undefined
 }): ReactNode {
+  const { actions, error } = useMemoryCorrections(memory.id, correction)
+
   return (
     <li className="group flex flex-col gap-1.5 py-2.5">
       <p className="text-xs leading-relaxed text-foreground">{memory.claim}</p>
@@ -115,14 +141,14 @@ function CompactMemoryCard({
             <span>{Math.round(memory.confidence * 100)}%</span>
           ) : null}
         </div>
-        {correction ? (
+        {actions ? (
           <MemoryCorrectionActions
-            memoryId={memory.id}
-            correction={correction}
+            actions={actions}
             className="flex items-center gap-2 text-[11px] opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100"
           />
         ) : null}
       </div>
+      {error ? <Alert variant="error">{errorMessage(error)}</Alert> : null}
     </li>
   )
 }

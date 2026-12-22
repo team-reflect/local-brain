@@ -6,7 +6,9 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{params, Connection, ErrorCode, OptionalExtension};
+use rusqlite::{
+    params, Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior,
+};
 
 use super::types::{
     derive_name, info_from_record, normalize_root, now_ms, BrainInfo, BrainRecord, DEFAULT_COLOR,
@@ -92,7 +94,9 @@ fn remove_legacy_file_rows(conn: &Connection) -> rusqlite::Result<()> {
         return Ok(());
     }
 
-    let tx = conn.unchecked_transaction()?;
+    // Reads before it writes, so take the write lock up front: SQLite skips the
+    // busy timeout when a read transaction upgrades.
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
     let records = query_records(&tx)?;
 
     let mut stale = Vec::new();
@@ -258,7 +262,7 @@ pub(super) fn open_resilient(path: &Path) -> RegistryOpenOutcome {
             match open_registry_raw(path) {
                 Ok(conn) => {
                     let diagnostic = format!(
-                        "Brain registry at {} was corrupt ({reason}); {backup_note} and recreated an empty registry.",
+                        "Brain registry at {} was corrupt ({reason}); {backup_note} and recreated an empty registry. Your brain folders were not changed; open them again to add them back to the list.",
                         path.display()
                     );
                     eprintln!("{diagnostic}");

@@ -5,7 +5,7 @@ import { DAY_MS } from '../../db/time'
 import { EMBEDDING_MODEL_ID } from '../../embeddings/model'
 import { DAILY_BRIEF_NOTE_KIND } from '../../reports/daily-brief-note'
 import { CALENDAR_SETTINGS_KEY, calendarSettingsSchema } from '../settings/calendar'
-import { OPEN_TASK_STATUSES, STALE_TASK_DAYS } from '../tasks/lifecycle'
+import { OPEN_TASK_STATUSES, staleTaskCutoff } from '../tasks/lifecycle'
 
 /** A recently-active source older than this many days is counted as stale. */
 export const STALE_SOURCE_DAYS = 2
@@ -211,7 +211,7 @@ export async function getBrainHealth(
   const now = options.now ?? new Date()
   const nowMs = now.getTime()
   const nowIso = now.toISOString()
-  const staleTaskCutoffIso = new Date(nowMs - STALE_TASK_DAYS * DAY_MS).toISOString()
+  const staleCutoff = staleTaskCutoff(now)
 
   const [
     sourcesList,
@@ -265,7 +265,13 @@ export async function getBrainHealth(
       .where('archivedAt', 'is', null)
       .where('status', 'in', [...OPEN_TASK_STATUSES])
       .where('dueAt', 'is', null)
-      .where('updatedAt', '<', staleTaskCutoffIso)
+      .where((eb) =>
+        eb.or([
+          eb('scheduledFor', 'is', null),
+          eb(sql<string>`substr(scheduled_for, 1, 10)`, '<', staleCutoff.scheduledBefore),
+        ]),
+      )
+      .where('updatedAt', '<', staleCutoff.updatedBefore)
       .select((eb) => eb.fn.countAll<number>().as('count'))
       .executeTakeFirst(),
     database

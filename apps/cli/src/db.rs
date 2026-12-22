@@ -120,6 +120,10 @@ pub fn open(path: &Path) -> Result<Connection, CliError> {
 /// mirrors the Rust [`normalize_phone`] exactly, so ownership/dedup checks can
 /// normalize the denormalized `people.primary_phone` column (which has no stored
 /// normalized form) without drifting from the handle table's `normalized_phone`.
+///
+/// `lower` replaces SQLite's ASCII-only version so a column folds the same way
+/// as a needle lowercased in Rust: "Élodie" must match "élodie". No index,
+/// trigger, or generated column in the schema uses `lower`.
 fn register_sql_functions(conn: &Connection) -> Result<(), CliError> {
     conn.create_scalar_function(
         "normalize_phone",
@@ -128,6 +132,15 @@ fn register_sql_functions(conn: &Connection) -> Result<(), CliError> {
         |ctx| {
             let raw = ctx.get::<Option<String>>(0)?;
             Ok(normalize_phone(raw.as_deref()))
+        },
+    )?;
+    conn.create_scalar_function(
+        "lower",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| {
+            let raw = ctx.get::<Option<String>>(0)?;
+            Ok(raw.map(|value| value.to_lowercase()))
         },
     )?;
     Ok(())

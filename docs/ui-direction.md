@@ -183,6 +183,10 @@ Settings
   than allowing its reads or writes to appear in the newly active brain.
 - A pending approval restored after reload can be dismissed, but cannot execute; the
   user must retry the request so the new turn can capture the active brain identity.
+- Approve and Deny become available once the reply that proposed the write has finished.
+- Images named in replies or imported notes render as links and never load by themselves.
+- The local CLIs receive text only, so an attached image reaches the model as a note that
+  its contents are not visible.
 - A user should be able to correct a task, person link, project link, or remembered
   fact from the detail page where it appears.
 - Graph should be a derived navigation and demonstration surface, not the storage

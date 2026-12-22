@@ -1,5 +1,6 @@
 import type { Database } from '@local-brain/db'
 import { contentChunkProjection } from '../ingest/content-projection'
+import { contentHash } from '../ingest/hash'
 import { ValidationError } from '../validation'
 import { db, dbForDatabase } from './client'
 import { batch } from './commands'
@@ -13,8 +14,9 @@ const CONTENT_TYPES = { documents: 'document', interactions: 'interaction' } as 
 
 /**
  * Apply a normalized content patch in one captured brain. Clearing content must
- * leave a title or body; body edits also rebuild search chunks in the same
- * transaction. Metadata-only edits never rewrite the body projection.
+ * leave a title or body; body edits also rebuild search chunks and the content
+ * hash imports dedupe on, in the same transaction. Metadata-only edits never
+ * rewrite the body projection.
  */
 export async function updateContentRecord(
   table: ContentTable,
@@ -47,7 +49,11 @@ export async function updateContentRecord(
     databaseIdentity: identity,
   })
   const [affected] = await batch([
-    db.updateTable(table).set({ ...patch, updatedAt: nowIso() }).where('id', '=', id),
+    db
+      .updateTable(table)
+      // No hash for an empty body, or every title-only import would match this record.
+      .set({ contentHash: body ? await contentHash(body) : null, ...patch, updatedAt: nowIso() })
+      .where('id', '=', id),
     ...projection.statements,
   ], identity)
   return affected ?? 0

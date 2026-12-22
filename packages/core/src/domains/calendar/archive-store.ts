@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { db, dbForDatabase } from '../../db/client'
 import { execute } from '../../db/commands'
 import type { DatabaseIdentity } from '../../db/identity'
@@ -6,6 +7,7 @@ import { normalizeEmail } from '../../text/normalize'
 import {
   APPLE_CALENDAR_SOURCE_NAME,
   APPLE_CALENDAR_SOURCE_SLUG,
+  calendarCopyKey,
   calendarDayKeyFromIso,
   normalizeTitleForCrossSourceMatch,
   type ExistingInteractionCandidate,
@@ -61,6 +63,71 @@ function isAllDayInteractionRow(
   }
 }
 
+function candidateWindow(events: readonly CalendarEvent[]): { startIso: string; endIso: string } {
+  let minStart = events[0]!.startsAt
+  let maxStart = events[0]!.startsAt
+  for (const event of events) {
+    if (event.startsAt < minStart) minStart = event.startsAt
+    if (event.startsAt > maxStart) maxStart = event.startsAt
+  }
+  return {
+    startIso: new Date(minStart - CANDIDATE_QUERY_PADDING_MS).toISOString(),
+    endIso: new Date(maxStart + CANDIDATE_QUERY_PADDING_MS).toISOString(),
+  }
+}
+
+const archivedIdentityMetadataSchema = z.object({
+  calendarId: z.string(),
+  startsAt: z.number(),
+  endsAt: z.number(),
+})
+
+function parseArchivedIdentityMetadata(
+  raw: string | null,
+): z.infer<typeof archivedIdentityMetadataSchema> | null {
+  if (!raw) return null
+  try {
+    return archivedIdentityMetadataSchema.safeParse(JSON.parse(raw)).data ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Calendars each already-archived Apple Calendar meeting came from, keyed by
+ * {@link calendarCopyKey}. The same invite on another calendar carries a different
+ * event id, so the exact occurrence key cannot catch it once the selected
+ * calendars change. Meetings the user archived in Local Brain are included so
+ * another calendar's copy does not bring them back.
+ */
+export async function loadArchivedCalendarCopies(
+  identity: DatabaseIdentity,
+  events: readonly CalendarEvent[],
+  sourceId: string,
+): Promise<Map<string, Set<string>>> {
+  const copies = new Map<string, Set<string>>()
+  if (events.length === 0) return copies
+  const { startIso, endIso } = candidateWindow(events)
+  const rows = await dbForDatabase(identity)
+    .selectFrom('externalIdentities as ei')
+    .innerJoin('interactions as i', 'i.id', 'ei.entityId')
+    .select(['i.title as title', 'ei.metadataJson as metadataJson'])
+    .where('ei.sourceId', '=', sourceId)
+    .where('ei.entityType', '=', 'interaction')
+    .where('i.occurredAt', '>=', startIso)
+    .where('i.occurredAt', '<=', endIso)
+    .execute()
+  for (const row of rows) {
+    const metadata = parseArchivedIdentityMetadata(row.metadataJson)
+    if (!row.title || !metadata) continue
+    const key = calendarCopyKey(row.title, metadata.startsAt, metadata.endsAt)
+    const calendarIds = copies.get(key)
+    if (calendarIds) calendarIds.add(metadata.calendarId)
+    else copies.set(key, new Set([metadata.calendarId]))
+  }
+  return copies
+}
+
 export async function loadExistingInteractionCandidates(
   identity: DatabaseIdentity,
   events: readonly CalendarEvent[],
@@ -68,15 +135,7 @@ export async function loadExistingInteractionCandidates(
 ): Promise<ExistingInteractionCandidate[]> {
   if (events.length === 0) return []
 
-  let minStart = events[0]!.startsAt
-  let maxStart = events[0]!.startsAt
-  for (const event of events) {
-    if (event.startsAt < minStart) minStart = event.startsAt
-    if (event.startsAt > maxStart) maxStart = event.startsAt
-  }
-
-  const queryStartIso = new Date(minStart - CANDIDATE_QUERY_PADDING_MS).toISOString()
-  const queryEndIso = new Date(maxStart + CANDIDATE_QUERY_PADDING_MS).toISOString()
+  const { startIso, endIso } = candidateWindow(events)
   const readDb = dbForDatabase(identity)
 
   let query = readDb
@@ -85,8 +144,8 @@ export async function loadExistingInteractionCandidates(
     .where('archivedAt', 'is', null)
     .where('kind', 'in', ['meeting', 'event'])
     .where('occurredAt', 'is not', null)
-    .where('occurredAt', '>=', queryStartIso)
-    .where('occurredAt', '<=', queryEndIso)
+    .where('occurredAt', '>=', startIso)
+    .where('occurredAt', '<=', endIso)
 
   if (excludeSourceId !== null) {
     query = query.where((eb) =>

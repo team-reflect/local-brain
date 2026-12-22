@@ -183,6 +183,7 @@ function installFailingBackfillBridge() {
 function installPendingBackfillBridge(
   options: {
     lastDay?: string | null
+    storedError?: string
     failEmbed?: boolean
     failIdentityAttempts?: number
     failSettingsWrite?: boolean
@@ -194,7 +195,7 @@ function installPendingBackfillBridge(
 ) {
   const commands: string[] = []
   const events: string[] = []
-  let persistedError: string | null = null
+  let persistedError: string | null = options.storedError ?? null
   let persistedDay: string | null = options.lastDay ?? null
   let pending = options.pendingInitially ?? true
   const pendingCount = options.pendingCount ?? 1
@@ -508,6 +509,46 @@ describe('EmbeddingsSync', () => {
       )
       await vi.waitFor(() => expect(bridge.commands).toContain('embed_chunks'))
       expect(bridge.commands.filter((command) => command === 'embed_database_identity').length).toBeGreaterThan(1)
+    } finally {
+      view.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('retries on the slow cadence after another writer locks the database', async () => {
+    vi.useFakeTimers()
+    let attempts = 0
+    const bridge = installPendingBackfillBridge({
+      // Stored by a version that treated a lock as a permanent failure.
+      storedError: 'database is locked',
+      embedChunks: (chunks) => {
+        attempts += 1
+        if (attempts <= 2) return Promise.reject({ kind: 'io', message: 'database is locked' })
+        bridge.setPending(false)
+        return Promise.resolve(chunks.length)
+      },
+    })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
+    const view = renderSync(client)
+
+    try {
+      await vi.waitFor(() => expect(attempts).toBe(1))
+      // Status refreshes in between must not turn the retry into a storm.
+      for (let i = 0; i < 5; i += 1) {
+        await act(() => client.invalidateQueries({ queryKey: EMBEDDINGS_STATUS_KEY }))
+        await act(() => vi.advanceTimersByTimeAsync(2_000))
+      }
+      expect(attempts).toBe(1)
+
+      await act(() => vi.advanceTimersByTimeAsync(EMBEDDINGS_CATCH_UP_REFETCH_MS))
+      await vi.waitFor(() => expect(attempts).toBe(2))
+      await act(() => vi.advanceTimersByTimeAsync(EMBEDDINGS_CATCH_UP_REFETCH_MS))
+      await vi.waitFor(() => expect(attempts).toBe(3))
+
+      // The clean pass also clears the stale error it started with.
+      await vi.waitFor(() => expect(bridge.persistedError()).toBeNull())
+      await act(() => vi.advanceTimersByTimeAsync(EMBEDDINGS_CATCH_UP_REFETCH_MS))
+      expect(attempts).toBe(3)
     } finally {
       view.unmount()
       vi.useRealTimers()

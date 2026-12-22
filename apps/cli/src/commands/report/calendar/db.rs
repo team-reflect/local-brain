@@ -6,15 +6,20 @@ use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection};
 use serde_json::{json, Value};
 
 use super::dedupe::dedupe_calendar_events;
+use super::range::{stored_event_window_sql, CalendarRange};
 use crate::commands::report::{
-    clip_text, excerpt_or_preview, interaction_excerpts_batch, interaction_participants_batch,
-    INTERACTION_EXCERPT_CHARS,
+    clip_text, event_instant_sql, excerpt_or_preview, interaction_excerpts_batch,
+    interaction_participants_batch, INTERACTION_EXCERPT_CHARS,
 };
 use crate::commands::to_like_pattern_lower;
 use crate::error::CliError;
 
-/// Events and meetings over the next 14 days, in the compact brief shape.
-pub(super) fn upcoming_events(conn: &Connection, limit: i64) -> Result<Vec<Value>, CliError> {
+/// Events and meetings in `range`, in the compact brief shape.
+pub(super) fn upcoming_events(
+    conn: &Connection,
+    range: &CalendarRange,
+    limit: i64,
+) -> Result<Vec<Value>, CliError> {
     struct UpcomingRow {
         id: String,
         kind: String,
@@ -28,7 +33,7 @@ pub(super) fn upcoming_events(conn: &Connection, limit: i64) -> Result<Vec<Value
     }
 
     let fetch_limit = limit.max(0).saturating_mul(3);
-    let mut stmt = conn.prepare(
+    let sql = format!(
         "SELECT i.id,
                 i.kind,
                 i.title,
@@ -44,13 +49,17 @@ pub(super) fn upcoming_events(conn: &Connection, limit: i64) -> Result<Vec<Value
          WHERE i.archived_at IS NULL
            AND i.kind IN ('event', 'meeting')
            AND i.occurred_at IS NOT NULL
-           AND i.occurred_at >= date('now')
-           AND i.occurred_at <= date('now', '+14 days') || 'T23:59:59.999Z'
-         ORDER BY i.occurred_at ASC, i.id ASC
-         LIMIT ?1",
-    )?;
+           AND {}
+         ORDER BY {} ASC, i.id ASC
+         LIMIT ?5",
+        stored_event_window_sql(),
+        event_instant_sql("i.occurred_at")
+    );
+    let mut query_params = range.sql_params(conn)?;
+    query_params.push(SqlValue::from(fetch_limit));
+    let mut stmt = conn.prepare(&sql)?;
     let rows = stmt
-        .query_map(params![fetch_limit], |row| {
+        .query_map(params_from_iter(query_params), |row| {
             Ok(UpcomingRow {
                 id: row.get(0)?,
                 kind: row.get(1)?,
@@ -89,13 +98,11 @@ pub(super) fn upcoming_events(conn: &Connection, limit: i64) -> Result<Vec<Value
     Ok(dedupe_calendar_events(candidates, limit.max(0) as usize))
 }
 
-/// Events and meetings between `after` and `before_bound` (both inclusive), in the
-/// full `brain calendar` shape. `query` matches the title, location, text, venue,
+/// Events and meetings in `range`, in the full `brain calendar` shape. `query` matches the title, location, text, venue,
 /// lodging, confirmation code, or a participant's name.
 pub(super) fn calendar_events(
     conn: &Connection,
-    after: &str,
-    before_bound: String,
+    range: &CalendarRange,
     query: Option<&str>,
     limit: usize,
 ) -> Result<Vec<Value>, CliError> {
@@ -128,7 +135,7 @@ pub(super) fn calendar_events(
         updated_at: String,
     }
 
-    let mut sql = String::from(
+    let mut sql = format!(
         "SELECT i.id,
                 i.kind,
                 i.title,
@@ -162,13 +169,10 @@ pub(super) fn calendar_events(
          WHERE i.archived_at IS NULL
            AND i.kind IN ('event', 'meeting')
            AND i.occurred_at IS NOT NULL
-           AND i.occurred_at >= ?
-           AND i.occurred_at <= ?",
+           AND {}",
+        stored_event_window_sql()
     );
-    let mut query_params = vec![
-        SqlValue::from(after.to_string()),
-        SqlValue::from(before_bound),
-    ];
+    let mut query_params = range.sql_params(conn)?;
     if let Some(like) = query.and_then(to_like_pattern_lower) {
         sql.push_str(
             " AND (
@@ -196,7 +200,10 @@ pub(super) fn calendar_events(
         }
     }
     let fetch_limit = limit.saturating_mul(3).max(limit);
-    sql.push_str(" ORDER BY i.occurred_at ASC, i.id ASC LIMIT ?");
+    sql.push_str(&format!(
+        " ORDER BY {} ASC, i.id ASC LIMIT ?",
+        event_instant_sql("i.occurred_at")
+    ));
     query_params.push(SqlValue::from(fetch_limit as i64));
 
     let mut stmt = conn.prepare(&sql)?;

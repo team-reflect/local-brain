@@ -3,9 +3,10 @@
 //! `show`, `retrieve`, `get-records`) and MCP tools.
 
 use rusqlite::{params, types::Value as SqlValue, Connection, OptionalExtension};
+use unicode_normalization::UnicodeNormalization;
 
 use super::super::record_ref::record_table;
-use super::super::{escape_like_chars, to_like_pattern_lower};
+use super::super::{escape_like_chars, julian_day_sql, to_like_pattern_lower};
 use crate::error::CliError;
 use crate::text::truncate_to_char_boundary;
 
@@ -18,10 +19,14 @@ pub(crate) const TAG_HIT_SCORE: f64 = 0.58;
 pub(crate) const DEFAULT_RECORD_DETAIL_CHARS: usize = 4000;
 pub(crate) const MAX_RECORD_DETAIL_CHARS: usize = 12000;
 
+// The joins, visibility filter, and record date below are the Rust twin of core's
+// `packages/core/src/retrieval/chunk-sources.ts`. Keep the two in sync.
+
 pub(crate) const CHUNK_RECORD_JOINS: &str = "
   LEFT JOIN people p ON p.id = cc.record_id AND cc.record_type = 'person'
   LEFT JOIN organizations o ON o.id = cc.record_id AND cc.record_type = 'organization'
   LEFT JOIN organization_profiles op ON op.id = cc.record_id AND cc.record_type = 'organization_profile'
+  LEFT JOIN organizations profile_organization ON profile_organization.id = op.organization_id
   LEFT JOIN projects pr ON pr.id = cc.record_id AND cc.record_type = 'project'
   LEFT JOIN tasks t ON t.id = cc.record_id AND cc.record_type = 'task'
   LEFT JOIN documents d ON d.id = cc.record_id AND cc.record_type = 'document'
@@ -29,25 +34,140 @@ pub(crate) const CHUNK_RECORD_JOINS: &str = "
   LEFT JOIN interaction_transcripts tr ON tr.id = cc.record_id AND cc.record_type = 'interaction_transcript'
   LEFT JOIN interactions transcript_interaction ON transcript_interaction.id = tr.interaction_id
   LEFT JOIN ai_notes an ON an.id = cc.record_id AND cc.record_type = 'ai_note'
+  LEFT JOIN people ai_note_person ON ai_note_person.id = an.subject_id AND an.subject_type = 'person'
+  LEFT JOIN organizations ai_note_organization ON ai_note_organization.id = an.subject_id AND an.subject_type = 'organization'
+  LEFT JOIN projects ai_note_project ON ai_note_project.id = an.subject_id AND an.subject_type = 'project'
+  LEFT JOIN tasks ai_note_task ON ai_note_task.id = an.subject_id AND an.subject_type = 'task'
+  LEFT JOIN documents ai_note_document ON ai_note_document.id = COALESCE(an.document_id, CASE WHEN an.subject_type = 'document' THEN an.subject_id END)
+  LEFT JOIN interactions ai_note_interaction ON ai_note_interaction.id = COALESCE(an.interaction_id, CASE WHEN an.subject_type = 'interaction' THEN an.subject_id END)
+  LEFT JOIN assets ai_note_asset ON ai_note_asset.id = an.subject_id AND an.subject_type = 'asset'
   LEFT JOIN extracted_facts ef ON ef.id = cc.record_id AND cc.record_type = 'extracted_fact'
   LEFT JOIN memories m ON m.id = cc.record_id AND cc.record_type = 'memory'
   LEFT JOIN assets a ON a.id = cc.record_id AND cc.record_type = 'asset'
 ";
 
-pub(crate) const CHUNK_VISIBILITY_FILTER: &str = "(
-    (cc.record_type = 'person' AND p.archived_at IS NULL)
-    OR (cc.record_type = 'organization' AND o.archived_at IS NULL)
-    OR (cc.record_type = 'organization_profile' AND op.id IS NOT NULL)
-    OR (cc.record_type = 'project' AND pr.archived_at IS NULL)
-    OR (cc.record_type = 'task' AND t.archived_at IS NULL)
-    OR (cc.record_type = 'document' AND d.archived_at IS NULL)
-    OR (cc.record_type = 'interaction' AND i.archived_at IS NULL)
-    OR (cc.record_type = 'interaction_transcript' AND tr.id IS NOT NULL AND transcript_interaction.archived_at IS NULL)
-    OR (cc.record_type = 'ai_note' AND an.id IS NOT NULL)
-    OR (cc.record_type = 'extracted_fact' AND ef.archived_at IS NULL)
-    OR (cc.record_type = 'memory' AND m.archived_at IS NULL)
-    OR (cc.record_type = 'asset' AND a.archived_at IS NULL)
-)";
+/// Predicate for whether the polymorphic reference in `$type`/`$id` points at a
+/// live record. Unknown subject namespaces (e.g. `daily_brief`) stay visible.
+macro_rules! record_ref_visible_sql {
+    ($type:literal, $id:literal) => {
+        concat!(
+            "((",
+            $type,
+            " = 'person' AND EXISTS (SELECT 1 FROM people r WHERE r.id = ",
+            $id,
+            " AND r.archived_at IS NULL))
+    OR (",
+            $type,
+            " = 'organization' AND EXISTS (SELECT 1 FROM organizations r WHERE r.id = ",
+            $id,
+            " AND r.archived_at IS NULL))
+    OR (",
+            $type,
+            " = 'organization_profile' AND EXISTS (
+      SELECT 1 FROM organization_profiles op2
+      JOIN organizations o2 ON o2.id = op2.organization_id
+      WHERE op2.id = ",
+            $id,
+            " AND o2.archived_at IS NULL
+    ))
+    OR (",
+            $type,
+            " = 'project' AND EXISTS (SELECT 1 FROM projects r WHERE r.id = ",
+            $id,
+            " AND r.archived_at IS NULL))
+    OR (",
+            $type,
+            " = 'task' AND EXISTS (SELECT 1 FROM tasks r WHERE r.id = ",
+            $id,
+            " AND r.archived_at IS NULL))
+    OR (",
+            $type,
+            " = 'document' AND EXISTS (SELECT 1 FROM documents r WHERE r.id = ",
+            $id,
+            " AND r.archived_at IS NULL))
+    OR (",
+            $type,
+            " = 'interaction' AND EXISTS (SELECT 1 FROM interactions r WHERE r.id = ",
+            $id,
+            " AND r.archived_at IS NULL))
+    OR (",
+            $type,
+            " = 'interaction_transcript' AND EXISTS (
+      SELECT 1 FROM interaction_transcripts tr2
+      JOIN interactions i2 ON i2.id = tr2.interaction_id
+      WHERE tr2.id = ",
+            $id,
+            " AND i2.archived_at IS NULL
+    ))
+    OR (",
+            $type,
+            " = 'asset' AND EXISTS (SELECT 1 FROM assets r WHERE r.id = ",
+            $id,
+            " AND r.archived_at IS NULL))
+    OR (",
+            $type,
+            " = 'memory' AND EXISTS (SELECT 1 FROM memories r WHERE r.id = ",
+            $id,
+            " AND r.archived_at IS NULL))
+    OR (",
+            $type,
+            " NOT IN (
+      'person', 'organization', 'organization_profile', 'project', 'task',
+      'document', 'interaction', 'interaction_transcript', 'asset', 'memory'
+    )))"
+        )
+    };
+}
+
+/// Keep only chunks whose owning record exists and is not archived.
+pub(crate) const CHUNK_VISIBILITY_FILTER: &str = concat!(
+    "(
+    (cc.record_type = 'person' AND p.id IS NOT NULL AND p.archived_at IS NULL)
+    OR (cc.record_type = 'organization' AND o.id IS NOT NULL AND o.archived_at IS NULL)
+    OR (cc.record_type = 'organization_profile' AND op.id IS NOT NULL
+        AND profile_organization.id IS NOT NULL AND profile_organization.archived_at IS NULL)
+    OR (cc.record_type = 'project' AND pr.id IS NOT NULL AND pr.archived_at IS NULL)
+    OR (cc.record_type = 'task' AND t.id IS NOT NULL AND t.archived_at IS NULL)
+    OR (cc.record_type = 'document' AND d.id IS NOT NULL AND d.archived_at IS NULL)
+    OR (cc.record_type = 'interaction' AND i.id IS NOT NULL AND i.archived_at IS NULL)
+    OR (cc.record_type = 'interaction_transcript' AND tr.id IS NOT NULL
+        AND transcript_interaction.id IS NOT NULL AND transcript_interaction.archived_at IS NULL)
+    OR (cc.record_type = 'ai_note' AND an.id IS NOT NULL AND (
+        (an.interaction_id IS NOT NULL
+          AND ai_note_interaction.id IS NOT NULL AND ai_note_interaction.archived_at IS NULL)
+        OR (an.document_id IS NOT NULL
+          AND ai_note_document.id IS NOT NULL AND ai_note_document.archived_at IS NULL)
+        OR (an.subject_type = 'person'
+          AND ai_note_person.id IS NOT NULL AND ai_note_person.archived_at IS NULL)
+        OR (an.subject_type = 'organization'
+          AND ai_note_organization.id IS NOT NULL AND ai_note_organization.archived_at IS NULL)
+        OR (an.subject_type = 'project'
+          AND ai_note_project.id IS NOT NULL AND ai_note_project.archived_at IS NULL)
+        OR (an.subject_type = 'task'
+          AND ai_note_task.id IS NOT NULL AND ai_note_task.archived_at IS NULL)
+        OR (an.subject_type = 'document'
+          AND ai_note_document.id IS NOT NULL AND ai_note_document.archived_at IS NULL)
+        OR (an.subject_type = 'interaction'
+          AND ai_note_interaction.id IS NOT NULL AND ai_note_interaction.archived_at IS NULL)
+        OR (an.subject_type = 'asset'
+          AND ai_note_asset.id IS NOT NULL AND ai_note_asset.archived_at IS NULL)
+        OR (an.subject_type NOT IN ('person', 'organization', 'project', 'task', 'document', 'interaction', 'asset'))
+      ))
+    OR (cc.record_type = 'extracted_fact' AND ef.id IS NOT NULL AND ef.archived_at IS NULL
+        AND ",
+    record_ref_visible_sql!("ef.subject_type", "ef.subject_id"),
+    "
+        AND (
+          ef.source_record_type IS NULL
+          OR ef.source_record_id IS NULL
+          OR ",
+    record_ref_visible_sql!("ef.source_record_type", "ef.source_record_id"),
+    "
+        ))
+    OR (cc.record_type = 'memory' AND m.id IS NOT NULL AND m.archived_at IS NULL)
+    OR (cc.record_type = 'asset' AND a.id IS NOT NULL AND a.archived_at IS NULL)
+)"
+);
 
 pub(crate) const CHUNK_RECORD_TITLE: &str = "COALESCE(
     p.full_name,
@@ -68,17 +188,25 @@ pub(crate) const CHUNK_RECORD_TITLE: &str = "COALESCE(
 pub(crate) const CHUNK_RECORD_DATE: &str = "COALESCE(
     i.occurred_at,
     transcript_interaction.occurred_at,
+    tr.transcribed_at,
     d.occurred_at,
     d.authored_at,
     t.due_at,
+    t.scheduled_for,
+    pr.completed_on,
+    pr.target_date,
+    op.researched_at,
     an.generated_at,
     ef.observed_at,
     m.valid_from,
     p.last_interaction_at,
     d.updated_at,
     i.updated_at,
+    tr.updated_at,
+    transcript_interaction.updated_at,
     p.updated_at,
     o.updated_at,
+    op.updated_at,
     pr.updated_at,
     t.updated_at,
     an.updated_at,
@@ -86,6 +214,11 @@ pub(crate) const CHUNK_RECORD_DATE: &str = "COALESCE(
     m.updated_at,
     a.updated_at
 )";
+
+/// [`CHUNK_RECORD_DATE`] as a Julian day, for filtering and sorting.
+pub(crate) fn chunk_record_day_sql() -> String {
+    julian_day_sql(CHUNK_RECORD_DATE)
+}
 
 /// bm25 (more-negative is better) -> bounded `[0, 1]` lexical score (mirrors core).
 pub(crate) fn lexical_score(bm25: f64) -> f64 {
@@ -215,6 +348,38 @@ pub(crate) fn preview_of(text: &str, max: usize) -> String {
     }
 }
 
+/// Lowercase and strip diacritics the way the FTS index (`porter unicode61`) does,
+/// so text FTS matched can be found again in Rust.
+pub(crate) fn fold_for_match(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    text.to_lowercase()
+        .nfd()
+        .filter(|ch| !('\u{300}'..='\u{36f}').contains(ch))
+        .nfc()
+        .collect()
+}
+
+/// Drop a common English inflection. Much weaker than FTS's Porter stemmer, so a
+/// miss does not mean FTS did not match.
+fn light_stem(word: &str) -> &str {
+    ["ing", "ed", "es", "s", "e"]
+        .iter()
+        .find_map(|suffix| word.strip_suffix(suffix).filter(|stem| stem.len() >= 4))
+        .unwrap_or(word)
+}
+
+/// Whether a text token satisfies a query term. Both must be [`fold_for_match`]ed.
+pub(crate) fn token_matches_term(token: &str, term: &str) -> bool {
+    if token.is_empty() || term.is_empty() {
+        return false;
+    }
+    token == term
+        || (term.chars().count() >= 3 && token.starts_with(term))
+        || light_stem(token) == light_stem(term)
+}
+
 /// Build a compact snippet from chunk text with `[matched]` highlights centered
 /// around the earliest occurrence of the highest-priority term in `terms`.
 /// Computing snippets in Rust on only the final top-N rows avoids invoking
@@ -236,24 +401,19 @@ pub(crate) fn highlight_snippet(text: &str, terms: &[String], max_chars: usize) 
                 start = Some(idx);
             }
         } else if let Some(s) = start.take() {
-            tokens.push((s, idx, compact[s..idx].to_lowercase()));
+            tokens.push((s, idx, fold_for_match(&compact[s..idx])));
         }
     }
     if let Some(s) = start {
-        tokens.push((s, compact.len(), compact[s..].to_lowercase()));
+        tokens.push((s, compact.len(), fold_for_match(&compact[s..])));
     }
 
-    let token_matches = |tok: &str, term: &str| -> bool {
-        if tok.is_empty() || term.is_empty() {
-            return false;
-        }
-        tok == term || (term.chars().count() >= 3 && tok.starts_with(term))
-    };
+    let terms: Vec<String> = terms.iter().map(|term| fold_for_match(term)).collect();
 
     let anchor_byte = terms.iter().find_map(|term| {
         tokens
             .iter()
-            .find(|(_, _, tok)| token_matches(tok, term))
+            .find(|(_, _, tok)| token_matches_term(tok, term))
             .map(|(s, _, _)| *s)
     });
 
@@ -306,7 +466,7 @@ pub(crate) fn highlight_snippet(text: &str, terms: &[String], max_chars: usize) 
         }
         let clipped_start = (*ts).max(win_start_byte);
         let clipped_end = (*te).min(win_end_byte);
-        if terms.iter().any(|term| token_matches(tok, term)) {
+        if terms.iter().any(|term| token_matches_term(tok, term)) {
             if clipped_start > cursor {
                 out.push_str(&compact[cursor..clipped_start]);
             }

@@ -4,7 +4,7 @@
 //! Local Brain delegates model execution to the user's existing local CLI
 //! subscriptions rather than storing provider API keys in the OS keychain.
 //! Detection and streaming runs execute off the main thread with an enriched
-//! `PATH` (process `PATH` + login shell `PATH` + common macOS/Unix install
+//! `PATH` (process `PATH` + the user's shell `PATH` + common macOS/Unix install
 //! directories) so `#!/usr/bin/env node` shims continue working when the app
 //! is launched from Finder or the Dock.
 //!
@@ -24,7 +24,7 @@ mod stream;
 mod test_support;
 
 use std::collections::HashMap;
-use std::process::Child;
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -33,8 +33,9 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::error::{AppError, AppResult};
-use binary::{prepend_parent_dir, resolve_binary, runtime_enriched_path};
+use binary::resolve_run_binary;
 use detect::detect_all;
+use process::{kill_tree, spawn_group_leader};
 use run::run_cli_worker;
 
 /// Supported local CLI AI providers.
@@ -150,16 +151,44 @@ impl ActiveRun {
     fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
         let mut guard = lock_recovering(&self.child);
+        // `wait_for_active_child` clears the slot when it reaps the child, so a
+        // child found here is unreaped.
         if let Some(child) = guard.as_mut() {
-            let _ = child.kill();
+            kill_tree(child);
         }
     }
+
+    /// Spawn the run's process, or return `None` if the run was cancelled first.
+    /// Holding the child slot across the spawn means `cancel` never misses it.
+    fn spawn(&self, cmd: &mut Command) -> std::io::Result<Option<ChildPipes>> {
+        let mut guard = lock_recovering(&self.child);
+        if self.is_cancelled() {
+            return Ok(None);
+        }
+        let mut child = spawn_group_leader(cmd)?;
+        let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+        *guard = Some(child);
+        Ok(Some(pipes))
+    }
 }
+
+type ChildPipes = (Option<ChildStdin>, Option<ChildStdout>, Option<ChildStderr>);
 
 /// Process-wide registry of in-flight CLI AI runs, keyed by `run_id`.
 #[derive(Default)]
 pub struct CliAiState {
     runs: Arc<Mutex<HashMap<String, Arc<ActiveRun>>>>,
+}
+
+impl CliAiState {
+    /// Cancel every in-flight run. The CLIs outlive the app otherwise, still
+    /// spending the user's subscription.
+    pub fn cancel_all(&self) {
+        let runs: Vec<_> = lock_recovering(&self.runs).values().cloned().collect();
+        for run in runs {
+            run.cancel();
+        }
+    }
 }
 
 /// Lock `mutex`, ignoring poisoning: everything guarded here stays valid if a
@@ -237,10 +266,7 @@ pub async fn cli_ai_start(
     let provider = request.provider;
     let custom_path = request.binary_path.clone();
     let resolve_result = tauri::async_runtime::spawn_blocking(move || {
-        let base_path = runtime_enriched_path();
-        let resolved = resolve_binary(provider.binary_name(), custom_path.as_deref(), &base_path)?;
-        let run_path = prepend_parent_dir(&base_path, &resolved);
-        Ok::<_, AppError>((resolved, run_path))
+        resolve_run_binary(provider, custom_path.as_deref())
     })
     .await
     .map_err(|err| AppError::io(format!("Failed to resolve CLI binary: {err}")))
@@ -381,5 +407,17 @@ mod tests {
                 "detail": CLAUDE_INSTALL_HINT,
             })
         );
+    }
+
+    #[test]
+    fn cancel_all_cancels_every_run() {
+        let state = CliAiState::default();
+        let runs = ["a", "b"].map(|id| {
+            let run = Arc::new(ActiveRun::new());
+            lock_recovering(&state.runs).insert(id.to_string(), Arc::clone(&run));
+            run
+        });
+        state.cancel_all();
+        assert!(runs.iter().all(|run| run.is_cancelled()));
     }
 }

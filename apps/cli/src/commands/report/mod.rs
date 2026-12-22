@@ -27,13 +27,24 @@ pub use today::{changes, daily_brief_value, import_context, plan_day, today_brie
 
 pub(super) const INTERACTION_EXCERPT_CHARS: usize = 900;
 
-/// Soon cutoff = today + `days`, computed by SQLite to avoid date math here.
+/// Soon cutoff = local today + `days`, computed by SQLite to avoid date math here.
 pub(super) fn soon_cutoff(conn: &Connection, days: i64) -> Result<String, CliError> {
     Ok(conn.query_row(
-        "SELECT date('now', ?1)",
+        "SELECT date('now', 'localtime', ?1)",
         params![format!("+{days} days")],
         |row| row.get(0),
     )?)
+}
+
+/// SQL for the instant (Julian day) a stored event date refers to. A date without
+/// a time means local midnight; one SQLite cannot parse counts as its date.
+pub(super) fn event_instant_sql(expr: &str) -> String {
+    format!(
+        "CASE WHEN length({expr}) = 10 OR julianday({expr}) IS NULL
+              THEN julianday(substr({expr}, 1, 10), 'utc')
+              ELSE julianday({expr})
+         END"
+    )
 }
 
 pub(super) fn clip_text(value: Option<String>, limit: usize) -> Option<String> {

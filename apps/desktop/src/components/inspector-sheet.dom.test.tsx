@@ -85,4 +85,25 @@ describe('InspectorSheetProvider', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Inspect person' }))
     expect(screen.getByTestId('active-target').textContent).toBe('none')
   })
+
+  it('leaves an edited field on the first Escape and closes on the next', () => {
+    const onBlur = vi.fn()
+    render(
+      <InspectorSheetProvider
+        renderers={{ person: () => <textarea aria-label="Notes" onBlur={onBlur} /> }}
+      >
+        <TriggerHarness />
+      </InspectorSheetProvider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Inspect person' }))
+    const notes = screen.getByRole('textbox', { name: 'Notes' })
+    notes.focus()
+
+    fireEvent.keyDown(notes, { key: 'Escape' })
+    expect(screen.getByTestId('active-target').textContent).toBe('person:person-42')
+    expect(onBlur).toHaveBeenCalledTimes(1)
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    expect(screen.getByTestId('active-target').textContent).toBe('none')
+  })
 })

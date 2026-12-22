@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { Check, ChevronsUpDown, SquareArrowOutUpRight } from 'lucide-react'
+import { Alert } from '../../components/alert'
 import { BrainSwatch } from '../../components/brain-swatch'
 import { Button } from '../../components/button'
 import { SettingsField } from '../../components/settings/field'
@@ -7,7 +8,7 @@ import { SettingsSection } from '../../components/settings/section'
 import { Input } from '../../components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover'
 import { BRAIN_COLOR_OPTIONS } from '../../lib/brain-colors'
-import { cn } from '../../lib/utils'
+import { cn, errorMessage } from '../../lib/utils'
 import {
   useActiveBrain,
   useRenameBrain,
@@ -31,10 +32,13 @@ export function BrainSettings(): ReactNode {
     BRAIN_COLOR_OPTIONS.find((option) => option.id === brain?.color)?.label ?? 'Indigo'
 
   function saveName(): void {
-    if (brain && nameChanged) {
-      rename.mutate({ rootPath: brain.rootPath, name: nameValue.trim() })
-      setNameDraft(null)
-    }
+    if (!brain || !nameChanged || rename.isPending) return
+    const name = nameValue.trim()
+    rename.mutate(
+      { rootPath: brain.rootPath, name },
+      // Keep the draft on failure, and anything typed while this was saving.
+      { onSuccess: () => setNameDraft((draft) => (draft?.trim() === name ? null : draft)) },
+    )
   }
 
   if (!brain) {
@@ -69,6 +73,11 @@ export function BrainSettings(): ReactNode {
             Save
           </Button>
         </div>
+        {rename.isError ? (
+          <Alert variant="error" className="mt-2">
+            {errorMessage(rename.error)}
+          </Alert>
+        ) : null}
       </SettingsField>
 
       <SettingsField legend="Color">
@@ -114,6 +123,11 @@ export function BrainSettings(): ReactNode {
             ))}
           </PopoverContent>
         </Popover>
+        {setColor.isError ? (
+          <Alert variant="error" className="mt-2">
+            {errorMessage(setColor.error)}
+          </Alert>
+        ) : null}
       </SettingsField>
 
       <SettingsField legend="Folder">

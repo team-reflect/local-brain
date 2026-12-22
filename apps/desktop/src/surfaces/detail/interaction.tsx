@@ -13,6 +13,7 @@ import { useInspector } from '../../components/inspector-sheet'
 import { LinkedRecords } from '../../components/linked-records'
 import { PageHead } from '../../components/page-head'
 import { Section } from '../../components/section'
+import { formatLocalDateTime } from '../../lib/date-format'
 import {
   useInteraction,
   useInteractionEventDetail,
@@ -47,7 +48,7 @@ export function InteractionDetail({ id }: { id: string }): ReactNode {
                   label: 'Occurred',
                   value: i.occurredAt ? (
                     <span className="tabular-nums font-mono text-xs">
-                      {i.occurredAt.slice(0, 16).replace('T', ' ')}
+                      {formatLocalDateTime(i.occurredAt)}
                     </span>
                   ) : null,
                 },

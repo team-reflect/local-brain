@@ -97,6 +97,8 @@ export function useUpsertSelfProfile() {
         queryKeys.people(),
         queryKeys.person(personId),
         queryKeys.personEmails(personId),
+        queryKeys.personConnections(),
+        queryKeys.introPaths(),
         queryKeys.graph(),
       ])
     },

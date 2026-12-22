@@ -87,7 +87,9 @@ async function runUpsertSelfProfile(
           email,
           normalizedEmail: email,
           isPrimary: index === 0 ? 1 : 0,
-        }),
+        })
+          // The person insert already wrote the primary address.
+          .onConflict((conflict) => conflict.columns(['personId', 'normalizedEmail']).doNothing()),
       ),
     ]
     const relink =

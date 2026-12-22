@@ -18,6 +18,11 @@ export interface LinkedRecord {
   subtitle: string | null
   /** Channel for linked interactions, whose subtitle contains the date. */
   interactionKind?: string
+  /**
+   * The one affiliation behind this row, set when a person's organizations are
+   * listed per role. The same organization can appear once for each role held there.
+   */
+  affiliationId?: string
 }
 
 /**

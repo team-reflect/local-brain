@@ -141,3 +141,38 @@ describe('AiProvidersSettings — CLI override fields', () => {
     expect(screen.getByLabelText('Codex CLI binary path').hasAttribute('list')).toBe(false)
   })
 })
+
+describe('AiProvidersSettings — overrides', () => {
+  it('keeps the next field editable while a blurred field is being saved', async () => {
+    let finishSave: () => void = () => {}
+    installFakeBridge({
+      respond: (command) =>
+        command === 'db_batch'
+          ? new Promise((resolve) => {
+              finishSave = () => resolve([1, 1, 1])
+            })
+          : undefined,
+    })
+    renderWithProviders(<AiProvidersSettings />)
+
+    const claude = (await screen.findByLabelText('Claude CLI model')) as HTMLInputElement
+    const codex = screen.getByLabelText('Codex CLI model') as HTMLInputElement
+    const preferred = screen.getByLabelText('Preferred CLI') as HTMLSelectElement
+    await waitFor(() => expect(claude.disabled).toBe(false))
+
+    claude.focus()
+    fireEvent.change(claude, { target: { value: 'opus' } })
+    codex.focus()
+
+    // Only the field being saved is locked, so its refetched value can't clobber typing.
+    await waitFor(() => expect(claude.disabled).toBe(true))
+    expect(codex.disabled).toBe(false)
+    expect(preferred.disabled).toBe(false)
+    expect(document.activeElement).toBe(codex)
+
+    fireEvent.change(codex, { target: { value: 'gpt' } })
+    finishSave()
+    await waitFor(() => expect(claude.disabled).toBe(false))
+    expect(codex.value).toBe('gpt')
+  })
+})

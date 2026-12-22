@@ -159,9 +159,10 @@ pub fn brief_set(
     if content.is_empty() {
         return Err(CliError::Runtime("a daily brief needs content".into()));
     }
+    let tx = conn.transaction()?;
     let date = match args.date {
         Some(raw) => validate_brief_date(raw)?,
-        None => today(conn)?,
+        None => today(&tx)?,
     };
     let default_title = format!("Daily brief - {date}");
     let title = normalize_optional(args.title).unwrap_or_else(|| default_title.clone());
@@ -169,7 +170,7 @@ pub fn brief_set(
     let citation_label = format!("Daily brief {date}");
 
     let existing_ids: Vec<String> = {
-        let mut stmt = conn.prepare(
+        let mut stmt = tx.prepare(
             "SELECT id
              FROM ai_notes
              WHERE kind = 'daily_brief'
@@ -185,7 +186,6 @@ pub fn brief_set(
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
 
-    let tx = conn.transaction()?;
     let now = now_iso(&tx)?;
     let (id, updated, chunk_count) = if let Some(keep_id) = existing_ids.first() {
         for duplicate_id in existing_ids.iter().skip(1) {

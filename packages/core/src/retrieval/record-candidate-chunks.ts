@@ -14,8 +14,9 @@ import {
 } from './chunk-sources'
 import {
   candidateQueryTerms,
+  foldedTokens,
   hasQuantitativeIntent,
-  normalizedEvidenceText,
+  matchingTerms,
   selectCandidateEvidence,
   type CandidateEvidenceHit,
 } from './record-candidate-evidence'
@@ -47,6 +48,8 @@ export function buildChunkFilters(
     ...(options.kinds?.length ? { kinds: options.kinds } : {}),
     ...(options.after ? { after: options.after } : {}),
     ...(options.before ? { before: options.before } : {}),
+    ...(options.afterDay ? { afterDay: options.afterDay } : {}),
+    ...(options.beforeDay ? { beforeDay: options.beforeDay } : {}),
     ...(allowed ? { recordKeys: [...allowed] } : {}),
   }
 }
@@ -112,10 +115,8 @@ function collapseChunkHits(
       [reason],
       navigation,
     )
-    const titleTokens = new Set(
-      normalizedEvidenceText(first.recordTitle ?? '').match(/[\p{L}\p{N}]+/gu) ?? [],
-    )
-    candidate.fieldMatchedTerms = candidateQueryTerms(query).filter((term) => titleTokens.has(term))
+    const titleTokens = new Set(foldedTokens(first.recordTitle ?? ''))
+    candidate.fieldMatchedTerms = matchingTerms(titleTokens, candidateQueryTerms(query))
     candidate.evidencePool = [...recordHits]
     scoreCandidateEvidence(candidate, query)
     return candidate

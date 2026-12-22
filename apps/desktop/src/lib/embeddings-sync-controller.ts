@@ -47,6 +47,16 @@ export function withBackfillActive<T>(run: () => Promise<T>): Promise<T> {
   })
 }
 
+/**
+ * Whether a backfill failed only because another connection (usually the `brain`
+ * CLI) held the write lock. That clears by itself, so it must never become the
+ * sticky error that stops automatic indexing. Matches on text because Rust
+ * reports every SQLite failure with the same `io` kind.
+ */
+export function isDatabaseLockedMessage(message: string): boolean {
+  return /database.*is locked/i.test(message)
+}
+
 export interface GuardedBackfillOptions {
   /** Whether to call `embedEnsure()` and require `ready` before backfilling. */
   ensureReady?: boolean
@@ -77,7 +87,8 @@ async function isIdentityStale(
  * Shared exclusive backfill pipeline used by automatic catch-up, manual
  * backfill, and full index rebuilds. Captures one database identity, runs
  * through {@link runExclusiveBackfill}, honors cooperative staleness, and
- * persists sticky backfill errors atomically inside the lock.
+ * persists sticky backfill errors atomically inside the lock. A transient
+ * database lock rejects without being persisted, so the caller can retry.
  */
 export async function runGuardedBackfill(options: GuardedBackfillOptions = {}): Promise<void> {
   await withBackfillActive(async () => {
@@ -123,6 +134,7 @@ export async function runGuardedBackfill(options: GuardedBackfillOptions = {}): 
       } catch (error: unknown) {
         if (options.rethrowOnError && isAppError(error) && error.kind === 'stale') return
         if (!options.rethrowOnError && (await isIdentityStale(identity, options.isStale))) return
+        if (isDatabaseLockedMessage(errorMessage(error))) throw error
         try {
           await setBackfillError(errorMessage(error), identity)
         } catch (settingsError: unknown) {

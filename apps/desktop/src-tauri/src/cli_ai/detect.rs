@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::binary::{prepend_parent_dir, resolve_binary, runtime_enriched_path};
+use super::binary::{prepend_parent_dir, probe_enriched_path, resolve_binary};
 use super::process::{provider_command, run_command_with_timeout, CommandRunError};
 use super::{non_empty_trimmed, CliAgentStatus, CliAiDetection, CliAiProvider};
 
@@ -49,7 +49,7 @@ pub(super) fn detect_all(
     claude_path: Option<String>,
     codex_path: Option<String>,
 ) -> CliAiDetection {
-    let enriched_path = runtime_enriched_path();
+    let enriched_path = probe_enriched_path();
 
     thread::scope(|scope| {
         let claude_handle = scope.spawn(|| {

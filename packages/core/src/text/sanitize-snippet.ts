@@ -1,5 +1,3 @@
-import { replaceFrontmatter } from './frontmatter'
-
 /**
  * Display sanitization for raw search snippets and record previews.
  *
@@ -14,6 +12,9 @@ import { replaceFrontmatter } from './frontmatter'
  * Intentionally preserves FTS5 highlight markers (`[matched]`) and ellipses (`…`).
  */
 
+import { HEX_ID_PIPE_SOURCE, stripFrontmatter } from './ingestion-noise'
+import { safeSlice } from './safe-slice'
+
 export interface SanitizeSnippetOptions {
   /** Optional maximum character length; truncates cleanly with `…` when exceeded. */
   maxLength?: number
@@ -26,8 +27,8 @@ const HORIZONTAL_RULE_RE = /(?:^|\r?\n)[ \t]*---+[ \t]*(?=\r?\n|$)/g
 const GOOGLE_MEET_BLOCK_RE = /-::~[:~]{4,}::-[\s\S]*?-::~[:~]{4,}::-/g
 const GOOGLE_MEET_TRAILING_RE = /-::~[:~]{4,}::-[\s\S]*$/g
 
-// Reflect / note-graph UUID or hex-id pipe prefixes (e.g. `f47ac10b-58cc|Heading` or `deadbeef|Note`).
-const UUID_PIPE_PREFIX_RE = /(?:^|(?<=[\s…]))[0-9a-f][0-9a-f-]{5,}[ \t]*\|[ \t]*/gi
+// Reflect / note-graph UUID or hex-id pipe prefixes (e.g. `f47ac10b-58cc|Heading`).
+const UUID_PIPE_PREFIX_RE = new RegExp(`(?:^|(?<=[\\s…]))${HEX_ID_PIPE_SOURCE}`, 'gi')
 
 // Raw ISO 8601 timestamps with time component and timezone suffix (Z or ±HH:MM).
 const ISO_TIMESTAMP_RE = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})\b/g
@@ -166,7 +167,7 @@ export function sanitizeSnippet(
 ): string {
   if (!value) return ''
 
-  let text = replaceFrontmatter(stripLegacyCalendarNoise(value), ' ')
+  let text = stripFrontmatter(stripLegacyCalendarNoise(value))
     .replace(GOOGLE_MEET_BLOCK_RE, ' ')
     .replace(GOOGLE_MEET_TRAILING_RE, ' ')
     .replace(HORIZONTAL_RULE_RE, ' ')
@@ -178,7 +179,7 @@ export function sanitizeSnippet(
 
   if (options.maxLength !== undefined && options.maxLength > 0 && text.length > options.maxLength) {
     if (options.maxLength === 1) return '…'
-    const slice = text.slice(0, options.maxLength - 1)
+    const slice = safeSlice(text, options.maxLength - 1)
     const lastSpace = slice.lastIndexOf(' ')
     const boundary = lastSpace >= Math.floor((options.maxLength - 1) * 0.6) ? slice.slice(0, lastSpace) : slice
     text = `${boundary.trimEnd()}…`

@@ -48,7 +48,7 @@ function installTaskDetailBridge(
           }
           return completionWrite ? completionWrite.then(applyCompletion) : applyCompletion()
         }
-        row.title = String(params[0])
+        if (String(args['sql']).includes('"title" = ?')) row.title = String(params[0])
       }
       return undefined
     },
@@ -70,6 +70,14 @@ function updateCalls(calls: CapturedCall[]): CapturedCall[] {
 async function waitForUpdate(calls: CapturedCall[]): Promise<unknown[]> {
   await waitFor(() => expect(updateCalls(calls).length).toBeGreaterThan(0))
   return updateCalls(calls).at(-1)?.args['params'] as unknown[]
+}
+
+/** Each field saves on its own, so look across every write made so far. */
+async function waitForUpdatesContaining(calls: CapturedCall[], expected: unknown[]): Promise<void> {
+  await waitFor(() => {
+    const written = updateCalls(calls).flatMap((call) => call.args['params'] as unknown[])
+    for (const value of expected) expect(written).toContain(value)
+  })
 }
 
 async function waitForUpdateContaining(calls: CapturedCall[], expected: unknown[]): Promise<unknown[]> {
@@ -112,7 +120,7 @@ describe('TaskDetail inline editing', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit project' }))
     fireEvent.change(screen.getByLabelText('Project'), { target: { value: '' } })
 
-    await waitForUpdateContaining(calls, [
+    await waitForUpdatesContaining(calls, [
       'Send revised deck',
       'Add pricing',
       'waiting',
@@ -148,7 +156,7 @@ describe('TaskDetail inline editing', () => {
     expect(updateCalls(calls)).toHaveLength(0)
 
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Recovered title' } })
-    await waitForUpdateContaining(calls, ['Recovered title', 'open'])
+    await waitForUpdateContaining(calls, ['Recovered title'])
     await waitFor(() => {
       expect(screen.getByRole('checkbox', { name: 'Complete Recovered title' })).toHaveProperty(
         'disabled',
@@ -227,7 +235,8 @@ describe('TaskDetail inline editing', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit completed' }))
     fireEvent.change(screen.getByLabelText('Completed'), { target: { value: '2026-06-22' } })
 
-    await waitForUpdateContaining(calls, ['open', '2026-06-22'])
+    const params = await waitForUpdateContaining(calls, ['2026-06-22'])
+    expect(params).not.toContain('open')
   })
 
   it('flushes pending valid edits when unmounted', async () => {

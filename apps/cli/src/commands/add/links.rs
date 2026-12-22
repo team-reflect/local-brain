@@ -378,7 +378,9 @@ pub(super) fn resolve_evidence_chunk_id(
     }
 }
 
-/// Attach exact chunk evidence to a memory, task, fact, or AI artifact.
+/// Attach exact chunk evidence to a memory, task, fact, or AI artifact. Citing a
+/// chunk the subject already cites is a no-op, so repeated updates do not pile up
+/// identical citations.
 pub(super) fn insert_evidence_refs(
     conn: &Connection,
     subject_type: &str,
@@ -389,7 +391,11 @@ pub(super) fn insert_evidence_refs(
         let chunk_id = resolve_evidence_chunk_id(conn, reference)?;
         conn.execute(
             "INSERT INTO evidence_refs (id, subject_type, subject_id, chunk_id)
-             VALUES (?1,?2,?3,?4)",
+             SELECT ?1, ?2, ?3, ?4
+             WHERE NOT EXISTS (
+               SELECT 1 FROM evidence_refs
+               WHERE subject_type = ?2 AND subject_id = ?3 AND chunk_id = ?4
+             )",
             params![new_id(), subject_type, subject_id, chunk_id],
         )?;
     }

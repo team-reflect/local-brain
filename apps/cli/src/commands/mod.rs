@@ -249,6 +249,52 @@ pub(crate) fn inclusive_upper_bound(value: &str) -> String {
     }
 }
 
+/// Parse a date (`YYYY-MM-DD`, UTC midnight) or ISO-8601 timestamp argument into
+/// the app's UTC timestamp format. Rejects anything else: SQLite alone would
+/// read `now`, bare times, and plain numbers as dates and roll `02-31` over.
+pub(crate) fn utc_timestamp_arg(
+    conn: &Connection,
+    name: &str,
+    raw: &str,
+) -> Result<String, CliError> {
+    let mut value = raw.trim().to_string();
+    // SQLite needs the colon in `+09:00`; ISO-8601 allows `+0900`.
+    let bytes = value.as_bytes();
+    if bytes.len() > 15
+        && matches!(bytes[bytes.len() - 5], b'+' | b'-')
+        && bytes[bytes.len() - 4..].iter().all(u8::is_ascii_digit)
+    {
+        value.insert(value.len() - 2, ':');
+    }
+    conn.query_row(
+        "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?1)
+         WHERE date(substr(?1, 1, 10)) = substr(?1, 1, 10)",
+        params![value],
+        |row| row.get::<_, Option<String>>(0),
+    )
+    .optional()?
+    .flatten()
+    .ok_or_else(|| {
+        CliError::Runtime(format!(
+            "invalid '{name}' value '{}' (expected YYYY-MM-DD or an ISO-8601 timestamp)",
+            raw.trim()
+        ))
+    })
+}
+
+/// SQL for the Julian day of a stored date expression, so values with different
+/// UTC offsets compare chronologically. Dates are stored as given, so one that
+/// SQLite cannot parse in full falls back to its day rather than to NULL. A bare
+/// year needs its own case: SQLite reads "2026" as a day number, not a year.
+pub(crate) fn julian_day_sql(expr: &str) -> String {
+    format!(
+        "CASE length({expr})
+           WHEN 4 THEN julianday({expr} || '-01-01')
+           ELSE COALESCE(julianday({expr}), julianday(substr({expr} || '-01', 1, 10)))
+         END"
+    )
+}
+
 /// Compute a person's most recent non-archived past interaction timestamp
 /// (`julianday <= julianday('now')`), using Julian-day ordering so mixed
 /// timezone offsets sort chronologically and future calendar events never
@@ -257,16 +303,18 @@ pub(crate) fn compute_last_interaction_at(
     conn: &Connection,
     person_id: &str,
 ) -> Result<Option<String>, CliError> {
+    let day = julian_day_sql("COALESCE(i.occurred_at, i.created_at)");
     conn.query_row(
-        "SELECT COALESCE(i.occurred_at, i.created_at)
+        &format!(
+            "SELECT COALESCE(i.occurred_at, i.created_at)
          FROM interaction_participants ip
          JOIN interactions i ON i.id = ip.interaction_id
          WHERE ip.person_id = ?1
            AND i.archived_at IS NULL
-           AND COALESCE(i.occurred_at, i.created_at) IS NOT NULL
-           AND julianday(COALESCE(i.occurred_at, i.created_at)) <= julianday('now')
-         ORDER BY julianday(COALESCE(i.occurred_at, i.created_at)) DESC, i.id DESC
-         LIMIT 1",
+           AND {day} <= julianday('now')
+         ORDER BY {day} DESC, i.id DESC
+         LIMIT 1"
+        ),
         params![person_id],
         |row| row.get::<_, String>(0),
     )
@@ -296,9 +344,11 @@ pub fn now_iso(conn: &Connection) -> Result<String, CliError> {
     )
 }
 
-/// Today's date (`YYYY-MM-DD`) from SQLite, for task bucketing.
+/// Today's local date (`YYYY-MM-DD`) from SQLite, for task bucketing and daily
+/// briefs. Local, like core's `localDateString`, so the CLI and app agree on
+/// which day it is.
 pub fn today(conn: &Connection) -> Result<String, CliError> {
-    Ok(conn.query_row("SELECT date('now')", [], |row| row.get(0))?)
+    Ok(conn.query_row("SELECT date('now', 'localtime')", [], |row| row.get(0))?)
 }
 
 /// Build a safe FTS5 `MATCH` expression from arbitrary text — the Rust twin of
@@ -351,23 +401,39 @@ fn like_escaped(needle: &str) -> String {
     format!("%{}%", escape_like_chars(needle))
 }
 
-/// Build a `%term%` `LIKE` pattern from arbitrary text — the Rust twin of core's
-/// `toLikePattern`. Escapes the LIKE wildcards so a wildcard-only query never
-/// degrades into a `%%` that matches every record. Returns `None` for blank input.
-pub fn to_like_pattern(raw: &str) -> Option<String> {
-    let needle = raw.trim();
-    if needle.is_empty() {
-        return None;
-    }
-    Some(like_escaped(needle))
-}
-
-/// Like [`to_like_pattern`] but lowercased, for case-insensitive matching against
-/// a `lower(column)` comparison. Returns `None` for blank input.
+/// Build a lowercase `%term%` `LIKE` pattern from arbitrary text, for matching
+/// against `lower(column)`: the Rust twin of core's `toLikePattern`. Escapes the
+/// LIKE wildcards so a wildcard-only query never degrades into a `%%` that matches
+/// every record. Returns `None` for blank input.
 pub fn to_like_pattern_lower(raw: &str) -> Option<String> {
     let needle = raw.trim();
     if needle.is_empty() {
         return None;
     }
     Some(like_escaped(&needle.to_lowercase()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn julian_day_reads_partial_dates_as_dates() {
+        let conn = Connection::open_in_memory().unwrap();
+        let day = |value: &str| -> Option<f64> {
+            conn.query_row(
+                &format!("SELECT {}", julian_day_sql("?1")),
+                params![value],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(day("2026"), day("2026-01-01"));
+        assert_eq!(day("2026-05"), day("2026-05-01"));
+        assert_eq!(
+            day("2026-05-01T00:00:00-08:00"),
+            day("2026-05-01T08:00:00Z")
+        );
+        assert_eq!(day("someday"), None);
+    }
 }

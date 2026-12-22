@@ -39,7 +39,8 @@ export const KNN_CANDIDATES = 24
  * the typed joins run.
  */
 const KNN_OVERFETCH_MULTIPLIER = 4
-const MAX_KNN_CANDIDATES = 8_192
+/** sqlite-vec rejects a larger `k`; matches `MAX_VEC0_K` in the CLI's `retrieve/semantic.rs`. */
+const MAX_KNN_CANDIDATES = 4_096
 const DEFAULT_RECORD_CHUNK_CAP = 2
 
 /**
@@ -60,6 +61,7 @@ interface SemanticHitRow {
   recordDate: string | null
   navigationRecordType: NavigableRecordType | null
   navigationRecordId: string | null
+  interactionKind?: string | null
   chunkIndex: number
   distance: number
   knnCount?: number
@@ -117,6 +119,7 @@ async function semanticRows(
       ${chunkRecordDate}  AS "recordDate",
       ${chunkNavigationRecordType} AS "navigationRecordType",
       ${chunkNavigationRecordId} AS "navigationRecordId",
+      i.kind          AS "interactionKind",
       knn.distance               AS "distance",
       knn_stats.knn_count        AS "knnCount",
       knn_stats.knn_max_distance AS "knnMaxDistance"
@@ -159,6 +162,7 @@ function mapSemanticRows(rows: readonly SemanticHitRow[]): SemanticChunk[] {
         navigationRecordType: row.navigationRecordType,
         navigationRecordId: row.navigationRecordId,
         recordDate: row.recordDate ?? null,
+        ...(row.interactionKind ? { interactionKind: row.interactionKind } : {}),
         chunkIndex: Number(row.chunkIndex),
         score: similarity,
         lexicalScore: 0,
@@ -223,8 +227,10 @@ export async function semanticHits(
   options: SemanticHitOptions = { limit: 12 },
 ): Promise<RetrievedChunk[]> {
   const vectorJson = JSON.stringify(Array.from(queryVector))
-  const initialK = Math.max(options.limit * KNN_OVERFETCH_MULTIPLIER, KNN_CANDIDATES)
-  const maxK = Math.max(initialK, MAX_KNN_CANDIDATES)
+  const initialK = Math.min(
+    Math.max(options.limit * KNN_OVERFETCH_MULTIPLIER, KNN_CANDIDATES),
+    MAX_KNN_CANDIDATES,
+  )
   let k = initialK
 
   while (true) {
@@ -240,7 +246,7 @@ export async function semanticHits(
         Number(lastRow.knnMaxDistance) > MAX_COSINE_DISTANCE) ||
       (lastRow !== undefined && Number(lastRow.distance) > MAX_COSINE_DISTANCE) ||
       (rawRows.length === 0 && !hasActiveChunkFilters(options.filters))
-    if (uniqueRecords >= options.minUniqueRecords || k >= maxK || exhaustedPool) {
+    if (uniqueRecords >= options.minUniqueRecords || k >= MAX_KNN_CANDIDATES || exhaustedPool) {
       return stripContentHash(
         roundRobinUniqueChunks(
           hits,
@@ -249,7 +255,7 @@ export async function semanticHits(
         ),
       )
     }
-    k = Math.min(k * 2, maxK)
+    k = Math.min(k * 2, MAX_KNN_CANDIDATES)
   }
 }
 

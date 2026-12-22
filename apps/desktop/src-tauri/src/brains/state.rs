@@ -21,8 +21,8 @@
 //! - `list_brain_infos` and `active_info` read `db.active_snapshot()` (`db.inner`)
 //!   and release it before locking `brains.registry`.
 //! - Skill manifest syncing runs *after* releasing `brains.switch`, `db.inner`,
-//!   and `brains.registry`, so `skill`'s mutex is never nested with DB/registry
-//!   locks.
+//!   and `brains.registry`: `skill`'s manifest mutex comes before all of them
+//!   (it reads the brain list), and its file mutex is never nested with them.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -124,7 +124,6 @@ impl BrainState {
 
     /// Startup diagnostic recorded if the registry required recovery or fell
     /// back to non-durable memory.
-    #[allow(dead_code)]
     pub fn startup_diagnostic(&self) -> Option<&str> {
         self.inner.startup_diagnostic.as_deref()
     }
@@ -270,7 +269,55 @@ fn log_manifest_sync(result: AppResult<bool>) {
     }
 }
 
-pub(crate) fn open_root_for_brain(
+/// Refuse a known brain whose folder is still there but whose database is not
+/// (moved, deleted, or not downloaded yet by a sync service). Opening it would
+/// put an empty brain under the old name, which looks like data loss.
+fn require_known_database(brains: &BrainState, root: &Path) -> AppResult<()> {
+    let key = normalize_root(&root.display().to_string());
+    let known = find(&*brains.lock()?, &key)?.is_some();
+    let database = brain_schema::BrainPaths::for_root(&key).database_path;
+    if known && matches!(database.try_exists(), Ok(false)) {
+        return Err(AppError::not_found(format!(
+            "the brain database is missing: {}. Restore it to open this brain again.",
+            database.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Open the brain to start with: `$BRAIN_ROOT`, then the registry's last active
+/// root. Without one the app starts with no database and lets the chooser drive
+/// the first open, showing why a remembered brain or the registry failed to load.
+pub(crate) fn open_startup_brain(brains: &BrainState) -> DbState {
+    let Some(root) = brains.active_root_candidate() else {
+        return brains
+            .startup_diagnostic()
+            .map_or_else(DbState::empty, DbState::empty_with_startup_error);
+    };
+    // An explicit `$BRAIN_ROOT` may name a folder that has yet to be set up.
+    let known = if brain_schema::resolve_brain_root().is_some() {
+        Ok(())
+    } else {
+        require_known_database(brains, &root)
+    };
+    match known.and_then(|()| open_root_for_brain(brains, &root)) {
+        Ok((paths, conn)) => {
+            if let Err(err) = brains.register_active(&paths.root_path, None) {
+                eprintln!(
+                    "Could not register active brain {} at startup: {err}",
+                    paths.root_path.display()
+                );
+            }
+            DbState::new(conn, paths)
+        }
+        Err(err) => DbState::empty_with_startup_error(format!(
+            "Could not open the remembered brain at {}: {err}",
+            root.display()
+        )),
+    }
+}
+
+pub(super) fn open_root_for_brain(
     brains: &BrainState,
     root: &Path,
 ) -> AppResult<(brain_schema::BrainPaths, Connection)> {
@@ -311,9 +358,19 @@ pub(super) fn open_brain_impl(
     root_path: &str,
 ) -> AppResult<BrainInfo> {
     let root = Path::new(root_path);
-    if root.exists() && !root.is_dir() {
-        return Err(AppError::parse(format!("not a brain folder: {root_path}")));
+    // Only `create_brain` makes new folders: a missing one here was moved,
+    // renamed, unmounted, or mistyped.
+    match std::fs::metadata(root) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => return Err(AppError::parse(format!("not a brain folder: {root_path}"))),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Err(AppError::not_found(format!(
+                "brain folder not found: {root_path}. If you moved it, open it from its new location."
+            )));
+        }
+        Err(err) => return Err(AppError::io(format!("could not open {root_path}: {err}"))),
     }
+    require_known_database(brains, root)?;
     let (paths, conn) = open_root_for_brain(brains, root)?;
     switch_to(db, brains, conn, paths, None)
 }
@@ -452,9 +509,6 @@ pub(super) fn forget_brain_impl(
 
         list_brain_infos(db, brains)?
     };
-    log_manifest_sync(crate::skill::sync_brain_manifest_from_infos(
-        brains.skill_paths(),
-        &list,
-    ));
+    log_manifest_sync(crate::skill::sync_brain_manifest(db, brains));
     Ok(list)
 }

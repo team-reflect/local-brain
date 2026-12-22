@@ -14,6 +14,8 @@ export interface ChatToolApprovalController {
 export function useChatToolApproval(params: {
   chatIdRef: { current: string }
   messagesRef: { current: UIMessage[] }
+  /** True while a turn is submitted or streaming. */
+  turnPendingRef: { current: boolean }
   queryClient: QueryClient
   setChatMessages: (messages: UIMessage[]) => void
   addToolApprovalResponseRef: { current: (response: ToolApprovalResponse) => void | PromiseLike<void> }
@@ -22,6 +24,7 @@ export function useChatToolApproval(params: {
   const {
     chatIdRef,
     messagesRef,
+    turnPendingRef,
     queryClient,
     setChatMessages,
     addToolApprovalResponseRef,
@@ -32,6 +35,8 @@ export function useChatToolApproval(params: {
 
   const handleToolApprovalResponse = useCallback(
     async (response: ToolApprovalResponse): Promise<void> => {
+      // The next stream write would restore the undecided card over this decision.
+      if (turnPendingRef.current) return
       if (response.approved) {
         executingApprovalCountRef.current += 1
         setExecutingApprovalCount(executingApprovalCountRef.current)
@@ -56,7 +61,7 @@ export function useChatToolApproval(params: {
         }
       }
     },
-    [addToolApprovalResponseRef, chatIdRef, expectedDatabasePathRef, messagesRef, queryClient, setChatMessages],
+    [addToolApprovalResponseRef, chatIdRef, expectedDatabasePathRef, messagesRef, queryClient, setChatMessages, turnPendingRef],
   )
 
   return { executingApprovalCount, executingApprovalCountRef, handleToolApprovalResponse }

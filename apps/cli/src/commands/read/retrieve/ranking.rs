@@ -5,6 +5,7 @@ use rusqlite::{params, Connection};
 use unicode_normalization::UnicodeNormalization;
 
 use super::RetrievedChunkRow;
+use crate::commands::read::query::{fold_for_match, token_matches_term};
 use crate::error::CliError;
 
 const RETRIEVAL_STOPWORDS: &[&str] = &[
@@ -67,14 +68,12 @@ pub(super) fn effective_max_per_record(max_per_record: Option<usize>, limit: usi
     }
 }
 
-pub(super) fn term_present_in(haystack_lower: &str, term: &str) -> bool {
-    if haystack_lower.is_empty() || term.is_empty() {
-        return false;
-    }
-    let prefix_ok = term.chars().count() >= 3;
-    haystack_lower
+/// Whether `term` occurs in `haystack`, which must be [`fold_for_match`]ed.
+pub(super) fn term_present_in(haystack: &str, term: &str) -> bool {
+    let term = fold_for_match(term);
+    haystack
         .split(|c: char| !c.is_alphanumeric())
-        .any(|tok| !tok.is_empty() && (tok == term || (prefix_ok && tok.starts_with(term))))
+        .any(|token| token_matches_term(token, &term))
 }
 
 pub(super) fn title_and_participant_bonus_weighted(
@@ -86,15 +85,15 @@ pub(super) fn title_and_participant_bonus_weighted(
     if total_weight <= 0.0 {
         return 0.0;
     }
-    let title_lower = title.unwrap_or("").to_lowercase();
-    let part_lower = participants.unwrap_or("").to_lowercase();
+    let title_folded = fold_for_match(title.unwrap_or(""));
+    let part_folded = fold_for_match(participants.unwrap_or(""));
     let mut title_weight = 0.0;
     let mut part_weight = 0.0;
     for (term, weight) in weighted_terms {
-        if !title_lower.is_empty() && term_present_in(&title_lower, term) {
+        if term_present_in(&title_folded, term) {
             title_weight += weight;
         }
-        if !part_lower.is_empty() && term_present_in(&part_lower, term) {
+        if term_present_in(&part_folded, term) {
             part_weight += weight;
         }
     }
@@ -192,17 +191,33 @@ pub(super) fn select_diverse_hits(
     limit: usize,
     max_per_record: usize,
 ) -> Vec<RetrievedChunkRow> {
-    if limit == 0 {
-        return Vec::new();
-    }
+    let selected = diverse_hit_flags(hits.iter(), limit, max_per_record);
+    hits.into_iter()
+        .zip(selected)
+        .filter_map(|(hit, keep)| keep.then_some(hit))
+        .collect()
+}
+
+/// Which `hits` [`select_diverse_hits`] keeps, in order. Stops at `limit`, so the
+/// result may be shorter than the input.
+pub(super) fn diverse_hit_flags<'a>(
+    hits: impl Iterator<Item = &'a RetrievedChunkRow>,
+    limit: usize,
+    max_per_record: usize,
+) -> Vec<bool> {
     let per_record_cap = max_per_record.max(1);
-    let mut seen_hashes: HashSet<String> = HashSet::new();
+    let mut seen_hashes: HashSet<&str> = HashSet::new();
     let mut seen_texts: HashSet<String> = HashSet::new();
-    let mut per_record_counts: HashMap<(String, String), usize> = HashMap::new();
-    let mut selected: Vec<RetrievedChunkRow> = Vec::with_capacity(limit.min(hits.len()));
+    let mut per_record_counts: HashMap<(&str, &str), usize> = HashMap::new();
+    let mut flags = Vec::new();
+    let mut selected = 0;
 
     for hit in hits {
-        let rec_key = (hit.record_type.clone(), hit.record_id.clone());
+        if selected >= limit {
+            break;
+        }
+        flags.push(false);
+        let rec_key = (hit.record_type.as_str(), hit.record_id.as_str());
         if per_record_counts.get(&rec_key).copied().unwrap_or(0) >= per_record_cap {
             continue;
         }
@@ -218,19 +233,18 @@ pub(super) fn select_diverse_hits(
             continue;
         }
         if let Some(h) = content_hash {
-            seen_hashes.insert(h.to_string());
+            seen_hashes.insert(h);
         }
         if !normalized.is_empty() {
             seen_texts.insert(normalized);
         }
         *per_record_counts.entry(rec_key).or_insert(0) += 1;
-        selected.push(hit);
-        if selected.len() >= limit {
-            break;
-        }
+        flags.pop();
+        flags.push(true);
+        selected += 1;
     }
 
-    selected
+    flags
 }
 
 /// Fuse lexical FTS5 and semantic `vec0` ranked lists via Reciprocal Rank

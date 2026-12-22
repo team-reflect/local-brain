@@ -1,12 +1,14 @@
 import { sql, type RawBuilder } from 'kysely'
 import { db } from '../db/client'
-import { candidateQueryTerms } from './record-candidate-evidence'
+import { recordDateClauses } from './chunk-sources'
+import { foldAccents, foldedGlob, foldedNameEquals, MAX_GLOB_NEEDLE_CHARS } from '../text/accent-fold'
+import { candidateQueryTerms, foldedTokens, matchingTerms } from './record-candidate-evidence'
 import {
   newInternalCandidate,
   type InternalCandidate,
   type RecordCandidateSearchOptions,
 } from './record-candidate-types'
-import { inclusiveUpperBound, recordTime, type SourceRecordType } from './types'
+import { recordTime, type SourceRecordType } from './types'
 
 interface DirectRow {
   recordId: string
@@ -27,6 +29,8 @@ interface DirectSource {
   summaryColumns: readonly string[]
   typedColumns: readonly string[]
   dateExpression: string
+  /** Planning dates, which are calendar days rather than instants. */
+  planColumns?: readonly string[]
   kindColumn?: string
 }
 
@@ -66,6 +70,7 @@ const DIRECT_SOURCES: readonly DirectSource[] = [
     summaryColumns: ['summary', 'notes'],
     typedColumns: ['status', 'kind'],
     dateExpression: 'COALESCE(r.completed_on, r.target_date, r.updated_at)',
+    planColumns: ['completed_on', 'target_date'],
   },
   {
     recordType: 'task',
@@ -74,6 +79,7 @@ const DIRECT_SOURCES: readonly DirectSource[] = [
     summaryColumns: ['description'],
     typedColumns: ['status'],
     dateExpression: 'COALESCE(r.due_at, r.scheduled_for, r.updated_at)',
+    planColumns: ['due_at', 'scheduled_for'],
   },
   {
     recordType: 'document',
@@ -104,13 +110,14 @@ const DIRECT_SOURCES: readonly DirectSource[] = [
 ]
 
 function fold(value: string | null | undefined): string {
-  return (value ?? '').trim().replace(/\s+/g, ' ').toLocaleLowerCase()
+  return foldAccents(value ?? '').trim().replace(/\s+/g, ' ')
 }
 
 function hasTokenPhrase(valueTokens: readonly string[], terms: readonly string[]): boolean {
   if (terms.length < 2 || valueTokens.length < terms.length) return false
+  const folded = terms.map(foldAccents)
   return valueTokens.some((_, index) =>
-    terms.every((term, termIndex) => valueTokens[index + termIndex] === term),
+    folded.every((term, termIndex) => valueTokens[index + termIndex] === term),
   )
 }
 
@@ -118,8 +125,12 @@ function matchesTerm(value: RawBuilder<unknown>, term: string): RawBuilder<unkno
   // GLOB's negated alphanumeric boundary handles every punctuation separator
   // (email @/dots, phone parentheses, slashes, etc.) without an incomplete
   // replacement list. Unicode token sets verify reasons again after selection.
+  // The term is class-expanded because lower() leaves accented letters alone.
+  if (term.length > MAX_GLOB_NEEDLE_CHARS) {
+    return sql`instr(lower(COALESCE(${value}, '')), ${term.toLowerCase()}) > 0`
+  }
   return sql`(' ' || lower(COALESCE(${value}, '')) || ' ')
-    GLOB ${`*[^0-9a-z]${term}[^0-9a-z]*`}`
+    GLOB ${`*[^0-9a-z]${foldedGlob(term)}[^0-9a-z]*`}`
 }
 
 function matchesAnyTerm(value: RawBuilder<unknown>, terms: readonly string[]): RawBuilder<unknown> {
@@ -154,7 +165,7 @@ async function directSourceHits(
   const terms = candidateQueryTerms(query)
   const foldedQuery = fold(query)
   const exactTitle = foldedQuery
-    ? sql`CASE WHEN lower(trim(${title})) = ${foldedQuery} THEN 1 ELSE 0 END`
+    ? sql`CASE WHEN ${foldedNameEquals(title, foldedQuery)} THEN 1 ELSE 0 END`
     : sql`0`
   const titleMatch = matchesAnyTerm(title, terms)
   const summaryMatch = matchesAnyTerm(summary, terms)
@@ -187,10 +198,11 @@ async function directSourceHits(
   if (terms.length > 0) {
     conditions.push(matchesAnyTerm(haystack, terms))
   }
-  if (options.after) conditions.push(sql`${date} >= ${options.after}`)
-  if (options.before) {
-    conditions.push(sql`${date} <= ${inclusiveUpperBound(options.before)}`)
-  }
+  // An unplanned record falls back to `updated_at`, which is an instant.
+  const plansByDay = source.planColumns
+    ? sql.raw(source.planColumns.map((column) => `r.${column} IS NOT NULL`).join(' OR '))
+    : sql`0`
+  conditions.push(...recordDateClauses(date, plansByDay, options))
   if (options.kinds?.length && source.recordType === 'interaction') {
     conditions.push(sql`${kind} IN (${sql.join(options.kinds.map((value) => sql`${value}`))})`)
   }
@@ -219,27 +231,24 @@ async function directSourceHits(
       candidate.matchReasons = ['recent']
       return candidate
     }
-    const titleText = fold(row.title)
-    const summaryText = fold(row.summaryText)
-    const typedText = fold(row.typedText)
-    const titleTokenList = titleText.match(/[\p{L}\p{N}]+/gu) ?? []
-    const summaryTokenList = summaryText.match(/[\p{L}\p{N}]+/gu) ?? []
-    const typedTokenList = typedText.match(/[\p{L}\p{N}]+/gu) ?? []
+    const titleTokenList = foldedTokens(row.title ?? '')
+    const summaryTokenList = foldedTokens(row.summaryText ?? '')
+    const typedTokenList = foldedTokens(row.typedText ?? '')
     const titleTokens = new Set(titleTokenList)
     const summaryTokens = new Set(summaryTokenList)
     const typedTokens = new Set(typedTokenList)
     const fieldTokens = new Set([...titleTokens, ...summaryTokens, ...typedTokens])
-    candidate.exactTitle = titleText === foldedQuery
-    const titleMatch = terms.some((term) => titleTokens.has(term))
-    const summaryMatch = terms.some((term) => summaryTokens.has(term))
-    const typedMatch = terms.some((term) => typedTokens.has(term))
+    candidate.exactTitle = fold(row.title) === foldedQuery
+    const titleMatch = matchingTerms(titleTokens, terms).length > 0
+    const summaryMatch = matchingTerms(summaryTokens, terms).length > 0
+    const typedMatch = matchingTerms(typedTokens, terms).length > 0
     candidate.matchReasons = [
       ...(candidate.exactTitle ? ['exact_title'] : []),
       ...(!candidate.exactTitle && titleMatch ? ['title'] : []),
       ...(summaryMatch ? ['summary'] : []),
       ...(typedMatch ? ['typed_field'] : []),
     ]
-    candidate.fieldMatchedTerms = terms.filter((term) => fieldTokens.has(term))
+    candidate.fieldMatchedTerms = matchingTerms(fieldTokens, terms)
     candidate.matchedTerms = [...candidate.fieldMatchedTerms]
     candidate.termMatches = candidate.fieldMatchedTerms.length
     candidate.quality = candidate.exactTitle

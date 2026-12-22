@@ -1,7 +1,4 @@
-//! `person_relationships` migration for `brain merge person`: a dry-run plan and
-//! the applied move, both remapping endpoints the same way.
-
-use std::collections::HashSet;
+//! `person_relationships` migration for `brain merge person`.
 
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -48,43 +45,6 @@ fn load_person_relationships_for(
     ))?;
     let rows = stmt.query_map(params![person_id], PersonRelationshipRow::from_row)?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-}
-
-/// Dry-run estimate for migrating `person_relationships` from `from_person_id`
-/// onto `to_person_id`: counts moved rows, deduplicated merges, and dropped
-/// self-loops.
-pub(super) fn plan_person_relationships(
-    conn: &Connection,
-    from_person_id: &str,
-    to_person_id: &str,
-) -> Result<PersonRelationshipMergeStats, CliError> {
-    let target_rows = load_person_relationships_for(conn, to_person_id)?;
-    let mut existing_keys: HashSet<(String, String, String)> = target_rows
-        .into_iter()
-        .filter(|row| row.from_person_id != from_person_id && row.to_person_id != from_person_id)
-        .map(|row| {
-            let (f, t) = canonical_endpoints(row.from_person_id, row.to_person_id, &row.direction);
-            (f, t, row.kind)
-        })
-        .collect();
-
-    let source_rows = load_person_relationships_for(conn, from_person_id)?;
-    let mut stats = PersonRelationshipMergeStats::default();
-    for row in source_rows {
-        let Some((new_from, new_to)) = remapped_endpoints(&row, from_person_id, to_person_id)
-        else {
-            stats.dropped += 1;
-            continue;
-        };
-        let key = (new_from, new_to, row.kind);
-        if existing_keys.contains(&key) {
-            stats.merged += 1;
-        } else {
-            existing_keys.insert(key);
-            stats.moved += 1;
-        }
-    }
-    Ok(stats)
 }
 
 /// Migrate `person_relationships` referencing `from_person_id` onto

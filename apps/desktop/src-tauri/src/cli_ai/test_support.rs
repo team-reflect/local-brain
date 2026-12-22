@@ -5,7 +5,7 @@ use std::fs;
 #[cfg(unix)]
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use super::CliAiEvent;
 
@@ -24,6 +24,17 @@ pub(super) fn install_script(dir: &Path, name: &str, script: &str) -> PathBuf {
         .unwrap();
     assert!(status.success());
     target
+}
+
+/// A `/bin/sh` command with only stdout captured.
+#[cfg(unix)]
+pub(super) fn shell(script: &str) -> Command {
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    cmd
 }
 
 pub(super) fn text_delta(text: &str) -> CliAiEvent {

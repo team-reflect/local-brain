@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { Graph, IntroPathResult, IntroTarget } from '@local-brain/core'
 import { InspectorSheetProvider } from '../../components/inspector-sheet'
 import { getProjectColor } from '../../lib/project-colors'
 import { renderWithProviders } from '../../test/utils'
 import { layoutGraph } from './graph-layout'
-import { DEFAULT_VISIBLE_LABELS } from './graph-nodes'
+import { clip, DEFAULT_VISIBLE_LABELS } from './graph-nodes'
 import { GraphSurface } from './index'
 
 const BASE_GRAPH: Graph = {
@@ -195,11 +195,12 @@ async function mockGraphBounds(rect?: { width: number; height: number }): Promis
 function dispatchPointer(
   target: Element,
   type: string,
-  init: { pointerId: number; clientX: number; clientY: number; button?: number },
+  init: { pointerId: number; clientX: number; clientY: number; button?: number; buttons?: number },
 ): void {
   const event = new Event(type, { bubbles: true, cancelable: true })
   Object.defineProperties(event, {
     button: { value: init.button ?? 0 },
+    buttons: { value: init.buttons ?? 1 },
     clientX: { value: init.clientX },
     clientY: { value: init.clientY },
     pointerId: { value: init.pointerId },
@@ -405,6 +406,47 @@ describe('GraphSurface (Living Graph 2.0)', () => {
     dispatchPointer(svg, 'pointerup', { pointerId: 2, clientX: 188, clientY: 100 })
 
     expect(viewport.getAttribute('transform')).toBe('translate(88 0) scale(1)')
+  })
+
+  it('stops panning when the pointer returns after a release outside the canvas', async () => {
+    renderGraphWithInspector()
+
+    const svg = await mockGraphBounds()
+    const viewport = screen.getByTestId('graph-viewport')
+    dispatchPointer(svg, 'pointerdown', { pointerId: 1, button: 0, clientX: 878, clientY: 100 })
+    dispatchPointer(svg, 'pointermove', { pointerId: 1, buttons: 0, clientX: 400, clientY: 300 })
+    dispatchPointer(svg, 'pointermove', { pointerId: 1, buttons: 0, clientX: 300, clientY: 300 })
+
+    expect(viewport.getAttribute('transform')).toBe('translate(0 0) scale(1)')
+  })
+
+  it('keeps search results available after clearing the query', async () => {
+    renderGraphWithInspector()
+    await findGraphSvg()
+    const input = screen.getByRole('textbox', { name: 'Focus person, org, or project' })
+
+    vi.useFakeTimers()
+    try {
+      act(() => input.focus())
+      fireEvent.change(input, { target: { value: 'zzz' } })
+      // Pressing the button blurs the input; the click then focuses it again.
+      act(() => input.blur())
+      fireEvent.click(screen.getByRole('button', { name: 'Clear graph search' }))
+      act(() => vi.advanceTimersByTime(200))
+      fireEvent.change(input, { target: { value: 'ada' } })
+      expect(screen.getByRole('option', { name: /Ada Lovelace/ })).toBeDefined()
+
+      act(() => input.blur())
+      act(() => vi.advanceTimersByTime(200))
+      expect(screen.queryByRole('listbox')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('clips long labels without splitting an emoji', () => {
+    expect(clip('Twenty characters ok🎉🎉🎉')).toBe('Twenty characters ok🎉…')
+    expect(clip('Twenty characters ok🎉🎉')).toBe('Twenty characters ok🎉🎉')
   })
 
   it('maps pan through uniform letterbox scale and anchors wheel zoom on the cursor', async () => {

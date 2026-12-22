@@ -93,6 +93,7 @@ pub(super) fn fill_blanks(
 
 pub use affiliation::{affiliate, AffiliateArgs};
 pub use asset::{add_asset, set_asset_text, AddAssetArgs};
+pub(crate) use cleanup::merge_ai_note_references;
 pub use cleanup::{
     archive_record, merge_person, person_email_add, person_email_remove, person_phone_add,
     person_phone_remove, rename_person, repair_exact_chunks, repair_person_email_move,

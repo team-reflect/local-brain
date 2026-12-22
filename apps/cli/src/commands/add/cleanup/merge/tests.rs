@@ -3,10 +3,10 @@ use rusqlite::Connection;
 use super::super::contacts::EMAIL;
 use super::profile::ensure_external_identities_mergeable;
 use super::relations::{
-    apply_contact_decisions, classify_contact_moves, contact_stats, count_relation, move_relation,
-    ContactAction, EVIDENCE_REFS,
+    apply_contact_decisions, classify_contact_moves, contact_stats, move_relation, ContactAction,
+    EVIDENCE_REFS, PARTICIPANTS,
 };
-use super::relationships::{move_person_relationships, plan_person_relationships};
+use super::relationships::move_person_relationships;
 
 #[test]
 fn dry_run_preflight_detects_external_identity_owner_conflict() {
@@ -49,51 +49,103 @@ fn dry_run_preflight_detects_external_identity_owner_conflict() {
 }
 
 #[test]
-fn evidence_refs_merge_dedupes_shared_citations_and_keeps_plan_in_step() {
-    let conn = Connection::open_in_memory().unwrap();
+fn evidence_refs_merge_collapses_only_identical_citations() {
+    let conn = brain_schema::open_in_memory().unwrap();
+    // e1/e2 cite one chunk for two different relationships; e4 repeats e3.
     conn.execute_batch(
-        "CREATE TABLE evidence_refs (
-           id TEXT PRIMARY KEY,
-           subject_type TEXT NOT NULL,
-           subject_id TEXT NOT NULL,
-           chunk_id TEXT NOT NULL,
-           quote_start INTEGER,
-           quote_end INTEGER
-         );",
-    )
-    .unwrap();
-    conn.execute(
-        "INSERT INTO evidence_refs
-           (id, subject_type, subject_id, chunk_id, quote_start, quote_end)
+        "INSERT INTO people (id, full_name) VALUES
+           ('source', 'S'), ('target', 'T'), ('x', 'X'), ('y', 'Y');
+         INSERT INTO content_chunks (id, record_type, record_id, chunk_index, text) VALUES
+           ('chunk-a', 'interaction', 'i', 0, 'a'),
+           ('chunk-b', 'interaction', 'i', 1, 'b');
+         INSERT INTO evidence_refs
+           (id, subject_type, subject_id, chunk_id, quote_start, quote_end, note, created_at)
          VALUES
-           ('e1', 'person', 'source', 'chunk-a', 1, 5),
-           ('e2', 'person', 'source', 'chunk-b', NULL, NULL),
-           ('e3', 'person', 'target', 'chunk-a', 1, 5)",
-        [],
+           ('e1', 'person', 'source', 'chunk-a', NULL, NULL, 'relationship:mentor:x', '1'),
+           ('e2', 'person', 'source', 'chunk-a', NULL, NULL, 'relationship:advisor:y', '2'),
+           ('e3', 'person', 'target', 'chunk-b', 1, 5, NULL, '3'),
+           ('e4', 'person', 'source', 'chunk-b', 1, 5, NULL, '4');
+         INSERT INTO person_relationships
+           (id, from_person_id, to_person_id, kind, direction, evidence_ref_id)
+         VALUES
+           ('r1', 'target', 'x', 'mentor', 'directed', 'e1'),
+           ('r2', 'target', 'y', 'advisor', 'directed', 'e2'),
+           ('r3', 'target', 'x', 'friend', 'directed', 'e4');",
     )
     .unwrap();
 
-    let plan = count_relation(&conn, &EVIDENCE_REFS, "source", "target").unwrap();
     let applied = move_relation(&conn, &EVIDENCE_REFS, "source", "target").unwrap();
-    assert_eq!((plan.moved, plan.merged), (applied.moved, applied.merged));
-    assert_eq!((applied.moved, applied.merged), (1, 1));
+    assert_eq!((applied.moved, applied.merged), (2, 1));
 
-    let target_count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM evidence_refs WHERE subject_id = 'target'",
-            [],
-            |row| row.get(0),
-        )
+    let evidence: Vec<(String, Option<String>)> = conn
+        .prepare("SELECT id, evidence_ref_id FROM person_relationships ORDER BY id")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
         .unwrap();
-    assert_eq!(target_count, 2);
-    let source_count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM evidence_refs WHERE subject_id = 'source'",
-            [],
-            |row| row.get(0),
-        )
+    assert_eq!(
+        evidence,
+        vec![
+            ("r1".to_string(), Some("e1".to_string())),
+            ("r2".to_string(), Some("e2".to_string())),
+            ("r3".to_string(), Some("e3".to_string())),
+        ]
+    );
+    let owners: Vec<(String, i64)> = conn
+        .prepare("SELECT subject_id, COUNT(*) FROM evidence_refs GROUP BY subject_id")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
         .unwrap();
-    assert_eq!(source_count, 0);
+    assert_eq!(owners, vec![("target".to_string(), 3)]);
+}
+
+#[test]
+fn collapsed_participant_fills_the_survivor_without_breaking_unique_handles() {
+    let conn = brain_schema::open_in_memory().unwrap();
+    // In i2 an unresolved row already holds the handle and role the survivor would
+    // take, so the survivor stays without a handle instead of failing the merge.
+    conn.execute_batch(
+        "INSERT INTO people (id, full_name) VALUES ('source', 'S'), ('target', 'T');
+         INSERT INTO interactions (id, title) VALUES ('i1', 'One'), ('i2', 'Two');
+         INSERT INTO interaction_participants
+           (id, interaction_id, person_id, role, handle, normalized_handle, display_name)
+         VALUES
+           ('t1', 'i1', 'target', NULL, NULL, NULL, NULL),
+           ('s1', 'i1', 'source', 'from', 'S@x.com', 's@x.com', 'Sam'),
+           ('t2', 'i2', 'target', 'to', NULL, NULL, NULL),
+           ('s2', 'i2', 'source', 'from', 'S@x.com', 's@x.com', 'Sam'),
+           ('u2', 'i2', NULL, 'to', 'S@x.com', 's@x.com', NULL);",
+    )
+    .unwrap();
+
+    let applied = move_relation(&conn, &PARTICIPANTS, "source", "target").unwrap();
+    assert_eq!((applied.moved, applied.merged), (0, 2));
+
+    type Row = (String, Option<String>, Option<String>, Option<String>);
+    let rows: Vec<Row> = conn
+        .prepare(
+            "SELECT id, role, normalized_handle, display_name
+             FROM interaction_participants ORDER BY id",
+        )
+        .unwrap()
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let some = |value: &str| Some(value.to_string());
+    assert_eq!(
+        rows,
+        vec![
+            ("t1".into(), some("from"), some("s@x.com"), some("Sam")),
+            ("t2".into(), some("to"), None, some("Sam")),
+            ("u2".into(), some("to"), some("s@x.com"), None),
+        ]
+    );
 }
 
 #[test]
@@ -179,9 +231,7 @@ fn person_relationships_merge_drops_self_loops_recanonicalizes_and_dedupes() {
     )
     .unwrap();
 
-    let plan = plan_person_relationships(&conn, "p-a", "p-z").unwrap();
     let applied = move_person_relationships(&conn, "p-a", "p-z").unwrap();
-    assert_eq!(plan, applied);
     assert_eq!((applied.moved, applied.merged, applied.dropped), (2, 1, 1));
 
     // No rows remain referencing p-a.

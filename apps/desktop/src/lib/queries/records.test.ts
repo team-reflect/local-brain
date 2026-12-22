@@ -4,6 +4,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { setBridge, type Task } from '@local-brain/core'
+import { installFakeBridge } from '../../test/utils'
 import { PALETTE_SEARCH_QUERY_KEY } from './search'
 import {
   useCreateTask,
@@ -15,6 +16,7 @@ import {
   useTask,
   useTasks,
   useUpcomingEvents,
+  useUpsertSelfProfile,
 } from './records'
 
 const TASK: Task = {
@@ -114,12 +116,7 @@ describe('useSetTaskCompleted', () => {
 
 describe('useCreateTask', () => {
   it('refreshes task discovery and the selected project after creation', async () => {
-    setBridge({
-      invoke: (command) =>
-        command === 'db_execute'
-          ? Promise.resolve(1)
-          : Promise.reject(new Error(`Unexpected command: ${command}`)),
-    })
+    installFakeBridge()
     const queryClient = new QueryClient({
       defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
     })
@@ -146,6 +143,35 @@ describe('useCreateTask', () => {
   })
 })
 
+describe('useUpsertSelfProfile', () => {
+  it('refreshes the relationship views that are computed from the self record', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    setBridge({
+      invoke: (command, args) =>
+        Promise.resolve(
+          command === 'active_database_identity'
+            ? { databasePath: '/brain.sqlite', generation: 1 }
+            : command === 'db_query'
+              ? []
+              : command === 'db_batch'
+                ? ((args['statements'] as unknown[]) ?? []).map(() => 1)
+                : 1,
+        ),
+    })
+    const { result } = renderHook(() => useUpsertSelfProfile(), {
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(QueryClientProvider, { client: queryClient }, children),
+    })
+
+    await act(async () => {
+      await result.current.mutateAsync({ fullName: 'Ada Lovelace' })
+    })
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['intro-paths'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['person-connections'] })
+  })
+})
 
 describe('useTask database identity', () => {
   function Wrapper({ children }: { children: ReactNode }): ReactNode {
@@ -229,8 +255,8 @@ describe('core data hooks (interactions, upcoming events, project summaries, peo
     const { result } = renderHook(() => useInteractions(5), { wrapper: Wrapper })
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
     expect(result.current.data).toHaveLength(1)
-    expect(seen[0]?.sql).toContain('"occurred_at" <= ?')
-    expect(seen[0]?.sql).toContain('order by "occurred_at" desc')
+    expect(seen[0]?.sql).toContain('<= julianday(?)')
+    expect(seen[0]?.sql).toMatch(/order by .*occurred_at.* desc limit \?$/s)
     expect(seen[0]?.params).toContain(5)
   })
 

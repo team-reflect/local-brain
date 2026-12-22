@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { GraphNode, IntroTarget } from '@local-brain/core'
 import { Check, ChevronDown, Maximize2, Minus, Plus, Search, SlidersHorizontal, X } from 'lucide-react'
 import { SegmentedTrack } from '../../components/segmented-track'
@@ -66,6 +66,8 @@ export function GraphControlDock({
   const [searchFocused, setSearchFocused] = useState(false)
   const [activeIndex, setActiveIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const blurTimerRef = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(blurTimerRef.current), [])
 
   const [filtersOpen, setFiltersOpen] = useState(false)
   const kinds = presentKinds.filter((kind) => kind !== 'self')
@@ -153,10 +155,14 @@ export function GraphControlDock({
             setQuery(event.target.value)
             setActiveIndex(0)
           }}
-          onFocus={() => setSearchFocused(true)}
+          onFocus={() => {
+            window.clearTimeout(blurTimerRef.current)
+            setSearchFocused(true)
+          }}
           onBlur={() => {
             // Delay blur slightly so mousedown/click on a match registers cleanly.
-            window.setTimeout(() => setSearchFocused(false), 120)
+            window.clearTimeout(blurTimerRef.current)
+            blurTimerRef.current = window.setTimeout(() => setSearchFocused(false), 120)
           }}
           onKeyDown={handleSearchKeyDown}
           placeholder="Find in graph"

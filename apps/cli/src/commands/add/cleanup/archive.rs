@@ -3,6 +3,7 @@ use serde_json::json;
 
 use super::super::identity::{insert_record_provenance, RecordProvenanceWrite};
 use super::super::links::delete_record_chunks_and_vectors;
+use super::super::participants::recompute_relationship_intelligence;
 use super::super::text::normalize_optional;
 use super::{ArchiveArgs, ArchiveKind};
 use crate::commands::now_iso;
@@ -113,6 +114,20 @@ pub fn archive_record(
     let changed = tx.execute(&sql, params![args.id, now])?;
     let (embeddings_removed, chunks_removed) =
         cleanup_archived_record_chunks(&tx, args.kind, args.id)?;
+    if matches!(args.kind, ArchiveKind::Interaction) {
+        // Recency only counts non-archived interactions, so it can move back.
+        let participants: Vec<String> = {
+            let mut stmt = tx.prepare(
+                "SELECT DISTINCT person_id FROM interaction_participants
+                 WHERE interaction_id = ?1 AND person_id IS NOT NULL",
+            )?;
+            let rows = stmt.query_map(params![args.id], |row| row.get(0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for person_id in &participants {
+            recompute_relationship_intelligence(&tx, person_id)?;
+        }
+    }
     let metadata = match reason.as_deref() {
         Some(r) => json!({ "action": "archive", "reason": r }).to_string(),
         None => json!({ "action": "archive" }).to_string(),

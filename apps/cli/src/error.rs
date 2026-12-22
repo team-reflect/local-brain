@@ -91,6 +91,15 @@ impl From<brain_schema::SchemaError> for CliError {
     fn from(err: brain_schema::SchemaError) -> Self {
         match err {
             brain_schema::SchemaError::Open(_) => CliError::NoDatabase(err.to_string()),
+            // SQLite's messages for SQLITE_NOTADB and SQLITE_CORRUPT; the schema error
+            // carries only text. They surface on first use, not when opening the file.
+            brain_schema::SchemaError::Pragma(ref message)
+            | brain_schema::SchemaError::Migration(ref message)
+                if message.contains("file is not a database")
+                    || message.contains("database disk image is malformed") =>
+            {
+                CliError::NoDatabase(err.to_string())
+            }
             brain_schema::SchemaError::Pragma(_)
             | brain_schema::SchemaError::Migration(_)
             | brain_schema::SchemaError::VecRegistration(_) => CliError::Runtime(err.to_string()),

@@ -2,13 +2,14 @@ use rusqlite::{params, Connection};
 use serde_json::json;
 
 use super::super::identity::{insert_record_provenance, RecordProvenanceWrite};
-use super::super::participants::recompute_relationship_intelligence;
 use super::super::person::require_self_person_id;
 use super::super::relationship::{
     cleanup_orphan_relationship_evidence, normalize_relationship_kind,
 };
 use super::super::text::normalize_optional;
 use super::UnlinkArgs;
+use crate::commands::add::refresh_person_chunks;
+use crate::commands::compute_last_interaction_at;
 use crate::commands::record_ref::{parse_record_ref, require_record};
 use crate::error::CliError;
 use crate::output::print_json;
@@ -74,7 +75,8 @@ impl LinkSpec {
 /// linkable pair is a single row here. Asset links are polymorphic
 /// (`record_type` / `record_id`) and handled separately in [`unlink_records`].
 const LINK_SPECS: &[(&str, LinkSpec)] = &[
-    // Triggers on `affiliations` resync the person's current employment columns.
+    // Triggers on `affiliations` clear the person's current role when the row that
+    // held it goes, and leave it alone when only past roles do.
     (
         "organization|person",
         LinkSpec::DeleteJoin {
@@ -376,9 +378,27 @@ pub fn unlink_records(
     // Only record an unlink when a link was actually removed; otherwise the call
     // was a no-op and writing "unlinked" provenance would be misleading.
     if changed > 0 {
-        if relation_key(&left_kind, &right_kind) == "interaction|person" {
-            let person_id = id_for("person", left, right);
-            recompute_relationship_intelligence(&tx, person_id)?;
+        let person_id = id_for("person", left, right);
+        match relation_key(&left_kind, &right_kind).as_str() {
+            // Stamps the person even when their recency is unchanged, so `changes`
+            // reports the unlink; the shared recompute skips unchanged people.
+            "interaction|person" => {
+                let last_interaction_at = compute_last_interaction_at(&tx, person_id)?;
+                tx.execute(
+                    "UPDATE people
+                     SET last_interaction_at = ?2,
+                         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                     WHERE id = ?1
+                       AND is_self = 0
+                       AND archived_at IS NULL",
+                    params![person_id, last_interaction_at.as_deref()],
+                )?;
+            }
+            // The profile chunk includes the current role.
+            "organization|person" => {
+                refresh_person_chunks(&tx, person_id)?;
+            }
+            _ => {}
         }
         provenance_for_unlink(&tx, &left_kind, &left_id, &right_kind, &right_id, &reason)?;
     }

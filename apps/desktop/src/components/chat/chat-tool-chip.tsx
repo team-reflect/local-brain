@@ -195,7 +195,7 @@ function ReadToolChip({
 
 interface ChatToolChipProps {
   part: ToolPart
-  /** True once the assistant turn is no longer actively streaming. */
+  /** True once the assistant turn is no longer actively streaming. Approvals wait for it. */
   settled?: boolean
   onApprovalResponse?: (response: ToolApprovalResponse) => void | PromiseLike<void>
   onOpenSource?: (source: ChatSource) => void
@@ -234,6 +234,7 @@ export function ChatToolChip({
       <ChatWriteToolChip
         part={part}
         toolName={toolName}
+        settled={settled}
         {...(onApprovalResponse ? { onApprovalResponse } : {})}
       />
     )

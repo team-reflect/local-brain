@@ -148,6 +148,7 @@ function WriteApprovalRow({
   state,
   displayInput,
   target,
+  settled,
   onApprovalResponse,
 }: {
   part: ToolPart
@@ -155,11 +156,14 @@ function WriteApprovalRow({
   state: ApprovalRowState
   displayInput?: Record<string, unknown>
   target?: ToolApprovalTarget
+  settled: boolean
   onApprovalResponse?: (response: ToolApprovalResponse) => void | PromiseLike<void>
 }): ReactNode {
   const title = WRITE_TOOL_LABEL[toolName] ?? toolName.replace(/_/g, ' ')
   const approvalId = part.approval?.id
-  const decisionActive = state === 'requested' && approvalId !== undefined
+  const decisionActive = state === 'requested' && approvalId !== undefined && settled
+  const waitingForReply = state === 'requested' && !settled
+  const waitingTitle = 'Available when the reply finishes'
   const approveActive = decisionActive && (target === undefined || target.state === 'resolved')
   const targetSuffix = target?.state === 'resolved' ? `: ${target.value}` : ''
   const approveLabel = state === 'approved'
@@ -207,7 +211,7 @@ function WriteApprovalRow({
             variant={state === 'denied' ? 'outline' : 'ghost'}
             size="sm"
             aria-label={denyLabel}
-            title={state === 'denied' ? 'Denied' : 'Deny'}
+            title={state === 'denied' ? 'Denied' : waitingForReply ? waitingTitle : 'Deny'}
             disabled={!decisionActive}
             onClick={() => {
               if (approvalId) onApprovalResponse?.({ id: approvalId, approved: false })
@@ -224,9 +228,11 @@ function WriteApprovalRow({
             title={
               state === 'approved'
                 ? 'Approved'
-                : target && target.state !== 'resolved'
-                  ? 'Task must be identified before approval'
-                  : 'Approve'
+                : waitingForReply
+                  ? waitingTitle
+                  : target && target.state !== 'resolved'
+                    ? 'Task must be identified before approval'
+                    : 'Approve'
             }
             disabled={!approveActive}
             onClick={() => {
@@ -252,18 +258,21 @@ function BasicWriteToolChip({
   toolName,
   displayInput,
   target,
+  settled,
   onApprovalResponse,
 }: {
   part: ToolPart
   toolName: string
   displayInput?: Record<string, unknown>
   target?: ToolApprovalTarget
+  settled: boolean
   onApprovalResponse?: (response: ToolApprovalResponse) => void | PromiseLike<void>
 }): ReactNode {
   const label = WRITE_TOOL_LABEL[toolName] ?? toolName.replace(/_/g, ' ')
   const contextProps = {
     ...(displayInput ? { displayInput } : {}),
     ...(target ? { target } : {}),
+    settled,
   }
 
   if (isToolPartAwaitingApproval(part)) {
@@ -348,11 +357,13 @@ function ResolvedTaskWriteToolChip({
   part,
   toolName,
   taskId,
+  settled,
   onApprovalResponse,
 }: {
   part: ToolPart
   toolName: 'update_task' | 'complete_task'
   taskId: string
+  settled: boolean
   onApprovalResponse?: (response: ToolApprovalResponse) => void | PromiseLike<void>
 }): ReactNode {
   const task = useTask(taskId)
@@ -368,6 +379,7 @@ function ResolvedTaskWriteToolChip({
     <BasicWriteToolChip
       part={part}
       toolName={toolName}
+      settled={settled}
       target={target}
       {...(target.state === 'unavailable'
         ? {}
@@ -380,10 +392,12 @@ function ResolvedTaskWriteToolChip({
 function TaskWriteToolChip({
   part,
   toolName,
+  settled,
   onApprovalResponse,
 }: {
   part: ToolPart
   toolName: 'update_task' | 'complete_task'
+  settled: boolean
   onApprovalResponse?: (response: ToolApprovalResponse) => void | PromiseLike<void>
 }): ReactNode {
   const taskId = nonBlankInputString(part.input, 'id')
@@ -392,6 +406,7 @@ function TaskWriteToolChip({
       <BasicWriteToolChip
         part={part}
         toolName={toolName}
+        settled={settled}
         target={{ label: 'Task', state: 'unavailable', value: 'Task unavailable — missing ID' }}
         {...(onApprovalResponse ? { onApprovalResponse } : {})}
       />
@@ -403,6 +418,7 @@ function TaskWriteToolChip({
       part={part}
       toolName={toolName}
       taskId={taskId}
+      settled={settled}
       {...(onApprovalResponse ? { onApprovalResponse } : {})}
     />
   )
@@ -427,10 +443,13 @@ function shouldResolveTaskContext(part: ToolPart): boolean {
 export function ChatWriteToolChip({
   part,
   toolName,
+  settled,
   onApprovalResponse,
 }: {
   part: ToolPart
   toolName: string
+  /** Decisions made before the message settles would be overwritten by the rest of its stream. */
+  settled: boolean
   onApprovalResponse?: (response: ToolApprovalResponse) => void | PromiseLike<void>
 }): ReactNode {
   if (
@@ -441,6 +460,7 @@ export function ChatWriteToolChip({
       <TaskWriteToolChip
         part={part}
         toolName={toolName}
+        settled={settled}
         {...(onApprovalResponse ? { onApprovalResponse } : {})}
       />
     )
@@ -449,6 +469,7 @@ export function ChatWriteToolChip({
     <BasicWriteToolChip
       part={part}
       toolName={toolName}
+      settled={settled}
       {...(onApprovalResponse ? { onApprovalResponse } : {})}
     />
   )

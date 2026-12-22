@@ -1,6 +1,7 @@
 use serde::Serialize;
 use tauri::State;
 
+use crate::blocking::run_blocking;
 use crate::db::DbState;
 use crate::error::AppResult;
 
@@ -27,8 +28,13 @@ pub fn app_version() -> AppResult<AppInfo> {
 
 /// The SQLite path of the currently open brain, for Settings → Local database /
 /// Diagnostics. Reads the live active path so it stays correct after a brain
-/// switch (rather than recomputing the startup default).
+/// switch (rather than recomputing the startup default). Waits for the database
+/// lock off the UI thread, since a contended write can hold it for seconds.
 #[tauri::command]
-pub fn database_path(db: State<'_, DbState>) -> AppResult<String> {
-    Ok(db.active_database_path()?.display().to_string())
+pub async fn database_path(db: State<'_, DbState>) -> AppResult<String> {
+    let db = db.inner().clone();
+    run_blocking("database path", move || {
+        Ok(db.active_database_path()?.display().to_string())
+    })
+    .await
 }

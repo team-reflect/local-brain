@@ -387,4 +387,46 @@ describe('fitChatMessagesToContextWindow', () => {
     ])
     expect(results.slice(2).every((part) => part.output.type === 'json')).toBe(true)
   })
+
+  it('never cuts an emoji in half when truncating text', () => {
+    // The odd length makes one of the two cuts land inside a surrogate pair.
+    for (const suffix of ['', 'x']) {
+      const fitted = fitChatMessagesToContextWindow(
+        [{ role: 'user', content: '😀'.repeat(4_000) + suffix }],
+        { contextWindow: windowForBudget(100), systemPrompt: '' },
+      )
+      expect(JSON.stringify(fitted)).not.toMatch(/\\ud83d/i)
+    }
+  })
+
+  it('costs an attached image as an image, not as its base64 text', () => {
+    const image: ModelMessage = {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'What is this?' },
+        { type: 'file', mediaType: 'image/png', data: 'A'.repeat(800_000) },
+      ],
+    }
+    expect(estimateChatMessageTokens(image)).toBeLessThan(2_000)
+
+    const history: ModelMessage[] = [
+      { role: 'user', content: 'My codeword is heron.' },
+      { role: 'assistant', content: 'Noted.' },
+      image,
+      { role: 'assistant', content: 'A bird.' },
+      { role: 'user', content: 'What was my codeword?' },
+    ]
+    expect(
+      fitChatMessagesToContextWindow(history, { contextWindow: 200_000, systemPrompt: '' }),
+    ).toBe(history)
+  })
+
+  it('still costs other attached files by their payload', () => {
+    expect(
+      estimateChatMessageTokens({
+        role: 'user',
+        content: [{ type: 'file', mediaType: 'application/pdf', data: 'A'.repeat(40_000) }],
+      }),
+    ).toBeGreaterThan(10_000)
+  })
 })

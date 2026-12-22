@@ -72,6 +72,7 @@ vi.mock('@local-brain/core', () => ({
   modelContextWindow: coreMocks.modelContextWindow,
   replaceChatAssistantMessage: coreMocks.replaceChatAssistantMessage,
   resolveActiveCliProvider: coreMocks.resolveActiveCliProvider,
+  safeSlice: (text: string, end: number) => text.slice(0, end),
   updateChatMessageSnapshot: coreMocks.updateChatMessageSnapshot,
   updateConversationTitle: coreMocks.updateConversationTitle,
 }))
@@ -393,6 +394,7 @@ describe('createChatTransport', () => {
         'chat-1',
         'Maya Budget',
         databaseIdentity,
+        'What did Maya promise?',
       )
     })
   })
@@ -650,7 +652,10 @@ describe('createChatTransport', () => {
 
     expect(response?.id).toBe(priorAssistant.id)
     expect(uiMessageTextForTest(response)).toBe(CHAT_NO_REPLY_FALLBACK)
-    expect(aiMocks.convertToModelMessages).toHaveBeenCalledWith([userMessage])
+    expect(aiMocks.convertToModelMessages).toHaveBeenCalledWith(
+      [userMessage],
+      { ignoreIncompleteToolCalls: true },
+    )
     expect(coreMocks.listMessages).toHaveBeenCalledWith('chat-1', databaseIdentity)
     await eventually(() => {
       expect(coreMocks.replaceChatAssistantMessage).toHaveBeenCalledWith(
@@ -777,7 +782,10 @@ describe('createChatTransport', () => {
 
     expect(response?.id).toBe(priorAssistant.id)
     expect(response?.id).not.toBe(userMessage.id)
-    expect(aiMocks.convertToModelMessages).toHaveBeenCalledWith([userMessage])
+    expect(aiMocks.convertToModelMessages).toHaveBeenCalledWith(
+      [userMessage],
+      { ignoreIncompleteToolCalls: true },
+    )
     await eventually(() => {
       expect(coreMocks.replaceChatAssistantMessage).toHaveBeenCalledWith(
         expect.objectContaining({ id: priorAssistant.id, status: 'done' }),
@@ -1879,6 +1887,7 @@ describe('createChatTransport', () => {
         'chat-1',
         'Maya Budget',
         databaseIdentity,
+        'What did Maya promise?',
       )
     })
     const [{ prompt }] = aiMocks.generateText.mock.calls[0] as [{ prompt: string }]
@@ -1983,6 +1992,7 @@ describe('createChatTransport', () => {
         'chat-1',
         'Maya Budget',
         databaseIdentity,
+        'What did Maya promise?',
       )
     })
   })
@@ -2002,7 +2012,10 @@ describe('createChatTransport', () => {
       expect.objectContaining({ role: 'user' }),
       expect.anything(),
     )
-    expect(aiMocks.convertToModelMessages).toHaveBeenCalledWith([userMessage, approvalResponseMessage])
+    expect(aiMocks.convertToModelMessages).toHaveBeenCalledWith(
+      [userMessage, approvalResponseMessage],
+      { ignoreIncompleteToolCalls: true },
+    )
     expect(coreMocks.buildChatTools).toHaveBeenCalledWith({ databaseIdentity })
     expect(coreMocks.listMessages).not.toHaveBeenCalled()
     expect(coreMocks.replaceChatAssistantMessage).not.toHaveBeenCalled()

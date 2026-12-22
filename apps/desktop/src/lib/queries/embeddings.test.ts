@@ -35,7 +35,7 @@ interface BridgeHandle {
 
 function installBridge(
   ensure: EmbedStatus,
-  options: { pendingChunk?: boolean; failEmbed?: boolean } = {},
+  options: { pendingChunk?: boolean; failEmbed?: boolean; embedError?: unknown } = {},
 ): BridgeHandle {
   const commands: string[] = []
   let persistedError: string | null = null
@@ -54,7 +54,7 @@ function installBridge(
           return Promise.resolve(0)
         case 'embed_chunks':
           return options.failEmbed
-            ? Promise.reject(new Error('llama runtime blew up'))
+            ? Promise.reject(options.embedError ?? new Error('llama runtime blew up'))
             : Promise.resolve(((args as { chunks?: unknown[] }).chunks ?? []).length)
         // backfill's prune + pending scans read the content set here.
         case 'db_query': {
@@ -197,6 +197,16 @@ describe('backfillEmbeddingsNow', () => {
     expect(bridge.commands).not.toContain('embed_clear')
     expect(bridge.persistedDay()).toBe(todayLocalDayKey())
     expect(bridge.persistedError()).toBe('llama runtime blew up')
+  })
+
+  it('reports a database lock without storing it, so automatic indexing can resume', async () => {
+    const locked = { kind: 'io', message: 'database is locked' }
+    const bridge = installBridge(
+      { status: 'ready', model: EMBEDDING_MODEL_ID },
+      { pendingChunk: true, failEmbed: true, embedError: locked },
+    )
+    await expect(backfillEmbeddingsNow()).rejects.toEqual(locked)
+    expect(bridge.persistedError()).toBeNull()
   })
 
   it('rejects cleanly when the device is unsupported', async () => {

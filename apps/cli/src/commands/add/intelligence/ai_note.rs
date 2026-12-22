@@ -45,10 +45,13 @@ pub fn add_ai_note(
     if content.is_empty() {
         return Err(CliError::Runtime("an AI note needs content".into()));
     }
+    // The duplicate lookup shares the write transaction, so a parallel write of the
+    // same note waits and then finds this one.
+    let tx = conn.transaction()?;
     let (subject_type, subject_id) = match args.subject {
         Some(subject) => {
             let (kind, id) = parse_record_ref(subject, "--subject")?;
-            require_record(conn, &kind, &id)?;
+            require_record(&tx, &kind, &id)?;
             (Some(kind), Some(id))
         }
         None => (None, None),
@@ -62,13 +65,13 @@ pub fn add_ai_note(
         ));
     }
     if let Some(id) = args.interaction_id {
-        require_record(conn, "interaction", id)?;
+        require_record(&tx, "interaction", id)?;
     }
     if let Some(id) = args.document_id {
-        require_record(conn, "document", id)?;
+        require_record(&tx, "document", id)?;
     }
     let metadata_json = normalize_json(args.metadata_json, "--metadata-json")?;
-    let source_id = source_id(conn, args.source_slug)?;
+    let source_id = source_id(&tx, args.source_slug)?;
     let kind = normalize_optional(Some(args.kind)).unwrap_or_else(|| "summary".into());
     let title = normalize_optional(args.title);
     let content_format =
@@ -77,7 +80,7 @@ pub fn add_ai_note(
     let prompt_fingerprint = normalize_optional(args.prompt_fingerprint);
 
     let existing_matches: Vec<(String, String)> = {
-        let mut stmt = conn.prepare(
+        let mut stmt = tx.prepare(
             "SELECT id, content
              FROM ai_notes
              WHERE COALESCE(interaction_id, '') = ?1
@@ -104,7 +107,6 @@ pub fn add_ai_note(
 
     if args.upsert {
         if let Some((existing_id, _)) = existing_matches.first() {
-            let tx = conn.transaction()?;
             let now = now_iso(&tx)?;
             tx.execute(
                 "UPDATE ai_notes
@@ -160,7 +162,7 @@ pub fn add_ai_note(
         .iter()
         .find(|(_, existing_content)| normalize_text(existing_content) == content)
     {
-        let chunk_count = chunk_count(conn, "ai_note", existing_id)?;
+        let chunk_count = chunk_count(&tx, "ai_note", existing_id)?;
         // Preserve `"duplicate": true` JSON key for backward compatibility.
         if json_output {
             return print_json(&json!({
@@ -175,7 +177,6 @@ pub fn add_ai_note(
     }
 
     let id = new_id();
-    let tx = conn.transaction()?;
     tx.execute(
         "INSERT INTO ai_notes
            (id, kind, interaction_id, document_id, subject_type, subject_id, title,

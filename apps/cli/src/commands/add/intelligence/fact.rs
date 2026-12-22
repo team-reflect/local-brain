@@ -61,7 +61,10 @@ pub fn add_fact(
     args: AddFactArgs,
 ) -> Result<(), CliError> {
     let (subject_type, subject_id) = parse_record_ref(args.subject, "--subject")?;
-    require_record(conn, &subject_type, &subject_id)?;
+    // The duplicate lookup shares the write transaction, so a parallel import of
+    // the same fact waits and then finds this one.
+    let tx = conn.transaction()?;
+    require_record(&tx, &subject_type, &subject_id)?;
     let key = normalize_optional(Some(args.key))
         .ok_or_else(|| CliError::Runtime("--key cannot be blank".into()))?;
     let value_text = normalize_optional(args.value_text);
@@ -74,16 +77,16 @@ pub fn add_fact(
     let (source_record_type, source_record_id) = match args.source_record {
         Some(record) => {
             let (kind, id) = parse_record_ref(record, "--source-record")?;
-            require_record(conn, &kind, &id)?;
+            require_record(&tx, &kind, &id)?;
             (Some(kind), Some(id))
         }
         None => (None, None),
     };
     let metadata_json = normalize_json(args.metadata_json, "--metadata-json")?;
-    let source_id = source_id(conn, args.source_slug)?;
+    let source_id = source_id(&tx, args.source_slug)?;
     let identity_kind = external_kind(args.external_kind);
     let existing_by_identity = find_external_identity(
-        conn,
+        &tx,
         "extracted_fact",
         source_id.as_deref(),
         &identity_kind,
@@ -91,7 +94,7 @@ pub fn add_fact(
     )?;
     if let Some(existing_id) = existing_by_identity.as_deref() {
         if !args.refresh {
-            let chunk_count = chunk_count(conn, "extracted_fact", existing_id)?;
+            let chunk_count = chunk_count(&tx, "extracted_fact", existing_id)?;
             if json_output {
                 return print_json(&json!({
                     "kind": "extracted_fact",
@@ -104,7 +107,6 @@ pub fn add_fact(
             println!("extracted_fact {existing_id} (duplicate)");
             return Ok(());
         }
-        let tx = conn.transaction()?;
         tx.execute(
             "UPDATE extracted_facts
              SET subject_type = ?2,
@@ -171,7 +173,6 @@ pub fn add_fact(
         return Ok(());
     }
     let id = new_id();
-    let tx = conn.transaction()?;
     tx.execute(
         "INSERT INTO extracted_facts
            (id, subject_type, subject_id, key, value_text, value_json, confidence,
@@ -207,6 +208,7 @@ pub fn add_fact(
             kind: &identity_kind,
             external_id: args.external_id,
             url: None,
+            matched_existing: false,
             force_duplicate: false,
         },
     )?;
@@ -240,7 +242,8 @@ pub fn promote_fact(
     json_output: bool,
     args: PromoteFactArgs,
 ) -> Result<(), CliError> {
-    let fact = conn
+    let tx = conn.transaction()?;
+    let fact = tx
         .query_row(
             "SELECT subject_type, subject_id, value_text, value_json, confidence, observed_at
              FROM extracted_facts
@@ -261,7 +264,7 @@ pub fn promote_fact(
         .ok_or_else(|| CliError::NotFound(format!("fact {} not found", args.fact_id)))?;
     let (subject_type, subject_id, value_text, value_json, confidence, observed_at) = fact;
     let claim = promoted_memory_claim(value_text, value_json);
-    if let Some(existing_id) = conn
+    if let Some(existing_id) = tx
         .query_row(
             "SELECT id FROM memories
              WHERE promoted_from_fact_id = ?1 AND archived_at IS NULL
@@ -271,7 +274,6 @@ pub fn promote_fact(
         )
         .optional()?
     {
-        let tx = conn.transaction()?;
         tx.execute(
             "UPDATE memories SET claim = ?1, updated_at = ?2 WHERE id = ?3",
             params![claim.as_str(), now_iso(&tx)?, existing_id],
@@ -292,7 +294,6 @@ pub fn promote_fact(
     }
     let id = new_id();
     let memory_kind = normalize_optional(Some(args.memory_kind)).unwrap_or_else(|| "fact".into());
-    let tx = conn.transaction()?;
     tx.execute(
         "INSERT INTO memories
            (id, kind, claim, confidence, valid_from, promoted_from_fact_id)

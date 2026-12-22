@@ -235,6 +235,42 @@ export const chunkRecordDate = sql`COALESCE(
     a.updated_at
   )`
 
+/**
+ * Inclusive date-window conditions over a record's canonical date.
+ *
+ * With only `after`/`before` this is a plain comparison of ISO strings. When the
+ * caller also passes the local day it expanded, instants are compared as instants
+ * and calendar days as days: a date-only value has no time zone to convert, and
+ * neither does a planning date (`plansByDay`), whose first ten characters are the
+ * day everywhere else in the app.
+ */
+export function recordDateClauses(
+  date: RawBuilder<unknown>,
+  plansByDay: RawBuilder<unknown>,
+  filters: Pick<ChunkFilters, 'after' | 'before' | 'afterDay' | 'beforeDay'>,
+): RawBuilder<unknown>[] {
+  const clauses: RawBuilder<unknown>[] = []
+  // At most ten characters: a stored year or month (`2026`, `2026-05`) has no time either.
+  const isDay = sql`(length(${date}) <= 10 OR ${plansByDay})`
+  if (filters.after) {
+    clauses.push(
+      filters.afterDay
+        ? sql`CASE WHEN ${isDay} THEN substr(${date}, 1, 10) >= ${filters.afterDay}
+            ELSE julianday(${date}) >= julianday(${filters.after}) END`
+        : sql`${date} >= ${filters.after}`,
+    )
+  }
+  if (filters.before) {
+    clauses.push(
+      filters.beforeDay
+        ? sql`CASE WHEN ${isDay} THEN substr(${date}, 1, 10) <= ${filters.beforeDay}
+            ELSE julianday(${date}) <= julianday(${filters.before}) END`
+        : sql`${date} <= ${inclusiveUpperBound(filters.before)}`,
+    )
+  }
+  return clauses
+}
+
 /** Optional structural filters narrowing which chunks a retriever considers. */
 export interface ChunkFilters {
   /** Restrict to these record types (`cc.record_type IN …`). */
@@ -254,6 +290,12 @@ export interface ChunkFilters {
    * {@link inclusiveUpperBound}.
    */
   before?: string
+  /**
+   * Local calendar days behind {@link after}/{@link before} when a caller expanded
+   * them from date-only input. See {@link recordDateClauses}.
+   */
+  afterDay?: string
+  beforeDay?: string
   /**
    * Optional exact record-key allow-list (`recordType:recordId`). An empty list
    * intentionally matches nothing. Record-level retrieval resolves typed
@@ -278,8 +320,13 @@ export function chunkFilterClauses(filters: ChunkFilters = {}): RawBuilder<unkno
     const kinds = sql.join(filters.kinds.map((k) => sql`${k}`))
     clauses.push(sql`(i.kind IN (${kinds}) OR transcript_interaction.kind IN (${kinds}))`)
   }
-  if (filters.after) clauses.push(sql`${chunkRecordDate} >= ${filters.after}`)
-  if (filters.before) clauses.push(sql`${chunkRecordDate} <= ${inclusiveUpperBound(filters.before)}`)
+  clauses.push(
+    ...recordDateClauses(
+      chunkRecordDate,
+      sql`COALESCE(t.due_at, t.scheduled_for, pr.completed_on, pr.target_date) IS NOT NULL`,
+      filters,
+    ),
+  )
   if (filters.recordKeys !== undefined) {
     if (filters.recordKeys.length === 0) {
       clauses.push(sql`0`)

@@ -3,9 +3,11 @@ import type { UIMessage } from 'ai'
 import {
   asToolPart,
   toolNameFromPart,
+  uiMessageError,
   type ToolApprovalResponse,
 } from '../../lib/ai/ui-message-utils'
 import { useRouter } from '../../routing/router'
+import { Alert } from '../alert'
 import { useInspector } from '../inspector-sheet'
 import { Bubble, BubbleContent } from '../ui/bubble'
 import { Marker, MarkerContent } from '../ui/marker'
@@ -151,6 +153,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   }
 
   // Keep pending actions and approvals in place. Settled read results follow the answer.
+  const turnError = uiMessageError(message)
   const hasAnswer = !isStreaming && replyMarkdown !== null
   return (
     <Message>
@@ -199,6 +202,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
 
               return null
             })}
+            {turnError ? <Alert variant="error">{turnError}</Alert> : null}
           </BubbleContent>
         </Bubble>
         {replyMarkdown !== null ? (

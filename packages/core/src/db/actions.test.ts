@@ -62,13 +62,15 @@ describe('domain actions', () => {
   })
 
   it('updateTask patches tasks and stamps updated_at', async () => {
+    calls = captureDbBridge([{ title: 'Ship', description: null }])
     await updateTask('t1', { title: '  Ship it ', status: 'waiting' })
-    expect(calls[0]?.command).toBe('db_execute')
-    expect(String(calls[0]?.args['sql'])).toContain('update "tasks"')
-    expect(String(calls[0]?.args['sql'])).toContain('"updated_at"')
-    expect(calls[0]?.args['params']).toContain('t1')
-    expect(calls[0]?.args['params']).toContain('Ship it')
-    expect(calls[0]?.args['params']).toContain('waiting')
+    const batchCall = calls.find((call) => call.command === 'db_batch')
+    const statements = batchCall?.args['statements'] as Array<{ sql: string; params: unknown[] }>
+    expect(statements[0]?.sql).toContain('update "tasks"')
+    expect(statements[0]?.sql).toContain('"updated_at"')
+    expect(statements[0]?.params).toContain('t1')
+    expect(statements[0]?.params).toContain('Ship it')
+    expect(statements[0]?.params).toContain('waiting')
   })
 
   it('createInteraction with participants writes both tables in one batch', async () => {

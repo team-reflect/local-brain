@@ -18,6 +18,7 @@ import {
   type RecordPreviewKind,
   type SearchHit,
 } from '@local-brain/core'
+import type { PaletteSearchScope } from '../../lib/queries'
 
 export type SpotlightFilter = 'all' | 'people' | 'tasks' | 'emails' | 'notes' | 'events' | 'projects'
 
@@ -61,12 +62,26 @@ export const KIND_LABEL: Record<string, string> = {
   asset: 'File',
 }
 
+const EMAIL_KINDS: readonly string[] = ['email', 'gmail', 'mail', 'message']
+const EVENT_KINDS: readonly string[] = ['event', 'meeting', 'calendar', 'call']
+
 export function isEmailSubtitle(subtitle: string | null | undefined): boolean {
-  return Boolean(subtitle && /^(email|gmail|mail|message)$/i.test(subtitle.trim()))
+  return Boolean(subtitle && EMAIL_KINDS.includes(subtitle.trim().toLowerCase()))
 }
 
 export function isEventSubtitle(subtitle: string | null | undefined): boolean {
-  return Boolean(subtitle && /^(event|meeting|calendar|call)$/i.test(subtitle.trim()))
+  return Boolean(subtitle && EVENT_KINDS.includes(subtitle.trim().toLowerCase()))
+}
+
+/** What a type chip searches; `null` searches everything. Mirrors {@link matchesFilter}. */
+export const FILTER_SEARCH_SCOPE: Readonly<Record<SpotlightFilter, PaletteSearchScope | null>> = {
+  all: null,
+  people: { kinds: ['person'] },
+  tasks: { kinds: ['task'] },
+  emails: { kinds: ['interaction'], interactionKinds: EMAIL_KINDS },
+  notes: { kinds: ['document'] },
+  events: { kinds: ['interaction'], interactionKinds: EVENT_KINDS },
+  projects: { kinds: ['project'] },
 }
 
 export function isPreviewKind(kind: RecordKind): kind is RecordPreviewKind {

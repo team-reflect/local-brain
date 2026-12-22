@@ -45,7 +45,6 @@ import {
   type ScheduleWindow,
 } from './upcoming-schedule-view'
 
-// lib/task-utils.test.ts still imports this from here.
 /**
  * Compact executive schedule strip for Today. Uses live macOS EventKit
  * calendars (auto-refreshing via `calendar:changed`) and falls back cleanly

@@ -23,7 +23,8 @@ pub struct StaleTasksArgs<'a> {
 }
 
 /// List (and optionally archive with provenance) open tasks that have not been
-/// updated within `older_than_days`.
+/// updated within `older_than_days`. Unless `include_with_due` is set, tasks with a
+/// due date, or scheduled for later than that cutoff, are left out.
 pub fn stale_tasks(
     conn: &mut Connection,
     json_output: bool,
@@ -43,7 +44,11 @@ pub fn stale_tasks(
     );
     let mut query_params: Vec<SqlValue> = vec![SqlValue::from(modifier)];
     if !args.include_with_due {
-        sql.push_str(" AND t.due_at IS NULL");
+        sql.push_str(
+            " AND t.due_at IS NULL
+              AND (t.scheduled_for IS NULL
+                   OR substr(t.scheduled_for, 1, 10) < date('now', 'localtime', ?1))",
+        );
     }
     if let Some(project) = args.project.map(str::trim).filter(|p| !p.is_empty()) {
         sql.push_str(" AND (t.project_id = ?2 OR lower(COALESCE(p.name, '')) = lower(?2))");
@@ -310,5 +315,41 @@ mod tests {
             )
             .unwrap();
         assert_eq!(due_status, "open");
+    }
+
+    #[test]
+    fn stale_tasks_leave_work_scheduled_ahead_alone() {
+        let mut conn = brain_schema::open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO tasks (id, title, scheduled_for, updated_at) VALUES
+               ('future', 'Renew passport', '2099-03-01', '2025-01-01T00:00:00.000Z'),
+               ('recent', 'Call Ann', date('now', '-5 days'), '2025-01-01T00:00:00.000Z'),
+               ('past', 'Old errand', '2025-02-01T09:00:00Z', '2025-01-01T00:00:00.000Z');",
+        )
+        .unwrap();
+        let health = super::super::health::health_value(&conn, None).unwrap();
+        assert_eq!(health["staleTasks30d"], 1);
+        stale_tasks(
+            &mut conn,
+            true,
+            StaleTasksArgs {
+                older_than_days: 30,
+                include_with_due: false,
+                project: None,
+                archive: true,
+                reason: None,
+                dry_run: false,
+            },
+        )
+        .unwrap();
+        let mut stmt = conn
+            .prepare("SELECT id FROM tasks WHERE archived_at IS NOT NULL")
+            .unwrap();
+        let archived: Vec<String> = stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(archived, ["past"]);
     }
 }

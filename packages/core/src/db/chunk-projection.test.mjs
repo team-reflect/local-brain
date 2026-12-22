@@ -1,6 +1,13 @@
 import { createHash } from 'node:crypto'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { createDocument, updateDocument } from '@local-brain/core'
+import {
+  bulkArchiveStaleTasks,
+  createDocument,
+  createMemory,
+  createTask,
+  updateDocument,
+  updateTask,
+} from '@local-brain/core'
 import { freshDatabase, installSqliteBridge } from './sqlite-harness.mjs'
 
 function hash(text) {
@@ -106,5 +113,39 @@ describe('content chunk projection', () => {
       FROM evidence_refs
       WHERE id = 'e-stale-hash'
     `).get()).toEqual({ chunkId: chunk.id, quoteStart: 9, quoteEnd: 23 })
+  })
+
+  const chunksFor = (recordType, recordId) =>
+    database
+      .prepare(
+        `SELECT text, content_hash AS contentHash FROM content_chunks
+         WHERE record_type = ? AND record_id = ? ORDER BY chunk_index`,
+      )
+      .all(recordType, recordId)
+
+  it('keeps task chunks in step with title and description writes', async () => {
+    const id = await createTask({ title: ' Email Dana ', description: 'About the lease' })
+    expect(chunksFor('task', id)).toEqual([
+      { text: 'Email Dana\n\nAbout the lease', contentHash: hash('Email Dana\n\nAbout the lease') },
+    ])
+
+    await updateTask(id, { title: 'Call Priya' })
+    expect(chunksFor('task', id).map((chunk) => chunk.text)).toEqual(['Call Priya\n\nAbout the lease'])
+
+    await updateTask(id, { description: null })
+    expect(chunksFor('task', id).map((chunk) => chunk.text)).toEqual(['Call Priya'])
+
+    database.prepare("UPDATE tasks SET updated_at = '2020-01-01T00:00:00.000Z' WHERE id = ?").run(id)
+    expect(await bulkArchiveStaleTasks([id], 'stale')).toBe(1)
+    expect(chunksFor('task', id).map((chunk) => chunk.text)).toEqual(['Call Priya\n\n[Cancelled: stale]'])
+
+    expect(await updateTask('missing', { title: 'Nothing' })).toBe(0)
+    expect(chunksFor('task', 'missing')).toEqual([])
+  })
+
+  it('projects the stored claim when a memory is remembered again in another case', async () => {
+    const { id } = await createMemory({ claim: 'Dee likes Tea' })
+    expect(await createMemory({ claim: 'dee likes tea' })).toEqual({ id, created: false })
+    expect(chunksFor('memory', id).map((chunk) => chunk.text)).toEqual(['Dee likes Tea'])
   })
 })

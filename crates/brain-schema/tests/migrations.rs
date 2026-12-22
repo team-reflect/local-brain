@@ -1,6 +1,9 @@
+use std::sync::Barrier;
+use std::thread;
+
 use brain_schema::{
-    migrate, migrate_to_version, open_in_memory, register_sqlite_vec, schema_version,
-    validate_migrations, EMBEDDING_DIMS, LATEST_SCHEMA_VERSION,
+    migrate, migrate_to_version, open_and_migrate, open_in_memory, register_sqlite_vec,
+    schema_version, validate_migrations, EMBEDDING_DIMS, LATEST_SCHEMA_VERSION,
 };
 use rusqlite::Connection;
 
@@ -290,6 +293,138 @@ fn person_relationships_migration_upgrades_from_v7_and_updates_view() {
         )
         .unwrap();
     assert_eq!(v8_after, Some(4));
+}
+
+#[test]
+fn search_and_affiliation_sync_migration_upgrades_a_populated_v8_database() {
+    register_sqlite_vec().unwrap();
+    let mut conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+    migrate_to_version(&mut conn, 8).unwrap();
+    conn.execute_batch(
+        "INSERT INTO organizations (id, name) VALUES ('o1', 'Acme');
+         INSERT INTO people (id, full_name) VALUES ('p1', 'Jon Smith'), ('p2', 'Mia Untouched');
+         INSERT INTO affiliations (id, person_id, organization_id, title, is_current)
+         VALUES ('af1', 'p1', 'o1', 'Engineer', 1);
+         INSERT INTO assets (id, kind, mime_type, byte_size, storage_path, content_hash)
+         VALUES ('a1', 'pdf', 'application/pdf', 1, 'assets/a1.pdf', 'sha256:a1'),
+                ('a2', 'pdf', 'application/pdf', 1, 'assets/a2.pdf', 'sha256:a2');
+         INSERT INTO asset_links (id, asset_id, record_type, record_id)
+         VALUES ('l1', 'a1', 'person', 'p1'), ('l2', 'a2', 'person', 'p2');
+         UPDATE asset_search SET updated_at = 'before';
+         UPDATE people SET full_name = 'Jon Zebrowski', updated_at = 'before' WHERE id = 'p1';",
+    )
+    .unwrap();
+    let hits = |conn: &Connection, term: &str| -> Vec<String> {
+        conn.prepare(
+            "SELECT s.asset_id FROM assets_fts f JOIN asset_search s ON s.rowid = f.rowid
+             WHERE assets_fts MATCH ?1",
+        )
+        .unwrap()
+        .query_map([term], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+    };
+    assert_eq!(hits(&conn, "smith"), ["a1"], "v8 keeps the stale name");
+
+    migrate(&mut conn).unwrap();
+
+    assert_eq!(schema_version(&conn).unwrap(), LATEST_SCHEMA_VERSION as i64);
+    assert!(hits(&conn, "smith").is_empty());
+    assert_eq!(hits(&conn, "zebrowski"), ["a1"]);
+    assert_eq!(hits(&conn, "untouched"), ["a2"]);
+    let fresh: String = conn
+        .query_row(
+            "SELECT updated_at FROM asset_search WHERE asset_id = 'a2'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(fresh, "before", "only stale rows are rewritten");
+
+    // Durable rows are left alone, and the replacement triggers are live.
+    let person: (String, String) = conn
+        .query_row(
+            "SELECT current_title, updated_at FROM people WHERE id = 'p1'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(person, ("Engineer".into(), "before".into()));
+    conn.execute("UPDATE affiliations SET is_current = 0", [])
+        .unwrap();
+    let title: Option<String> = conn
+        .query_row(
+            "SELECT current_title FROM people WHERE id = 'p1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(title, None);
+}
+
+/// The desktop app and an agent's CLI both open the brain right after an update.
+#[test]
+fn concurrent_opens_all_migrate_successfully() {
+    const OPENERS: usize = 4;
+    register_sqlite_vec().unwrap();
+    for start_version in [None, Some(6), Some(7), Some(8)] {
+        for round in 0..5 {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("brain.sqlite");
+            if let Some(version) = start_version {
+                let mut conn = Connection::open(&path).unwrap();
+                conn.execute_batch("PRAGMA journal_mode = WAL;").unwrap();
+                migrate_to_version(&mut conn, version).unwrap();
+                conn.execute(
+                    "INSERT INTO people (id, full_name) VALUES ('p1', 'Ada')",
+                    [],
+                )
+                .unwrap();
+            }
+            let barrier = Barrier::new(OPENERS);
+            thread::scope(|scope| {
+                let openers: Vec<_> = (0..OPENERS)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            barrier.wait();
+                            let conn = open_and_migrate(&path).map_err(|err| err.to_string())?;
+                            Ok::<_, String>(schema_version(&conn).unwrap())
+                        })
+                    })
+                    .collect();
+                for opener in openers {
+                    assert_eq!(
+                        opener.join().unwrap(),
+                        Ok(LATEST_SCHEMA_VERSION as i64),
+                        "from {start_version:?}, round {round}"
+                    );
+                }
+            });
+            if start_version.is_some() {
+                let conn = open_and_migrate(&path).unwrap();
+                let people: i64 = conn
+                    .query_row("SELECT count(*) FROM people", [], |row| row.get(0))
+                    .unwrap();
+                assert_eq!(people, 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_real_migration_failure_is_reported_and_rolled_back() {
+    register_sqlite_vec().unwrap();
+    let mut conn = Connection::open_in_memory().unwrap();
+    migrate_to_version(&mut conn, 7).unwrap();
+    conn.execute_batch("CREATE TABLE person_relationships (unexpected TEXT);")
+        .unwrap();
+
+    let err = migrate(&mut conn).unwrap_err().to_string();
+
+    assert!(err.contains("already exists"), "{err}");
+    assert_eq!(schema_version(&conn).unwrap(), 7);
 }
 
 /// Every durable product table named in docs/launch-schema.md exists.

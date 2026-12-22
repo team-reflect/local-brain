@@ -53,6 +53,13 @@ type ToolResultOutput = Extract<
   { type: 'tool-result' }
 >['output']
 
+/** Prompt text standing in for an attachment, because the CLI transport carries text only. */
+export function attachmentNote(filename: string | undefined, mediaType: string): string {
+  const kind = mediaType.startsWith('image/') ? 'an image' : 'a file'
+  const name = filename ? ` named ${JSON.stringify(filename)}` : ''
+  return `[The user attached ${kind}${name}, but its contents are not visible to you. Say that you cannot see it; do not guess what it shows.]`
+}
+
 function formatToolResultOutput(output: ToolResultOutput): string {
   switch (output.type) {
     case 'text':
@@ -120,7 +127,7 @@ export function serializeCliPrompt(messages: LanguageModelV3Prompt): SerializedC
     if (message.role === 'user') {
       const parts = message.content
         .map((part) =>
-          part.type === 'text' ? part.text : `[Attachment: ${part.filename ?? part.mediaType}]`,
+          part.type === 'text' ? part.text : attachmentNote(part.filename, part.mediaType),
         )
         .filter(Boolean)
       if (parts.length > 0) sections.push(`User:\n${parts.join('\n')}`)
@@ -140,7 +147,7 @@ export function serializeCliPrompt(messages: LanguageModelV3Prompt): SerializedC
             `<tool_result name="${part.toolName}" call_id="${part.toolCallId}">\n${formatToolResultOutput(part.output)}\n</tool_result>`,
           )
         } else if (part.type === 'file') {
-          parts.push(`[Attachment: ${part.filename ?? part.mediaType}]`)
+          parts.push(attachmentNote(part.filename, part.mediaType))
         }
       }
       if (parts.length > 0) sections.push(`Assistant:\n${parts.join('\n')}`)

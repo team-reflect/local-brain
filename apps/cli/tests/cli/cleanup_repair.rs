@@ -1344,8 +1344,28 @@ fn person_contact_add_repairs_orphan_primary_contact_fields() {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .unwrap();
-    assert_eq!(primary_email.as_deref(), Some("primary@example.com"));
-    assert_eq!(primary_phone.as_deref(), Some("+1 555 0100"));
+    // The app writes only the primary columns, so a value missing from the handle
+    // tables is the newest one known: it stays primary and nothing is dropped.
+    assert_eq!(primary_email.as_deref(), Some("orphan@example.com"));
+    assert_eq!(primary_phone.as_deref(), Some("+1 999 9999"));
+    assert_eq!(
+        texts(
+            &db,
+            "SELECT normalized_email FROM person_emails ORDER BY normalized_email"
+        ),
+        [
+            "orphan@example.com",
+            "primary@example.com",
+            "secondary@example.com"
+        ]
+    );
+    assert_eq!(
+        texts(
+            &db,
+            "SELECT normalized_phone FROM person_phones ORDER BY normalized_phone"
+        ),
+        ["15550100", "15550101", "19999999"]
+    );
 }
 
 #[test]
@@ -2038,6 +2058,75 @@ fn repair_chunks_dedupe_exact_scans_an_existing_record_without_chunks() {
 }
 
 #[test]
+fn unlinking_an_older_interaction_still_reports_the_person_as_changed() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    let person = run_json(
+        &db,
+        &[
+            "--json",
+            "add",
+            "person",
+            "--full-name",
+            "Clara Vance",
+            "--email",
+            "clara@vance.example",
+        ],
+    );
+    let person_id = person["id"].as_str().unwrap();
+    let add_email = |title: &str, occurred_at: &str| {
+        let added = run_json(
+            &db,
+            &[
+                "--json",
+                "add",
+                "interaction",
+                "--kind",
+                "email",
+                "--title",
+                title,
+                "--occurred-at",
+                occurred_at,
+                "--participant",
+                "from:Clara Vance <clara@vance.example>",
+            ],
+        );
+        added["id"].as_str().unwrap().to_string()
+    };
+    let older = add_email("Kickoff", "2025-01-01T09:00:00Z");
+    add_email("Follow-up", "2025-02-01T09:00:00Z");
+
+    let conn = Connection::open(&db).unwrap();
+    conn.execute(
+        "UPDATE people SET updated_at = '2025-03-01T00:00:00.000Z'",
+        [],
+    )
+    .unwrap();
+
+    run_json(
+        &db,
+        &[
+            "--json",
+            "unlink",
+            &format!("interaction:{older}"),
+            &format!("person:{person_id}"),
+            "--reason",
+            "wrong person",
+        ],
+    );
+
+    let (last_interaction_at, updated_at): (String, String) = conn
+        .query_row(
+            "SELECT last_interaction_at, updated_at FROM people",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(last_interaction_at, "2025-02-01T09:00:00Z");
+    assert!(updated_at.as_str() > "2025-03-01T00:00:00.000Z");
+}
+
+#[test]
 fn future_event_does_not_pollute_person_last_interaction_at_across_unlink_and_promote() {
     let dir = TempDir::new().unwrap();
     let db = db_path(&dir);
@@ -2143,4 +2232,561 @@ fn future_event_does_not_pollute_person_last_interaction_at_across_unlink_and_pr
         )
         .unwrap();
     assert_eq!(after_unlink.as_deref(), Some("2025-05-10T09:00:00Z"));
+}
+
+/// Every value of a one-column query as text, with NULL shown as `-`.
+fn texts(db: &Path, sql: &str) -> Vec<String> {
+    let conn = Connection::open(db).unwrap();
+    let mut stmt = conn.prepare(sql).unwrap();
+    let rows = stmt
+        .query_map([], |row| row.get::<_, Option<String>>(0))
+        .unwrap();
+    rows.map(|value| value.unwrap().unwrap_or_else(|| "-".into()))
+        .collect()
+}
+
+fn exec(db: &Path, sql: &str) {
+    Connection::open(db).unwrap().execute_batch(sql).unwrap();
+}
+
+/// Seed people with fixed ids: `s` (merge source) and `t` (merge target).
+fn seed_merge_pair(db: &Path) {
+    run_json(db, &["--json", "doctor"]);
+    exec(
+        db,
+        "INSERT INTO people (id, full_name) VALUES ('s', 'Source Dup'), ('t', 'Target Person');
+         INSERT INTO organizations (id, name) VALUES ('acme', 'Acme'), ('beta', 'Beta');",
+    );
+}
+
+/// Dry-run then apply a merge of `s` into `t`, requiring identical reports and that
+/// the dry run left the database alone.
+fn merge_s_into_t(db: &Path) -> Value {
+    let args = ["--json", "merge", "person", "--from", "s", "--to", "t"];
+    let mut dry = run_json(db, &[&args[..], &["--dry-run"]].concat());
+    assert_eq!(
+        texts(db, "SELECT archived_at FROM people WHERE id = 's'"),
+        ["-"]
+    );
+    let applied = run_json(db, &args);
+    assert_eq!(dry["dryRun"], true);
+    assert_eq!(dry["sourceArchived"], false);
+    dry["dryRun"] = applied["dryRun"].clone();
+    dry["sourceArchived"] = applied["sourceArchived"].clone();
+    assert_eq!(dry, applied, "dry run must report what apply does");
+    applied
+}
+
+const ROLE: &str = "SELECT COALESCE(current_organization_id, '-') || '|' ||
+    COALESCE(current_title, '-') || '|' || COALESCE(current_department, '-') || '|' ||
+    COALESCE(seniority, '-') FROM people WHERE id = ";
+
+#[test]
+fn merge_keeps_handles_stored_only_in_primary_columns() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    seed_merge_pair(&db);
+    // Column-only contacts on both sides, as the app writes them.
+    exec(
+        &db,
+        "UPDATE people SET primary_email = 'Ann@home.com', primary_phone = '+1 555 0100'
+         WHERE id = 't';
+         UPDATE people SET primary_email = 'ann@work.com' WHERE id = 's';",
+    );
+
+    let merged = merge_s_into_t(&db);
+    assert_eq!(merged["emailsMoved"], 1);
+    assert_eq!(merged["warnings"], serde_json::json!([]));
+    assert_eq!(
+        texts(
+            &db,
+            "SELECT normalized_email || ' ' || is_primary FROM person_emails
+             WHERE person_id = 't' ORDER BY normalized_email"
+        ),
+        ["ann@home.com 1", "ann@work.com 0"]
+    );
+    assert_eq!(
+        texts(
+            &db,
+            "SELECT primary_email || ' ' || primary_phone FROM people WHERE id = 't'"
+        ),
+        ["Ann@home.com +1 555 0100"]
+    );
+}
+
+#[test]
+fn removing_or_moving_another_handle_keeps_a_column_only_primary() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    seed_merge_pair(&db);
+    exec(
+        &db,
+        "UPDATE people SET primary_email = 'ann@home.com', primary_phone = 'ask reception'
+         WHERE id = 't';
+         UPDATE people SET primary_email = 'moved@x.com' WHERE id = 's';",
+    );
+    let email = |action: &str, value: &str| {
+        run_json(
+            &db,
+            &["--json", "person", "email", action, "t", "--email", value],
+        )
+    };
+
+    assert_eq!(email("remove", "typo@x.com")["removed"], 0);
+    run_json(
+        &db,
+        &[
+            "--json",
+            "repair",
+            "person-email",
+            "move",
+            "--email",
+            "moved@x.com",
+            "--from",
+            "s",
+            "--to",
+            "t",
+        ],
+    );
+    run_json(
+        &db,
+        &[
+            "--json",
+            "person",
+            "phone",
+            "add",
+            "t",
+            "--phone",
+            "+1 555 0101",
+        ],
+    );
+    assert_eq!(
+        texts(
+            &db,
+            "SELECT COALESCE(primary_email, '-') || '|' || COALESCE(primary_phone, '-')
+             FROM people WHERE id IN ('s', 't') ORDER BY id"
+        ),
+        ["-|-", "ann@home.com|ask reception"]
+    );
+
+    // Removing the primary itself still works, and falls back to the other handle.
+    assert_eq!(email("remove", "ann@home.com")["removed"], 1);
+    assert_eq!(
+        texts(&db, "SELECT primary_email FROM people WHERE id = 't'"),
+        ["moved@x.com"]
+    );
+}
+
+#[test]
+fn merge_keeps_enriched_role_without_a_current_affiliation() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    seed_merge_pair(&db);
+    run_json(
+        &db,
+        &[
+            "--json",
+            "enrich",
+            "person",
+            "t",
+            "--current-title",
+            "CTO",
+            "--current-department",
+            "Eng",
+        ],
+    );
+    run_json(
+        &db,
+        &["--json", "enrich", "person", "s", "--seniority", "exec"],
+    );
+    // Only a past job moves over; it must not reset the role.
+    exec(
+        &db,
+        "INSERT INTO affiliations (id, person_id, organization_id, title)
+           VALUES ('a1', 's', 'beta', 'Intern');
+         UPDATE people SET seniority = 'exec' WHERE id = 's';",
+    );
+
+    let merged = merge_s_into_t(&db);
+    assert_eq!(merged["profileFieldsFilled"], 1);
+    assert_eq!(merged["affiliationsMoved"], 1);
+    assert_eq!(texts(&db, &format!("{ROLE}'t'")), ["-|CTO|Eng|exec"]);
+    assert_eq!(texts(&db, &format!("{ROLE}'s'")), ["-|-|-|exec"]);
+}
+
+#[test]
+fn merge_does_not_mix_two_current_jobs() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    seed_merge_pair(&db);
+    exec(
+        &db,
+        "INSERT INTO affiliations (id, person_id, organization_id, title, department, is_current)
+           VALUES ('a1', 't', 'acme', 'CTO', NULL, 1), ('a2', 's', 'beta', 'Chef', 'Kitchen', 1);",
+    );
+
+    let merged = merge_s_into_t(&db);
+    assert_eq!(merged["profileFieldsFilled"], 0);
+    assert_eq!(texts(&db, &format!("{ROLE}'t'")), ["acme|CTO|-|-"]);
+    assert_eq!(
+        texts(
+            &db,
+            "SELECT id FROM affiliations WHERE person_id = 't' ORDER BY id"
+        ),
+        ["a1", "a2"]
+    );
+}
+
+#[test]
+fn merge_takes_over_a_current_job_whole() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    seed_merge_pair(&db);
+    // The target's role has no affiliation behind it; the source holds a real job.
+    exec(
+        &db,
+        "UPDATE people SET current_title = 'Engineer', current_department = 'Platform'
+           WHERE id = 't';
+         INSERT INTO affiliations (id, person_id, organization_id, title, is_current)
+           VALUES ('a1', 's', 'beta', 'CTO', 1);",
+    );
+    let merged = merge_s_into_t(&db);
+    assert_eq!(texts(&db, &format!("{ROLE}'t'")), ["beta|CTO|-|-"]);
+    assert!(merged["warnings"].to_string().contains("Engineer"));
+
+    // Enriching something else must not write a stale title into the job.
+    run_json(
+        &db,
+        &["--json", "enrich", "person", "t", "--seniority", "exec"],
+    );
+    assert_eq!(texts(&db, "SELECT title FROM affiliations"), ["CTO"]);
+}
+
+#[test]
+fn merge_completes_an_untitled_job_from_the_targets_role() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    seed_merge_pair(&db);
+    exec(
+        &db,
+        "UPDATE people SET current_title = 'CTO' WHERE id = 't';
+         INSERT INTO affiliations (id, person_id, organization_id, department, is_current)
+           VALUES ('a1', 's', 'beta', 'Eng', 1);",
+    );
+    merge_s_into_t(&db);
+    assert_eq!(texts(&db, &format!("{ROLE}'t'")), ["beta|CTO|Eng|-"]);
+}
+
+#[test]
+fn a_past_title_does_not_relabel_the_current_job() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    seed_merge_pair(&db);
+    let affiliate = |extra: &[&str]| {
+        let base = ["--json", "affiliate", "--person", "t", "--org", "acme"];
+        run_json(&db, &[&base[..], extra].concat());
+    };
+    affiliate(&["--current"]);
+    affiliate(&["--title", "Intern"]);
+    assert_eq!(
+        texts(
+            &db,
+            "SELECT COALESCE(title, '-') || is_current FROM affiliations ORDER BY is_current"
+        ),
+        ["Intern0", "-1"]
+    );
+}
+
+#[test]
+fn enriching_back_to_an_earlier_title_keeps_its_details() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    seed_merge_pair(&db);
+    exec(
+        &db,
+        "INSERT INTO affiliations
+           (id, person_id, organization_id, title, department, seniority, is_current)
+         VALUES ('a1', 't', 'acme', 'Sales Lead', 'Sales', NULL, 0),
+                ('a2', 't', 'acme', 'Engineer', 'Eng', 'senior', 1);",
+    );
+    run_json(
+        &db,
+        &[
+            "--json",
+            "enrich",
+            "person",
+            "t",
+            "--current-title",
+            "Sales Lead",
+        ],
+    );
+    assert_eq!(
+        texts(&db, &format!("{ROLE}'t'")),
+        ["acme|Sales Lead|Sales|-"]
+    );
+    assert_eq!(
+        texts(&db, "SELECT department FROM affiliations ORDER BY id"),
+        ["Sales", "Eng"]
+    );
+}
+
+#[test]
+fn merge_carries_details_of_a_duplicate_affiliation() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    seed_merge_pair(&db);
+    exec(
+        &db,
+        "INSERT INTO affiliations
+           (id, person_id, organization_id, title, is_current, started_on, ended_on, notes,
+            evidence_ref_id)
+         VALUES ('a-t', 't', 'acme', 'CTO', 0, NULL, '2024-01-01', 'first stint', NULL),
+                ('a-s', 's', 'acme', 'CTO', 1, '2025-02-01', NULL, 'came back', 'ev-1');",
+    );
+
+    assert_eq!(merge_s_into_t(&db)["affiliationsMerged"], 1);
+    assert_eq!(
+        texts(
+            &db,
+            "SELECT id || '|' || is_current || '|' || started_on || '|' ||
+                    COALESCE(ended_on, '-') || '|' || replace(notes, char(10), '/') || '|' ||
+                    evidence_ref_id
+             FROM affiliations"
+        ),
+        ["a-t|1|2025-02-01|-|first stint//came back|ev-1"]
+    );
+}
+
+#[test]
+fn merge_keeps_relationship_evidence_and_assignee_role() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    seed_merge_pair(&db);
+    exec(
+        &db,
+        "INSERT INTO people (id, full_name) VALUES ('x', 'Xena Fox'), ('y', 'Yuri Gray');",
+    );
+    let interaction = seeded_interaction(&db, "Sam mentors Xena and advises Yuri.");
+    let evidence = format!("interaction:{}#0", interaction["id"].as_str().unwrap());
+    for (to, kind) in [("person:x", "mentor"), ("person:y", "advisor")] {
+        run_json(
+            &db,
+            &[
+                "--json",
+                "add",
+                "relationship",
+                "--from",
+                "person:s",
+                "--to",
+                to,
+                "--kind",
+                kind,
+                "--evidence",
+                &evidence,
+            ],
+        );
+    }
+    run_json(
+        &db,
+        &[
+            "--json",
+            "add",
+            "task",
+            "--title",
+            "Send deck",
+            "--assignee",
+            "s",
+            "--link",
+            "person:t",
+        ],
+    );
+
+    let merged = merge_s_into_t(&db);
+    assert_eq!(merged["evidenceRefsMoved"], 2);
+    assert_eq!(merged["evidenceRefsMerged"], 0);
+    assert_eq!(merged["taskLinksMerged"], 1);
+    assert_eq!(
+        texts(
+            &db,
+            "SELECT pr.kind FROM person_relationships pr
+             JOIN evidence_refs er ON er.id = pr.evidence_ref_id AND er.subject_id = 't'
+             ORDER BY pr.kind"
+        ),
+        ["advisor", "mentor"]
+    );
+    assert_eq!(
+        texts(&db, "SELECT person_id || ' ' || role FROM task_people"),
+        ["t assignee"]
+    );
+}
+
+#[test]
+fn accepting_a_suggestion_after_a_merge_links_the_canonical_person() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    seed_merge_pair(&db);
+    let suggestion = run_json(
+        &db,
+        &[
+            "--json", "suggest", "project", "--title", "Garden", "--link", "person:s",
+        ],
+    );
+
+    assert_eq!(merge_s_into_t(&db)["suggestionLinksMoved"], 1);
+    run_json(
+        &db,
+        &[
+            "--json",
+            "suggest",
+            "accept",
+            suggestion["id"].as_str().unwrap(),
+        ],
+    );
+    assert_eq!(texts(&db, "SELECT person_id FROM project_people"), ["t"]);
+}
+
+#[test]
+fn unlinking_an_employer_refreshes_search_text_and_spares_an_unrelated_role() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    seed_merge_pair(&db);
+    run_json(
+        &db,
+        &[
+            "--json",
+            "affiliate",
+            "--person",
+            "t",
+            "--org",
+            "acme",
+            "--title",
+            "Archduke",
+            "--current",
+        ],
+    );
+    run_json(
+        &db,
+        &["--json", "person", "rename", "t", "--full-name", "Tara Q"],
+    );
+    let chunk = "SELECT text FROM content_chunks WHERE record_type = 'person' AND record_id = 't'";
+    assert!(texts(&db, chunk)[0].contains("Archduke"));
+    let unlink = |org: &str| {
+        run_json(
+            &db,
+            &[
+                "--json",
+                "unlink",
+                "person:t",
+                &format!("organization:{org}"),
+                "--reason",
+                "wrong employer",
+            ],
+        )
+    };
+    unlink("acme");
+    assert_eq!(texts(&db, chunk), ["Tara Q"]);
+
+    // A role with no affiliation behind it survives losing a past one.
+    exec(
+        &db,
+        "INSERT INTO affiliations (id, person_id, organization_id, title)
+           VALUES ('past', 't', 'beta', 'Intern');
+         UPDATE people SET current_title = 'CTO' WHERE id = 't';",
+    );
+    unlink("beta");
+    assert_eq!(texts(&db, &format!("{ROLE}'t'")), ["-|CTO|-|-"]);
+}
+
+#[test]
+fn enriching_a_role_updates_the_current_affiliation() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    seed_merge_pair(&db);
+    let affiliate = |org: &str, title: &str, current: bool| {
+        let mut args = vec![
+            "--json",
+            "affiliate",
+            "--person",
+            "t",
+            "--org",
+            org,
+            "--title",
+            title,
+        ];
+        if current {
+            args.push("--current");
+        }
+        run_json(&db, &args);
+    };
+    let enrich = |title: &str| {
+        run_json(
+            &db,
+            &["--json", "enrich", "person", "t", "--current-title", title],
+        );
+    };
+    affiliate("acme", "Engineer", true);
+    enrich("CTO");
+    // Any affiliation write recomputes the role from the current affiliation.
+    affiliate("beta", "Intern", false);
+    assert_eq!(texts(&db, &format!("{ROLE}'t'")), ["acme|CTO|-|-"]);
+
+    // The new title already has a row at this employer: that row becomes current.
+    affiliate("acme", "Advisor", false);
+    enrich("Advisor");
+    assert_eq!(texts(&db, &format!("{ROLE}'t'")), ["acme|Advisor|-|-"]);
+    assert_eq!(
+        texts(
+            &db,
+            "SELECT title || ' ' || is_current FROM affiliations
+             WHERE organization_id = 'acme' ORDER BY title"
+        ),
+        ["Advisor 1", "CTO 0"]
+    );
+}
+
+#[test]
+fn relationship_names_match_unicode_case_and_literal_wildcards() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    seed_merge_pair(&db);
+    exec(
+        &db,
+        "INSERT INTO people (id, full_name) VALUES ('e', 'Élodie Martin'), ('b', 'Solo Bee');",
+    );
+    let interaction = seeded_interaction(&db, "Übergabe am Montag mit Élodie.");
+    let evidence = format!(
+        "interaction:{}~übergabe AM Montag",
+        interaction["id"].as_str().unwrap()
+    );
+    let relate = |to: &str| {
+        run(
+            &db,
+            &[
+                "--json",
+                "add",
+                "relationship",
+                "--from",
+                "person:t",
+                "--to",
+                to,
+                "--kind",
+                "knows",
+                "--evidence",
+                &evidence,
+            ],
+        )
+    };
+    for name in ["élodie martin", "ÉLO"] {
+        let out = relate(name);
+        assert!(
+            out.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    for name in ["S_lo", "olo%Bee"] {
+        let out = relate(name);
+        assert!(!out.status.success(), "{name} must not match Solo Bee");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("not found"));
+    }
 }

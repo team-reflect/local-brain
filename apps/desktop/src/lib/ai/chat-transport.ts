@@ -38,6 +38,7 @@ import {
   resolveTurnQuestion,
 } from './chat-turn-lifecycle'
 import { chatTurnPolicy } from './chat-turn-policy'
+import { attachmentNote } from './cli-protocol'
 import { resolveLanguageModel, type LanguageModelSelection } from './provider'
 
 export { CHAT_NO_REPLY_FALLBACK } from './chat-stream-adapter'
@@ -60,6 +61,21 @@ export interface ChatTransportOptions {
 function responseMessageIdForTurn(messages: readonly UIMessage[]): string {
   const latest = messages[messages.length - 1]
   return latest?.role === 'assistant' ? latest.id : createChatId()
+}
+
+/**
+ * Swap attachments for the note the CLI will receive. Done before the context
+ * window is fitted, so undeliverable image bytes cannot crowd out real history.
+ */
+function describeAttachmentsForCli(messages: readonly UIMessage[]): UIMessage[] {
+  return messages.map((message) => ({
+    ...message,
+    parts: message.parts.map((part) =>
+      part.type === 'file'
+        ? { type: 'text' as const, text: `${attachmentNote(part.filename, part.mediaType)}\n` }
+        : part,
+    ),
+  }))
 }
 
 async function loadChatContext(): Promise<{ system: string }> {
@@ -115,7 +131,7 @@ export function createChatTransport(options: ChatTransportOptions = {}): ChatTra
         }
         if (abortSignal?.aborted) return await abortEarly()
 
-        const { shouldGenerateTitle, titleUserText } = await resolveTurnQuestion(
+        const { replaceableTitle, titleUserText } = await resolveTurnQuestion(
           trigger,
           chatId,
           messages,
@@ -148,7 +164,11 @@ export function createChatTransport(options: ChatTransportOptions = {}): ChatTra
         await assertActiveDatabaseIdentity(turnIdentity)
         const contextWindow = contextWindowForModel(label)
         const modelMessages = fitChatMessagesToContextWindow(
-          await convertToModelMessages(messages),
+          await convertToModelMessages(describeAttachmentsForCli(messages), {
+            // Stopping mid-lookup persists a tool call without a result, which the
+            // SDK would otherwise reject on every later turn of the thread.
+            ignoreIncompleteToolCalls: true,
+          }),
           { contextWindow, systemPrompt: system },
         )
         if (abortSignal?.aborted) return await abortEarly()
@@ -188,6 +208,7 @@ export function createChatTransport(options: ChatTransportOptions = {}): ChatTra
         const rawStream = result.toUIMessageStream<UIMessage>({
           originalMessages: messages,
           generateMessageId: () => turnResponseId,
+          onError: errorMessage,
         })
 
         return createResponseUIStream({
@@ -201,7 +222,7 @@ export function createChatTransport(options: ChatTransportOptions = {}): ChatTra
           turnIdentity,
           responseTurn,
           lifecycle,
-          shouldGenerateTitle,
+          replaceableTitle,
           titleUserText,
           ...(abortSignal ? { abortSignal } : {}),
           onConversationTitleUpdated: options.onConversationTitleUpdated,

@@ -58,8 +58,10 @@ export function AddConnectionForm({
         fromPersonId: personId,
         toPersonId: selectedPersonId,
         kind,
-        strength: strengthInput === '' ? null : Number(strengthInput),
-        notes: notes.trim() || null,
+        // Re-adding a saved pair reactivates it; blanks must not erase what it holds.
+        ...(strengthInput !== '' ? { strength: Number(strengthInput) } : {}),
+        ...(notes.trim() ? { notes: notes.trim() } : {}),
+        endedOn: null,
       })
       onClose()
     } catch {

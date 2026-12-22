@@ -22,6 +22,8 @@ export function SemanticSearchSettings(): ReactNode {
   const runtime = status?.runtime
   const unsupported = runtime?.status === 'unsupported'
   const busy = setEnabled.isPending || backfill.isPending || rebuild.isPending
+  // Enabling stays pending for the whole model download, which can be abandoned.
+  const downloading = status?.enabled === true && setEnabled.isPending && setEnabled.variables
   const actionError = backfill.error ?? rebuild.error ?? setEnabled.error
 
   const coveragePct =
@@ -173,7 +175,11 @@ export function SemanticSearchSettings(): ReactNode {
               <Button variant="outline" disabled={busy} onClick={() => rebuild.mutate()}>
                 {rebuild.isPending ? 'Rebuilding…' : 'Rebuild index'}
               </Button>
-              <Button variant="ghost" disabled={busy} onClick={() => setEnabled.mutate(false)}>
+              <Button
+                variant="ghost"
+                disabled={busy && !downloading}
+                onClick={() => setEnabled.mutate(false)}
+              >
                 Disable
               </Button>
               <span className="text-xs text-muted-foreground">

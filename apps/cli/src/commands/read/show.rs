@@ -24,7 +24,7 @@ fn find_id_by_prefix_or_substring(
 }
 
 /// Resolve a person by exact ID, then case-insensitive exact full_name /
-/// preferred_name / email, then prefix/substring match (preferring active
+/// preferred_name / any email, then prefix/substring match (preferring active
 /// records with most recent activity).
 fn resolve_person_id(conn: &Connection, id_or_name: &str) -> Result<Option<String>, CliError> {
     let key = id_or_name.trim();
@@ -52,8 +52,13 @@ fn resolve_person_id(conn: &Connection, id_or_name: &str) -> Result<Option<Strin
              lower(p.full_name) = ?1
              OR lower(COALESCE(p.preferred_name, '')) = ?1
              OR lower(COALESCE(p.primary_email, '')) = ?1
+             OR EXISTS (
+               SELECT 1 FROM person_emails pe
+               WHERE pe.person_id = p.id AND pe.normalized_email = ?1
+             )
            )
          ORDER BY (lower(p.full_name) = ?1) DESC,
+                  (lower(COALESCE(p.primary_email, '')) = ?1) DESC,
                   COALESCE(p.last_interaction_at, p.updated_at) DESC,
                   p.updated_at DESC,
                   p.id ASC

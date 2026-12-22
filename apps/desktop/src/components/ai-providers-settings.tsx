@@ -53,6 +53,9 @@ export function AiProvidersSettings(): ReactNode {
 
   const error =
     updateSettings.error ?? recheck.error ?? detection.error ?? settings.error
+  // Lock only the control being saved. Disabling its siblings would drop focus
+  // from the field the user just tabbed into.
+  const saving = updateSettings.isPending ? updateSettings.variables : undefined
   const checking = recheck.isPending || detection.isFetching
 
   function handlePreferredChange(value: string): void {
@@ -119,7 +122,7 @@ export function AiProvidersSettings(): ReactNode {
             id="preferred-cli-provider"
             aria-label="Preferred CLI"
             value={currentSettings.preferredProvider}
-            disabled={settings.isPending || updateSettings.isPending}
+            disabled={settings.isPending || saving?.preferredProvider !== undefined}
             onChange={(event) => handlePreferredChange(event.target.value)}
           >
             <option value="auto">Auto (detect available CLI)</option>
@@ -144,7 +147,7 @@ export function AiProvidersSettings(): ReactNode {
               placeholder="CLI default"
               suggestions={provider.models}
               savedValue={currentSettings.models[provider.id]}
-              disabled={settings.isPending || updateSettings.isPending}
+              disabled={settings.isPending || saving?.models?.[provider.id] !== undefined}
               onSave={(value) => handleModelSave(provider.id, value)}
             />
           ))}
@@ -180,7 +183,7 @@ export function AiProvidersSettings(): ReactNode {
                 label={`${provider.label} binary path`}
                 placeholder="Auto-detect from PATH"
                 savedValue={currentSettings.binaryPaths[provider.id]}
-                disabled={settings.isPending || updateSettings.isPending}
+                disabled={settings.isPending || saving?.binaryPaths?.[provider.id] !== undefined}
                 onSave={(value) => handleBinaryPathSave(provider.id, value)}
               />
             ))}

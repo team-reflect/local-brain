@@ -675,3 +675,316 @@ fn relationships_graph_show_unlink_and_intro_end_to_end() {
     let after_unlink = run_json(&db, &["--json", "intro", "Sarah Lin", "--max-hops", "2"]);
     assert_eq!(after_unlink["count"], 0);
 }
+
+fn seed_long_interaction(db: &Path, chunk_count: usize) {
+    run_json(
+        db,
+        &["--json", "add", "task", "--title", "Creates the database"],
+    );
+    let conn = Connection::open(db).unwrap();
+    for id in ["long", "other"] {
+        conn.execute(
+            "INSERT INTO interactions (id, kind, title) VALUES (?1, 'note', ?1)",
+            [id],
+        )
+        .unwrap();
+    }
+    let mut add = conn
+        .prepare(
+            "INSERT INTO content_chunks (id, record_type, record_id, chunk_index, text)
+             VALUES (?1, 'interaction', ?2, ?3, ?4)",
+        )
+        .unwrap();
+    for index in 0..chunk_count {
+        let text = format!("{index:03} {}", "x".repeat(996));
+        add.execute(rusqlite::params![
+            format!("c-{index}"),
+            "long",
+            index as i64,
+            text
+        ])
+        .unwrap();
+    }
+    add.execute(rusqlite::params!["o-0", "other", 0, "Other text"])
+        .unwrap();
+}
+
+#[test]
+fn get_records_spends_its_budget_on_cited_chunks_first() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    seed_long_interaction(&db, 30);
+    let chunk_ids = |record: &Value| -> Vec<String> {
+        record["chunks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|chunk| chunk["chunkId"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    let both = run_json(
+        &db,
+        &[
+            "--json",
+            "get-records",
+            "interaction:long",
+            "interaction:other",
+            "--chunk",
+            "c-10",
+            "--chunk",
+            "c-20",
+        ],
+    );
+    let long = &both["records"][0];
+    assert_eq!(chunk_ids(long), ["c-9", "c-10", "c-11", "c-20"]);
+    assert_eq!(long["chunks"][3]["text"].as_str().unwrap().len(), 1000);
+    assert_eq!(long["truncated"], true);
+    // None of the cited chunks belong to this record, so it loads normally.
+    assert_eq!(chunk_ids(&both["records"][1]), ["o-0"]);
+    assert_eq!(both["records"][1]["truncated"], false);
+
+    let tight = run_json(
+        &db,
+        &[
+            "--json",
+            "get-records",
+            "interaction:long",
+            "--chunk",
+            "c-10",
+            "--max-chars",
+            "900",
+        ],
+    );
+    assert_eq!(chunk_ids(&tight["records"][0]), ["c-10"]);
+}
+
+#[test]
+fn get_records_finds_records_without_text() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    let person = run_json(&db, &["--json", "add", "person", "--full-name", "Ada"]);
+    let id = person["id"].as_str().unwrap();
+    let person_ref = format!("person:{id}");
+    let load = |reference: &str| {
+        run_json(&db, &["--json", "get-records", reference])["records"][0].clone()
+    };
+    let record = load(&person_ref);
+    assert_eq!(record["found"], true);
+    assert_eq!(record["title"], "Ada");
+    assert_eq!(record["chunks"], serde_json::json!([]));
+    assert_eq!(record["truncated"], false);
+
+    assert_eq!(load("person:missing")["found"], false);
+    Connection::open(&db)
+        .unwrap()
+        .execute("UPDATE people SET archived_at = '2026-01-01T00:00:00Z'", [])
+        .unwrap();
+    assert_eq!(load(&person_ref)["found"], false);
+}
+
+#[test]
+fn search_is_not_filled_by_one_records_chunks() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    run_json(
+        &db,
+        &["--json", "add", "task", "--title", "Creates the database"],
+    );
+    let conn = Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "INSERT INTO interactions (id, kind, title) VALUES ('i1', 'meeting', 'Call');
+         INSERT INTO interaction_transcripts (id, interaction_id, raw_text) VALUES ('tr1', 'i1', 'x');",
+    )
+    .unwrap();
+    for index in 0..40 {
+        conn.execute(
+            "INSERT INTO content_chunks (id, record_type, record_id, chunk_index, text)
+             VALUES ('tr1-' || ?1, 'interaction_transcript', 'tr1', ?1, 'budget budget ' || ?1)",
+            [index],
+        )
+        .unwrap();
+    }
+    for claim in ["one", "two", "three"] {
+        run_json(
+            &db,
+            &[
+                "--json",
+                "remember",
+                "--claim",
+                &format!("The long {claim} memory mentions a budget."),
+            ],
+        );
+    }
+    let found = run_json(&db, &["--json", "search", "budget"]);
+    let hits = found["results"].as_array().unwrap();
+    assert_eq!(hits.len(), 4, "{found}");
+    assert!(hits
+        .iter()
+        .all(|hit| hit["snippet"].as_str().unwrap().contains("[budget]")));
+}
+
+#[test]
+fn changes_since_understands_offsets_and_rejects_other_text() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    run_json(&db, &["--json", "add", "task", "--title", "T"]);
+    Connection::open(&db)
+        .unwrap()
+        .execute(
+            "UPDATE tasks SET updated_at = '2026-06-01T09:00:00.000Z'",
+            [],
+        )
+        .unwrap();
+    let count = |since: &str| {
+        let value = run_json(&db, &["--json", "changes", "--since", since]);
+        assert_eq!(value["since"], since);
+        value["changes"].as_array().unwrap().len()
+    };
+    assert_eq!(count("2026-06-01T17:30:00+09:00"), 1);
+    assert_eq!(count("2026-06-01T18:30:00+09:00"), 0);
+    assert_eq!(count("2026-06-01"), 1);
+    let out = run(&db, &["--json", "changes", "--since", "yesterday"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("'since'"));
+}
+
+#[test]
+fn import_watermark_ignores_events_that_have_not_happened() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    run_json(
+        &db,
+        &[
+            "--json", "source", "ensure", "--slug", "planner", "--name", "Planner",
+        ],
+    );
+    for (source, id, occurred_at) in [
+        ("google_calendar", "past", "2026-01-05T10:00:00-08:00"),
+        ("google_calendar", "older", "2026-01-05T12:00:00Z"),
+        ("google_calendar", "future", "2999-01-01T10:00:00Z"),
+        ("planner", "future", "2999-01-01T10:00:00Z"),
+    ] {
+        run_json(
+            &db,
+            &[
+                "--json",
+                "add",
+                "interaction",
+                "--kind",
+                "event",
+                "--title",
+                id,
+                "--occurred-at",
+                occurred_at,
+                "--source",
+                source,
+                "--external-kind",
+                "event",
+                "--external-id",
+                id,
+            ],
+        );
+    }
+    let context = run_json(&db, &["--json", "import-context"]);
+    assert_eq!(
+        context["imports"],
+        serde_json::json!([
+            { "source": "google_calendar", "latestAt": "2026-01-05T10:00:00-08:00", "count": 3 },
+            { "source": "planner", "latestAt": null, "count": 1 },
+        ])
+    );
+}
+
+#[test]
+fn reports_use_the_local_day() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    run_json(
+        &db,
+        &["--json", "add", "task", "--title", "Creates the database"],
+    );
+    let conn = Connection::open(&db).unwrap();
+    // A zone whose date differs from UTC right now, and whose midnight is at least an
+    // hour away: UTC-12 (still yesterday) or UTC+14 (already tomorrow).
+    let hour: i64 = conn
+        .query_row("SELECT CAST(strftime('%H', 'now') AS INTEGER)", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let (tz, offset) = if hour < 11 {
+        ("XXX12", "-12 hours")
+    } else {
+        ("XXX-14", "+14 hours")
+    };
+    let local_day = |days: i64| -> String {
+        conn.query_row(
+            "SELECT date('now', ?1, ?2)",
+            [offset.to_string(), format!("{days:+} days")],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    let brain = |args: &[&str]| -> Value {
+        let out = Command::new(BIN)
+            .arg("--db")
+            .arg(&db)
+            .arg("--json")
+            .args(args)
+            .env("TZ", tz)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let (yesterday, today, tomorrow) = (local_day(-1), local_day(0), local_day(1));
+    for (title, due) in [("late", &yesterday), ("now", &today), ("next", &tomorrow)] {
+        brain(&["add", "task", "--title", title, "--due-at", due]);
+    }
+    for (title, day) in [
+        ("over", &yesterday),
+        ("today", &today),
+        ("last", &local_day(14)),
+    ] {
+        brain(&[
+            "add",
+            "interaction",
+            "--kind",
+            "event",
+            "--title",
+            title,
+            "--occurred-at",
+            day,
+        ]);
+    }
+
+    let brief = brain(&["today"]);
+    assert_eq!(brief["date"], today);
+    for (bucket, title) in [("overdue", "late"), ("today", "now"), ("soon", "next")] {
+        let tasks = brief["tasks"][bucket].as_array().unwrap();
+        assert_eq!(tasks.len(), 1, "{bucket}");
+        assert_eq!(tasks[0]["title"], title);
+    }
+    let titles = |events: &Value| -> Vec<String> {
+        events
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| event["title"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(titles(&brief["upcomingEvents"]), ["today", "last"]);
+
+    let calendar = brain(&["calendar", "--source", "db"]);
+    assert_eq!(calendar["after"], today);
+    assert_eq!(calendar["before"], local_day(14));
+    assert_eq!(titles(&calendar["events"]), ["today", "last"]);
+
+    brain(&["brief", "set", "--text", "One line."]);
+    let saved = brain(&["brief", "get", "--date", &today]);
+    assert_eq!(saved["found"], true);
+}

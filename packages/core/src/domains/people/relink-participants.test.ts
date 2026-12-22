@@ -361,4 +361,33 @@ describe('person participant auto-relink (real SQLite)', () => {
     ])
     expect((await getPerson(samId))?.lastInteractionAt).toBe('2026-03-04T09:00:00Z')
   })
+
+  it('links a legacy phone row whose canonical handle is already held by someone else', async () => {
+    const otherId = await createPerson({ fullName: 'Other' })
+    await db
+      .insertInto('interactions')
+      .values({ id: 'int-held', kind: 'message', title: 'Group', occurredAt: '2026-03-04T09:00:00Z' })
+      .execute()
+    const row = { interactionId: 'int-held', role: 'from' }
+    await db
+      .insertInto('interactionParticipants')
+      .values([
+        { ...row, id: 'ip-other', personId: otherId, handle: '15550100', normalizedHandle: '15550100' },
+        { ...row, id: 'ip-legacy', personId: null, handle: '+1-555-0100', normalizedHandle: '+1-555-0100' },
+      ])
+      .execute()
+
+    const id = await createPerson({ fullName: 'New', primaryPhone: '+1 555 0100' })
+
+    expect(
+      await db
+        .selectFrom('interactionParticipants')
+        .select(['id', 'personId', 'normalizedHandle'])
+        .orderBy('id')
+        .execute(),
+    ).toEqual([
+      { id: 'ip-legacy', personId: id, normalizedHandle: '+1-555-0100' },
+      { id: 'ip-other', personId: otherId, normalizedHandle: '15550100' },
+    ])
+  })
 })

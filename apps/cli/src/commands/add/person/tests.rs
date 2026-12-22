@@ -1505,3 +1505,36 @@ fn person_from_email_writes_the_import_note_and_identity_only_as_expected() {
         )
     );
 }
+
+#[test]
+fn external_match_accepts_an_added_email_beside_a_known_one() {
+    let mut conn = brain_schema::open_in_memory().unwrap();
+    let import = |conn: &mut Connection, emails: Vec<&str>| {
+        add_person(
+            conn,
+            true,
+            person_args("Ada Lovelace", emails, vec![], Some("contact-1")),
+        )
+    };
+    import(&mut conn, vec!["a@x.com"]).unwrap();
+    import(&mut conn, vec!["a@x.com", "b@x.com"]).unwrap();
+    let id = single_person_id(&conn, "Ada Lovelace");
+    let owner = find_person_by_normalized_email(&conn, "b@x.com").unwrap();
+    assert_eq!(owner.as_deref(), Some(id.as_str()));
+
+    // Neither an unrelated address alone nor one owned by somebody else is an addition.
+    let unrelated = import(&mut conn, vec!["c@x.com"]);
+    add_person(
+        &mut conn,
+        true,
+        person_args("Grace Hopper", vec!["grace@x.com"], vec![], None),
+    )
+    .unwrap();
+    let owned = import(&mut conn, vec!["a@x.com", "grace@x.com"]);
+    for result in [unrelated, owned] {
+        assert!(matches!(
+            result,
+            Err(CliError::ExternalIdentityConflict { .. })
+        ));
+    }
+}

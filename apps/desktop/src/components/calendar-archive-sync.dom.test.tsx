@@ -183,6 +183,9 @@ describe('CalendarArchiveSync', () => {
     expect(invalidatedKeys).toContainEqual(queryKeys.interactions())
     expect(invalidatedKeys).toContainEqual(queryKeys.people())
     expect(invalidatedKeys).toContainEqual(queryKeys.embeddingsStatus())
+    expect(invalidatedKeys).toContainEqual(queryKeys.personRelationships())
+    expect(invalidatedKeys).toContainEqual(queryKeys.personConnections())
+    expect(invalidatedKeys).toContainEqual(queryKeys.introPaths())
 
     view.unmount()
   })

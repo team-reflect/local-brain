@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
+import type { LinkedTask } from '@local-brain/core'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { InspectorSheetProvider, useInspector } from '../../components/inspector-sheet'
 import { ToolbarSlots } from '../../components/workspace-toolbar'
 import { useRouter } from '../../routing/router'
 import { ProjectDetail } from './project'
+import { sortActiveProjectTasks } from './project/project-active-tasks'
 import { rawProjectRow, type RawProjectRow } from '../../test/fixtures'
 import { installFakeBridge, renderWithProviders } from '../../test/utils'
 
@@ -348,5 +350,24 @@ describe('ProjectDetail action-first 2-column workspace', () => {
     expect(screen.getByLabelText('Project work').tabIndex).toBe(-1)
     expect((await screen.findByLabelText('Project context')).tabIndex).toBe(-1)
     expect(layoutGrid?.className).not.toContain('lb-project-columns')
+  })
+
+  it('sorts otherwise equal open tasks from high to low priority, then unprioritized', () => {
+    const task = (id: string, priority: number | null): LinkedTask => ({
+      kind: 'task',
+      id,
+      title: id,
+      subtitle: 'open',
+      status: 'open',
+      description: null,
+      dueAt: null,
+      scheduledFor: null,
+      priority,
+    })
+    const sorted = sortActiveProjectTasks(
+      [task('none', null), task('low', 3), task('high', 1), task('normal', 2)],
+      '2026-12-22',
+    )
+    expect(sorted.map(({ id }) => id)).toEqual(['high', 'normal', 'low', 'none'])
   })
 })

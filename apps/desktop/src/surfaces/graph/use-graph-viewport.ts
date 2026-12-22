@@ -96,6 +96,11 @@ export function useGraphViewport(layout: GraphLayout | null): UseGraphViewportRe
       if (!layout) return
       const drag = dragRef.current
       if (!drag || drag.pointerId !== event.pointerId) return
+      // Released outside the canvas before capture, so pointerup never reached us.
+      if (event.buttons === 0) {
+        dragRef.current = null
+        return
+      }
       const clientDeltaX = event.clientX - drag.clientX
       const clientDeltaY = event.clientY - drag.clientY
       if (clientDeltaX === 0 && clientDeltaY === 0) return

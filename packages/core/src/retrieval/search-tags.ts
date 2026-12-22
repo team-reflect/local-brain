@@ -54,6 +54,7 @@ export async function taggedRecordRows(options: {
   tagLike: string | null
   limit: number
   kinds?: readonly RecordKind[]
+  interactionKinds?: readonly string[]
 }): Promise<TagRecordRow[]> {
   const result = await sql<TagRecordRow>`
     WITH records(kind, id, title, subtitle, record_date) AS (
@@ -109,6 +110,7 @@ export async function taggedRecordRows(options: {
     FROM records
     WHERE 1 = 1
       ${wantedKindClause(options.kinds)}
+      ${interactionKindClause(sql`CASE WHEN records.kind = 'interaction' THEN records.subtitle END`, options.interactionKinds)}
       ${tagFilterClausesForRecords(options.tagFilters)}
       ${tagTextClause(options.tagLike)}
     ORDER BY records.record_date DESC
@@ -116,6 +118,19 @@ export async function taggedRecordRows(options: {
   `.execute(db)
 
   return result.rows
+}
+
+/**
+ * Narrow interactions to the given kinds. A null kind means the row is not an
+ * interaction, which this filter leaves alone.
+ */
+export function interactionKindClause(
+  interactionKind: RawBuilder<unknown>,
+  kinds: readonly string[] | undefined,
+): RawBuilder<unknown> {
+  if (!kinds || kinds.length === 0) return sql``
+  const values = sql.join(kinds.map((kind) => sql`${kind.toLowerCase()}`))
+  return sql`AND COALESCE(lower(trim(${interactionKind})) IN (${values}), 1)`
 }
 
 function tagTextClause(tagLike: string | null): RawBuilder<unknown> {

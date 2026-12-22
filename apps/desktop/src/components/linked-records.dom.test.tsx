@@ -14,7 +14,7 @@ describe('LinkedRecords', () => {
   it('renders navigable rows and trims ISO timestamps in subtitles', () => {
     const records: LinkedRecord[] = [
       { kind: 'person', id: 'p1', title: 'Alex Rivera', subtitle: 'Founder' },
-      { kind: 'interaction', id: 'i1', title: 'Kickoff', subtitle: '2026-06-10T17:00:00.000Z' },
+      { kind: 'interaction', id: 'i1', title: 'Kickoff', subtitle: new Date(2026, 5, 10, 23, 30).toISOString() },
     ]
     renderWithProviders(<LinkedRecords title="Linked" records={records} />)
 

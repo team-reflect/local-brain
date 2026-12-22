@@ -73,11 +73,15 @@ function installProjectsSummaryBridge(): void {
             project_id: 'pr-house',
             interaction_id: 'i-1',
             occurred_at: TWO_HOURS_AGO,
+            occurred_day: 2,
+            is_recent: 1,
           },
           {
             project_id: 'pr-house',
             interaction_id: 'i-2',
             occurred_at: THREE_DAYS_AGO,
+            occurred_day: 1,
+            is_recent: 1,
           },
         ]
       }

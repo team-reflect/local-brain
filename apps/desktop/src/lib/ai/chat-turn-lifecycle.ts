@@ -4,6 +4,7 @@ import {
   createChatId,
   createConversation,
   getConversation,
+  safeSlice,
   type DatabaseIdentity,
 } from '@local-brain/core'
 import {
@@ -19,7 +20,8 @@ import {
 import { isRecord, uiMessageJson, uiMessageText } from './ui-message-utils'
 
 export interface TurnQuestion {
-  shouldGenerateTitle: boolean
+  /** Placeholder title a generated one may replace, or `null` to keep the stored title. */
+  replaceableTitle: string | null
   titleUserText: string
 }
 
@@ -31,7 +33,7 @@ interface ConversationState {
 function titleForQuestion(question: string): string {
   const compact = question.replace(/\s+/g, ' ').trim()
   if (!compact) return 'Chat'
-  return compact.length > 60 ? `${compact.slice(0, 57)}...` : compact
+  return compact.length > 60 ? `${safeSlice(compact, 57)}...` : compact
 }
 
 async function ensureConversation(
@@ -40,6 +42,9 @@ async function ensureConversation(
   identity: DatabaseIdentity,
 ): Promise<ConversationState> {
   const existing = await getConversation(chatId, identity)
+  if (existing?.archivedAt) {
+    throw new Error('This chat was deleted. Start a new chat to continue.')
+  }
   if (existing) return { createdConversation: false, title: existing.title }
   await createConversation({ id: chatId, title }, identity)
   return { createdConversation: true, title }
@@ -85,8 +90,10 @@ async function persistLatestUser(
   const titleUserText = titleSeedForMessage(firstUser)
   const fallbackTitle = titleForQuestion(titleSeedForMessage(latest))
   const conversation = await ensureConversation(conversationId, fallbackTitle, identity)
-  const shouldGenerateTitle =
+  const replaceableTitle =
     conversation.createdConversation || conversation.title === titleForQuestion(titleUserText)
+      ? conversation.title
+      : null
   await appendChatMessage(
     {
       id: latest.id,
@@ -98,7 +105,7 @@ async function persistLatestUser(
     },
     identity,
   )
-  return { shouldGenerateTitle, titleUserText }
+  return { replaceableTitle, titleUserText }
 }
 
 /** Ensure the conversation exists and persist the submitted user message when applicable. */
@@ -117,7 +124,7 @@ export async function resolveTurnQuestion(
     latestUser ?? latest ?? buildAssistantTextMessage(createChatId(), ''),
   )
   await ensureConversation(conversationId, titleForQuestion(seed), identity)
-  return { shouldGenerateTitle: false, titleUserText: seed }
+  return { replaceableTitle: null, titleUserText: seed }
 }
 
 export interface ChatTurnLifecycle {

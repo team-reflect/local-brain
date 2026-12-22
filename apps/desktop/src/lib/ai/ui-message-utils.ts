@@ -41,6 +41,12 @@ export function uiMessageText(message: UIMessage): string {
     .join('')
 }
 
+/** Error text a reloaded assistant turn ended with, or `null` when it did not fail. */
+export function uiMessageError(message: UIMessage): string | null {
+  const error = isRecord(message.metadata) ? message.metadata['error'] : undefined
+  return typeof error === 'string' && error ? error : null
+}
+
 /** Clone a {@link UIMessage} into a plain JSON-serializable record for SQLite storage. */
 export function uiMessageJson(message: UIMessage): Record<string, unknown> {
   const cloned: unknown = JSON.parse(JSON.stringify(message))
@@ -253,13 +259,20 @@ export function parsePersistedUiMessage(raw: unknown): UIMessage | null {
 
 /** Convert a persisted SQLite chat message row into an AI SDK UIMessage. */
 export function toUiMessage(message: ChatMessage): UIMessage {
-  return (
-    parsePersistedUiMessage(message.uiMessageJson) ?? {
-      id: message.id,
-      role: message.role,
-      parts: [{ type: 'text', text: message.contentText, state: 'done' }],
-    }
-  )
+  const uiMessage: UIMessage = parsePersistedUiMessage(message.uiMessageJson) ?? {
+    id: message.id,
+    role: message.role,
+    parts: [{ type: 'text', text: message.contentText, state: 'done' }],
+  }
+  // A turn that failed before streaming already states its error as the reply.
+  if (
+    message.status !== 'error' ||
+    !message.error ||
+    message.contentText.includes(message.error)
+  ) {
+    return uiMessage
+  }
+  return { ...uiMessage, metadata: { error: message.error } }
 }
 
 /** True when a streaming assistant message already has visible text, reasoning, or tool content. */

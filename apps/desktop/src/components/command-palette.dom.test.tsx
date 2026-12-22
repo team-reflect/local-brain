@@ -292,6 +292,39 @@ describe('CommandPalette', () => {
     expect(within(list).queryByText('Vince Rivera')).toBeNull()
   })
 
+  it('searches a chip\u2019s own type instead of filtering the unscoped page', async () => {
+    const email = {
+      id: 'i-email',
+      title: 'Contractor thread',
+      subtitle: 'email',
+      snippet: 'the [budget] is approved',
+      recordDate: '2026-06-01T00:00:00.000Z',
+      bm25: -2,
+    }
+    const meetings = Array.from({ length: 6 }, (_, index) => ({
+      ...email,
+      id: `i-${index}`,
+      title: `Budget sync ${index}`,
+      subtitle: 'meeting',
+    }))
+    installFakeBridge({
+      // Unscoped, meetings fill the interactions page and the email is cut off.
+      query: (sql, params) =>
+        sql.includes('interactions_fts') ? (params.includes('email') ? [email] : meetings) : [],
+    })
+
+    renderWithProviders(<CommandPalette open onClose={() => {}} context={context()} />)
+    const input = screen.getByPlaceholderText(/Search records or run a command/)
+    fireEvent.change(input, { target: { value: 'budget' } })
+    const list = getResultsList()
+    await waitFor(() => expect(within(list).getByText('Budget sync 0')).toBeDefined())
+    expect(within(list).queryByText('Contractor thread')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /Emails/ }))
+    await waitFor(() => expect(within(list).getByText('Contractor thread')).toBeDefined())
+    expect(within(list).queryByText('Budget sync 0')).toBeNull()
+  })
+
   it('escalates typed query to Ask Brain on ⌘Enter via typed chat route', () => {
     const ctx = context()
     const onClose = vi.fn()

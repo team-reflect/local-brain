@@ -3,6 +3,7 @@ import { dbForDatabase } from '../../db/client'
 import { batch } from '../../db/commands'
 import { activeDatabaseIdentity, type DatabaseIdentity } from '../../db/identity'
 import { archiveRecord, updateRecord } from '../../db/records'
+import { planPrimaryHandleChanges } from './handles'
 import { changesPersonProfile, planPersonInsert, planPersonUpdate } from './profile-records'
 import { planUnresolvedParticipantRelink } from './relink-participants'
 import {
@@ -44,9 +45,10 @@ export async function createPerson(
 }
 
 /**
- * Update a person; profile-field patches refresh its search chunks atomically
- * and handle patches relink unresolved participants in the same transaction.
- * A supplied identity rejects stale work after a brain switch.
+ * Update a person; profile-field patches refresh its search chunks atomically.
+ * Primary email/phone patches also sync their handle rows and relink unresolved
+ * participants in the same transaction. A supplied identity rejects stale work
+ * after a brain switch.
  */
 export async function updatePerson(
   id: string,
@@ -54,27 +56,30 @@ export async function updatePerson(
   expectedIdentity?: DatabaseIdentity,
 ): Promise<number> {
   const clean = validatePersonPatch(patch)
-  const changesProfile = changesPersonProfile(clean)
-  if (!changesProfile && !clean.primaryEmail && !clean.primaryPhone) {
+  const changesHandles = clean.primaryEmail !== undefined || clean.primaryPhone !== undefined
+  if (!changesPersonProfile(clean) && !changesHandles) {
     return updateRecord('people', id, clean, expectedIdentity)
   }
 
   const identity = expectedIdentity ?? (await activeDatabaseIdentity())
-  if (!changesProfile) {
-    // `planPersonUpdate` only reads the row for profile patches, and a missing
-    // person must not reach the participant relink.
-    const existing = await dbForDatabase(identity)
-      .selectFrom('people')
-      .select('id')
-      .where('id', '=', id)
-      .executeTakeFirst()
-    if (!existing) return 0
-  }
-
   const planned = await planPersonUpdate(id, clean, identity)
   if (!planned) return 0
+  if (!changesHandles) {
+    const [affected] = await batch(planned.statements, identity)
+    return affected ?? 0
+  }
+
+  const previous = await dbForDatabase(identity)
+    .selectFrom('people')
+    .select(['primaryEmail', 'primaryPhone'])
+    .where('id', '=', id)
+    .executeTakeFirst()
+  // A missing person must not reach the handle writes or participant relink.
+  if (!previous) return 0
+
+  const handles = await planPrimaryHandleChanges(id, previous, clean, identity)
   const relink = await primaryHandleRelinkStatements(id, clean, identity)
-  const [affected] = await batch([...planned.statements, ...relink], identity)
+  const [affected] = await batch([...planned.statements, ...handles, ...relink], identity)
   return affected ?? 0
 }
 

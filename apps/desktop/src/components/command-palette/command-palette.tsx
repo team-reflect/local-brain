@@ -27,6 +27,7 @@ import {
 import { Dialog, DialogContent, DialogTitle } from '../ui/dialog'
 import {
   countFilterHits,
+  FILTER_SEARCH_SCOPE,
   iconForHit,
   matchesFilter,
   recordRowMeta,
@@ -58,7 +59,13 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement>(null)
   const trimmed = query.trim()
   const commandsOnly = trimmed.startsWith('>')
-  const search = usePaletteSearch(open && !commandsOnly ? query : '')
+  const searchText = open && !commandsOnly ? query : ''
+  // The unscoped search feeds the "All" list and every chip's count. A chip runs its
+  // own search: filtering the unscoped page would miss whatever its limit dropped.
+  const allSearch = usePaletteSearch(searchText)
+  const scope = FILTER_SEARCH_SCOPE[activeFilter]
+  const scopedSearch = usePaletteSearch(scope ? searchText : '', scope)
+  const search = scope ? scopedSearch : allSearch
 
   const handleClose = useCallback((): void => {
     setQuery('')
@@ -110,31 +117,33 @@ export function CommandPalette({
     }))
   }, [activeFilter, commandsOnly, trimmed, context, handleClose])
 
-  const allHits = useMemo(() => search.data ?? [], [search.data])
-  const filterCounts = useMemo(() => countFilterHits(allHits), [allHits])
+  const activeHits = useMemo(
+    () => (search.data ?? allSearch.data ?? []).filter((hit) => matchesFilter(hit, activeFilter)),
+    [search.data, allSearch.data, activeFilter],
+  )
+  const filterCounts = useMemo(
+    () => ({ ...countFilterHits(allSearch.data ?? []), [activeFilter]: activeHits.length }),
+    [allSearch.data, activeFilter, activeHits],
+  )
 
   const recordItems = useMemo<PaletteRecordItem[]>(() => {
-    return allHits
-      .filter((hit) => matchesFilter(hit, activeFilter))
-      .map((hit) => {
-        const route = routeForRecord(hit.kind, hit.id)
-        const cleanedSnippet = hit.snippet
-          ? sanitizeSnippet(hit.snippet, { maxLength: 140 })
-          : ''
-        return {
-          type: 'record',
-          key: `record:${hit.kind}:${hit.id}`,
-          hit,
-          label: hit.title,
-          meta: recordRowMeta(hit),
-          snippet: cleanedSnippet || null,
-          run: () => {
-            handleClose()
-            if (route) context.navigate(route)
-          },
-        }
-      })
-  }, [allHits, activeFilter, context, handleClose])
+    return activeHits.map((hit) => {
+      const route = routeForRecord(hit.kind, hit.id)
+      const cleanedSnippet = hit.snippet ? sanitizeSnippet(hit.snippet, { maxLength: 140 }) : ''
+      return {
+        type: 'record',
+        key: `record:${hit.kind}:${hit.id}`,
+        hit,
+        label: hit.title,
+        meta: recordRowMeta(hit),
+        snippet: cleanedSnippet || null,
+        run: () => {
+          handleClose()
+          if (route) context.navigate(route)
+        },
+      }
+    })
+  }, [activeHits, context, handleClose])
 
   const items = useMemo<PaletteItem[]>(() => {
     if (commandsOnly || trimmed.length === 0) return commandItems

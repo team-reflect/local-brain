@@ -192,6 +192,9 @@ function loadRawFriendGraphRows() {
     db
       .selectFrom('interactionParticipants')
       .select(['id', 'interactionId', 'personId'])
+      // Float weights are summed and rounded, so the order must be fixed, and the
+      // same as in the CLI twin (apps/cli/src/commands/read/intro/graph.rs).
+      .orderBy('interactionId')
       .execute(),
     db.selectFrom('organizations').where('archivedAt', 'is', null).select(['id', 'name']).execute(),
     db

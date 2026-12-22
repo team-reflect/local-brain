@@ -140,4 +140,19 @@ mod tests {
         assert_eq!(window_effects["effects"], serde_json::json!(["popover"]));
         assert_eq!(window_effects["state"], serde_json::json!("active"));
     }
+
+    /// Chat renders model output, so a remote image URL in it would send data out
+    /// without a click.
+    #[test]
+    fn tauri_conf_csp_blocks_remote_images() {
+        let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json"))
+            .expect("valid tauri.conf.json");
+        let csp = config["app"]["security"]["csp"].as_str().unwrap();
+        let img_src = csp
+            .split(';')
+            .map(str::trim)
+            .find_map(|directive| directive.strip_prefix("img-src "))
+            .expect("img-src directive");
+        assert_eq!(img_src, "'self' blob: data: asset:");
+    }
 }

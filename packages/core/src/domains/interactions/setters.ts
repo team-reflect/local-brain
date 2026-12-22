@@ -1,12 +1,13 @@
-import { db } from '../../db/client'
+import { db, dbForDatabase } from '../../db/client'
 import { updateContentRecord } from '../../db/content-records'
 import { batch } from '../../db/commands'
 import { activeDatabaseIdentity, type DatabaseIdentity } from '../../db/identity'
 import { newId } from '../../db/id'
-import { archiveRecord } from '../../db/records'
+import { nowIso } from '../../db/time'
 import { contentChunkProjection } from '../../ingest/content-projection'
-import { trimToNull } from '../../text/normalize'
-import { recomputeRelationshipIntelligence } from '../relationships/recompute'
+import { isValidEmail, normalizePhone, trimToNull } from '../../text/normalize'
+import { isPhoneShaped, listEmailOwnerIds, listPhoneOwnerIds } from '../people/handles'
+import { recomputeRecencyUpdate, recomputeRelationshipIntelligence } from '../relationships/recompute'
 import {
   validateInteractionPatch,
   validateNewInteraction,
@@ -27,7 +28,28 @@ export interface InteractionParticipantInput {
 function normalizeHandle(handle: string | undefined): string | undefined {
   const trimmed = trimToNull(handle)
   if (!trimmed) return undefined
-  return trimmed.includes('@') ? trimmed.toLowerCase() : trimmed
+  // Usernames keep their letters, like the CLI: only phone-shaped handles become digits.
+  const phone = isPhoneShaped(trimmed) ? normalizePhone(trimmed) : null
+  return phone ?? trimmed.toLowerCase()
+}
+
+/**
+ * Link a participant given only an email or phone to the one active person who
+ * holds it. A handle nobody or several people hold stays unresolved.
+ */
+async function resolveParticipantPerson(
+  participant: InteractionParticipantInput,
+  identity: DatabaseIdentity,
+): Promise<InteractionParticipantInput> {
+  const handle = normalizeHandle(participant.handle)
+  if (trimToNull(participant.personId) !== null || handle === undefined) return participant
+  const readDb = dbForDatabase(identity)
+  let ownerIds: ReadonlySet<string>
+  if (isValidEmail(handle)) ownerIds = await listEmailOwnerIds(readDb, handle)
+  else if (isPhoneShaped(handle)) ownerIds = await listPhoneOwnerIds(readDb, handle)
+  else return participant
+  const [personId, ...others] = ownerIds
+  return personId !== undefined && others.length === 0 ? { ...participant, personId } : participant
 }
 
 interface ParticipantRow {
@@ -90,7 +112,8 @@ function participantIdentityKey(row: ParticipantRow): string {
 
 /**
  * Create an interaction, body chunks, and participant links in one Rust
- * transaction pinned to the captured brain. Any failed statement rolls the
+ * transaction pinned to the captured brain. Participants given only an email or
+ * phone are linked to its single active owner. Any failed statement rolls the
  * whole multi-table write back (see `db_batch`).
  */
 export async function createInteraction(
@@ -101,16 +124,18 @@ export async function createInteraction(
   const values = validateNewInteraction(input)
   const identity = expectedIdentity ?? (await activeDatabaseIdentity())
   const id = newId()
-  const seen = new Set<string>()
-  const participantRows = participants
-    .map((participant) => buildParticipantRow(id, participant))
-    .filter((row): row is ParticipantRow => row !== undefined)
-    .filter((row) => {
-      const key = participantIdentityKey(row)
-      if (seen.has(key)) return false
-      seen.add(key)
-      return true
-    })
+  const resolved = await Promise.all(
+    participants.map((participant) => resolveParticipantPerson(participant, identity)),
+  )
+  const rowsByIdentity = new Map<string, ParticipantRow>()
+  for (const participant of resolved) {
+    const row = buildParticipantRow(id, participant)
+    if (row === undefined) continue
+    const key = participantIdentityKey(row)
+    // The first mention wins; a repeat only fills in what it left out.
+    rowsByIdentity.set(key, { ...row, ...rowsByIdentity.get(key) })
+  }
+  const participantRows = [...rowsByIdentity.values()]
   const projection = await contentChunkProjection('interaction', id, values.bodyText, {
     databaseIdentity: identity,
     readExisting: false,
@@ -144,6 +169,21 @@ export function updateInteraction(
   return updateContentRecord('interactions', id, validateInteractionPatch(patch), expectedIdentity)
 }
 
-export function archiveInteraction(id: string): Promise<number> {
-  return archiveRecord('interactions', id)
+/** Soft-delete an interaction and rederive when its participants were last seen. */
+export async function archiveInteraction(id: string): Promise<number> {
+  const now = nowIso()
+  const [affected] = await batch([
+    db.updateTable('interactions').set({ archivedAt: now, updatedAt: now }).where('id', '=', id),
+    recomputeRecencyUpdate(now).where(
+      'id',
+      'in',
+      db
+        .selectFrom('interactionParticipants')
+        .select('personId')
+        .where('interactionId', '=', id)
+        .where('personId', 'is not', null)
+        .$narrowType<{ personId: string }>(),
+    ),
+  ])
+  return affected ?? 0
 }

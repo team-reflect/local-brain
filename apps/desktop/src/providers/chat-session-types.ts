@@ -56,13 +56,22 @@ export interface ChatSessionActions {
 
 export interface ChatSurfaceRouterBridge {
   route: Route
+  /** Open a route the user asked for, as a new history entry. */
   navigate: (route: Route) => void
+  /** Correct the current entry in place, so Back never lands on an address that redirects. */
+  replace: (route: Route) => void
 }
 
 export interface ChatSurfaceSyncActions {
   updateRouterBridge: (bridge: ChatSurfaceRouterBridge) => void
   registerSurfaceMount: () => () => void
   syncRouteConversation: (conversationId: string | undefined, initialQuery?: string | undefined) => void
+}
+
+export interface ThreadResetOptions {
+  clearComposer: boolean
+  /** Reuse the current history entry because the thread it names is gone. */
+  replaceRoute?: boolean
 }
 
 export interface PendingAskState {

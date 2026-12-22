@@ -6,8 +6,8 @@ use brain_calendar::{CalendarAttendee, CalendarAttendeeStatus, CalendarEvent};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
+use super::range::{format_epoch_ms_iso, local_day_of, CalendarRange};
 use super::settings::CalendarSettings;
-use crate::commands::is_date_only;
 use crate::commands::report::{clip_text, INTERACTION_EXCERPT_CHARS};
 use crate::error::CliError;
 
@@ -21,68 +21,12 @@ fn attendee_status_label(status: CalendarAttendeeStatus) -> &'static str {
     }
 }
 
-/// Parse a `YYYY-MM-DD` (in local time) or ISO-8601 date/time bound into Unix
-/// epoch milliseconds using SQLite's `unixepoch(..., 'subsec')`.
-pub(super) fn parse_bound_to_epoch_ms(
-    conn: &Connection,
-    value: &str,
-    upper_bound: bool,
-) -> Result<f64, CliError> {
-    let seconds: Option<f64> = if is_date_only(value) {
-        let local_bound = if upper_bound {
-            format!("{value}T23:59:59.999")
-        } else {
-            format!("{value}T00:00:00.000")
-        };
-        conn.query_row(
-            "SELECT unixepoch(?1, 'utc', 'subsec')",
-            params![&local_bound],
-            |row| row.get(0),
-        )?
-    } else {
-        conn.query_row("SELECT unixepoch(?1, 'subsec')", params![value], |row| {
-            row.get(0)
-        })?
-    };
-    seconds
-        .map(|s| s * 1000.0)
-        .ok_or_else(|| CliError::Runtime(format!("invalid date or timestamp '{value}'")))
-}
-
-/// Format Unix epoch milliseconds as an ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SS.fffZ`).
-pub(super) fn format_epoch_ms_iso(ms: f64) -> String {
-    let total_ms = ms.round() as i64;
-    let total_secs = total_ms.div_euclid(1000);
-    let millis = total_ms.rem_euclid(1000);
-    let days = total_secs.div_euclid(86_400);
-    let secs_of_day = total_secs.rem_euclid(86_400);
-    let hour = secs_of_day / 3_600;
-    let minute = (secs_of_day % 3_600) / 60;
-    let second = secs_of_day % 60;
-
-    // Howard Hinnant's civil-from-days algorithm (days since 1970-01-01).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let mut year = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    if month <= 2 {
-        year += 1;
-    }
-
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
-}
-
-/// The key attendees are matched on: their email, trimmed and ASCII-lowercased.
+/// The key attendees are matched on: their email, trimmed and lowercased.
 fn attendee_email_key(attendee: &CalendarAttendee) -> Option<String> {
     attendee
         .email
         .as_deref()
-        .map(|e| e.trim().to_ascii_lowercase())
+        .map(|e| e.trim().to_lowercase())
         .filter(|e| !e.is_empty())
 }
 
@@ -161,23 +105,17 @@ fn live_event_matches_query(
     query_lower: &str,
 ) -> bool {
     let contains =
-        |opt: Option<&str>| opt.is_some_and(|text| text.to_ascii_lowercase().contains(query_lower));
-    if event.title.to_ascii_lowercase().contains(query_lower)
+        |opt: Option<&str>| opt.is_some_and(|text| text.to_lowercase().contains(query_lower));
+    if event.title.to_lowercase().contains(query_lower)
         || contains(event.location.as_deref())
         || contains(event.notes.as_deref())
-        || event
-            .calendar_title
-            .to_ascii_lowercase()
-            .contains(query_lower)
-        || event
-            .calendar_source
-            .to_ascii_lowercase()
-            .contains(query_lower)
+        || event.calendar_title.to_lowercase().contains(query_lower)
+        || event.calendar_source.to_lowercase().contains(query_lower)
     {
         return true;
     }
     if let Some(org) = &event.organizer {
-        if org.name.to_ascii_lowercase().contains(query_lower) || contains(org.email.as_deref()) {
+        if org.name.to_lowercase().contains(query_lower) || contains(org.email.as_deref()) {
             return true;
         }
     }
@@ -209,7 +147,7 @@ pub(super) fn format_live_calendar_events(
     let query_lower = query
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_ascii_lowercase);
+        .map(str::to_lowercase);
 
     let mut formatted = Vec::new();
     for event in active_events {
@@ -258,8 +196,20 @@ pub(super) fn format_live_calendar_events(
         }
 
         let kind = if has_other_person { "meeting" } else { "event" };
-        let occurred_at = format_epoch_ms_iso(event.starts_at);
-        let ended_at = format_epoch_ms_iso(event.ends_at);
+        // An all-day event runs from local midnight, which as a UTC instant can fall
+        // on another date. Report local dates, as stored all-day events do.
+        let (occurred_at, ended_at) = if event.all_day {
+            let last_ms = (event.ends_at - 1.0).max(event.starts_at);
+            (
+                local_day_of(conn, event.starts_at)?,
+                local_day_of(conn, last_ms)?,
+            )
+        } else {
+            (
+                format_epoch_ms_iso(event.starts_at),
+                format_epoch_ms_iso(event.ends_at),
+            )
+        };
 
         if compact_upcoming {
             formatted.push(json!({
@@ -337,30 +287,16 @@ fn resolve_live_calendar_ids(settings: &CalendarSettings) -> Result<Vec<String>,
 pub(super) fn fetch_live_events(
     conn: &Connection,
     settings: &CalendarSettings,
-    after: &str,
-    before: &str,
+    range: &CalendarRange,
     query: Option<&str>,
     limit: usize,
     compact_upcoming: bool,
 ) -> Result<Vec<Value>, CliError> {
-    let start_ms = parse_bound_to_epoch_ms(conn, after, false)?;
-    let end_ms = parse_bound_to_epoch_ms(conn, before, true)?;
     let calendar_ids = resolve_live_calendar_ids(settings)?;
-    let raw_events = brain_calendar::list_events(start_ms, end_ms, &calendar_ids)
-        .map_err(|err| CliError::Runtime(format!("failed to query EventKit events: {err}")))?;
+    let mut raw_events =
+        brain_calendar::list_events(range.start_ms, range.end_ms, &calendar_ids)
+            .map_err(|err| CliError::Runtime(format!("failed to query EventKit events: {err}")))?;
+    // EventKit also returns events that end exactly at the start of the window.
+    raw_events.retain(|event| event.ends_at > range.start_ms || event.starts_at >= range.start_ms);
     format_live_calendar_events(conn, &raw_events, query, limit, compact_upcoming)
-}
-
-/// Today's date in the user's time zone, which is what EventKit days mean.
-pub(super) fn local_today(conn: &Connection) -> Result<String, CliError> {
-    Ok(conn.query_row("SELECT date('now', 'localtime')", [], |row| row.get(0))?)
-}
-
-pub(super) fn local_soon_cutoff(conn: &Connection, days: i64) -> Result<String, CliError> {
-    let modifier = format!("+{days} days");
-    Ok(conn.query_row(
-        "SELECT date('now', 'localtime', ?1)",
-        params![modifier],
-        |row| row.get(0),
-    )?)
 }

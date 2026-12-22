@@ -18,6 +18,7 @@ use super::identity::{
 };
 use super::links::{insert_chunks, insert_links, replace_chunks};
 use super::normalize_json;
+use super::participants::recompute_relationship_intelligence;
 use super::text::{normalize_optional, normalize_title};
 use crate::commands::LinkRef;
 use crate::error::CliError;
@@ -50,6 +51,8 @@ pub struct AddInteractionArgs<'a> {
     /// On a source-backed re-import whose body changed, re-chunk like
     /// `--replace-body` instead of only filling blank fields. A no-op when the
     /// stored body already matches, so a daily automation can pass it freely.
+    /// Like `--replace-body`, it also lets a supplied time or location overwrite
+    /// the stored one, so a rescheduled event moves.
     pub refresh: bool,
     /// Strip quoted email reply chains before storing/chunking body text.
     pub strip_quoted_replies: bool,
@@ -142,6 +145,7 @@ fn enrich_duplicate_interaction(
         id,
         &[
             ("external_id", normalize_optional(args.external_id)),
+            ("title", normalize_title(args.title)),
             ("original_url", normalize_optional(args.original_url)),
             ("summary", normalize_optional(args.summary)),
             ("occurred_at", normalize_optional(args.occurred_at)),
@@ -151,10 +155,60 @@ fn enrich_duplicate_interaction(
     )
 }
 
+/// Move a source-backed interaction to the schedule the source now reports. A
+/// field the import does not supply keeps its stored value, except an end time
+/// the new start has overtaken: that belonged to the old slot.
+fn overwrite_schedule(
+    conn: &Connection,
+    id: &str,
+    args: &AddInteractionArgs,
+) -> Result<(), CliError> {
+    conn.execute(
+        "UPDATE interactions
+         SET occurred_at = COALESCE(?2, occurred_at),
+             ended_at = CASE
+               WHEN ?3 IS NOT NULL THEN ?3
+               WHEN julianday(ended_at) < julianday(?2) THEN NULL
+               ELSE ended_at
+             END,
+             location = COALESCE(?4, location),
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?1
+           AND (
+             occurred_at IS NOT COALESCE(?2, occurred_at)
+             OR ended_at IS NOT COALESCE(?3, ended_at)
+             OR location IS NOT COALESCE(?4, location)
+           )",
+        params![
+            id,
+            normalize_optional(args.occurred_at),
+            normalize_optional(args.ended_at),
+            normalize_optional(args.location),
+        ],
+    )?;
+    Ok(())
+}
+
+/// Recompute `last_interaction_at` for everyone linked to an interaction.
+fn refresh_participant_recency(conn: &Connection, interaction_id: &str) -> Result<(), CliError> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT person_id FROM interaction_participants
+         WHERE interaction_id = ?1 AND person_id IS NOT NULL",
+    )?;
+    let person_ids = stmt
+        .query_map(params![interaction_id], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for person_id in person_ids {
+        recompute_relationship_intelligence(conn, &person_id)?;
+    }
+    Ok(())
+}
+
 struct ExistingInteractionEnrichment<'a> {
     source_id: Option<&'a str>,
     identity_kind: &'a str,
     replace_body: bool,
+    overwrite_schedule: bool,
     metadata_json: Option<&'a str>,
     event_payload: Option<&'a EventPayload>,
 }
@@ -166,6 +220,9 @@ fn enrich_existing_interaction(
     enrichment: ExistingInteractionEnrichment<'_>,
 ) -> Result<usize, CliError> {
     enrich_duplicate_interaction(tx, existing, args)?;
+    if enrichment.overwrite_schedule {
+        overwrite_schedule(tx, existing, args)?;
+    }
     let mut chunk_count = 0;
     if enrichment.replace_body {
         let body = prepare_interaction_body(args.body.as_deref(), args.strip_quoted_replies)
@@ -201,6 +258,7 @@ fn enrich_existing_interaction(
     insert_links(tx, "interaction", existing, &args.links)?;
     insert_raw_participants(tx, existing, enrichment.source_id, &args.raw_participants)?;
     insert_self_participants(tx, existing, enrichment.source_id, &args.self_participants)?;
+    refresh_participant_recency(tx, existing)?;
     insert_external_identity(
         tx,
         ExternalIdentityWrite {
@@ -210,6 +268,7 @@ fn enrich_existing_interaction(
             kind: enrichment.identity_kind,
             external_id: args.external_id,
             url: args.original_url,
+            matched_existing: true,
             force_duplicate: false,
         },
     )?;
@@ -296,7 +355,8 @@ pub fn add_interaction(
     let metadata_json = normalize_json(args.metadata_json.as_deref(), "--metadata-json")?;
     let event_payload = parse_event_payload(args.event_json.as_deref(), args.kind)?;
     let hash = body.as_deref().map(content_hash);
-    let source_id = source_id(conn, args.source_slug)?;
+    let tx = conn.transaction()?;
+    let source_id = source_id(&tx, args.source_slug)?;
     let identity_kind = external_kind(args.external_kind);
     if args.replace_body && body.is_none() {
         return Err(CliError::Runtime(
@@ -310,7 +370,7 @@ pub fn add_interaction(
         ));
     }
     let existing_by_external = find_external_identity(
-        conn,
+        &tx,
         "interaction",
         source_id.as_deref(),
         &identity_kind,
@@ -318,9 +378,8 @@ pub fn add_interaction(
     )?;
     if let Some(existing) = existing_by_external.as_deref() {
         if !args.allow_duplicate {
-            let changed = body_changed(conn, existing, hash.as_deref())?;
+            let changed = body_changed(&tx, existing, hash.as_deref())?;
             let do_replace = args.replace_body || (args.refresh && changed);
-            let tx = conn.transaction()?;
             let count = enrich_existing_interaction(
                 &tx,
                 existing,
@@ -329,6 +388,7 @@ pub fn add_interaction(
                     source_id: source_id.as_deref(),
                     identity_kind: &identity_kind,
                     replace_body: do_replace,
+                    overwrite_schedule: args.replace_body || args.refresh,
                     metadata_json: metadata_json.as_deref(),
                     event_payload: event_payload.as_ref(),
                 },
@@ -347,7 +407,7 @@ pub fn add_interaction(
     }
     let existing_by_dup = match hash.as_deref() {
         Some(hash) => find_duplicate_interaction(
-            conn,
+            &tx,
             hash,
             &identity_kind,
             args.external_id,
@@ -357,7 +417,6 @@ pub fn add_interaction(
     };
     if let Some(existing) = existing_by_dup.as_deref() {
         if !args.allow_duplicate {
-            let tx = conn.transaction()?;
             let count = enrich_existing_interaction(
                 &tx,
                 existing,
@@ -366,6 +425,7 @@ pub fn add_interaction(
                     source_id: source_id.as_deref(),
                     identity_kind: &identity_kind,
                     replace_body: args.replace_body,
+                    overwrite_schedule: false,
                     metadata_json: metadata_json.as_deref(),
                     event_payload: event_payload.as_ref(),
                 },
@@ -383,7 +443,6 @@ pub fn add_interaction(
     }
     let force_duplicate = existing_by_external.is_some() || existing_by_dup.is_some();
     let id = new_id();
-    let tx = conn.transaction()?;
     tx.execute(
         "INSERT INTO interactions
          (id, kind, title, body_text, summary, occurred_at, ended_at, location,
@@ -412,6 +471,7 @@ pub fn add_interaction(
     apply_event_payload(&tx, &id, event_payload.as_ref())?;
     insert_raw_participants(&tx, &id, source_id.as_deref(), &args.raw_participants)?;
     insert_self_participants(&tx, &id, source_id.as_deref(), &args.self_participants)?;
+    refresh_participant_recency(&tx, &id)?;
     insert_external_identity(
         &tx,
         ExternalIdentityWrite {
@@ -421,6 +481,7 @@ pub fn add_interaction(
             kind: &identity_kind,
             external_id: args.external_id,
             url: args.original_url,
+            matched_existing: false,
             force_duplicate,
         },
     )?;
