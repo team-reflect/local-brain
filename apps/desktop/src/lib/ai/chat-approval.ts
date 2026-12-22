@@ -259,24 +259,43 @@ function applyApprovalToolPartUpdate(
   return { message: next.message, part: next.part }
 }
 
+/** The user denied the write; it never ran. */
+function deniedPart(part: ToolPart): ToolPart {
+  return { ...part, state: 'output-denied', approval: { ...part.approval, approved: false } }
+}
+
+/** The user approved the write, but it could not be verified, saved, or executed. */
+function failedPart(part: ToolPart, errorText: string): ToolPart {
+  return {
+    ...part,
+    state: 'output-error',
+    approval: { ...part.approval, approved: true },
+    errorText,
+  }
+}
+
+/**
+ * End this response's exclusive claim. A newer registration of the same approval
+ * id keeps its own lease.
+ */
+function releaseApprovalClaim(
+  approvalId: string,
+  liveLease: ApprovalLeaseRecord | undefined,
+): void {
+  if (liveLease?.state === 'in-flight') liveLease.state = 'finished'
+  if (liveApprovalLeases.get(approvalId) === liveLease) liveApprovalLeases.delete(approvalId)
+  inFlightRestoredApprovalIds.delete(approvalId)
+}
+
 function settleRevokedApproval(
   response: ToolApprovalResponse,
   options: ChatToolApprovalHandlerOptions,
 ): boolean {
   const revoked = revokedApprovalLeases.get(response.id)
   if (!revoked || revoked.state !== 'revoked') return false
-  const settled = applyApprovalToolPartUpdate(options, response.id, (part) => response.approved
-    ? {
-        ...part,
-        state: 'output-error',
-        approval: { ...part.approval, approved: true },
-        errorText: STALE_APPROVAL_MESSAGE,
-      }
-    : {
-        ...part,
-        state: 'output-denied',
-        approval: { ...part.approval, approved: false },
-      })
+  const settled = applyApprovalToolPartUpdate(options, response.id, (part) =>
+    response.approved ? failedPart(part, STALE_APPROVAL_MESSAGE) : deniedPart(part),
+  )
   if (settled) revokedApprovalLeases.delete(response.id)
   return true
 }
@@ -308,11 +327,7 @@ export async function handleChatToolApprovalResponse(
       if (!settledTarget) await options.addToolApprovalResponse(response)
       return
     } finally {
-      if (liveLease?.state === 'in-flight') liveLease.state = 'finished'
-      if (liveApprovalLeases.get(response.id) === liveLease) {
-        liveApprovalLeases.delete(response.id)
-      }
-      inFlightRestoredApprovalIds.delete(response.id)
+      releaseApprovalClaim(response.id, liveLease)
     }
   }
 
@@ -326,31 +341,20 @@ export async function handleChatToolApprovalResponse(
       )
     } catch (identityError) {
       if (!response.approved) {
-        applyApprovalToolPartUpdate(options, response.id, (part) => ({
-          ...part,
-          state: 'output-denied',
-          approval: { ...part.approval, approved: false },
-        }))
+        applyApprovalToolPartUpdate(options, response.id, deniedPart)
         return
       }
       const isStale = isAppError(identityError) && identityError.kind === 'stale'
-      const failed = applyApprovalToolPartUpdate(options, response.id, (part) => ({
-        ...part,
-        state: 'output-error',
-        approval: { ...part.approval, approved: true },
-        errorText: isStale ? STALE_APPROVAL_MESSAGE : APPROVAL_VERIFY_FAILED_MESSAGE,
-      }))
+      const failed = applyApprovalToolPartUpdate(options, response.id, (part) =>
+        failedPart(part, isStale ? STALE_APPROVAL_MESSAGE : APPROVAL_VERIFY_FAILED_MESSAGE),
+      )
       if (failed && isStale) {
         await persistStaleApprovalFailureWhenSafe(options, failed.message)
       }
       return
     }
     if (!response.approved) {
-      const denied = applyApprovalToolPartUpdate(options, response.id, (part) => ({
-        ...part,
-        state: 'output-denied',
-        approval: { ...part.approval, approved: false },
-      }))
+      const denied = applyApprovalToolPartUpdate(options, response.id, deniedPart)
       if (denied) {
         await persistUpdatedAssistantMessage(
           options.chatId,
@@ -376,12 +380,9 @@ export async function handleChatToolApprovalResponse(
         identity,
       )
     } catch {
-      applyApprovalToolPartUpdate(options, response.id, (part) => ({
-        ...part,
-        state: 'output-error',
-        approval: { ...part.approval, approved: true },
-        errorText: APPROVAL_SAVE_FAILED_MESSAGE,
-      }))
+      applyApprovalToolPartUpdate(options, response.id, (part) =>
+        failedPart(part, APPROVAL_SAVE_FAILED_MESSAGE),
+      )
       return
     }
 
@@ -389,12 +390,9 @@ export async function handleChatToolApprovalResponse(
     try {
       output = await executeChatWriteTool(toolName, toolInput(target.part), identity)
     } catch (executionError) {
-      const failed = applyApprovalToolPartUpdate(options, response.id, (part) => ({
-        ...part,
-        state: 'output-error',
-        approval: { ...part.approval, approved: true },
-        errorText: errorMessage(executionError),
-      }))
+      const failed = applyApprovalToolPartUpdate(options, response.id, (part) =>
+        failedPart(part, errorMessage(executionError)),
+      )
       if (failed) {
         await persistUpdatedAssistantMessage(
           options.chatId,
@@ -421,10 +419,6 @@ export async function handleChatToolApprovalResponse(
       )
     }
   } finally {
-    if (liveLease?.state === 'in-flight') liveLease.state = 'finished'
-    if (liveApprovalLeases.get(response.id) === liveLease) {
-      liveApprovalLeases.delete(response.id)
-    }
-    inFlightRestoredApprovalIds.delete(response.id)
+    releaseApprovalClaim(response.id, liveLease)
   }
 }
