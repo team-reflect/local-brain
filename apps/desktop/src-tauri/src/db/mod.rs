@@ -15,7 +15,8 @@ mod state;
 use serde_json::{Map, Value as JsonValue};
 use tauri::State;
 
-use crate::error::{AppError, AppResult};
+use crate::blocking::run_blocking;
+use crate::error::AppResult;
 use exec::{expected_identity, run_batch, run_execute};
 use query::run_query;
 
@@ -40,13 +41,12 @@ pub async fn db_query(
 ) -> AppResult<Vec<Map<String, JsonValue>>> {
     let expected = expected_identity(expected_database_path, expected_generation)?;
     let db = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking("database query", move || {
         db.with_connection(expected.as_ref().map(|(p, g)| (p.as_str(), *g)), |conn| {
             run_query(conn, &sql, &params)
         })
     })
     .await
-    .map_err(|err| AppError::io(format!("database query task panicked: {err}")))?
 }
 
 /// Run one write statement. An optional expected path + generation pair binds
@@ -61,13 +61,12 @@ pub async fn db_execute(
 ) -> AppResult<usize> {
     let expected = expected_identity(expected_database_path, expected_generation)?;
     let db = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking("database execute", move || {
         db.with_connection_mut(expected.as_ref().map(|(p, g)| (p.as_str(), *g)), |conn| {
             run_execute(conn, &sql, &params)
         })
     })
     .await
-    .map_err(|err| AppError::io(format!("database execute task panicked: {err}")))?
 }
 
 /// Run a transaction-scoped write batch, optionally rejecting it unless the
@@ -81,13 +80,12 @@ pub async fn db_batch(
 ) -> AppResult<Vec<usize>> {
     let expected = expected_identity(expected_database_path, expected_generation)?;
     let db = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking("database batch", move || {
         db.with_connection_mut(expected.as_ref().map(|(p, g)| (p.as_str(), *g)), |conn| {
             run_batch(conn, &statements)
         })
     })
     .await
-    .map_err(|err| AppError::io(format!("database batch task panicked: {err}")))?
 }
 
 #[cfg(test)]
@@ -98,6 +96,7 @@ mod tests {
     use serde_json::{json, Value as JsonValue};
 
     use super::*;
+    use crate::error::AppError;
 
     fn db() -> Connection {
         brain_schema::open_in_memory().expect("in-memory database")

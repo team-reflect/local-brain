@@ -13,6 +13,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use tauri::State;
 
+use crate::blocking::run_blocking;
 use crate::brains::{self, BrainState};
 use crate::db::DbState;
 use crate::error::{AppError, AppResult};
@@ -37,12 +38,11 @@ pub(super) fn lock_skill_io() -> AppResult<MutexGuard<'static, ()>> {
 
 #[tauri::command]
 pub async fn skill_status() -> AppResult<SkillStatus> {
-    tauri::async_runtime::spawn_blocking(|| {
+    run_blocking("skill status", || {
         let _guard = lock_skill_io()?;
         status_for(&runtime_paths())
     })
     .await
-    .map_err(|err| AppError::io(format!("skill status task panicked: {err}")))?
 }
 
 #[tauri::command]
@@ -52,7 +52,7 @@ pub async fn skill_install(
 ) -> AppResult<SkillStatus> {
     let db = db.inner().clone();
     let brains = brains.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking("skill install", move || {
         // Query the brain catalogue before acquiring SKILL_LOCK so skill IO
         // never nests with DB/registry locks.
         let infos = brains::list_brain_infos(&db, &brains)?;
@@ -61,18 +61,16 @@ pub async fn skill_install(
         install_and_sync_locked(&paths, &infos)
     })
     .await
-    .map_err(|err| AppError::io(format!("skill install task panicked: {err}")))?
 }
 
 #[tauri::command]
 pub async fn skill_uninstall() -> AppResult<SkillStatus> {
-    tauri::async_runtime::spawn_blocking(|| {
+    run_blocking("skill uninstall", || {
         let paths = runtime_paths();
         let _guard = lock_skill_io()?;
         uninstall_for(&paths)
     })
     .await
-    .map_err(|err| AppError::io(format!("skill uninstall task panicked: {err}")))?
 }
 
 #[cfg(test)]

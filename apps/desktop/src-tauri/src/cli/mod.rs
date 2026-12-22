@@ -10,7 +10,8 @@ mod shell_path;
 
 use serde::Serialize;
 
-use crate::error::{AppError, AppResult};
+use crate::blocking::run_blocking;
+use crate::error::AppResult;
 use install::{install_for, runtime_paths, status_for, uninstall_for};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -42,31 +43,27 @@ pub struct CliStatus {
 /// the user's interactive login shell can invoke slow rc files.
 #[tauri::command]
 pub async fn cli_status() -> AppResult<CliStatus> {
-    tauri::async_runtime::spawn_blocking(|| Ok(status_for(&runtime_paths()?)))
-        .await
-        .map_err(|err| AppError::io(format!("cli status task panicked: {err}")))?
+    run_blocking("cli status", || Ok(status_for(&runtime_paths()?))).await
 }
 
 /// Installs or repairs the `~/.local/bin/brain` symlink off the UI thread.
 #[tauri::command]
 pub async fn cli_install() -> AppResult<CliStatus> {
-    tauri::async_runtime::spawn_blocking(|| {
+    run_blocking("cli install", || {
         let paths = runtime_paths()?;
         install_for(&paths)
     })
     .await
-    .map_err(|err| AppError::io(format!("cli install task panicked: {err}")))?
 }
 
 /// Removes the `~/.local/bin/brain` symlink off the UI thread.
 #[tauri::command]
 pub async fn cli_uninstall() -> AppResult<CliStatus> {
-    tauri::async_runtime::spawn_blocking(|| {
+    run_blocking("cli uninstall", || {
         let paths = runtime_paths()?;
         uninstall_for(&paths)
     })
     .await
-    .map_err(|err| AppError::io(format!("cli uninstall task panicked: {err}")))?
 }
 
 #[cfg(test)]

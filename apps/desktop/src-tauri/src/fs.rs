@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use brain_schema::sha256_hex;
 use serde::Serialize;
 
+use crate::blocking::run_blocking;
 use crate::error::{AppError, AppResult};
 
 /// Per-file import ceiling. Text/markdown notes are tiny; this guards against
@@ -317,17 +318,13 @@ fn scan_with_limits(
 /// Read one user-selected text/markdown file.
 #[tauri::command]
 pub async fn read_text_file(path: String) -> AppResult<FileImport> {
-    tauri::async_runtime::spawn_blocking(move || read_one(&path))
-        .await
-        .map_err(|err| AppError::io(format!("file read task panicked: {err}")))?
+    run_blocking("file read", move || read_one(&path)).await
 }
 
 /// Scan a user-selected folder for importable text/markdown files.
 #[tauri::command]
 pub async fn read_text_folder(path: String) -> AppResult<FolderScan> {
-    tauri::async_runtime::spawn_blocking(move || scan(&path))
-        .await
-        .map_err(|err| AppError::io(format!("folder scan task panicked: {err}")))?
+    run_blocking("folder scan", move || scan(&path)).await
 }
 
 #[cfg(test)]
