@@ -101,11 +101,11 @@ and app-managed assets are durable user data, not a disposable projection.
 ## Code Organization
 
 Per-record business logic lives in `packages/core/src/domains/<domain>/` (people,
-organizations, projects, tasks, documents, interactions, memories,
-settings, relations, relationships, brains, citations, maintenance). Cross-cutting
-engines sit beside it at the package root: `retrieval/`, `extraction/`, `ingest/`,
-`ai/`, `reports/`, `graph/`, `search/`, `embeddings/`, plus the `db/`, `ipc/`, and
-`text/` infrastructure.
+organizations, projects, tasks, documents, interactions, calendar, memories, assets,
+chat, suggestions, sources, settings, relations, relationships, brains, citations,
+maintenance). Cross-cutting engines sit beside it at the package root: `retrieval/`,
+`extraction/`, `ingest/`, `ai/`, `reports/`, `graph/`, `embeddings/`, `onboarding/`,
+plus the `db/`, `ipc/`, and `text/` infrastructure.
 
 Use the Reflect/Picardo action vocabulary inside a domain when it helps:
 

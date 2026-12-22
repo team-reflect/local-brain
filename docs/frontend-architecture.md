@@ -39,9 +39,10 @@ main.tsx → App.tsx
    raw SQL. The Rust CLI implements its own typed operations over the shared
    schema; it does not call the TypeScript package.
 3. **Query hooks (`lib/queries/*`).** TanStack Query wrappers — one module per
-   concern (`brains`, `chat`, `corrections`, `daily-brief`, `embeddings`,
-   `health`, `keys`, `model`, `optimistic-tasks`, `records`, `search`,
-   `settings`, `suggestions`, `task-triage`). Surfaces consume hooks (`useActiveBrain`,
+   concern (`brains`, `calendar`, `chat`, `corrections`, `daily-brief`,
+   `embeddings`, `health`, `keys`, `model`, `onboarding`, `optimistic-tasks`,
+   `records`, `relationships`, `search`, `settings`, `suggestions`,
+   `task-triage`). Surfaces consume hooks (`useActiveBrain`,
    `useEmbeddingsStatus`, …); mutations invalidate the query keys they affect.
    Re-exported through `lib/queries/index.ts`.
 4. **Surfaces (`surfaces/*`)** and **components (`components/*`)** render. Surfaces
@@ -75,7 +76,7 @@ shadcn/ui-style wrappers over `radix-ui` live in `components/ui/`:
 hand-rolling overlays.** Radix gives focus trap, focus restore, scroll lock, and
 Escape / outside-click dismissal for free — a hand-rolled scrim does not.
 
-- **Modal forms / command menus** → `Dialog` (`add-ai-provider-dialog`,
+- **Modal forms / command menus** → `Dialog` (`task-create-dialog`,
   `brain-dialog`, `command-palette`). Controlled via `open` + `onOpenChange`; map
   `onOpenChange(false)` to your `onClose`. Provide a `DialogTitle` (wrap in
   `VisuallyHidden` if it should not show) so the dialog has an accessible name.

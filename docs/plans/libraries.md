@@ -13,8 +13,8 @@ Before finalizing implementation dependencies, compare against
 - **TypeScript:** frontend and product logic.
 - **Vite with `@vitejs/plugin-react`:** frontend build tooling through Tauri.
 - **Tailwind CSS v4 with `@tailwindcss/vite`:** utility layer and layout helpers.
-- **shadcn/ui:** generated UI primitives for buttons, inputs, dialogs, popovers,
-  command palette, tabs, badges, sheets, cards, and tables.
+- **shadcn/ui:** generated UI primitives for inputs, dialogs, popovers, dropdown
+  menus, drawers, switches, checkboxes, progress, and the command palette.
 - **Radix:** behavior layer used through shadcn components.
 - **Lucide React:** icons.
 - **Zod:** runtime validation at external boundaries and JSON parsing.
@@ -24,8 +24,11 @@ Before finalizing implementation dependencies, compare against
 - **@tanstack/react-virtual:** dense/large table virtualization.
 - **cmdk:** command palette via shadcn Command.
 - **react-hook-form:** forms where validation and controlled state become nontrivial.
-- **date-fns:** UI date formatting and local date helpers.
-- **ulidx:** stable sortable client-side IDs when needed.
+  Not installed yet.
+- **date-fns:** UI date formatting and local date helpers. Not installed; the app
+  formats dates with the built-in `Intl` and `Date` APIs.
+- **ULIDs:** stable sortable client-side IDs from `packages/core/src/db/id.ts`, without
+  a library.
 
 Theme shadcn through CSS variables and app-level component classes in `globals.css`.
 See [Design System](../design-system.md).
@@ -42,13 +45,14 @@ See [Design System](../design-system.md).
 - **reqwest (rustls):** direct resumable SHA-256 model downloads (replaces `hf-hub`).
 - **serde/serde_json:** IPC and CLI JSON.
 - **clap:** CLI command parsing.
-- **jiff:** CLI local date/time handling for Today and daily reports.
-- **blake3:** content hashing for imported documents/interactions and duplicate
+- **SQLite date functions:** CLI local date/time handling for Today and daily reports.
+- **sha2:** SHA-256 content hashing for imported documents/interactions and duplicate
   detection.
 - **tempfile:** safe temporary files and isolated working directories for tests, import
   operations, and local AI CLI runs.
 - **trash:** OS trash integration for user-facing destructive file operations.
-- **ulid:** Rust-side sortable IDs when generated outside SQLite.
+  Not installed yet.
+- **ULIDs:** Rust-side sortable IDs from `apps/cli/src/id.rs`, without a crate.
 - **notify / notify-debouncer-full:** optional folder watching if folder import becomes
   live rather than one-shot.
 
