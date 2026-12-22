@@ -8,15 +8,16 @@ import type {
   CalendarSettings,
   LiveCalendarEvent,
 } from '@local-brain/core'
-import { formatClockTime, liveEventDateSpan } from './upcoming-schedule-helpers'
 import { useRouter } from '../routing/router'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
 import { InspectorSheetProvider } from './inspector-sheet'
+import { UpcomingSchedule } from './upcoming-schedule'
 import {
-  UpcomingSchedule,
   detectLiveEventConflicts,
+  formatClockTime,
   groupLiveEventsByDay,
-} from './upcoming-schedule'
+  liveEventDateSpan,
+} from './upcoming-schedule-helpers'
 
 function RouteProbe() {
   const { route } = useRouter()

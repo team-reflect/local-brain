@@ -22,28 +22,19 @@ import { useRouter } from '../routing/router'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
 import { Progress } from './ui/progress'
 
-/** Props for {@link SyncHealthPill}. */
-export interface SyncHealthPillProps {
-  /** Optional explicit health snapshot (defaults to {@link useBrainHealth}). */
-  health?: BrainHealth | null
-  /** Optional extra className for the trigger container. */
-  className?: string
-}
-
 /**
  * Calm sidebar-footer sync & brain health pill.
  * Shows a subtle status dot (`Synced today` or `N stale sources`) and opens a
  * popover detailing per-source sync freshness, semantic embedding coverage,
  * stale open tasks, and a direct link to Settings → Semantic search.
  */
-export function SyncHealthPill({ health: providedHealth, className }: SyncHealthPillProps): ReactNode {
+export function SyncHealthPill(): ReactNode {
   const { navigate } = useRouter()
   const { openOnboarding } = useOnboardingModal()
-  const healthQuery = useBrainHealth()
+  const health = useBrainHealth().data
   const semanticOff = useEmbeddingsStatus().data?.enabled === false
   const [open, setOpen] = useState(false)
 
-  const health = providedHealth !== undefined ? providedHealth : healthQuery.data
   if (!health) return null
 
   const attention = classifyHealthAttention(health)
@@ -80,7 +71,7 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
   }
 
   return (
-    <div className={className}>
+    <div>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button

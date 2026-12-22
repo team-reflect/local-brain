@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react'
-import { isAppError, type BrainInfo } from '@local-brain/core'
+import { isAppError } from '@local-brain/core'
 import { sectionLabel } from '../lib/ui'
 import { useCreateBrain, useOpenBrain } from '../lib/queries'
 import { pickBrainToCreate, pickBrainToOpen } from '../lib/native-dialog'
@@ -21,14 +21,12 @@ export function BrainDialog({
   open,
   mode,
   onClose,
-  onSwitched,
   suggestedParent,
 }: {
   open: boolean
   mode: BrainDialogMode
   onClose: () => void
   suggestedParent?: string | null
-  onSwitched?: (brain: BrainInfo) => void
 }): ReactNode {
   const createBrain = useCreateBrain()
   const openBrain = useOpenBrain()
@@ -77,12 +75,13 @@ export function BrainDialog({
     }
     try {
       const trimmedName = name.trim()
-      const brain = isCreate
-        ? await createBrain.mutateAsync(
-            trimmedName ? { rootPath: target, name: trimmedName } : { rootPath: target },
-          )
-        : await openBrain.mutateAsync(target)
-      onSwitched?.(brain)
+      if (isCreate) {
+        await createBrain.mutateAsync(
+          trimmedName ? { rootPath: target, name: trimmedName } : { rootPath: target },
+        )
+      } else {
+        await openBrain.mutateAsync(target)
+      }
       onClose()
     } catch (err) {
       setError(

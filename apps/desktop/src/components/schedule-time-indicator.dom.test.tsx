@@ -4,12 +4,12 @@ import { act, fireEvent, screen } from '@testing-library/react'
 import type { CalendarEvent } from '@local-brain/core'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
 import { InspectorSheetProvider } from './inspector-sheet'
+import { UpcomingSchedule } from './upcoming-schedule'
 import {
-  UpcomingSchedule,
   findCurrentTimeIndicatorIndex,
   getScheduleItemTemporalState,
-} from './upcoming-schedule'
-import type { ScheduleTimedItem } from './upcoming-schedule-helpers'
+  type ScheduleTimedItem,
+} from './upcoming-schedule-helpers'
 
 function makeNativeEvent(overrides: Partial<CalendarEvent> = {}): CalendarEvent {
   const start = new Date(2026, 11, 1, 10, 0, 0, 0).getTime()
