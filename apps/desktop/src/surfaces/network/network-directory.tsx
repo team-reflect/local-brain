@@ -41,12 +41,13 @@ function matchesOrganizationFilter(org: Organization, needle: string): boolean {
   )
 }
 
-/** Searchable, sortable People & Organizations directory panel gated by active tab. */
+/**
+ * Searchable, sortable People & Organizations directory panel gated by active tab.
+ * Callers key it by tab, which also clears the filter and selection.
+ */
 export function NetworkDirectory({
   tab,
   showPreview,
-  filterText,
-  onFilterTextChange,
   peopleSort,
   onPeopleSortChange,
   onInspectPerson,
@@ -54,8 +55,6 @@ export function NetworkDirectory({
 }: {
   showPreview: boolean
   tab: 'people' | 'organizations'
-  filterText: string
-  onFilterTextChange: (value: string) => void
   peopleSort: PeopleSort
   onPeopleSortChange: (sort: PeopleSort) => void
   onInspectPerson: (id: string) => void
@@ -64,6 +63,7 @@ export function NetworkDirectory({
   const directory = useRef<HTMLDivElement>(null)
   const [wide, setWide] = useState(false)
   const [selectedId, setSelectedId] = useState<string>()
+  const [filterText, setFilterText] = useState('')
   useLayoutEffect(() => {
     const element = directory.current
     if (!element || typeof ResizeObserver === 'undefined') return
@@ -137,7 +137,7 @@ export function NetworkDirectory({
           <Input
             type="text"
             value={filterText}
-            onChange={(event) => onFilterTextChange(event.target.value)}
+            onChange={(event) => setFilterText(event.target.value)}
             placeholder={`Find ${tab}`}
             aria-label={`Filter ${tab}`}
             className="h-8 rounded-full border-transparent bg-secondary pr-7 pl-9 text-sm shadow-none"
@@ -145,7 +145,7 @@ export function NetworkDirectory({
           {filterText ? (
             <button
               type="button"
-              onClick={() => onFilterTextChange('')}
+              onClick={() => setFilterText('')}
               aria-label="Clear filter"
               className="absolute right-2 inline-flex size-5 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
             >
@@ -232,7 +232,7 @@ export function NetworkDirectory({
                     hint={`No ${tab} match "${filterText.trim()}".`}
                     variant="plain"
                   />
-                  <Button variant="secondary" size="sm" onClick={() => onFilterTextChange('')}>
+                  <Button variant="secondary" size="sm" onClick={() => setFilterText('')}>
                     Clear filter
                   </Button>
                 </div>

@@ -24,6 +24,7 @@ import { ProjectRecordList } from './project-record-list'
 
 /** Action-first 2-column Project Detail workspace (adapts to single-column inside InspectorSheet). */
 export function ProjectDetail({ id }: { id: string }): ReactNode {
+  // Keyed so disclosure, dialog and session-task state start fresh for each project.
   return (
     <TaskCompletionFeedbackProvider key={id}>
       <ProjectDetailContent id={id} />
@@ -45,44 +46,29 @@ function ProjectDetailContent({ id }: { id: string }): ReactNode {
 
   // Keep tasks that were open during this visit visible under Open tasks for
   // instant undo/reopen without mutating refs during render.
-  const [sessionActive, setSessionActive] = useState<{
-    projectId: string
-    ids: ReadonlySet<string>
-  }>(() => ({ projectId: id, ids: new Set() }))
-
-  useEffect(() => {
-    setCompletedOpen(false)
-    setTaskCreateOpen(false)
-    setSessionActive({ projectId: id, ids: new Set() })
-  }, [id])
+  const [sessionActiveIds, setSessionActiveIds] = useState<ReadonlySet<string>>(() => new Set())
 
   useEffect(() => {
     const tasks = links.data?.tasks
     if (!tasks || tasks.length === 0) return
-    setSessionActive((prev) => {
-      const base = prev.projectId === id ? prev.ids : new Set<string>()
-      let changed = prev.projectId !== id
-      const next = new Set(base)
+    setSessionActiveIds((prev) => {
+      const next = new Set(prev)
       for (const task of tasks) {
-        if (isOpenTaskStatus(task.status) && !next.has(task.id)) {
-          next.add(task.id)
-          changed = true
-        }
+        if (isOpenTaskStatus(task.status)) next.add(task.id)
       }
-      return changed ? { projectId: id, ids: next } : prev
+      return next.size === prev.size ? prev : next
     })
-  }, [id, links.data?.tasks])
+  }, [links.data?.tasks])
 
   const inInspector = inspectorTarget?.kind === 'project' && inspectorTarget.id === id
   const now = new Date()
   const today = localDateString(now)
-  const sessionActiveIds = sessionActive.projectId === id ? sessionActive.ids : null
 
   const { activeTasks, completedTasks, pastInteractions } = useMemo(() => {
     const active: LinkedTask[] = []
     const completed: LinkedTask[] = []
     for (const task of links.data?.tasks ?? []) {
-      if (!isOpenTaskStatus(task.status) && !sessionActiveIds?.has(task.id)) {
+      if (!isOpenTaskStatus(task.status) && !sessionActiveIds.has(task.id)) {
         completed.push(task)
       } else {
         active.push(task)
