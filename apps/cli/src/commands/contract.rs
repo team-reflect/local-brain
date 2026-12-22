@@ -12,11 +12,7 @@ pub fn contract(storage: &StoragePaths, _json: bool) -> Result<(), CliError> {
         "name": "brain",
         "version": env!("CARGO_PKG_VERSION"),
         "purpose": "Agent interface to a Local Brain SQLite database.",
-        "paths": {
-            "brainRoot": storage.root_path.as_ref().map(|path| path.display().to_string()),
-            "dbPath": storage.database_path.display().to_string(),
-            "assetsPath": storage.assets_path.as_ref().map(|path| path.display().to_string()),
-        },
+        "paths": storage.to_json(),
         "output": {
             "stdout": "data only",
             "stderr": "diagnostics and errors only",
