@@ -263,11 +263,16 @@ export async function semanticChunkCandidates(
   filters: ChunkFilters,
   limit: number,
 ): Promise<InternalCandidate[] | null> {
-  const hits = await semanticHitsIfReady(query, {
-    limit: limit * 2,
-    filters,
-    minUniqueRecords: limit,
-    maxChunksPerRecord: SEMANTIC_EVIDENCE_POOL_SIZE,
-  })
-  return hits && collapseChunkHits(hits, 'chunk_semantic', query).slice(0, limit)
+  try {
+    const hits = await semanticHitsIfReady(query, {
+      limit: limit * 2,
+      filters,
+      minUniqueRecords: limit,
+      maxChunksPerRecord: SEMANTIC_EVIDENCE_POOL_SIZE,
+    })
+    return hits && collapseChunkHits(hits, 'chunk_semantic', query).slice(0, limit)
+  } catch {
+    // Grouping failures degrade to lexical results too, not just runtime ones.
+    return null
+  }
 }
