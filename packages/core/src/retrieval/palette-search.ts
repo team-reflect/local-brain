@@ -2,8 +2,9 @@ import type { RecordKind } from '../domains/relations/types'
 import { parseSearchQuery } from './search-query'
 import { globalSearch } from './search'
 import type { SearchHit } from './search-types'
-import { retrieve, type RetrievedChunk, type SourceRecordType } from './retrieve'
-import { RRF_K } from '../embeddings/semantic'
+import { toMatchQuery } from './match-query'
+import { RRF_K, type RetrievedChunk, type SourceRecordType } from './types'
+import { semanticHitsIfReady } from '../embeddings/query-hits'
 import { sanitizeSnippet } from '../text/sanitize-snippet'
 
 const DEFAULT_LIMIT = 20
@@ -82,21 +83,20 @@ function fusePaletteHits(lexical: readonly SearchHit[], semantic: readonly Searc
 export async function paletteSearch(query: string, options: { limit?: number } = {}): Promise<SearchHit[]> {
   const limit = options.limit ?? DEFAULT_LIMIT
   const parsed = parseSearchQuery(query)
-  const wantsSemantic = parsed.tagFilters.length === 0 && parsed.text.trim().length > 0
+  const wantsSemantic = parsed.tagFilters.length === 0 && toMatchQuery(parsed.text) !== null
   const [lexical, semantic] = await Promise.all([
     globalSearch(query, { limit }),
     wantsSemantic
-      ? retrieve(parsed.text, {
-          mode: 'semantic',
+      ? semanticHitsIfReady(parsed.text, {
           limit,
-          recordTypes: NAVIGABLE_RETRIEVAL_TYPES,
+          filters: { recordTypes: NAVIGABLE_RETRIEVAL_TYPES },
         })
       : Promise.resolve(null),
   ])
 
-  if (!semantic?.semanticAvailable) {
+  if (!semantic) {
     return lexical
   }
 
-  return fusePaletteHits(lexical, semanticSearchHits(semantic.chunks), limit)
+  return fusePaletteHits(lexical, semanticSearchHits(semantic), limit)
 }

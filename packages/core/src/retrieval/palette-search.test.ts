@@ -86,6 +86,23 @@ describe('paletteSearch', () => {
     expect(commands).not.toContain('embed_query')
   })
 
+  it('does not run a chunk search whose results it would discard', async () => {
+    installPaletteBridge({ enabled: false })
+    const statements: string[] = []
+    const working = getBridge()
+    setBridge({
+      invoke: (command, args) => {
+        if (command === 'db_query') statements.push(String((args as { sql: string }).sql))
+        return working.invoke(command, args)
+      },
+    })
+
+    await paletteSearch('planning')
+
+    expect(statements.length).toBeGreaterThan(0)
+    expect(statements.filter((sql) => sql.includes('content_chunks'))).toEqual([])
+  })
+
   it('includes a semantic-only navigable result when vectors contribute', async () => {
     installPaletteBridge({
       semanticRows: [

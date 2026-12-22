@@ -1,9 +1,6 @@
 import { sql } from 'kysely'
 import { db } from '../db/client'
-import { embedQuery, embedStatus } from '../embeddings/commands'
-import { isEmbedReady } from '../embeddings/model'
-import { semanticHits } from '../embeddings/semantic'
-import { isEmbeddingsEnabled } from '../embeddings/status'
+import { semanticHitsIfReady } from '../embeddings/query-hits'
 import { previewText, sanitizeSnippet } from '../text/sanitize-snippet'
 import {
   chunkFilterClauses,
@@ -266,21 +263,11 @@ export async function semanticChunkCandidates(
   filters: ChunkFilters,
   limit: number,
 ): Promise<InternalCandidate[] | null> {
-  try {
-    if (!(await isEmbeddingsEnabled())) return null
-    const status = await embedStatus()
-    if (!isEmbedReady(status)) return null
-    const vector = await embedQuery(query)
-    if (vector.length === 0) return null
-    const hits = await semanticHits(vector, {
-      limit: limit * 2,
-      filters,
-      minUniqueRecords: limit,
-      maxChunksPerRecord: SEMANTIC_EVIDENCE_POOL_SIZE,
-    })
-    if (hits.length === 0) return null
-    return collapseChunkHits(hits, 'chunk_semantic', query).slice(0, limit)
-  } catch {
-    return null
-  }
+  const hits = await semanticHitsIfReady(query, {
+    limit: limit * 2,
+    filters,
+    minUniqueRecords: limit,
+    maxChunksPerRecord: SEMANTIC_EVIDENCE_POOL_SIZE,
+  })
+  return hits && collapseChunkHits(hits, 'chunk_semantic', query).slice(0, limit)
 }
