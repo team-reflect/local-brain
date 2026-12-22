@@ -1,6 +1,6 @@
 import { sql, type RawBuilder } from 'kysely'
 import { z } from 'zod'
-import { db, dbForDatabase } from '../../db/client'
+import { readDatabase } from '../../db/client'
 import type { DatabaseIdentity } from '../../db/identity'
 import { localDateString } from '../../db/time'
 import { cleanCalendarNotes, extractMeetingUrl } from '../../domains/calendar/events'
@@ -171,7 +171,7 @@ export async function readDatabaseCalendarEvents(
   limit: number,
   databaseIdentity?: DatabaseIdentity,
 ): Promise<ChatCalendarEvent[]> {
-  const readDb = databaseIdentity ? dbForDatabase(databaseIdentity) : db
+  const readDb = readDatabase(databaseIdentity)
   const startIso = new Date(startMs).toISOString()
   const endIso = new Date(endMs).toISOString()
   const afterDate = DATE_ONLY_RE.test(after) ? after : localDateString(new Date(startMs))

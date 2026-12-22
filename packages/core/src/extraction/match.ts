@@ -1,4 +1,4 @@
-import { db, dbForDatabase } from '../db/client'
+import { readDatabase } from '../db/client'
 import type { DatabaseIdentity } from '../db/identity'
 import { normalizeDomain, normalizeEmail, normalizeName } from '../text/normalize'
 import type { ExtractedOrganization, ExtractedPerson, ExtractedProject } from './contracts'
@@ -85,7 +85,7 @@ export function matchProject(
 
 /** Load existing, non-archived people as match candidates. */
 export function loadPersonCandidates(databaseIdentity?: DatabaseIdentity): Promise<PersonCandidate[]> {
-  return (databaseIdentity ? dbForDatabase(databaseIdentity) : db)
+  return readDatabase(databaseIdentity)
     .selectFrom('people')
     .where('archivedAt', 'is', null)
     .select(['id', 'fullName', 'primaryEmail'])
@@ -96,7 +96,7 @@ export function loadPersonCandidates(databaseIdentity?: DatabaseIdentity): Promi
 export function loadOrganizationCandidates(
   databaseIdentity?: DatabaseIdentity,
 ): Promise<OrganizationCandidate[]> {
-  return (databaseIdentity ? dbForDatabase(databaseIdentity) : db)
+  return readDatabase(databaseIdentity)
     .selectFrom('organizations')
     .where('archivedAt', 'is', null)
     .select(['id', 'name', 'domain'])
@@ -105,7 +105,7 @@ export function loadOrganizationCandidates(
 
 /** Load existing, non-archived projects as match candidates. */
 export function loadProjectCandidates(databaseIdentity?: DatabaseIdentity): Promise<ProjectCandidate[]> {
-  return (databaseIdentity ? dbForDatabase(databaseIdentity) : db)
+  return readDatabase(databaseIdentity)
     .selectFrom('projects')
     .where('archivedAt', 'is', null)
     .select(['id', 'name'])

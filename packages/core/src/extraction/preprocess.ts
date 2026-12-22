@@ -1,4 +1,4 @@
-import { db, dbForDatabase } from '../db/client'
+import { readDatabase } from '../db/client'
 import type { DatabaseIdentity } from '../db/identity'
 import {
   loadOrganizationCandidates,
@@ -123,7 +123,7 @@ export async function buildExtractionContext(
   recordId: string,
   options: SelectChunksOptions = {},
 ): Promise<ExtractionContext> {
-  const readDb = options.databaseIdentity ? dbForDatabase(options.databaseIdentity) : db
+  const readDb = readDatabase(options.databaseIdentity)
   const record =
     recordType === 'document'
       ? await readDb
