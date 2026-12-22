@@ -2,7 +2,7 @@
 name = "brain-embed"
 version = "0.1.0"
 edition = "2021"
-description = "Shared local llama.cpp embeddings, sqlite-vec storage, and semantic KNN search for Local Brain"
+description = "Shared local llama.cpp embeddings, sqlite-vec storage, and vector scoring for Local Brain"
 
 [dependencies]
 brain-schema = { workspace = true }

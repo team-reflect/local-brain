@@ -1,10 +1,10 @@
-//! Shared local embedding runtime, `sqlite-vec` persistence, and semantic KNN
-//! search for Local Brain.
+//! Shared local embedding runtime, `sqlite-vec` persistence, and vector scoring
+//! for Local Brain.
 //!
 //! Both the Tauri desktop app (`local-brain-desktop`) and the standalone
 //! `brain` CLI depend on this crate so model identity, cache discovery,
-//! `chunk_embeddings` / `chunk_vectors` storage semantics, and `vec0` search
-//! stay in one place with zero Tauri coupling.
+//! `chunk_embeddings` / `chunk_vectors` storage semantics, and the shared search
+//! thresholds stay in one place with zero Tauri coupling.
 
 mod backfill;
 mod cache;
@@ -37,10 +37,7 @@ pub use download::{download_model, download_model_blocking, model_url};
 )))]
 pub use llama::Model;
 pub use model::{LocalEmbedder, TextEmbedder};
-pub use search::{
-    cosine_distance_f32_le, semantic_search_chunks, semantic_search_chunks_with_threshold,
-    SemanticChunkHit, MAX_COSINE_DISTANCE, RRF_K,
-};
+pub use search::{cosine_distance_f32_le, MAX_COSINE_DISTANCE, RRF_K};
 pub use status::{embedding_status, ensure_chunk_hashes, has_embeddings, EmbeddingStatusSummary};
 pub use store::{
     apply_chunks, clear_embeddings, delete_chunks, delete_record_embeddings, prune_orphans,
