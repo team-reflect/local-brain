@@ -34,7 +34,7 @@ use super::registry::{
     open_memory_registry, open_resilient,
 };
 use super::types::{
-    derive_name, info_from_record, normalize_root, BrainInfo, BrainMetadataEdit, DEFAULT_COLOR,
+    info_from_record, normalize_root, uncatalogued_active_info, BrainInfo, BrainMetadataEdit,
 };
 use crate::db::DbState;
 use crate::error::{AppError, AppResult};
@@ -65,7 +65,6 @@ pub struct BrainState {
 }
 
 impl BrainState {
-    #[cfg(test)]
     pub(super) fn from_parts(
         conn: Connection,
         durable: bool,
@@ -96,16 +95,13 @@ impl BrainState {
         let Some(app_data) = brain_schema::app_data_dir() else {
             let diagnostic = "Could not locate app data directory; running brain registry in temporary non-durable memory.".to_string();
             eprintln!("{diagnostic}");
-            return Self {
-                inner: Arc::new(BrainStateInner {
-                    registry: Mutex::new(open_memory_registry()),
-                    switch: Mutex::new(()),
-                    durable: false,
-                    registry_path: PathBuf::new(),
-                    startup_diagnostic: Some(diagnostic),
-                    skill_paths,
-                }),
-            };
+            return Self::from_parts(
+                open_memory_registry(),
+                false,
+                PathBuf::new(),
+                Some(diagnostic),
+                skill_paths,
+            );
         };
 
         let raw_registry_path = app_data.join("registry.sqlite");
@@ -117,16 +113,13 @@ impl BrainState {
         let registry_path = raw_registry_path
             .canonicalize()
             .unwrap_or(raw_registry_path);
-        Self {
-            inner: Arc::new(BrainStateInner {
-                registry: Mutex::new(outcome.conn),
-                switch: Mutex::new(()),
-                durable: outcome.durable,
-                registry_path,
-                startup_diagnostic: outcome.diagnostic,
-                skill_paths,
-            }),
-        }
+        Self::from_parts(
+            outcome.conn,
+            outcome.durable,
+            registry_path,
+            outcome.diagnostic,
+            skill_paths,
+        )
     }
 
     /// Startup diagnostic recorded if the registry required recovery or fell
@@ -231,17 +224,10 @@ impl BrainState {
         } else {
             // Defensive: the open brain isn't catalogued (e.g. a `$BRAIN_ROOT`
             // pin we never persisted). Synthesize a record from the path.
-            Ok(Some(BrainInfo {
-                root_path: active.clone(),
-                database_path: active_brain.paths.database_path.display().to_string(),
-                assets_path: active_brain.paths.assets_path.display().to_string(),
-                name: derive_name(Path::new(&active)),
-                color: DEFAULT_COLOR.to_string(),
-                created_ms: 0,
-                last_opened_ms: 0,
-                is_active: true,
+            Ok(Some(uncatalogued_active_info(
+                &active_brain.paths,
                 schema_version,
-            }))
+            )))
         }
     }
 }
@@ -254,20 +240,7 @@ fn include_uncatalogued_active(
     if let Some(paths) = active_paths {
         let active = paths.root_path.display().to_string();
         if !list.iter().any(|brain| brain.root_path == active) {
-            list.insert(
-                0,
-                BrainInfo {
-                    root_path: active.clone(),
-                    database_path: paths.database_path.display().to_string(),
-                    assets_path: paths.assets_path.display().to_string(),
-                    name: derive_name(&paths.root_path),
-                    color: DEFAULT_COLOR.to_string(),
-                    created_ms: 0,
-                    last_opened_ms: 0,
-                    is_active: true,
-                    schema_version,
-                },
-            );
+            list.insert(0, uncatalogued_active_info(&paths, schema_version));
         }
     }
     list

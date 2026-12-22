@@ -26,6 +26,7 @@ use types::{require_color, BrainMetadataEdit};
 
 pub use state::BrainState;
 pub(crate) use state::{list_brain_infos, open_root_for_brain};
+pub(crate) use types::now_ms;
 pub use types::BrainInfo;
 
 /// List every known brain, newest-opened first.

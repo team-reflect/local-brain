@@ -1,7 +1,5 @@
 //! Atomic `brains.json` manifest sync using the shared `brain-schema` contract.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use brain_schema::{
     write_brains_manifest_atomic, BrainsManifest, BrainsManifestEntry, BRAINS_MANIFEST_VERSION,
 };
@@ -27,13 +25,6 @@ fn to_manifest_entry(info: &BrainInfo) -> BrainsManifestEntry {
         is_active: info.is_active,
         schema_version: info.schema_version,
     }
-}
-
-fn unix_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 /// Sync `brains.json` next to the managed `brain` skill by querying the current
@@ -86,7 +77,7 @@ fn write_brain_manifest(paths: &SkillPaths, infos: &[BrainInfo]) -> AppResult<()
     let target = brain_manifest_target(paths, skill);
     let manifest = BrainsManifest {
         version: BRAINS_MANIFEST_VERSION,
-        updated_at_ms: unix_ms(),
+        updated_at_ms: brains::now_ms(),
         brains: infos.iter().map(to_manifest_entry).collect(),
     };
     write_brains_manifest_atomic(&target, &manifest)?;
