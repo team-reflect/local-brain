@@ -1174,4 +1174,135 @@ mod tests {
         assert_eq!(remaining_rels, 1);
         assert_eq!(remaining_evs, 1);
     }
+
+    fn relate<'a>(
+        from: &'a str,
+        to: &'a str,
+        kind: &'a str,
+        direction: Option<&'a str>,
+        strength: Option<i64>,
+    ) -> AddRelationshipArgs<'a> {
+        AddRelationshipArgs {
+            from,
+            to,
+            kind,
+            direction,
+            strength,
+            confidence: None,
+            started_on: None,
+            ended_on: None,
+            notes: None,
+            source_slug: None,
+            evidence: None,
+        }
+    }
+
+    #[test]
+    fn omitted_direction_reuses_an_undirected_override_but_explicit_does_not() {
+        let mut conn = brain_schema::open_in_memory().unwrap();
+        let (_, alice, bob) = seed_people(&conn);
+        let stored = add_relationship_value(
+            &mut conn,
+            relate(&bob, &alice, "mentor", Some("undirected"), None),
+        )
+        .unwrap();
+        assert_eq!(stored["fromPersonId"], alice);
+
+        let again =
+            add_relationship_value(&mut conn, relate(&bob, &alice, "mentor", None, Some(4)))
+                .unwrap();
+        assert_eq!(again["id"], stored["id"]);
+        assert_eq!(again["updated"], true);
+        assert_eq!(again["direction"], "undirected");
+        assert_eq!(again["fromPersonId"], alice);
+        assert_eq!(again["toPersonId"], bob);
+
+        let directed = add_relationship_value(
+            &mut conn,
+            relate(&bob, &alice, "mentor", Some("directed"), None),
+        )
+        .unwrap();
+        assert_eq!(directed["created"], true);
+        assert_eq!(directed["fromPersonId"], bob);
+    }
+
+    #[test]
+    fn upsert_canonicalizes_a_legacy_reverse_ordered_undirected_row() {
+        let mut conn = brain_schema::open_in_memory().unwrap();
+        let (_, alice, bob) = seed_people(&conn);
+        conn.execute(
+            "INSERT INTO person_relationships (id, from_person_id, to_person_id, kind, direction)
+             VALUES ('legacy', ?1, ?2, 'friend', 'undirected')",
+            params![&bob, &alice],
+        )
+        .unwrap();
+        let updated =
+            add_relationship_value(&mut conn, relate(&alice, &bob, "friend", None, None)).unwrap();
+        assert_eq!(updated["id"], "legacy");
+        assert_eq!(updated["created"], false);
+        assert_eq!(updated["updated"], true);
+        assert_eq!(updated["fromPersonId"], alice);
+        assert_eq!(updated["toPersonId"], bob);
+    }
+
+    /// `%` and `_` in a name act as LIKE wildcards here, unlike in `brain show`.
+    #[test]
+    fn person_references_fall_back_to_prefix_then_substring_and_reject_ambiguity() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        let (self_id, alice, bob) = seed_people(&conn);
+        let resolve = |raw: &str| resolve_active_person_id(&conn, raw);
+
+        assert_eq!(resolve(" SELF ").unwrap(), self_id);
+        assert_eq!(resolve("person:p-02-bob").unwrap(), bob);
+        assert_eq!(resolve("ali").unwrap(), alice, "prefix");
+        assert_eq!(resolve("chen").unwrap(), alice, "substring");
+        assert_eq!(resolve("b_b").unwrap(), bob, "underscore wildcard");
+        assert_eq!(
+            resolve("al").unwrap_err().to_string(),
+            "ambiguous person reference 'al' matched multiple people: \
+             Alex Self (p-00-self), Alice Chen (p-01-alice); specify by person:<id> or email"
+        );
+        assert_eq!(
+            resolve("e").unwrap_err().to_string(),
+            "ambiguous person reference 'e' matched multiple people: \
+             Alex Self (p-00-self), Alice Chen (p-01-alice), Bob Rivera (p-02-bob); \
+             specify by person:<id> or email"
+        );
+        assert!(matches!(resolve("nobody"), Err(CliError::NotFound(_))));
+        assert!(matches!(resolve("person:self"), Err(CliError::NotFound(_))));
+
+        conn.execute("UPDATE people SET is_self = 0", []).unwrap();
+        let missing_self = resolve("self").unwrap_err();
+        assert!(matches!(missing_self, CliError::NotFound(_)));
+        assert_eq!(
+            missing_self.to_string(),
+            "self person not found (run `brain self set ...`)"
+        );
+    }
+
+    #[test]
+    fn unresolvable_evidence_names_the_missing_chunk() {
+        let mut conn = brain_schema::open_in_memory().unwrap();
+        let (_, alice, bob) = seed_people(&conn);
+        for (evidence, message) in [
+            (
+                "interaction:i#3",
+                "could not find evidence chunk interaction:i#3",
+            ),
+            (
+                "interaction:i~hello",
+                "could not find a interaction:i chunk containing quote \"hello\"",
+            ),
+        ] {
+            let err = add_relationship_value(
+                &mut conn,
+                AddRelationshipArgs {
+                    evidence: Some(evidence),
+                    ..relate(&alice, &bob, "friend", None, None)
+                },
+            )
+            .unwrap_err();
+            assert_eq!(err.to_string(), message);
+        }
+    }
 }

@@ -226,3 +226,42 @@ fn person_relationships_merge_drops_self_loops_recanonicalizes_and_dedupes() {
         .unwrap();
     assert_eq!((dir_from.as_str(), dir_to.as_str()), ("p-z", "p-m"));
 }
+
+#[test]
+fn merge_appends_different_notes_and_leaves_equal_or_blank_ones_alone() {
+    for (source, target, expected) in [
+        (
+            Some(" Likes tea "),
+            Some(" Met in Austin "),
+            Some("Met in Austin\n\nMerged from src:\nLikes tea"),
+        ),
+        (Some(" Same "), Some("Same"), Some("Same")),
+        (Some("  "), Some(" Kept "), Some(" Kept ")),
+        (Some(" Likes tea "), Some(" "), Some("Likes tea")),
+        (None, None, None),
+    ] {
+        let mut conn = brain_schema::open_in_memory().unwrap();
+        conn.execute(
+            "INSERT INTO people (id, full_name, notes) VALUES ('src', 'A', ?1), ('dst', 'B', ?2)",
+            [source, target],
+        )
+        .unwrap();
+        crate::commands::add::merge_person(
+            &mut conn,
+            true,
+            crate::commands::add::MergePersonArgs {
+                from_person_id: "src",
+                to_person_id: "dst",
+                dry_run: false,
+                reason: None,
+            },
+        )
+        .unwrap();
+        let notes: Option<String> = conn
+            .query_row("SELECT notes FROM people WHERE id = 'dst'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(notes.as_deref(), expected, "{source:?} into {target:?}");
+    }
+}
