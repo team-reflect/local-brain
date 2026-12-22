@@ -1,6 +1,5 @@
 //! Atomic `brains.json` manifest sync using the shared `brain-schema` contract.
 
-use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use brain_schema::{
@@ -8,7 +7,8 @@ use brain_schema::{
 };
 
 use super::catalog::{
-    brain_manifest_target, managed_hash, read_installed_skill, SkillPaths, MANAGED_SKILLS,
+    brain_manifest_skill, brain_manifest_target, managed_hash, read_installed_skill,
+    remove_optional_file, SkillPaths,
 };
 use super::lock_skill_io;
 use crate::brains::{self, BrainInfo, BrainState};
@@ -70,10 +70,7 @@ fn should_sync_brain_manifest(paths: &SkillPaths) -> AppResult<bool> {
     if !paths.supported {
         return Ok(false);
     }
-    let Some(skill) = MANAGED_SKILLS
-        .iter()
-        .find(|skill| skill.sync_brain_manifest)
-    else {
+    let Some(skill) = brain_manifest_skill() else {
         return Ok(false);
     };
     let Some(installed) = read_installed_skill(paths, skill)? else {
@@ -83,10 +80,7 @@ fn should_sync_brain_manifest(paths: &SkillPaths) -> AppResult<bool> {
 }
 
 fn write_brain_manifest(paths: &SkillPaths, infos: &[BrainInfo]) -> AppResult<()> {
-    let Some(skill) = MANAGED_SKILLS
-        .iter()
-        .find(|skill| skill.sync_brain_manifest)
-    else {
+    let Some(skill) = brain_manifest_skill() else {
         return Ok(());
     };
     let target = brain_manifest_target(paths, skill);
@@ -100,19 +94,14 @@ fn write_brain_manifest(paths: &SkillPaths, infos: &[BrainInfo]) -> AppResult<()
 }
 
 pub(super) fn remove_brain_manifest(paths: &SkillPaths) -> AppResult<()> {
-    let Some(skill) = MANAGED_SKILLS
-        .iter()
-        .find(|skill| skill.sync_brain_manifest)
-    else {
+    let Some(skill) = brain_manifest_skill() else {
         return Ok(());
     };
     let target = brain_manifest_target(paths, skill);
-    match fs::remove_file(&target) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(AppError::io(format!(
+    remove_optional_file(&target).map_err(|err| {
+        AppError::io(format!(
             "Could not remove brain manifest at {}: {err}",
             target.display()
-        ))),
-    }
+        ))
+    })
 }

@@ -190,16 +190,7 @@ pub(super) fn read_installed_skill(
     if !paths.supported {
         return Ok(None);
     }
-
-    let target = install_target(paths, skill);
-    match fs::read_to_string(&target) {
-        Ok(content) => Ok(Some(content)),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(AppError::io(format!(
-            "Could not read installed skill at {}: {err}",
-            target.display()
-        ))),
-    }
+    read_optional_file(&install_target(paths, skill), "installed skill")
 }
 
 pub(super) fn read_optional_file(path: &Path, label: &str) -> AppResult<Option<String>> {
@@ -210,6 +201,14 @@ pub(super) fn read_optional_file(path: &Path, label: &str) -> AppResult<Option<S
             "Could not read {label} at {}: {err}",
             path.display()
         ))),
+    }
+}
+
+/// Remove `path`, treating an already missing file as success.
+pub(super) fn remove_optional_file(path: &Path) -> std::io::Result<()> {
+    match fs::remove_file(path) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result,
     }
 }
 
@@ -363,6 +362,13 @@ pub(super) fn install_target(paths: &SkillPaths, skill: &ManagedSkill) -> PathBu
 
 pub(super) fn brain_manifest_target(paths: &SkillPaths, skill: &ManagedSkill) -> PathBuf {
     install_dir(paths, skill).join(BRAINS_MANIFEST_FILE)
+}
+
+/// The managed skill that `brains.json` is written next to.
+pub(super) fn brain_manifest_skill() -> Option<&'static ManagedSkill> {
+    MANAGED_SKILLS
+        .iter()
+        .find(|skill| skill.sync_brain_manifest)
 }
 
 pub(super) fn managed_skill_by_id(id: &str) -> AppResult<&'static ManagedSkill> {
