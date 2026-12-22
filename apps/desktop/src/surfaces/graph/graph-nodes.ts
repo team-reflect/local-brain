@@ -1,3 +1,4 @@
+import type { KeyboardEvent } from 'react'
 import type { Graph, GraphNodeKind } from '@local-brain/core'
 import type { InspectorTarget } from '../../components/inspector-sheet'
 import { getProjectColor } from '../../lib/project-colors'
@@ -64,6 +65,9 @@ export const DEFAULT_VISIBLE_KINDS: readonly VisibleGraphFilterKind[] = [
 ]
 
 export const DEFAULT_VISIBLE_LABELS = 28
+
+/** Opacity of nodes and edges outside the hover or intro-path spotlight. */
+export const DIMMED_OPACITY = 0.14
 
 /** Return the fill/accent color for a graph node (directory records use the same palette as their profiles). */
 export function nodeAccentColor(node: Pick<PositionedNode, 'kind' | 'label'>): string {
@@ -238,4 +242,14 @@ export function relationshipEdgeOpacity(strength: number | undefined): number {
 /** Direction-independent key for the edge between two nodes. */
 export function undirectedEdgeKey(a: string, b: string): string {
   return a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`
+}
+
+/** Run `activate` when Enter or Space is pressed on a focusable SVG node or edge. */
+export function handleActivationKey(
+  event: KeyboardEvent<SVGGElement>,
+  activate: () => void,
+): void {
+  if (event.key !== 'Enter' && event.key !== ' ') return
+  event.preventDefault()
+  activate()
 }
