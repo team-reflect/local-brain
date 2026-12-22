@@ -19,12 +19,12 @@ use crate::{MODEL_FILE, MODEL_REVISION, MODEL_SIZE};
 ///
 /// Matches Reflect Open's filename format so Local Brain can reuse Reflect
 /// Desktop's cached GGUF read-only when present.
-pub fn model_filename() -> String {
+pub(crate) fn model_filename() -> String {
     format!("{}-{}", &MODEL_REVISION[..12], MODEL_FILE)
 }
 
 /// Full path of the pinned model file inside `models_dir`.
-pub fn model_path(models_dir: &Path) -> PathBuf {
+pub(crate) fn model_path(models_dir: &Path) -> PathBuf {
     models_dir.join(model_filename())
 }
 
@@ -36,7 +36,7 @@ pub fn has_complete_model_cache(models_dir: &Path) -> bool {
 }
 
 /// Async version of [`has_complete_model_cache`].
-pub async fn model_downloaded(models_dir: &Path) -> bool {
+pub(crate) async fn model_downloaded(models_dir: &Path) -> bool {
     tokio::fs::metadata(model_path(models_dir))
         .await
         .is_ok_and(|meta| meta.is_file() && meta.len() == MODEL_SIZE)
@@ -54,7 +54,7 @@ pub fn resolve_cache_dir(hf_home: Option<String>, default: &Path) -> PathBuf {
 /// returned if it already contains the complete pinned GGUF file; else the
 /// first fallback containing the complete file is returned; else `primary` is
 /// returned as the destination for a fresh download.
-pub fn resolve_cache_dir_with_fallbacks(
+pub(crate) fn resolve_cache_dir_with_fallbacks(
     hf_home: Option<&str>,
     primary: &Path,
     fallbacks: &[PathBuf],
@@ -77,7 +77,7 @@ pub fn resolve_cache_dir_with_fallbacks(
 /// - macOS: `~/Library/Application Support/local-brain/models`
 /// - other OSes: `<OS cache dir>/local-brain/models` (falling back to data dir
 ///   or temp dir if unset)
-pub fn default_primary_cache_dir() -> PathBuf {
+pub(crate) fn default_primary_cache_dir() -> PathBuf {
     #[cfg(target_os = "macos")]
     {
         if let Some(data_dir) = dirs::data_dir() {

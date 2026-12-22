@@ -43,7 +43,6 @@ fn validate_output_vector(label: &str, vector: &[f32]) -> Result<(), EmbedError>
 /// Local in-process EmbeddingGemma 300M Q8_0 embedder backed by `llama-cpp-2`.
 pub struct LocalEmbedder {
     model: Model,
-    model_path: PathBuf,
     cache_dir: PathBuf,
 }
 
@@ -75,26 +74,6 @@ impl LocalEmbedder {
         Ok(embedder)
     }
 
-    /// Load the embedding model from an explicit models directory, downloading
-    /// the pinned GGUF file if absent.
-    pub fn load_with_cache_dir(cache_dir: &Path) -> Result<Self, EmbedError> {
-        Self::load_with_cache_dir_and_progress(cache_dir, |_| {})
-    }
-
-    /// Like [`Self::load_with_cache_dir`], with a download progress callback.
-    pub fn load_with_cache_dir_and_progress(
-        cache_dir: &Path,
-        progress: impl FnMut(u64),
-    ) -> Result<Self, EmbedError> {
-        if !supported() {
-            return Err(EmbedError::Unsupported(
-                "local embeddings are not supported on this platform or CPU".into(),
-            ));
-        }
-        let path = download_model_blocking(cache_dir, progress)?;
-        Self::load_from_file(&path)
-    }
-
     /// Load an already-present GGUF file directly without triggering a download.
     pub fn load_from_file(path: &Path) -> Result<Self, EmbedError> {
         if !supported() {
@@ -107,21 +86,12 @@ impl LocalEmbedder {
             .parent()
             .map(Path::to_path_buf)
             .unwrap_or_else(default_primary_cache_dir);
-        Ok(Self {
-            model,
-            model_path: path.to_path_buf(),
-            cache_dir,
-        })
+        Ok(Self { model, cache_dir })
     }
 
     /// The resolved models directory this model was loaded from.
     pub fn cache_dir(&self) -> &Path {
         &self.cache_dir
-    }
-
-    /// The exact GGUF file path this model was loaded from.
-    pub fn model_path(&self) -> &Path {
-        &self.model_path
     }
 
     /// The canonical model identifier recorded in `chunk_embeddings.model_id`.

@@ -24,13 +24,12 @@ mod store;
 ))]
 mod unsupported;
 
-pub use backfill::{embed_pending_chunks, embed_pending_chunks_with_progress, EmbedRunSummary};
+pub use backfill::{embed_pending_chunks_with_progress, EmbedRunSummary};
 pub use cache::{
-    default_primary_cache_dir, effective_cache_dir, has_complete_model_cache, model_downloaded,
-    model_filename, model_path, remove_other_models, resolve_cache_dir,
-    resolve_cache_dir_with_fallbacks, resolve_default_cache_dir,
+    effective_cache_dir, has_complete_model_cache, remove_other_models, resolve_cache_dir,
+    resolve_default_cache_dir,
 };
-pub use download::{download_model, download_model_blocking, model_url};
+pub use download::download_model;
 #[cfg(not(any(
     target_os = "android",
     all(target_os = "macos", target_arch = "x86_64")

@@ -25,7 +25,7 @@ pub(crate) struct Download<'a> {
 }
 
 /// The pinned model's download URL; `HF_ENDPOINT` points it at a mirror.
-pub fn model_url() -> String {
+pub(crate) fn model_url() -> String {
     let endpoint = std::env::var("HF_ENDPOINT")
         .ok()
         .map(|value| value.trim().to_string())
@@ -86,7 +86,7 @@ pub async fn download_model(
 /// Synchronous wrapper around [`download_model`] for CLI / non-async callers.
 /// Returns immediately without starting a Tokio runtime when the model file is
 /// already complete on disk.
-pub fn download_model_blocking(
+pub(crate) fn download_model_blocking(
     models_dir: &Path,
     progress: impl FnMut(u64),
 ) -> Result<PathBuf, EmbedError> {
