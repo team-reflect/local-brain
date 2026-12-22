@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   appVersion,
-  cliAiDetect,
   cliInstall,
   cliStatus,
   cliUninstall,
@@ -19,6 +18,7 @@ import {
   type ChatSettings,
   type ModelSettingsPatch,
 } from '@local-brain/core'
+import { detectConfiguredCliAi } from '../ai/detect-cli'
 import { queryKeys } from './keys'
 
 /**
@@ -135,10 +135,7 @@ export function useCliAiDetection() {
     queryKey: queryKeys.cliAiDetection(),
     queryFn: async () => {
       const settings = await getModelSettings()
-      return cliAiDetect({
-        claudePath: settings.binaryPaths.claude,
-        codexPath: settings.binaryPaths.codex,
-      })
+      return detectConfiguredCliAi(settings)
     },
   })
 }
@@ -167,10 +164,7 @@ export function useRecheckCliAi() {
   return useMutation({
     mutationFn: async () => {
       const settings = await getModelSettings()
-      const detection = await cliAiDetect({
-        claudePath: settings.binaryPaths.claude,
-        codexPath: settings.binaryPaths.codex,
-      })
+      const detection = await detectConfiguredCliAi(settings)
       const latestSettings = await getModelSettings()
       const pathsUnchanged =
         latestSettings.binaryPaths.claude === settings.binaryPaths.claude &&
