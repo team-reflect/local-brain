@@ -14,13 +14,12 @@ use rusqlite::{params, Connection};
 use serde_json::json;
 
 use super::affiliation::apply_affiliation;
-use super::cleanup::contacts::email_owned_by_other;
 use super::identity::{
     external_kind, find_external_identity, insert_external_identity, source_id,
     ExternalIdentityWrite,
 };
 use super::person_import::{assess_person_import, PersonImportAssessment};
-use super::text::{normalize_email, normalize_optional};
+use super::text::normalize_optional;
 use crate::error::CliError;
 use crate::id::new_id;
 use crate::output::print_json;
@@ -56,35 +55,117 @@ pub struct AddPersonArgs<'a> {
     pub current: bool,
 }
 
-fn enrich_duplicate_person(
-    conn: &Connection,
-    id: &str,
-    args: &AddPersonArgs,
-    emails: &[EmailHandle],
-    phones: &[String],
-) -> Result<(), CliError> {
+/// One person write, matched or new. Text fields are already in storage form;
+/// `None` leaves an existing value alone and a new column NULL.
+struct PersonWrite<'a> {
+    full_name: &'a str,
+    preferred_name: Option<String>,
+    emails: &'a [EmailHandle],
+    phones: &'a [String],
+    headline: Option<String>,
+    location: Option<String>,
+    summary: Option<String>,
+    notes: Option<String>,
+    source_id: Option<&'a str>,
+    external_kind: &'a str,
+    external_id: Option<&'a str>,
+    original_url: Option<&'a str>,
+    org: Option<&'a str>,
+    org_domain: Option<&'a str>,
+    title: Option<&'a str>,
+    role: Option<&'a str>,
+    current: bool,
+}
+
+/// Enrich the matched person `id`: add handles, fill blank profile fields, and
+/// record the identity and affiliation. The name is never changed.
+fn enrich_person(conn: &Connection, id: &str, write: PersonWrite<'_>) -> Result<(), CliError> {
+    insert_person_handles(conn, id, write.emails, write.phones, write.source_id)?;
     super::fill_blanks(
         conn,
         "people",
         id,
         &[
-            ("preferred_name", normalize_optional(args.preferred_name)),
-            ("primary_email", primary_email_for(conn, id, emails)?),
-            ("primary_phone", phones.first().cloned()),
-            ("headline", normalize_optional(args.headline)),
-            ("location", normalize_optional(args.location)),
-            ("summary", normalize_optional(args.summary)),
-            ("notes", normalize_optional(args.notes)),
+            ("preferred_name", write.preferred_name),
+            ("primary_email", primary_email_for(conn, id, write.emails)?),
+            ("primary_phone", write.phones.first().cloned()),
+            ("headline", write.headline),
+            ("location", write.location),
+            ("summary", write.summary),
+            ("notes", write.notes),
         ],
+    )?;
+    insert_external_identity(
+        conn,
+        ExternalIdentityWrite {
+            entity_type: "person",
+            entity_id: id,
+            source_id: write.source_id,
+            kind: write.external_kind,
+            external_id: write.external_id,
+            url: write.original_url,
+            force_duplicate: false,
+        },
+    )?;
+    apply_affiliation(
+        conn,
+        id,
+        write.org,
+        write.org_domain,
+        write.title,
+        write.role,
+        write.current,
     )
 }
 
-fn enrich_duplicate_person_email(conn: &Connection, id: &str, email: &str) -> Result<(), CliError> {
-    let value = match normalize_email(Some(email)) {
-        Some(addr) if !email_owned_by_other(conn, id, &addr)? => normalize_optional(Some(email)),
-        _ => None,
-    };
-    super::fill_blanks(conn, "people", id, &[("primary_email", value)])
+/// Insert a new person with its handles, identity, and affiliation, returning the
+/// new id. `force_duplicate` marks a deliberate `--allow-duplicate` fork.
+fn create_person(
+    conn: &Connection,
+    write: PersonWrite<'_>,
+    force_duplicate: bool,
+) -> Result<String, CliError> {
+    let id = new_id();
+    conn.execute(
+        "INSERT INTO people (
+           id, full_name, preferred_name, primary_email, primary_phone, headline,
+           location, summary, notes
+         ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        params![
+            id,
+            write.full_name,
+            write.preferred_name,
+            primary_email_for(conn, &id, write.emails)?,
+            write.phones.first(),
+            write.headline,
+            write.location,
+            write.summary,
+            write.notes,
+        ],
+    )?;
+    insert_person_handles(conn, &id, write.emails, write.phones, write.source_id)?;
+    insert_external_identity(
+        conn,
+        ExternalIdentityWrite {
+            entity_type: "person",
+            entity_id: &id,
+            source_id: write.source_id,
+            kind: write.external_kind,
+            external_id: write.external_id,
+            url: write.original_url,
+            force_duplicate,
+        },
+    )?;
+    apply_affiliation(
+        conn,
+        &id,
+        write.org,
+        write.org_domain,
+        write.title,
+        write.role,
+        write.current,
+    )?;
+    Ok(id)
 }
 
 pub fn add_person(conn: &mut Connection, json: bool, args: AddPersonArgs) -> Result<(), CliError> {
@@ -111,82 +192,38 @@ pub fn add_person(conn: &mut Connection, json: bool, args: AddPersonArgs) -> Res
         Some(id) => Some(id),
         None => find_duplicate_person(conn, full_name, &emails)?,
     };
-    let force_duplicate = existing.is_some() && args.allow_duplicate;
-    if let Some(existing) = existing {
-        if !args.allow_duplicate {
-            let tx = conn.transaction()?;
-            insert_person_handles(&tx, &existing, &emails, &phones, source_id.as_deref())?;
-            enrich_duplicate_person(&tx, &existing, &args, &emails, &phones)?;
-            insert_external_identity(
-                &tx,
-                ExternalIdentityWrite {
-                    entity_type: "person",
-                    entity_id: &existing,
-                    source_id: source_id.as_deref(),
-                    kind: &kind,
-                    external_id: args.external_id,
-                    url: args.original_url,
-                    force_duplicate: false,
-                },
-            )?;
-            apply_affiliation(
-                &tx,
-                &existing,
-                args.org,
-                args.org_domain,
-                args.title,
-                args.role,
-                args.current,
-            )?;
+    let write = PersonWrite {
+        full_name,
+        preferred_name: normalize_optional(args.preferred_name),
+        emails: &emails,
+        phones: &phones,
+        headline: normalize_optional(args.headline),
+        location: normalize_optional(args.location),
+        summary: normalize_optional(args.summary),
+        notes: normalize_optional(args.notes),
+        source_id: source_id.as_deref(),
+        external_kind: &kind,
+        external_id: args.external_id,
+        original_url: args.original_url,
+        org: args.org,
+        org_domain: args.org_domain,
+        title: args.title,
+        role: args.role,
+        current: args.current,
+    };
+    let tx = conn.transaction()?;
+    match existing {
+        Some(existing) if !args.allow_duplicate => {
+            enrich_person(&tx, &existing, write)?;
             tx.commit()?;
-            return report_person(json, &existing, true);
+            report_person(json, &existing, true)
+        }
+        existing => {
+            let id = create_person(&tx, write, existing.is_some())?;
+            tx.commit()?;
+            report_person(json, &id, false)
         }
     }
-
-    let id = new_id();
-    let tx = conn.transaction()?;
-    let primary_email = primary_email_for(&tx, &id, &emails)?;
-    tx.execute(
-        "INSERT INTO people (
-           id, full_name, preferred_name, primary_email, primary_phone, headline,
-           location, summary, notes
-         ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-        params![
-            id,
-            full_name,
-            normalize_optional(args.preferred_name),
-            primary_email,
-            phones.first(),
-            normalize_optional(args.headline),
-            normalize_optional(args.location),
-            normalize_optional(args.summary),
-            normalize_optional(args.notes),
-        ],
-    )?;
-    insert_person_handles(&tx, &id, &emails, &phones, source_id.as_deref())?;
-    insert_external_identity(
-        &tx,
-        ExternalIdentityWrite {
-            entity_type: "person",
-            entity_id: &id,
-            source_id: source_id.as_deref(),
-            kind: &kind,
-            external_id: args.external_id,
-            url: args.original_url,
-            force_duplicate,
-        },
-    )?;
-    apply_affiliation(
-        &tx,
-        &id,
-        args.org,
-        args.org_domain,
-        args.title,
-        args.role,
-        args.current,
-    )?;
-    tx.commit()?;
-    report_person(json, &id, false)
 }
 
 pub struct AddPersonFromEmailArgs<'a> {
@@ -201,25 +238,6 @@ pub struct AddPersonFromEmailArgs<'a> {
     pub org_domain: Option<&'a str>,
     pub title: Option<&'a str>,
     pub current: bool,
-}
-
-fn fill_blank_contact_fields(
-    conn: &Connection,
-    id: &str,
-    headline: Option<&str>,
-    location: Option<&str>,
-    phone: Option<&str>,
-) -> Result<(), CliError> {
-    super::fill_blanks(
-        conn,
-        "people",
-        id,
-        &[
-            ("headline", normalize_optional(headline)),
-            ("location", normalize_optional(location)),
-            ("primary_phone", normalize_optional(phone)),
-        ],
-    )
 }
 
 pub fn add_person_from_email(
@@ -266,86 +284,41 @@ pub fn add_person_from_email(
         Some(id) => Some(id),
         None => find_duplicate_person(conn, &assessment.normalized_name, &emails)?,
     };
+    let write = PersonWrite {
+        full_name: &assessment.normalized_name,
+        preferred_name: None,
+        emails: &emails,
+        phones: &phones,
+        headline: normalize_optional(args.headline),
+        location: normalize_optional(args.location),
+        summary: None,
+        notes: None,
+        source_id: source_id.as_deref(),
+        external_kind: "contact",
+        external_id: args.external_id,
+        original_url: None,
+        org: args.org,
+        org_domain: args.org_domain,
+        title: args.title,
+        role: None,
+        current: args.current,
+    };
+    let tx = conn.transaction()?;
     if let Some(existing) = existing {
-        let tx = conn.transaction()?;
-        insert_person_handles(&tx, &existing, &emails, &phones, source_id.as_deref())?;
-        enrich_duplicate_person_email(
-            &tx,
-            &existing,
-            emails.first().map_or(args.email, |e| e.email.as_str()),
-        )?;
-        fill_blank_contact_fields(
-            &tx,
-            &existing,
-            args.headline,
-            args.location,
-            phones.first().map(String::as_str),
-        )?;
-        insert_external_identity(
-            &tx,
-            ExternalIdentityWrite {
-                entity_type: "person",
-                entity_id: &existing,
-                source_id: source_id.as_deref(),
-                kind: "contact",
-                external_id: args.external_id,
-                url: None,
-                force_duplicate: false,
-            },
-        )?;
-        apply_affiliation(
-            &tx,
-            &existing,
-            args.org,
-            args.org_domain,
-            args.title,
-            None,
-            args.current,
-        )?;
+        enrich_person(&tx, &existing, write)?;
         tx.commit()?;
         return report_person_assessment(json, Some(&existing), false, true, &assessment);
     }
 
-    let id = new_id();
-    let tx = conn.transaction()?;
-    tx.execute(
-        "INSERT INTO people (id, full_name, primary_email, primary_phone, headline, location, notes)
-         VALUES (?1,?2,?3,?4,?5,?6,?7)",
-        params![
-            id,
-            &assessment.normalized_name,
-            emails.first().map(|email| email.email.as_str()),
-            phones.first(),
-            normalize_optional(args.headline),
-            normalize_optional(args.location),
-            format!(
-                "Imported from untrusted email display name: {}",
-                args.full_name
-            ),
-        ],
-    )?;
-    insert_person_handles(&tx, &id, &emails, &phones, source_id.as_deref())?;
-    insert_external_identity(
-        &tx,
-        ExternalIdentityWrite {
-            entity_type: "person",
-            entity_id: &id,
-            source_id: source_id.as_deref(),
-            kind: "contact",
-            external_id: args.external_id,
-            url: None,
-            force_duplicate: false,
-        },
-    )?;
-    apply_affiliation(
-        &tx,
-        &id,
-        args.org,
-        args.org_domain,
-        args.title,
-        None,
-        args.current,
-    )?;
+    // Only a newly minted person carries the untrusted-import note.
+    let write = PersonWrite {
+        notes: Some(format!(
+            "Imported from untrusted email display name: {}",
+            args.full_name
+        )),
+        ..write
+    };
+    let id = create_person(&tx, write, false)?;
     tx.commit()?;
     report_person_assessment(json, Some(&id), true, false, &assessment)
 }
