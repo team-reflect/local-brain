@@ -191,13 +191,8 @@ pub(crate) fn preview_of(text: &str, max: usize) -> String {
     if trimmed.chars().count() <= max {
         trimmed.to_string()
     } else {
-        format!("{}...", truncate_to_boundary(trimmed, max).trim_end())
+        format!("{}...", truncate_to_char_boundary(trimmed, max).trim_end())
     }
-}
-
-/// Truncate a string slice at a UTF-8 character boundary after at most `max` chars.
-pub(crate) fn truncate_to_boundary(value: &str, max: usize) -> &str {
-    truncate_to_char_boundary(value, max)
 }
 
 /// Build a compact snippet from chunk text with `[matched]` highlights centered

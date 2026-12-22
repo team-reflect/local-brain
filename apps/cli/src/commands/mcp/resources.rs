@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use super::{jsonrpc_error, jsonrpc_ok};
 use crate::commands::maintenance::health_value;
 use crate::commands::report::daily_brief_value;
+use crate::commands::ACTIVE_TASK_STATUSES_SQL;
 use crate::error::CliError;
 
 pub(super) fn handle_resource_read(
@@ -46,11 +47,11 @@ pub(super) fn handle_resource_read(
 }
 
 fn projects_resource(conn: &Connection) -> Result<Value, CliError> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare(&format!(
         "SELECT p.id, p.name, p.status, p.kind, p.summary, p.target_date,
                 COUNT(CASE
                   WHEN t.archived_at IS NULL
-                   AND t.status IN ('open', 'in_progress', 'waiting', 'blocked')
+                   AND t.status IN {ACTIVE_TASK_STATUSES_SQL}
                   THEN 1
                 END) AS open_tasks
          FROM projects p
@@ -58,7 +59,7 @@ fn projects_resource(conn: &Connection) -> Result<Value, CliError> {
          WHERE p.archived_at IS NULL AND p.completed_on IS NULL
          GROUP BY p.id
          ORDER BY (p.status = 'active') DESC, p.updated_at DESC, p.name ASC",
-    )?;
+    ))?;
     let projects: Vec<Value> = stmt
         .query_map([], |row| {
             Ok(json!({

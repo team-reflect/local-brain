@@ -16,7 +16,7 @@ use super::{
 };
 use crate::commands::add::get_daily_brief_value;
 use crate::commands::maintenance::health_summary_for_today;
-use crate::commands::{now_iso, today};
+use crate::commands::{now_iso, today, ACTIVE_TASK_STATUSES_SQL};
 use crate::error::CliError;
 use crate::output::print_json;
 use crate::text::truncate_to_char_boundary;
@@ -43,12 +43,12 @@ struct InteractionRow {
 }
 
 fn fetch_open_tasks(conn: &Connection) -> Result<Vec<TaskRow>, CliError> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare(&format!(
         "SELECT id, title, status, due_at, scheduled_for, priority, project_id
          FROM tasks
-         WHERE archived_at IS NULL AND status IN ('open','in_progress','waiting','blocked')
+         WHERE archived_at IS NULL AND status IN {ACTIVE_TASK_STATUSES_SQL}
          ORDER BY due_at ASC",
-    )?;
+    ))?;
     let rows = stmt.query_map([], |row| {
         Ok(TaskRow {
             id: row.get(0)?,

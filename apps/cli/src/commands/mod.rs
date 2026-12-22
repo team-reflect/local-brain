@@ -270,6 +270,18 @@ pub(crate) fn compute_last_interaction_at(
     .map_err(CliError::from)
 }
 
+/// SQL list of the task statuses that count as active work, for `status IN`.
+pub(crate) const ACTIVE_TASK_STATUSES_SQL: &str = "('open', 'in_progress', 'waiting', 'blocked')";
+
+/// Canonical key for an undirected pair of record ids: the smaller id first.
+pub(crate) fn ordered_pair(a: &str, b: &str) -> (String, String) {
+    if a < b {
+        (a.to_string(), b.to_string())
+    } else {
+        (b.to_string(), a.to_string())
+    }
+}
+
 /// Current timestamp as the app's ISO-8601 millisecond format, from SQLite so it
 /// matches column defaults exactly.
 pub fn now_iso(conn: &Connection) -> Result<String, CliError> {

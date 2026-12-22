@@ -12,14 +12,14 @@ use crate::commands::add::{
     normalize_task_status, remember_value, update_task_value, AddRelationshipArgs, AddTaskArgs,
     CompleteTaskArgs, RememberArgs, UpdateTaskArgs, VALID_MEMORY_KINDS,
 };
-use crate::commands::maintenance::health_value;
+use crate::commands::maintenance::{health_value, round1};
 use crate::commands::read::{
     get_records_value, intro_paths_value, retrieve_value, search_value, show_value, GetRecordsArgs,
     IntroArgs, RetrieveArgs, DEFAULT_RECORD_DETAIL_CHARS, INTRO_DEFAULT_LIMIT,
     INTRO_DEFAULT_MAX_HOPS, MAX_RECORD_DETAIL_CHARS,
 };
 use crate::commands::report::{calendar_value, daily_brief_value, CalendarArgs, CalendarSource};
-use crate::commands::{parse_evidence_refs, parse_links};
+use crate::commands::{parse_evidence_refs, parse_links, ACTIVE_TASK_STATUSES_SQL};
 use crate::error::CliError;
 
 pub(super) fn handle_tool_call(
@@ -308,7 +308,7 @@ fn tool_tasks_list(conn: &Connection, args: &Map<String, Value>) -> Result<Value
     let mut qparams: Vec<SqlValue> = Vec::new();
     match status_filter.as_str() {
         "active" => {
-            sql.push_str(" AND t.status IN ('open', 'in_progress', 'waiting', 'blocked')");
+            sql.push_str(&format!(" AND t.status IN {ACTIVE_TASK_STATUSES_SQL}"));
         }
         "all" => {}
         other => {
@@ -347,7 +347,7 @@ fn tool_tasks_list(conn: &Connection, args: &Map<String, Value>) -> Result<Value
                 "projectId": row.get::<_, Option<String>>(7)?,
                 "projectName": row.get::<_, Option<String>>(8)?,
                 "updatedAt": row.get::<_, String>(9)?,
-                "daysStale": (days_stale * 10.0).round() / 10.0,
+                "daysStale": round1(days_stale),
             }))
         })?;
         iter.collect::<rusqlite::Result<Vec<_>>>()?

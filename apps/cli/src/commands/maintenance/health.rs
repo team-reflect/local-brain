@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 
 use super::{db_file_bytes, round1};
 use crate::commands::report::read_calendar_settings;
+use crate::commands::ACTIVE_TASK_STATUSES_SQL;
 use crate::error::CliError;
 use crate::output::print_json;
 
@@ -115,10 +116,10 @@ pub fn health_value(conn: &Connection, db_path: Option<&Path>) -> Result<Value, 
         "organizations": count("SELECT COUNT(*) FROM organizations WHERE archived_at IS NULL")?,
         "projects": count("SELECT COUNT(*) FROM projects WHERE archived_at IS NULL")?,
         "tasks": count("SELECT COUNT(*) FROM tasks WHERE archived_at IS NULL")?,
-        "openTasks": count(
+        "openTasks": count(&format!(
             "SELECT COUNT(*) FROM tasks
-             WHERE archived_at IS NULL AND status IN ('open', 'in_progress', 'waiting', 'blocked')"
-        )?,
+             WHERE archived_at IS NULL AND status IN {ACTIVE_TASK_STATUSES_SQL}"
+        ))?,
         "documents": count("SELECT COUNT(*) FROM documents WHERE archived_at IS NULL")?,
         "interactions": count("SELECT COUNT(*) FROM interactions WHERE archived_at IS NULL")?,
         "aiNotes": count("SELECT COUNT(*) FROM ai_notes")?,
@@ -162,14 +163,14 @@ pub fn health_value(conn: &Connection, db_path: Option<&Path>) -> Result<Value, 
          )",
     )?;
 
-    let stale_tasks_30d = count(
+    let stale_tasks_30d = count(&format!(
         "SELECT COUNT(*)
          FROM tasks
          WHERE archived_at IS NULL
-           AND status IN ('open', 'in_progress', 'waiting', 'blocked')
+           AND status IN {ACTIVE_TASK_STATUSES_SQL}
            AND due_at IS NULL
            AND updated_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 days')",
-    )?;
+    ))?;
 
     let unresolved_participants = count(
         "SELECT COUNT(*)

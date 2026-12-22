@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 use super::query::like_prefix_lower;
 use crate::commands::add::{default_strength_for_kind, resolve_active_person_id};
-use crate::commands::to_like_pattern_lower;
+use crate::commands::{ordered_pair, to_like_pattern_lower};
 use crate::error::CliError;
 use crate::output::print_json;
 
@@ -144,14 +144,6 @@ fn interaction_recency_multiplier(days_ago: Option<f64>) -> f64 {
         Some(d) if d <= 180 => 0.6,
         Some(d) if d <= 365 => 0.4,
         _ => 0.25,
-    }
-}
-
-fn ordered_pair(a: &str, b: &str) -> (String, String) {
-    if a < b {
-        (a.to_string(), b.to_string())
-    } else {
-        (b.to_string(), a.to_string())
     }
 }
 

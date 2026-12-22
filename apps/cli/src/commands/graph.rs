@@ -11,6 +11,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 use crate::commands::add::default_strength_for_kind;
+use crate::commands::ordered_pair;
 use crate::error::CliError;
 use crate::output::print_json;
 
@@ -28,13 +29,12 @@ fn label(label: Option<String>, fallback: &str) -> String {
 fn collect(
     conn: &Connection,
     sql: &str,
-    sql_params: &[&dyn rusqlite::ToSql],
     kind: &str,
     nodes: &mut Vec<Value>,
 ) -> Result<(), CliError> {
     let mut stmt = conn.prepare(sql)?;
     let rows: Vec<(String, Option<String>)> = stmt
-        .query_map(sql_params, |row| {
+        .query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -44,15 +44,16 @@ fn collect(
     Ok(())
 }
 
-fn collect_people(
-    conn: &Connection,
-    sql: &str,
-    sql_params: &[&dyn rusqlite::ToSql],
-    nodes: &mut Vec<Value>,
-) -> Result<(), CliError> {
-    let mut stmt = conn.prepare(sql)?;
+fn collect_people(conn: &Connection, nodes: &mut Vec<Value>) -> Result<(), CliError> {
+    let mut stmt = conn.prepare(
+        "SELECT p.id, p.full_name, rs.relationship_strength
+         FROM people p
+         LEFT JOIN relationship_strengths rs ON rs.person_id = p.id
+         WHERE p.archived_at IS NULL AND p.is_self = 0
+         ORDER BY p.full_name ASC",
+    )?;
     let rows: Vec<(String, Option<String>, Option<i64>)> = stmt
-        .query_map(sql_params, |row| {
+        .query_map([], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, Option<String>>(1)?,
@@ -136,14 +137,6 @@ fn edges_from(
         }
     }
     Ok(edges)
-}
-
-fn ordered_pair(a: &str, b: &str) -> (String, String) {
-    if a < b {
-        (a.to_string(), b.to_string())
-    } else {
-        (b.to_string(), a.to_string())
-    }
 }
 
 fn add_interaction_edge(
@@ -315,81 +308,49 @@ fn derive_memory_edges(
 }
 
 pub fn graph(conn: &Connection) -> Result<(), CliError> {
-    let self_id: Option<String> = conn
+    let self_person: Option<(String, Option<String>)> = conn
         .query_row(
-            "SELECT id FROM people WHERE is_self = 1 LIMIT 1",
+            "SELECT id, full_name FROM people WHERE is_self = 1 LIMIT 1",
             [],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
+    let self_id = self_person.as_ref().map(|(id, _)| id.clone());
 
     let mut nodes: Vec<Value> = Vec::new();
 
-    if let Some(id) = &self_id {
-        let raw_label: Option<String> = conn
-            .query_row("SELECT full_name FROM people WHERE id = ?1", [id], |row| {
-                row.get(0)
-            })
-            .optional()?;
-        nodes.push(json!({ "id": id, "kind": "self", "label": label(raw_label, "You") }));
+    if let Some((id, full_name)) = self_person {
+        nodes.push(json!({ "id": id, "kind": "self", "label": label(full_name, "You") }));
     }
 
-    // Exclude the self row from the people nodes with a bound parameter rather
-    // than interpolating the id into the SQL string.
-    let (people_sql, people_params): (String, Vec<&dyn rusqlite::ToSql>) = match &self_id {
-        Some(id) => (
-            "SELECT p.id, p.full_name, rs.relationship_strength
-             FROM people p
-             LEFT JOIN relationship_strengths rs ON rs.person_id = p.id
-             WHERE p.archived_at IS NULL AND p.is_self = 0 AND p.id <> ?1
-             ORDER BY p.full_name ASC"
-                .to_string(),
-            vec![id],
-        ),
-        None => (
-            "SELECT p.id, p.full_name, rs.relationship_strength
-             FROM people p
-             LEFT JOIN relationship_strengths rs ON rs.person_id = p.id
-             WHERE p.archived_at IS NULL AND p.is_self = 0
-             ORDER BY p.full_name ASC"
-                .to_string(),
-            Vec::new(),
-        ),
-    };
-
-    collect_people(conn, &people_sql, &people_params, &mut nodes)?;
+    collect_people(conn, &mut nodes)?;
     collect(
         conn,
         "SELECT id, name FROM organizations WHERE archived_at IS NULL ORDER BY name ASC",
-        &[],
         "organization",
         &mut nodes,
     )?;
     collect(
         conn,
         "SELECT id, name FROM projects WHERE archived_at IS NULL ORDER BY created_at DESC",
-        &[],
         "project",
         &mut nodes,
     )?;
     collect(
         conn,
         "SELECT id, title FROM tasks WHERE archived_at IS NULL ORDER BY created_at DESC",
-        &[],
         "task",
         &mut nodes,
     )?;
     collect(
         conn,
         "SELECT id, title FROM documents WHERE archived_at IS NULL ORDER BY created_at DESC",
-        &[],
         "document",
         &mut nodes,
     )?;
     collect(
         conn,
         "SELECT id, claim FROM memories WHERE archived_at IS NULL ORDER BY created_at DESC",
-        &[],
         "memory",
         &mut nodes,
     )?;
