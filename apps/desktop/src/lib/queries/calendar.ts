@@ -25,18 +25,8 @@ import {
   invalidateCalendarArchiveQueries,
   runExclusiveCalendarArchive,
 } from '../calendar-archive-sync-controller'
+import { isDatabaseIdentityActive } from '../database-identity'
 import { queryKeys } from './keys'
-
-async function isSameActiveBrain(expected: DatabaseIdentity): Promise<boolean> {
-  try {
-    const current = await activeDatabaseIdentity()
-    return (
-      current.databasePath === expected.databasePath && current.generation === expected.generation
-    )
-  } catch {
-    return false
-  }
-}
 
 /**
  * TanStack Query hooks for live macOS EventKit calendar integration, persisted
@@ -115,11 +105,11 @@ export function useSetCalendarSettings() {
     },
     onError: async (_error, _patch, context) => {
       if (context?.previous === undefined) return
-      if (context.identity && !(await isSameActiveBrain(context.identity))) return
+      if (context.identity && !(await isDatabaseIdentityActive(context.identity))) return
       queryClient.setQueryData(CALENDAR_SETTINGS_KEY, context.previous)
     },
     onSuccess: async ({ settings, identity }) => {
-      if (!(await isSameActiveBrain(identity))) return
+      if (!(await isDatabaseIdentityActive(identity))) return
       queryClient.setQueryData(CALENDAR_SETTINGS_KEY, settings)
     },
     onSettled: () => {
@@ -176,7 +166,7 @@ export function useConnectCalendar() {
       if (result.granted) {
         queryClient.setQueryData<CalendarAuthorizationStatus>(CALENDAR_AUTH_KEY, 'fullAccess')
         queryClient.setQueryData<CalendarInfo[]>(CALENDARS_KEY, result.calendars)
-        if (result.settings && (await isSameActiveBrain(result.identity))) {
+        if (result.settings && (await isDatabaseIdentityActive(result.identity))) {
           queryClient.setQueryData<CalendarSettings>(CALENDAR_SETTINGS_KEY, result.settings)
         }
         void queryClient.invalidateQueries({ queryKey: CALENDAR_LIVE_EVENTS_PREFIX })
@@ -237,7 +227,7 @@ export function useArchiveCompletedCalendarEvents() {
         }
         return result
       } finally {
-        if (needsRefresh && (await isSameActiveBrain(identity))) {
+        if (needsRefresh && (await isDatabaseIdentityActive(identity))) {
           await invalidateCalendarArchiveQueries(queryClient)
         }
       }

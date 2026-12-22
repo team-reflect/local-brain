@@ -4,8 +4,8 @@ import {
   archiveCompletedCalendarEvents,
   subscribeCalendarChanged,
   type BrainInfo,
-  type DatabaseIdentity,
 } from '@local-brain/core'
+import { isDatabaseIdentityActive } from './database-identity'
 import { queryKeys } from './queries/keys'
 
 /** Short settle delay after opening a brain so initial Today rendering stays snappy. */
@@ -56,17 +56,6 @@ export async function invalidateCalendarArchiveQueries(queryClient: QueryClient)
       queryClient.invalidateQueries({ queryKey }),
     ),
   )
-}
-
-async function isSameActiveBrainIdentity(expected: DatabaseIdentity): Promise<boolean> {
-  try {
-    const current = await activeDatabaseIdentity()
-    return (
-      current.databasePath === expected.databasePath && current.generation === expected.generation
-    )
-  } catch {
-    return false
-  }
 }
 
 export interface CalendarArchiveSyncControllerOptions {
@@ -182,7 +171,7 @@ export function createCalendarArchiveSyncController(
         if (
           needsRefresh &&
           !disposed &&
-          (await isSameActiveBrainIdentity(identity))
+          (await isDatabaseIdentityActive(identity))
         ) {
           await invalidateCalendarArchiveQueries(queryClient)
         }
