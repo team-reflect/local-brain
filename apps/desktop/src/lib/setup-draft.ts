@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { validSchedule, type OnboardingAgentTarget } from '@local-brain/core'
+import { readLocal, writeLocal } from './local-storage'
 
 export const agentNames: Record<OnboardingAgentTarget, string> = {
   antigravity: 'Antigravity',
@@ -62,7 +63,7 @@ const draftKey = (root: string): string => `onboarding.draft.v1:${root}`
 export function readDraft(root: string): SetupDraft | null {
   if (!root) return null
   try {
-    const result = draftSchema.safeParse(JSON.parse(localStorage.getItem(draftKey(root)) ?? 'null'))
+    const result = draftSchema.safeParse(JSON.parse(readLocal(draftKey(root)) ?? 'null'))
     return result.success ? result.data : null
   } catch {
     return null
@@ -71,21 +72,12 @@ export function readDraft(root: string): SetupDraft | null {
 
 /** Forget setup choices when creating a new brain at a previously used location. */
 export function clearDraft(root: string): void {
-  try {
-    localStorage.removeItem(draftKey(root))
-  } catch {
-    // Nothing can be restored when local storage is unavailable.
-  }
+  writeLocal(draftKey(root), null)
 }
 
-/** A blocked webview store must not prevent setup. */
+/** Remember a draft. A blocked store is fine: the in-memory draft still drives the open workspace. */
 export function saveDraft(root: string, draft: SetupDraft): void {
-  if (!root) return
-  try {
-    localStorage.setItem(draftKey(root), JSON.stringify(draft))
-  } catch {
-    // The in-memory draft is still available while the workspace is open.
-  }
+  if (root) writeLocal(draftKey(root), JSON.stringify(draft))
 }
 
 /** Display a fixed wall time without applying the computer's current UTC offset. */

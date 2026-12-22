@@ -24,6 +24,7 @@ import {
   type ModelSettingsPatch,
 } from '@local-brain/core'
 import { detectConfiguredCliAi } from '../ai/detect-cli'
+import { readLocal, writeLocal } from '../local-storage'
 import { queryKeys } from './keys'
 
 /**
@@ -187,27 +188,11 @@ export function useRecheckCliAi() {
 // seeds this query with false for the new workspace only. Drafts are per folder.
 const FIRST_RUN_KEY = 'firstRun.completed'
 
-function readFirstRunCompleted(): boolean {
-  try {
-    return globalThis.localStorage?.getItem(FIRST_RUN_KEY) === 'true'
-  } catch {
-    // A locked-down or unavailable store means we cannot know; show onboarding.
-    return false
-  }
-}
-
-function writeFirstRunCompleted(): void {
-  try {
-    globalThis.localStorage?.setItem(FIRST_RUN_KEY, 'true')
-  } catch {
-    // Best effort: if the store rejects the write, onboarding simply reappears.
-  }
-}
-
 export function useFirstRun() {
   return useQuery({
     queryKey: queryKeys.firstRun(),
-    queryFn: () => readFirstRunCompleted(),
+    // An unreadable store means we cannot know, so onboarding shows.
+    queryFn: () => readLocal(FIRST_RUN_KEY) === 'true',
     staleTime: Infinity,
   })
 }
@@ -216,7 +201,7 @@ export function useCompleteFirstRun() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: () => {
-      writeFirstRunCompleted()
+      writeLocal(FIRST_RUN_KEY, 'true')
       return Promise.resolve(true)
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.firstRun() }),

@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react'
 import { hasBridge, setWindowAppearance } from '@local-brain/core'
+import { readLocal, writeLocal } from '../lib/local-storage'
 import { hasMacosTitleBarOverlay } from '../lib/window-chrome'
 
 /** The user's theme choice. `system` follows the OS appearance. */
@@ -22,27 +23,15 @@ const STORAGE_KEY = 'appearance.theme'
 const TRANSLUCENT_STORAGE_KEY = 'appearance.translucent'
 
 function readPreference(): ThemePreference {
-  try {
-    const value = globalThis.localStorage?.getItem(STORAGE_KEY)
-    return value === 'light' || value === 'dark' || value === 'system' ? value : 'system'
-  } catch {
-    return 'system'
-  }
+  const value = readLocal(STORAGE_KEY)
+  return value === 'light' || value === 'dark' ? value : 'system'
 }
 
 function readTranslucentPreference(): boolean {
-  try {
-    const value = globalThis.localStorage?.getItem(TRANSLUCENT_STORAGE_KEY)
-    if (value === 'true') {
-      return true
-    }
-    if (value === 'false') {
-      return false
-    }
-    return hasMacosTitleBarOverlay
-  } catch {
-    return hasMacosTitleBarOverlay
-  }
+  const value = readLocal(TRANSLUCENT_STORAGE_KEY)
+  if (value === 'true') return true
+  if (value === 'false') return false
+  return hasMacosTitleBarOverlay
 }
 
 function systemPrefersDark(): boolean {
@@ -131,22 +120,12 @@ export function ThemeProvider({ children }: { children: ReactNode }): ReactNode 
 
   const setTheme = useCallback((preference: ThemePreference): void => {
     setThemeState(preference)
-    try {
-      globalThis.localStorage?.setItem(STORAGE_KEY, preference)
-    } catch {
-      // Best effort: if the store rejects the write, the choice still applies
-      // for this session and simply isn't remembered next launch.
-    }
+    writeLocal(STORAGE_KEY, preference)
   }, [])
 
   const setTranslucent = useCallback((enabled: boolean): void => {
     setTranslucentState(enabled)
-    try {
-      globalThis.localStorage?.setItem(TRANSLUCENT_STORAGE_KEY, String(enabled))
-    } catch {
-      // Best effort: if the store rejects the write, the choice still applies
-      // for this session and simply isn't remembered next launch.
-    }
+    writeLocal(TRANSLUCENT_STORAGE_KEY, String(enabled))
   }, [])
 
   return (
