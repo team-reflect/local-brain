@@ -25,6 +25,18 @@ pub(super) fn resource_definitions() -> Value {
     ])
 }
 
+/// The argument names a tool's input schema declares.
+pub(super) fn argument_names(tool: &str) -> Vec<String> {
+    tool_definitions()
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|definition| definition["name"] == tool)
+        .and_then(|definition| definition["inputSchema"]["properties"].as_object())
+        .map(|properties| properties.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
 pub(super) fn tool_definitions() -> Value {
     // Opt in only when every mode is read-only. Semantic brain_retrieve can
     // download the embedding model and remove older models from the cache.
@@ -130,8 +142,8 @@ pub(super) fn tool_definitions() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "after": { "type": "string", "description": "Start date or ISO timestamp (defaults to today)." },
-                    "before": { "type": "string", "description": "End date or ISO timestamp (defaults to +14 days)." },
+                    "after": { "type": "string", "description": "Start date (local day) or ISO timestamp. Defaults to today, or to 14 days before a past `before`." },
+                    "before": { "type": "string", "description": "End date (local day, inclusive) or ISO timestamp. Defaults to 14 days after `after`." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 200, "default": 30 },
                     "query": { "type": "string", "description": "Optional substring filter across title, location, summary, details, and participants." },
                     "source": { "type": "string", "enum": ["auto", "live", "db"], "default": "auto", "description": "Calendar source: auto (live EventKit when enabled & authorized, else database), live (require EventKit), or db (SQLite only)." }

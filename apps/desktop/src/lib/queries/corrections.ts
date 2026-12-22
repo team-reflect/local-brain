@@ -5,11 +5,13 @@ import {
   listEvidenceFromDocument,
   listMemoriesForRecord,
   removeEvidenceRef,
+  unlinkAffiliation,
   unlinkMemoryFromRecord,
   unlinkRecords,
   type LinkedRecord,
   type LinkRef,
 } from '@local-brain/core'
+import { errorMessage } from '../utils'
 import { invalidateBrainRecordQueries, queryKeys } from './keys'
 
 /**
@@ -43,7 +45,11 @@ export function useEvidenceFromDocument(documentId: string) {
 export function useUnlinkRecord() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (vars: { a: LinkRef; b: LinkRef }) => unlinkRecords(vars.a, vars.b),
+    /** `affiliationId` limits a person's organization unlink to that one role. */
+    mutationFn: ({ a, b, affiliationId }: { a: LinkRef; b: LinkRef; affiliationId?: string }) =>
+      a.kind === 'person' && affiliationId !== undefined
+        ? unlinkAffiliation(a.id, affiliationId)
+        : unlinkRecords(a, b),
     onSuccess: () => invalidateBrainRecordQueries(queryClient),
   })
 }
@@ -51,13 +57,25 @@ export function useUnlinkRecord() {
 /**
  * A ready-made unlink handler for a detail page: returns a callback that severs
  * the link between the page's record (`source`) and a linked record. Memory
- * links are corrected separately, so memory targets are ignored here.
+ * links are corrected separately, so memory targets are ignored here. The
+ * callback never rejects; it resolves to an error message when the write fails.
  */
-export function useUnlinkFrom(source: LinkRef): (record: LinkedRecord) => void {
+export function useUnlinkFrom(
+  source: LinkRef,
+): (record: LinkedRecord) => Promise<string | null> {
   const unlink = useUnlinkRecord()
-  return (record: LinkedRecord) => {
-    if (record.kind === 'memory') return
-    unlink.mutate({ a: source, b: { kind: record.kind, id: record.id } })
+  return async (record) => {
+    if (record.kind === 'memory') return null
+    try {
+      await unlink.mutateAsync({
+        a: source,
+        b: { kind: record.kind, id: record.id },
+        ...(record.affiliationId !== undefined ? { affiliationId: record.affiliationId } : {}),
+      })
+      return null
+    } catch (error) {
+      return errorMessage(error)
+    }
   }
 }
 

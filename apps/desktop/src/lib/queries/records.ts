@@ -97,6 +97,8 @@ export function useUpsertSelfProfile() {
         queryClient.invalidateQueries({ queryKey: queryKeys.people() }),
         queryClient.invalidateQueries({ queryKey: queryKeys.person(personId) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.personEmails(personId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.personConnections() }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.introPaths() }),
         queryClient.invalidateQueries({ queryKey: queryKeys.graph() }),
       ])
     },

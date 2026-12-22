@@ -1,6 +1,7 @@
 import type { UIMessage } from 'ai'
 import {
   appendChatMessage,
+  getConversation,
   listMessages,
   replaceChatAssistantMessage,
   type ChatMessage,
@@ -210,6 +211,8 @@ export async function persistAssistantForTurn(
       turn.replacementCurrent = nextSnapshot
       return
     }
+    // The thread can be deleted while its stopped reply is still settling.
+    if ((await getConversation(conversationId, identity))?.archivedAt) return
     await appendChatMessage({ ...snapshot, role: 'assistant' }, identity)
   })
 }

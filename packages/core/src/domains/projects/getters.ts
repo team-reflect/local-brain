@@ -1,6 +1,7 @@
 import { sql, type Selectable } from 'kysely'
 import type { Projects } from '@local-brain/db'
 import { db } from '../../db/client'
+import { julianDaySql } from '../../db/julian-day'
 import { nowIso } from '../../db/time'
 import { isOpenTaskStatus } from '../tasks/lifecycle'
 
@@ -53,6 +54,8 @@ export interface ListProjectSummariesOptions extends ListProjectsOptions {
 const DAY_MS = 86_400_000
 const DEFAULT_RECENT_DAYS = 14
 const MAX_TOP_PEOPLE = 4
+
+const occurredDay = julianDaySql(sql.ref('interactions.occurred_at'))
 
 /** Projects, newest first, optionally filtered by status. */
 export function listProjects(options: ListProjectsOptions = {}): Promise<Project[]> {
@@ -144,11 +147,15 @@ export async function listProjectSummaries(
         'projectInteractions.projectId as projectId',
         'interactions.id as interactionId',
         'interactions.occurredAt as occurredAt',
+        // Stored timestamps may carry offsets, so compare instants, not text.
+        occurredDay.as('occurredDay'),
+        sql<number>`${occurredDay} >= julianday(${recentCutoffIso})`.as(
+          'isRecent',
+        ),
       ])
       .where('projectInteractions.projectId', 'in', projectIds)
       .where('interactions.archivedAt', 'is', null)
-      .where('interactions.occurredAt', 'is not', null)
-      .where('interactions.occurredAt', '<=', asOfIso)
+      .where(sql<boolean>`${occurredDay} <= julianday(${asOfIso})`)
       .execute(),
     db
       .selectFrom('projectPeople')
@@ -185,19 +192,19 @@ export async function listProjectSummaries(
 
   const interactionsByProject = new Map<
     string,
-    { recentIds: Set<string>; maxOccurredAt: string | null }
+    { recentIds: Set<string>; latest: { occurredAt: string; day: number } | null }
   >()
   for (const row of interactionRows) {
     if (!row.occurredAt) continue
     const entry = interactionsByProject.get(row.projectId) ?? {
       recentIds: new Set<string>(),
-      maxOccurredAt: null,
+      latest: null,
     }
-    if (row.occurredAt >= recentCutoffIso && row.occurredAt <= asOfIso) {
+    if (row.isRecent) {
       entry.recentIds.add(row.interactionId)
     }
-    if (entry.maxOccurredAt === null || row.occurredAt > entry.maxOccurredAt) {
-      entry.maxOccurredAt = row.occurredAt
+    if (entry.latest === null || row.occurredDay > entry.latest.day) {
+      entry.latest = { occurredAt: row.occurredAt, day: row.occurredDay }
     }
     interactionsByProject.set(row.projectId, entry)
   }
@@ -234,7 +241,7 @@ export async function listProjectSummaries(
       waitingTaskCount,
       doneTaskCount,
       recentInteractionCount: activity?.recentIds.size ?? 0,
-      lastActivityAt: activity?.maxOccurredAt ?? project.updatedAt,
+      lastActivityAt: activity?.latest?.occurredAt ?? project.updatedAt,
       nextDueTask: pickNextDueTask(projectTasks),
       topPeople: peopleByProject.get(project.id) ?? [],
     }

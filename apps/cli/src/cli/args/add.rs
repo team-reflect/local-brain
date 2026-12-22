@@ -412,8 +412,9 @@ pub struct AddInteractionArgs {
     /// Replace body text and regenerated chunks on a source-backed re-import.
     #[arg(long)]
     pub replace_body: bool,
-    /// Re-digest the body only when it changed on a source-backed re-import (a
-    /// no-op otherwise). Safe to pass on every daily-automation re-import.
+    /// On a source-backed re-import, re-digest the body when it changed and let a
+    /// supplied time or location overwrite the stored one. Safe to pass on every
+    /// daily-automation re-import.
     #[arg(long)]
     pub refresh: bool,
     /// Strip quoted email reply chains before storing and chunking body text.

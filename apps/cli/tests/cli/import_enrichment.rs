@@ -1255,3 +1255,390 @@ fn enrich_organization_normalizes_domain() {
     let shown = run_json(&db, &["--json", "show", "organization", org_id]);
     assert_eq!(shown["domain"], "northwindstudio.co.uk");
 }
+
+fn count(db: &Path, sql: &str) -> i64 {
+    Connection::open(db)
+        .unwrap()
+        .query_row(sql, [], |row| row.get(0))
+        .unwrap()
+}
+
+fn text(db: &Path, sql: &str) -> Option<String> {
+    Connection::open(db)
+        .unwrap()
+        .query_row(sql, [], |row| row.get(0))
+        .unwrap()
+}
+
+/// Run every command while another connection holds the write lock, then release
+/// it well inside the CLI's 5s busy timeout.
+fn run_while_locked(db: &Path, commands: &[&[&str]]) -> Vec<Output> {
+    let writer = Connection::open(db).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let children: Vec<_> = commands
+        .iter()
+        .map(|args| {
+            Command::new(BIN)
+                .arg("--db")
+                .arg(db)
+                .args(*args)
+                .env_remove("BRAIN_DB")
+                .env_remove("BRAIN_ROOT")
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    // Only gives the commands time to reach the lock; a slow start still passes.
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    writer.execute_batch("COMMIT").unwrap();
+    children
+        .into_iter()
+        .map(|child| child.wait_with_output().unwrap())
+        .collect()
+}
+
+#[test]
+fn writes_wait_for_a_brief_concurrent_writer() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    run_json(&db, &["--json", "add", "person", "--full-name", "Nia Oz"]);
+
+    let outputs = run_while_locked(
+        &db,
+        &[
+            &[
+                "add",
+                "person",
+                "--full-name",
+                "Nia Oz",
+                "--headline",
+                "Chemist",
+            ],
+            &["import", "document", "--title", "Note", "--text", "Body."],
+            &["self", "set", "--full-name", "Alex"],
+        ],
+    );
+    for output in outputs {
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    assert_eq!(
+        text(
+            &db,
+            "SELECT headline FROM people WHERE full_name = 'Nia Oz'"
+        )
+        .as_deref(),
+        Some("Chemist")
+    );
+}
+
+#[test]
+fn parallel_imports_of_one_record_do_not_fork_it() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    run_json(&db, &["--json", "status"]);
+    let person: &[&str] = &["add", "person", "--full-name", "Nia Oz"];
+    let organization: &[&str] = &["add", "organization", "--name", "Same Org"];
+    let document: &[&str] = &[
+        "import",
+        "document",
+        "--title",
+        "Doc",
+        "--text",
+        "Doc body.",
+    ];
+    let interaction: &[&str] = &[
+        "import",
+        "interaction",
+        "--title",
+        "Call",
+        "--source",
+        "granola",
+        "--external-id",
+        "m1",
+    ];
+
+    let outputs = run_while_locked(
+        &db,
+        &[
+            person,
+            person,
+            organization,
+            organization,
+            document,
+            document,
+            interaction,
+            interaction,
+        ],
+    );
+    for output in outputs {
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM people WHERE full_name = 'Nia Oz'"
+        ),
+        1
+    );
+    for table in ["organizations", "documents", "interactions"] {
+        assert_eq!(
+            count(&db, &format!("SELECT COUNT(*) FROM {table}")),
+            1,
+            "{table}"
+        );
+    }
+}
+
+#[test]
+fn reimport_survives_a_key_an_older_version_gave_away() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    let import = [
+        "--json",
+        "import",
+        "interaction",
+        "--title",
+        "Kickoff",
+        "--text",
+        "Agenda",
+        "--source",
+        "granola",
+        "--external-id",
+        "m1",
+    ];
+    let id = run_json(&db, &import)["id"].clone();
+    let document = run_json(
+        &db,
+        &[
+            "--json", "import", "document", "--title", "Notes", "--text", "",
+        ],
+    );
+    Connection::open(&db)
+        .unwrap()
+        .execute(
+            "UPDATE external_identities SET entity_type = 'document', entity_id = ?1",
+            [document["id"].as_str().unwrap()],
+        )
+        .unwrap();
+
+    let out = run(&db, &import);
+    assert!(out.status.success());
+    let again: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!((&again["id"], &again["isDuplicate"]), (&id, &true.into()));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--external-kind"));
+}
+
+#[test]
+fn one_external_key_cannot_be_taken_by_another_record_type() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    let key = [
+        "--source",
+        "granola",
+        "--external-kind",
+        "meeting",
+        "--external-id",
+        "m1",
+    ];
+    let import = |kind: &'static str, title: &'static str| {
+        let mut args = vec!["--json", "import", kind, "--title", title, "--text", title];
+        args.extend(key);
+        args
+    };
+    let interaction = run_json(&db, &import("interaction", "Kickoff"));
+    let id = interaction["id"].as_str().unwrap();
+
+    let out = run(&db, &import("document", "Kickoff notes"));
+    assert!(!out.status.success());
+    let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["error"]["kind"], "external_identity_conflict");
+    assert_eq!(error["error"]["existingRecordId"], id);
+    let message = error["error"]["message"].as_str().unwrap();
+    assert!(message.contains(&format!("interaction {id}")), "{message}");
+    assert!(message.contains("--external-kind"), "{message}");
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM documents"), 0);
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM content_chunks"), 1);
+
+    let again = run_json(&db, &import("interaction", "Kickoff"));
+    assert_eq!(again["id"], id, "the live owner keeps its identity");
+    assert_eq!(again["isDuplicate"], true);
+
+    // Once the owner is archived the key is free, whatever type asks for it.
+    run_json(&db, &["--json", "archive", "interaction", id]);
+    let document = run_json(&db, &import("document", "Kickoff notes"));
+    assert_eq!(
+        text(&db, "SELECT entity_id FROM external_identities").as_deref(),
+        document["id"].as_str()
+    );
+}
+
+#[test]
+fn documents_with_the_same_text_stay_separate_records() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    let titled = |title: &'static str| {
+        run_json(
+            &db,
+            &["--json", "add", "document", "--title", title, "--text", ""],
+        )
+    };
+    assert_ne!(
+        titled("Passport renewal")["id"],
+        titled("Boiler manual")["id"]
+    );
+
+    let note = |id: &'static str, body: &'static str| {
+        run_json(
+            &db,
+            &[
+                "--json",
+                "import",
+                "document",
+                "--title",
+                id,
+                "--text",
+                body,
+                "--source",
+                "reflect_notes",
+                "--external-kind",
+                "note",
+                "--external-id",
+                id,
+            ],
+        )
+    };
+    // A note stored by hand is adopted by the first upstream import of it.
+    let by_hand = run_json(
+        &db,
+        &[
+            "--json", "add", "document", "--title", "n1", "--text", "Template",
+        ],
+    );
+    let first = note("n1", "Template");
+    assert_eq!(first["id"], by_hand["id"]);
+    let second = note("n2", "Template");
+    assert_eq!(second["isDuplicate"], false);
+
+    note("n2", "Second day");
+    note("n1", "First day");
+    for (record, body) in [(&first, "First day"), (&second, "Second day")] {
+        let stored = text(
+            &db,
+            &format!(
+                "SELECT body_text FROM documents WHERE id = '{}'",
+                record["id"].as_str().unwrap()
+            ),
+        );
+        assert_eq!(stored.as_deref(), Some(body));
+    }
+}
+
+#[test]
+fn transcript_follows_a_meeting_reimported_after_archive() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    let meeting = || {
+        run_json(
+            &db,
+            &[
+                "--json",
+                "import",
+                "interaction",
+                "--title",
+                "Kickoff",
+                "--source",
+                "granola",
+                "--external-id",
+                "m1",
+            ],
+        )["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let transcript = |interaction: &str, body: &str| {
+        run_json(
+            &db,
+            &[
+                "--json",
+                "import",
+                "transcript",
+                "--interaction",
+                interaction,
+                "--text",
+                body,
+                "--source",
+                "granola",
+                "--external-id",
+                "m1",
+            ],
+        )["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let old = meeting();
+    let old_transcript = transcript(&old, "Old words.");
+    run_json(&db, &["--json", "archive", "interaction", &old]);
+
+    let new = meeting();
+    assert_ne!(new, old);
+    let new_transcript = transcript(&new, "New words.");
+    assert_ne!(new_transcript, old_transcript);
+    assert_eq!(transcript(&new, "Newer words."), new_transcript);
+
+    let stored = |interaction: &str| {
+        text(
+            &db,
+            &format!(
+                "SELECT raw_text FROM interaction_transcripts WHERE interaction_id = '{interaction}'"
+            ),
+        )
+    };
+    assert_eq!(stored(&old).as_deref(), Some("Old words."));
+    assert_eq!(stored(&new).as_deref(), Some("Newer words."));
+}
+
+#[test]
+fn person_search_text_follows_profile_writes() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    let created = run_json(&db, &["--json", "self", "set", "--full-name", "Old Name"]);
+    let id = created["id"].as_str().unwrap();
+    run_json(
+        &db,
+        &["--json", "enrich", "person", id, "--summary", "hiker"],
+    );
+
+    run_json(&db, &["--json", "self", "set", "--full-name", "New Name"]);
+    run_json(
+        &db,
+        &[
+            "--json",
+            "add",
+            "person",
+            "--full-name",
+            "New Name",
+            "--notes",
+            "allergic to nuts",
+        ],
+    );
+    let chunk = text(
+        &db,
+        "SELECT group_concat(text, '|') FROM content_chunks WHERE record_type = 'person'",
+    )
+    .unwrap();
+    assert!(!chunk.contains("Old Name"), "{chunk}");
+    assert!(chunk.contains("New Name"), "{chunk}");
+    assert!(chunk.contains("allergic to nuts"), "{chunk}");
+}

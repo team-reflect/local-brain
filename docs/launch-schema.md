@@ -44,7 +44,11 @@ The clean launch baseline is:
 - `0008_person_relationships.sql` - adds durable `person_relationships` edges
   and updates the `relationship_strengths` view to incorporate active explicit
   self-to-person relationships, exclude cancelled tasks, and ignore future
-  interactions (`LATEST_SCHEMA_VERSION = 8`).
+  interactions.
+- `0009_search_and_affiliation_sync.sql` - refreshes `asset_search` when a
+  linked record is renamed, archived, or restored, repairs rows that already
+  went stale, and limits the `affiliations` -> `people` current-role sync to
+  writes that involve a current affiliation (`LATEST_SCHEMA_VERSION = 9`).
 
 Backwards compatibility with old `brain.sqlite` files is not required before
 launch. Reimport from source instead of carrying old incremental migrations.
@@ -84,8 +88,8 @@ longer profile.
 
 `affiliations` stores person-organization history with title, department, role,
 role family, seniority, started/ended dates, current/primary flags, notes, and
-optional evidence pointer. Current/primary affiliations synchronize the person
-cache.
+optional evidence pointer. The current affiliation synchronizes the person
+cache; writes to historical affiliations leave it alone.
 
 `person_relationships` stores durable person-to-person relationships (for
 example `spouse`, `partner`, `family`, `close_friend`, `cofounder`, `friend`,
@@ -178,7 +182,8 @@ citation handle.
 
 `content_chunks` is a rebuildable projection, but each writer must keep its rows and
 hashes in the same transaction as the durable source change. App domain writes do this
-for documents, interactions, memories, and profile-bearing person/organization updates.
+for documents, interactions, memories, tasks, and profile-bearing person/organization
+updates.
 CLI import/enrichment does it for those records and its additional entity projections,
 including organization profiles, transcripts, AI notes, and extracted facts. A
 schema-supported record type need not have chunks when its current writer has no

@@ -28,6 +28,7 @@ import {
   listRecentInteractions,
   listTasks,
   newId,
+  recomputeAllRelationships,
   recomputeRelationshipIntelligence,
   retrieve,
 } from '@local-brain/core'
@@ -82,6 +83,68 @@ describe('core data layer queries (real SQLite)', () => {
 
       const brief = await getDailyBrief({ now: new Date(AS_OF) })
       expect(brief.recentInteractions.map((item) => item.id)).toEqual([pastRecent, pastOlder])
+    })
+  })
+
+  describe('timestamps with UTC offsets', () => {
+    // At AS_OF (12:00Z) text order gets both of these wrong.
+    const EARLIER_TODAY = '2026-11-30T20:00:00+09:00' // 11:00Z
+    const LATER_TODAY = '2026-11-30T09:00:00-08:00' // 17:00Z
+
+    it('orders past and upcoming interactions by instant', async () => {
+      const add = (occurredAt) => createInteraction({ kind: 'meeting', title: occurredAt, occurredAt })
+      const morning = await add('2026-11-30T10:30:00.000Z')
+      const earlier = await add(EARLIER_TODAY)
+      const later = await add(LATER_TODAY)
+      const evening = await add('2026-11-30T16:00:00.000Z')
+
+      const ids = async (options) => (await listInteractions(options)).map((row) => row.id)
+      expect(await ids({ timeframe: 'past', asOf: AS_OF })).toEqual([earlier, morning])
+      expect(await ids({ timeframe: 'upcoming', asOf: AS_OF })).toEqual([evening, later])
+      expect(await ids({})).toEqual([later, evening, earlier, morning])
+      expect(await ids({ after: '2026-11-30T10:45:00Z', before: AS_OF })).toEqual([earlier])
+    })
+
+    it('derives last seen and project activity by instant', async () => {
+      const personId = await createPerson({ fullName: 'Offset Person' })
+      const otherId = await createPerson({ fullName: 'Morning Person' })
+      const projectId = await createProject({ name: 'Offsets' })
+      for (const occurredAt of [EARLIER_TODAY, '2026-11-30T10:30:00.000Z', LATER_TODAY]) {
+        const interactionId = await createInteraction(
+          { kind: 'meeting', title: occurredAt, occurredAt },
+          occurredAt === EARLIER_TODAY || occurredAt === LATER_TODAY
+            ? [{ personId }]
+            : [{ personId }, { personId: otherId }],
+        )
+        await execute(db.insertInto('projectInteractions').values({ id: newId(), projectId, interactionId }))
+      }
+
+      const stored = async () =>
+        (await db.selectFrom('people').select('lastInteractionAt').where('id', '=', personId).execute())[0]
+          ?.lastInteractionAt
+      await recomputeRelationshipIntelligence(personId, { asOf: AS_OF })
+      expect(await stored()).toBe(EARLIER_TODAY)
+      await recomputeAllRelationships({ asOf: AS_OF })
+      expect(await stored()).toBe(EARLIER_TODAY)
+
+      expect((await getPerson(personId, { asOf: AS_OF }))?.lastSeenAt).toBe(EARLIER_TODAY)
+      expect((await listPeople({ sort: 'recent', asOf: AS_OF })).map((row) => row.id)).toEqual([
+        personId,
+        otherId,
+      ])
+
+      const [project] = await listProjectSummaries({ asOf: AS_OF })
+      expect(project).toMatchObject({ recentInteractionCount: 2, lastActivityAt: EARLIER_TODAY })
+    })
+
+    it('applies the cutoff by instant to a stored last interaction', async () => {
+      const id = await createPerson({ fullName: 'Stored Only' })
+      const store = (lastInteractionAt) =>
+        execute(db.updateTable('people').set({ lastInteractionAt }).where('id', '=', id))
+      await store(LATER_TODAY)
+      expect((await getPerson(id, { asOf: AS_OF }))?.lastSeenAt).toBeNull()
+      await store(EARLIER_TODAY)
+      expect((await getPerson(id, { asOf: AS_OF }))?.lastSeenAt).toBe(EARLIER_TODAY)
     })
   })
 

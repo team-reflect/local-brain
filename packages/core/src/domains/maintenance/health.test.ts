@@ -258,21 +258,28 @@ describe('task staleness and bulk triage helpers', () => {
         NOW,
       ),
     ).toBe(false)
+    const scheduled = (scheduledFor: string) =>
+      isTaskStale(
+        { status: 'open', dueAt: null, scheduledFor, updatedAt: '2026-10-15T00:00:00.000Z' },
+        NOW,
+      )
+    expect(scheduled('2027-03-01')).toBe(false)
+    expect(scheduled('2026-10-20')).toBe(true)
   })
 
   it('bulkArchiveStaleTasks cancels unique task ids and appends triage reason', async () => {
-    const calls = captureDbBridge()
+    const calls = captureDbBridge([{ id: 't1', title: 'Old task', description: null }])
     const affected = await bulkArchiveStaleTasks(['t1', 't2', 't1'], 'Cleared stale backlog')
 
     expect(affected).toBe(1)
-    expect(calls).toHaveLength(1)
-    expect(calls[0]?.command).toBe('db_execute')
-    const sql = String(calls[0]?.args['sql'] ?? '')
-    expect(sql).toContain('update "tasks"')
-    expect(calls[0]?.args['params']).toContain('cancelled')
-    expect(calls[0]?.args['params']).toContain('[Cancelled: Cleared stale backlog]')
-    expect(calls[0]?.args['params']).toContain('t1')
-    expect(calls[0]?.args['params']).toContain('t2')
+    const batches = calls.filter((call) => call.command === 'db_batch')
+    expect(batches).toHaveLength(1)
+    const statements = batches[0]?.args['statements'] as Array<{ sql: string; params: unknown[] }>
+    expect(statements[0]?.sql).toContain('update "tasks"')
+    expect(statements[0]?.params).toContain('cancelled')
+    expect(statements[0]?.params).toContain('[Cancelled: Cleared stale backlog]')
+    expect(statements[0]?.params.filter((param) => param === 't1')).toHaveLength(1)
+    expect(statements[0]?.params).toContain('t2')
   })
 
   it('bulkArchiveStaleTasks is a no-op for an empty list', async () => {

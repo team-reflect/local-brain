@@ -11,7 +11,6 @@ import {
   getBrainHealth,
   getPerson,
   retrieve,
-  setBridge,
   setCalendarSettings,
 } from '../index'
 import {
@@ -19,91 +18,10 @@ import {
   APPLE_CALENDAR_SOURCE_SLUG,
   archiveCompletedCalendarEvents,
 } from '../domains/calendar/archive'
+import { installCalendarSqliteBridge, makeAttendee, makeEvent } from './calendar-archive-harness.mjs'
 import { freshDatabase } from './sqlite-harness.mjs'
 
 const NOW = new Date('2026-11-30T12:00:00.000Z')
-
-function toSqlParam(value) {
-  if (value === null || value === undefined) return null
-  if (typeof value === 'boolean') return value ? 1 : 0
-  if (typeof value === 'object') return JSON.stringify(value)
-  return value
-}
-
-function installCalendarSqliteBridge(sqlite, state) {
-  const activeIdentity = state.identity ?? { databasePath: '/test/brain.sqlite', generation: 1 }
-
-  function checkIdentity(args) {
-    if (
-      args.expectedDatabasePath !== undefined &&
-      (args.expectedDatabasePath !== activeIdentity.databasePath ||
-        args.expectedGeneration !== activeIdentity.generation)
-    ) {
-      throw { kind: 'stale', message: 'The active brain changed while this operation was in flight.' }
-    }
-  }
-
-  setBridge({
-    invoke(command, args) {
-      if (command === 'active_database_identity' || command === 'embed_database_identity') {
-        return Promise.resolve({ ...activeIdentity })
-      }
-      if (command === 'db_query') {
-        checkIdentity(args)
-        return Promise.resolve(sqlite.prepare(args.sql).all(...args.params.map(toSqlParam)))
-      }
-      if (command === 'db_execute') {
-        checkIdentity(args)
-        return Promise.resolve(Number(sqlite.prepare(args.sql).run(...args.params.map(toSqlParam)).changes))
-      }
-      if (command === 'db_batch') {
-        checkIdentity(args)
-        sqlite.exec('BEGIN')
-        try {
-          const affected = args.statements.map((stmt) =>
-            Number(sqlite.prepare(stmt.sql).run(...stmt.params.map(toSqlParam)).changes),
-          )
-          sqlite.exec('COMMIT')
-          return Promise.resolve(affected)
-        } catch (error) {
-          sqlite.exec('ROLLBACK')
-          return Promise.reject(error)
-        }
-      }
-      if (command === 'calendar_authorization_status') return Promise.resolve(state.authStatus ?? 'fullAccess')
-      if (command === 'calendar_list_calendars') return Promise.resolve(state.calendars ?? [])
-      if (command === 'calendar_list_events') return Promise.resolve(state.events ?? [])
-      return Promise.reject(new Error(`unexpected command: ${command}`))
-    },
-  })
-}
-
-function makeAttendee(name, email, overrides = {}) {
-  return { name, email, isCurrentUser: false, isPerson: true, status: 'accepted', ...overrides }
-}
-
-function makeEvent(overrides = {}) {
-  return {
-    id: 'evt-1',
-    calendarId: 'cal-work',
-    calendarTitle: 'alex@picardo.health',
-    calendarSource: 'alex@picardo.health',
-    calendarColor: '#0b8043',
-    title: 'Product Sync',
-    startsAt: Date.parse('2026-11-28T16:00:00.000Z'),
-    endsAt: Date.parse('2026-11-28T17:00:00.000Z'),
-    allDay: false,
-    recurring: false,
-    availability: 'busy',
-    canceled: false,
-    location: null,
-    url: null,
-    notes: null,
-    organizer: null,
-    attendees: [],
-    ...overrides,
-  }
-}
 
 describe('archiveCompletedCalendarEvents (real SQLite)', () => {
   let sqlite
@@ -403,6 +321,32 @@ describe('archiveCompletedCalendarEvents (real SQLite)', () => {
     expect(result).toMatchObject({ status: 'archived', scanned: 1, archived: 1, skippedDuplicate: 0 })
   })
 
+  it('archives a timed meeting that coincides with a date-only event\u2019s UTC midnight', async () => {
+    const mayaId = await createPerson({ fullName: 'Maya Lin', primaryEmail: 'maya@example.com' })
+    const offsiteId = await createInteraction({
+      kind: 'event',
+      title: 'Offsite with Maya',
+      occurredAt: '2026-11-28',
+    })
+    await db
+      .insertInto('interactionParticipants')
+      .values({ id: 'ip-maya', interactionId: offsiteId, personId: mayaId, role: 'attendee' })
+      .execute()
+    bridgeState.events = [
+      makeEvent({
+        title: 'Budget review',
+        startsAt: Date.parse('2026-11-28T00:00:00.000Z'),
+        endsAt: Date.parse('2026-11-28T00:30:00.000Z'),
+        attendees: [makeAttendee('Maya Lin', 'maya@example.com')],
+      }),
+    ]
+
+    expect(await archiveCompletedCalendarEvents({ now: NOW })).toMatchObject({
+      archived: 1,
+      skippedDuplicate: 0,
+    })
+  })
+
   it('does not archive an in-progress all-day event whose EventKit endDate fell back to startsAt', async () => {
     const localMorning = new Date(2026, 10, 30, 8, 0, 0, 0)
     const todayMidnight = new Date(2026, 10, 30, 0, 0, 0, 0).getTime()
@@ -472,5 +416,83 @@ describe('archiveCompletedCalendarEvents (real SQLite)', () => {
     ).rejects.toMatchObject({ kind: 'stale' })
 
     expect(sqlite.prepare('SELECT COUNT(*) AS cnt FROM interactions').get().cnt).toBe(0)
+  })
+
+  describe('copies of one invite on several calendars', () => {
+    const attendees = [makeAttendee('Maya Lin', 'maya@example.com')]
+    const work = makeEvent({ id: 'evt-work', title: 'Board Meeting', attendees })
+    const home = makeEvent({ ...work, id: 'evt-home', calendarId: 'cal-home' })
+    const stored = () =>
+      db.selectFrom('interactions').select(['id', 'title']).where('kind', '=', 'meeting').execute()
+
+    it('does not archive the other calendar\u2019s copy after the selection changes', async () => {
+      bridgeState.events = [work]
+      expect((await archiveCompletedCalendarEvents({ now: NOW })).archived).toBe(1)
+
+      await setCalendarSettings({ enabled: true, selectedCalendarIds: ['cal-home'] })
+      bridgeState.events = [home]
+      const second = await archiveCompletedCalendarEvents({ now: NOW })
+      expect(second).toMatchObject({ archived: 0, skippedDuplicate: 1 })
+      expect(await stored()).toHaveLength(1)
+    })
+
+    it('does not bring back a meeting the user archived', async () => {
+      bridgeState.events = [work]
+      const { archivedIds } = await archiveCompletedCalendarEvents({ now: NOW })
+      sqlite
+        .prepare("UPDATE interactions SET archived_at = '2026-11-29T00:00:00Z' WHERE id = ?")
+        .run(archivedIds[0])
+
+      bridgeState.events = [home]
+      expect((await archiveCompletedCalendarEvents({ now: NOW })).archived).toBe(0)
+    })
+
+    it('still archives distinct meetings: same calendar, another title, or another time', async () => {
+      bridgeState.events = [work]
+      await archiveCompletedCalendarEvents({ now: NOW })
+
+      const hour = 3_600_000
+      bridgeState.events = [
+        makeEvent({ ...work, id: 'evt-same-calendar' }),
+        makeEvent({ ...home, id: 'evt-other-title', title: 'Budget Meeting' }),
+        makeEvent({ ...home, id: 'evt-longer', endsAt: home.endsAt + hour }),
+        makeEvent({ ...home, id: 'evt-later', startsAt: home.startsAt + hour, endsAt: home.endsAt + hour }),
+      ]
+      expect((await archiveCompletedCalendarEvents({ now: NOW })).archived).toBe(4)
+    })
+  })
+
+  it('archives an event whose long notes split at an emoji', async () => {
+    bridgeState.events = [makeEvent({ notes: `${'a'.repeat(985)}${'😀'.repeat(20)}`, location: 'HQ' })]
+    await archiveCompletedCalendarEvents({ now: NOW })
+    const chunks = await db.selectFrom('contentChunks').select('text').execute()
+    expect(chunks.length).toBeGreaterThan(1)
+    // The harness stores a lone surrogate as U+FFFD; the app's IPC rejects the write.
+    expect(JSON.stringify(chunks)).not.toContain('\ufffd')
+  })
+
+  it('archives the remaining events when one fails, then reports the failure', async () => {
+    const attendees = [makeAttendee('Maya Lin', 'maya@example.com')]
+    const hour = 3_600_000
+    const base = makeEvent({ attendees })
+    bridgeState.events = ['First', 'Broken', 'Third'].map((title, index) =>
+      makeEvent({
+        ...base,
+        id: `evt-${title}`,
+        title,
+        startsAt: base.startsAt + index * hour,
+        endsAt: base.endsAt + index * hour,
+      }),
+    )
+    sqlite.exec(`CREATE TRIGGER reject_broken BEFORE INSERT ON interactions
+      WHEN new.title = 'Broken' BEGIN SELECT RAISE(ABORT, 'bad event'); END`)
+
+    const archived = []
+    await expect(
+      archiveCompletedCalendarEvents({ now: NOW, onEventArchived: (id) => archived.push(id) }),
+    ).rejects.toThrow('bad event')
+    expect(archived).toHaveLength(2)
+    const rows = await db.selectFrom('interactions').select('title').orderBy('occurredAt').execute()
+    expect(rows.map((row) => row.title)).toEqual(['First', 'Third'])
   })
 })

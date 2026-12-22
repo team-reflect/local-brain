@@ -5,6 +5,25 @@
 
 use crate::error::CliError;
 
+/// Write a line to stdout. A reader that closed the pipe early (`| head -1`) is not
+/// an error: the command still finishes its work and exits normally.
+pub fn write_stdout_line(line: std::fmt::Arguments<'_>) {
+    use std::io::{ErrorKind, Write};
+    match writeln!(std::io::stdout(), "{line}") {
+        Err(err) if err.kind() != ErrorKind::BrokenPipe => {
+            panic!("failed printing to stdout: {err}")
+        }
+        _ => {}
+    }
+}
+
+/// Shadows std's `println!` across the crate, which panics on a closed pipe.
+macro_rules! println {
+    ($($arg:tt)*) => {
+        $crate::output::write_stdout_line(format_args!($($arg)*))
+    };
+}
+
 /// Print a JSON value to stdout (the data channel). Pretty-printed for humans
 /// and stable for snapshot tests.
 pub fn print_json(value: &serde_json::Value) -> Result<(), CliError> {

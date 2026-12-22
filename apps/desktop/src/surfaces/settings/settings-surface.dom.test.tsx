@@ -260,6 +260,70 @@ describe('SettingsSurface (Plan 08)', () => {
     )
   })
 
+  describe('while enabling semantic search downloads the model', () => {
+    function installDownloadBridge() {
+      let enabled = false
+      let runtime: Record<string, unknown> = { status: 'uninitialized' }
+      let rejectEnsure: (error: unknown) => void = () => {}
+      installFakeBridge({
+        respond: (command, args) => {
+          if (command === 'embed_status') return runtime
+          if (command === 'db_execute') {
+            const [key, valueJson] = args['params'] as unknown[]
+            if (key === 'embeddings.enabled') enabled = JSON.parse(String(valueJson)) as boolean
+            return 1
+          }
+          if (command === 'embed_ensure') {
+            // Like Rust: resolves only after the whole download and load.
+            runtime = { status: 'loading', progress: { downloaded: 100_000_000, total: 330_000_000 } }
+            return new Promise((_resolve, reject) => {
+              rejectEnsure = reject
+            })
+          }
+          return undefined
+        },
+        query: (sql, params) => {
+          if (params[0] === 'embeddings.enabled') return [{ valueJson: JSON.stringify(enabled) }]
+          return /count/i.test(sql) ? [{ count: 0 }] : []
+        },
+      })
+      return {
+        enabled: () => enabled,
+        fail: () => {
+          runtime = { status: 'uninitialized' }
+          rejectEnsure({ kind: 'io', message: 'no app data dir' })
+        },
+      }
+    }
+
+    it('shows progress and can be disabled before the download finishes', async () => {
+      const bridge = installDownloadBridge()
+      renderWithProviders(<SettingsSurface section="search" />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Enable semantic search' }))
+
+      expect(await screen.findByRole('progressbar', { name: 'Semantic search model download' })).toBeDefined()
+      expect(await screen.findByText('100 MB of 330 MB', undefined, { timeout: 3_000 })).toBeDefined()
+      expect((screen.getByRole('button', { name: 'Update index' }) as HTMLButtonElement).disabled).toBe(true)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Disable' }))
+      expect(await screen.findByRole('button', { name: 'Enable semantic search' })).toBeDefined()
+      expect(bridge.enabled()).toBe(false)
+    })
+
+    it('surfaces a rejected download', async () => {
+      const bridge = installDownloadBridge()
+      renderWithProviders(<SettingsSurface section="search" />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Enable semantic search' }))
+      await screen.findByRole('progressbar', { name: 'Semantic search model download' })
+
+      bridge.fail()
+      expect((await screen.findByRole('alert')).textContent).toBe('no app data dir')
+      await waitFor(() =>
+        expect(screen.queryByRole('progressbar', { name: 'Semantic search model download' })).toBeNull(),
+      )
+    })
+  })
+
   it('shows orphaned vectors as semantic index maintenance', async () => {
     installFakeBridge({
       respond: (command) => {

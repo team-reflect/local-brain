@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import {
   archiveConversation,
+  getConversation,
   listConversations,
   listMessages,
   updateConversationTitle,
@@ -18,6 +19,15 @@ export function useConversations() {
   return useQuery({
     queryKey: queryKeys.chatConversations(),
     queryFn: () => listConversations(),
+  })
+}
+
+/** Read one conversation, archived or not. Keyed under the list so both invalidate together. */
+export function useConversation(id: string | undefined) {
+  return useQuery({
+    queryKey: [...queryKeys.chatConversations(), id ?? null],
+    queryFn: async () => (id ? ((await getConversation(id)) ?? null) : null),
+    enabled: id !== undefined,
   })
 }
 

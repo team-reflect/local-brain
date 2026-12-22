@@ -9,7 +9,7 @@ use super::registry::{
 };
 use super::state::{
     create_brain_impl, edit_metadata, forget_brain_impl, list_brain_infos, open_brain_impl,
-    open_root_for_brain, switch_to, BrainState,
+    open_root_for_brain, open_startup_brain, switch_to, BrainState,
 };
 use super::types::{derive_name, require_color, BrainMetadataEdit, DEFAULT_COLOR};
 use crate::db::DbState;
@@ -660,6 +660,68 @@ fn active_info_surfaces_startup_load_error() {
 }
 
 #[test]
+fn startup_reports_a_recovered_registry_instead_of_a_silent_first_run() {
+    if std::env::var_os("BRAIN_ROOT").is_some() {
+        return;
+    }
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("registry.sqlite");
+    std::fs::write(&path, b"this is not a sqlite database at all").unwrap();
+    let outcome = open_resilient(&path);
+    let brains = BrainState::from_parts(
+        outcome.conn,
+        outcome.durable,
+        path,
+        outcome.diagnostic,
+        SkillPaths::disabled(),
+    );
+
+    let db = open_startup_brain(&brains);
+
+    assert!(matches!(
+        brains.active_info(&db),
+        Err(AppError::NoDatabase { ref message }) if message.contains("was corrupt")
+    ));
+
+    // Opening a brain settles it, as it does for a startup load error.
+    let work = dir.path().join("Work");
+    create_brain_impl(&db, &brains, work.to_str().unwrap(), None).unwrap();
+    forget_brain_impl(&db, &brains, work.to_str().unwrap()).unwrap();
+    assert_eq!(brains.active_info(&db).unwrap(), None);
+}
+
+#[test]
+fn startup_without_a_remembered_brain_is_a_plain_first_run() {
+    if std::env::var_os("BRAIN_ROOT").is_some() {
+        return;
+    }
+    let brains = memory_state();
+    let db = open_startup_brain(&brains);
+    assert_eq!(brains.active_info(&db).unwrap(), None);
+}
+
+#[test]
+fn startup_does_not_replace_a_remembered_brain_whose_database_vanished() {
+    if std::env::var_os("BRAIN_ROOT").is_some() {
+        return;
+    }
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("Work");
+    let (paths, _) = brain_schema::open_brain_root(&root).unwrap();
+    let brains = memory_state();
+    brains.register_active(&paths.root_path, None).unwrap();
+    std::fs::remove_file(&paths.database_path).unwrap();
+
+    let db = open_startup_brain(&brains);
+
+    assert!(matches!(
+        brains.active_info(&db),
+        Err(AppError::NoDatabase { ref message }) if message.contains("database is missing")
+    ));
+    assert!(!paths.database_path.exists());
+}
+
+#[test]
 fn switch_does_not_swap_live_db_when_registry_persist_fails() {
     let dir = tempdir().unwrap();
 
@@ -1022,6 +1084,60 @@ fn open_brain_opens_a_real_brain() {
     let info = open_brain_impl(&db, &brains, &target.display().to_string()).unwrap();
     assert!(info.is_active);
     assert_eq!(db.active_root_path().unwrap(), canonical);
+}
+
+#[test]
+fn open_brain_refuses_a_missing_folder_without_creating_it() {
+    let dir = tempdir().unwrap();
+    let old = dir.path().join("Old");
+    let (db, _) = live_db(&old);
+    let brains = memory_state();
+    let work = dir.path().join("Work");
+    let (paths, _) = brain_schema::open_brain_root(&work).unwrap();
+    brains.register_active(&paths.root_path, None).unwrap();
+    std::fs::rename(&work, dir.path().join("Moved")).unwrap();
+
+    for missing in [&paths.root_path, &dir.path().join("Typo/Nested")] {
+        let result = open_brain_impl(&db, &brains, missing.to_str().unwrap());
+        assert!(
+            matches!(result, Err(AppError::NotFound { .. })),
+            "{result:?}"
+        );
+        assert!(!missing.exists());
+    }
+    assert!(!dir.path().join("Typo").exists());
+    assert_eq!(db.active_root_path().unwrap(), old.canonicalize().unwrap());
+}
+
+#[test]
+fn open_brain_refuses_a_known_brain_whose_database_vanished() {
+    let dir = tempdir().unwrap();
+    let (db, _) = live_db(&dir.path().join("Old"));
+    let brains = memory_state();
+    let (paths, _) = brain_schema::open_brain_root(&dir.path().join("Work")).unwrap();
+    brains.register_active(&paths.root_path, None).unwrap();
+    std::fs::remove_file(&paths.database_path).unwrap();
+
+    let result = open_brain_impl(&db, &brains, paths.root_path.to_str().unwrap());
+
+    assert!(
+        matches!(result, Err(AppError::NotFound { .. })),
+        "{result:?}"
+    );
+    assert!(!paths.database_path.exists());
+}
+
+#[test]
+fn open_brain_starts_a_new_brain_in_an_empty_folder() {
+    let dir = tempdir().unwrap();
+    let (db, _) = live_db(&dir.path().join("Old"));
+    let empty = dir.path().join("Fresh");
+    std::fs::create_dir(&empty).unwrap();
+
+    let info = open_brain_impl(&db, &memory_state(), empty.to_str().unwrap()).unwrap();
+
+    assert!(info.is_active);
+    assert!(empty.join("brain.sqlite").is_file());
 }
 
 #[test]

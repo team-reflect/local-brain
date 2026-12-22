@@ -68,22 +68,26 @@ export async function createConversation(
   return id
 }
 
-/** Update an active conversation title, optionally pinned to a captured brain. */
+/**
+ * Update an active conversation title, optionally pinned to a captured brain.
+ * With `expectedTitle`, write only while that exact title is still stored, so a
+ * generated title cannot overwrite a rename.
+ */
 export function updateConversationTitle(
   id: string,
   title: string,
   expectedIdentity?: DatabaseIdentity,
+  expectedTitle?: string,
 ): Promise<number> {
   const normalized = squish(title)
   if (!normalized) return Promise.resolve(0)
-  return execute(
-    db
-      .updateTable('chatConversations')
-      .set({ title: normalized })
-      .where('id', '=', id)
-      .where('archivedAt', 'is', null),
-    expectedIdentity,
-  )
+  let update = db
+    .updateTable('chatConversations')
+    .set({ title: normalized })
+    .where('id', '=', id)
+    .where('archivedAt', 'is', null)
+  if (expectedTitle !== undefined) update = update.where('title', '=', expectedTitle)
+  return execute(update, expectedIdentity)
 }
 
 /**

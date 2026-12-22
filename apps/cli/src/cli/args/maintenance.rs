@@ -45,7 +45,7 @@ pub struct MaintenanceStaleTasksArgs {
     /// Minimum days since last update.
     #[arg(long, default_value_t = 30)]
     pub older_than_days: u32,
-    /// Include tasks that have a due date set.
+    /// Include tasks that have a due date or are scheduled ahead.
     #[arg(long)]
     pub include_with_due: bool,
     /// Restrict to tasks belonging to this project ID or name.

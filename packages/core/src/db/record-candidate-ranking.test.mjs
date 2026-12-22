@@ -5,6 +5,7 @@ import {
   createDocument,
   createInteraction,
   createPerson,
+  createTask,
   db,
   newId,
   searchRecordCandidates,
@@ -303,5 +304,64 @@ describe('record candidate ranking (real SQLite)', () => {
       expect(candidate?.evidence[0]?.snippet).toContain(item.value)
       expect(candidate?.evidence[0]?.snippet.length).toBeLessThanOrEqual(322)
     }
+  })
+
+  it('finds and ranks an accented name for an unaccented query', async () => {
+    const joseId = await createPerson({ fullName: 'José García', headline: 'Owns the budget' })
+    for (let index = 0; index < 14; index += 1) {
+      await createInteraction({
+        kind: 'meeting',
+        title: `Budget review ${index}`,
+        occurredAt: `2026-06-${String(index + 1).padStart(2, '0')}T09:00:00Z`,
+      })
+    }
+
+    for (const query of ['jose budget', 'josé budget', 'JOSÉ budget']) {
+      const { candidates } = await searchRecordCandidates(query, { mode: 'lexical' })
+      expect(candidates[0]?.recordId).toBe(joseId)
+    }
+    const exact = await searchRecordCandidates('jose garcia', { mode: 'lexical' })
+    expect(exact.candidates[0]?.matchReasons).toContain('exact_title')
+  })
+
+  it('matches a local-day window by instant for timestamps and by day for dates', async () => {
+    const evening = await createInteraction({
+      kind: 'call',
+      title: 'Evening call',
+      occurredAt: '2026-12-22T02:00:00Z',
+    })
+    await createInteraction({
+      kind: 'call',
+      title: 'Previous evening call',
+      occurredAt: '2026-12-21T02:00:00Z',
+    })
+    const offset = await createInteraction({
+      kind: 'call',
+      title: 'Early call',
+      occurredAt: '2026-12-21T05:00:00-08:00',
+    })
+    const dateOnly = await createInteraction({
+      kind: 'call',
+      title: 'Undated-time call',
+      occurredAt: '2026-12-21',
+    })
+    const dueThatDay = await createTask({ title: 'File report', dueAt: '2026-12-21T00:00:00Z' })
+    await createTask({ title: 'File next report', dueAt: '2026-12-22' })
+
+    // 21 December in Los Angeles.
+    const window = {
+      after: '2026-12-21T08:00:00.000Z',
+      afterDay: '2026-12-21',
+      before: '2026-12-22T07:59:59.999Z',
+      beforeDay: '2026-12-21',
+    }
+    const { candidates } = await searchRecordCandidates('', {
+      ...window,
+      recordTypes: ['interaction', 'task'],
+      sort: 'recency',
+    })
+    expect(candidates.map((candidate) => candidate.recordId).sort()).toEqual(
+      [evening, offset, dateOnly, dueThatDay].sort(),
+    )
   })
 })

@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use brain_schema::sha256_hex;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 use crate::model::{LocalEmbedder, TextEmbedder};
@@ -199,7 +199,9 @@ pub fn embed_pending_chunks_with_progress<E: TextEmbedder>(
             });
         }
 
-        let tx = conn.transaction()?;
+        // Reads each chunk's hash before writing: a deferred transaction would
+        // fail at once, ignoring the busy timeout, if another process is writing.
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let applied = apply_chunks_lenient(&tx, &payload)?;
         tx.commit()?;
         embedded += applied;
@@ -432,5 +434,48 @@ mod tests {
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
         assert_eq!(embedded_ids, vec!["c3".to_string()]);
+    }
+
+    /// Another process starts writing while inference runs and finishes shortly
+    /// after the backfill tries to store the vectors.
+    struct WriterDuringInference {
+        inner: CountingFakeEmbedder,
+        path: PathBuf,
+        writer: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl TextEmbedder for WriterDuringInference {
+        fn embed_document(&mut self, text: &str) -> Result<Vec<f32>, EmbedError> {
+            let other = Connection::open(&self.path).unwrap();
+            other.execute_batch("BEGIN IMMEDIATE").unwrap();
+            self.writer = Some(std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                other.execute_batch("COMMIT").unwrap();
+            }));
+            self.inner.embed_document(text)
+        }
+
+        fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, EmbedError> {
+            self.embed_document(text)
+        }
+    }
+
+    #[test]
+    fn backfill_waits_for_a_concurrent_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("brain.sqlite");
+        let mut conn = brain_schema::open_and_migrate(&path).unwrap();
+        insert_chunk(&conn, "c1", "Quarterly planning notes", None);
+        let mut embedder = WriterDuringInference {
+            inner: CountingFakeEmbedder::new(),
+            path,
+            writer: None,
+        };
+
+        let summary =
+            embed_pending_chunks_with_progress(&mut conn, &mut embedder, 8, None, None).unwrap();
+
+        assert_eq!(summary.embedded, 1);
+        embedder.writer.take().unwrap().join().unwrap();
     }
 }

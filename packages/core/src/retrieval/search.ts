@@ -2,11 +2,24 @@ import { sql } from 'kysely'
 import { db } from '../db/client'
 import type { RecordKind } from '../domains/relations/types'
 import { sanitizeSnippet } from '../text/sanitize-snippet'
-import { combineScore, lexicalScore, recencyScore } from './ranking'
+import { foldedNameContains, foldedNameEquals, foldedNameStartsWith } from '../text/accent-fold'
+import {
+  combineScore,
+  entitySearchScore,
+  lexicalScore,
+  NAME_HIT_SCORE,
+  recencyScore,
+} from './ranking'
 import { toLikePattern, toMatchQuery } from './match-query'
 import { parseSearchQuery } from './search-query'
 import { dedupeAndRank } from './search-merge'
-import { shouldSearchTaggedRecords, taggedRecordRows, tagFilterClauses, type TagRecordRow } from './search-tags'
+import {
+  interactionKindClause,
+  shouldSearchTaggedRecords,
+  taggedRecordRows,
+  tagFilterClauses,
+  type TagRecordRow,
+} from './search-tags'
 import type { SearchHit, SearchOptions } from './search-types'
 export type { SearchHit, SearchOptions } from './search-types'
 
@@ -43,6 +56,7 @@ interface FtsRecordRow {
 interface NameRow {
   id: string
   title: string | null
+  alternateName: string | null
   subtitle: string | null
   recordDate: string | null
 }
@@ -64,17 +78,35 @@ const FTS_SOURCES: ReadonlyArray<{
 ]
 
 /**
- * Name/title sources matched by LIKE. All share one shape and only differ in the
- * table plus which columns supply the title and subtitle.
+ * Name/title sources matched by substring. All share one shape and only differ in
+ * the table, which columns supply the title and subtitle, and which other columns
+ * identify the record (`alternateNameColumn` also counts toward its name score).
  */
 const NAME_SOURCES: ReadonlyArray<{
   kind: RecordKind
   table: string
   titleColumn: string
   subtitleColumn: string
+  alternateNameColumn?: string
+  handleColumn?: string
+  dateExpression?: string
 }> = [
-  { kind: 'person', table: 'people', titleColumn: 'full_name', subtitleColumn: 'headline' },
-  { kind: 'organization', table: 'organizations', titleColumn: 'name', subtitleColumn: 'kind' },
+  {
+    kind: 'person',
+    table: 'people',
+    titleColumn: 'full_name',
+    subtitleColumn: 'headline',
+    alternateNameColumn: 'preferred_name',
+    handleColumn: 'primary_email',
+    dateExpression: 'COALESCE(last_interaction_at, updated_at)',
+  },
+  {
+    kind: 'organization',
+    table: 'organizations',
+    titleColumn: 'name',
+    subtitleColumn: 'kind',
+    handleColumn: 'domain',
+  },
   { kind: 'project', table: 'projects', titleColumn: 'name', subtitleColumn: 'status' },
   { kind: 'task', table: 'tasks', titleColumn: 'title', subtitleColumn: 'status' },
 ]
@@ -83,12 +115,6 @@ function wants(kinds: readonly RecordKind[] | undefined, kind: RecordKind): bool
   return !kinds || kinds.includes(kind)
 }
 
-/**
- * Flat score for a name/title (LIKE) hit. Name hits have no bm25 to blend, so
- * the fixed lexical component sits at a mid-rank — above weak full-text matches,
- * below strong ones — and recency still tips the balance between name hits.
- */
-const NAME_HIT_SCORE = 0.6
 const TAG_HIT_SCORE = 0.58
 
 export async function globalSearch(query: string, options: SearchOptions = {}): Promise<SearchHit[]> {
@@ -125,6 +151,7 @@ export async function globalSearch(query: string, options: SearchOptions = {}): 
         JOIN ${table} t ON t.rowid = ${fts}.rowid
         WHERE ${fts} MATCH ${matchQuery} AND t.archived_at IS NULL
           ${tagFilterClauses(source.kind, sql`t.id`, parsed.tagFilters)}
+          ${source.kind === 'interaction' ? interactionKindClause(sql`t.kind`, options.interactionKinds) : sql``}
         ORDER BY bm25(${fts}, ${ftsWeights}) LIMIT ${perKind}
       `
       .execute(db)
@@ -135,17 +162,34 @@ export async function globalSearch(query: string, options: SearchOptions = {}): 
     const table = sql.raw(source.table)
     const titleColumn = sql.raw(source.titleColumn)
     const subtitleColumn = sql.raw(source.subtitleColumn)
+    const alternateName = sql.raw(source.alternateNameColumn ?? 'NULL')
+    const recordDate = sql.raw(source.dateExpression ?? 'updated_at')
+    const nameColumns = [
+      titleColumn,
+      ...(source.alternateNameColumn ? [alternateName] : []),
+    ]
+    const matches = [...nameColumns, ...(source.handleColumn ? [sql.raw(source.handleColumn)] : [])]
+      .flatMap((column) => [
+        sql`${column} LIKE ${likePattern} ESCAPE '\\'`,
+        foldedNameContains(column, parsed.text),
+      ])
+    const exact = nameColumns.map((column) => foldedNameEquals(column, parsed.text))
+    const prefix = nameColumns.map((column) => foldedNameStartsWith(column, parsed.text))
+    // Best matches first, so the LIMIT cannot drop the name being typed. The CLI has no
+    // prefix tier, but its limit is not the palette's six rows per kind.
     return sql<NameRow>`
-        SELECT id AS "id", ${titleColumn} AS "title", ${subtitleColumn} AS "subtitle", updated_at AS "recordDate"
+        SELECT id AS "id", ${titleColumn} AS "title", ${alternateName} AS "alternateName",
+               ${subtitleColumn} AS "subtitle", ${recordDate} AS "recordDate"
         FROM ${table}
         WHERE archived_at IS NULL
-          AND ${titleColumn} LIKE ${likePattern} ESCAPE '\\'
+          AND (${sql.join(matches, sql` OR `)})
           ${tagFilterClauses(source.kind, sql.raw(`${source.table}.id`), parsed.tagFilters)}
-        ORDER BY ${titleColumn} ASC
+        ORDER BY (${sql.join(exact, sql` OR `)}) DESC, (${sql.join(prefix, sql` OR `)}) DESC,
+                 length(${titleColumn}) ASC, ${recordDate} DESC
         LIMIT ${perKind}
       `
       .execute(db)
-      .then((r) => r.rows.map((row) => nameHit(source.kind, row, now)))
+      .then((r) => r.rows.map((row) => nameHit(source.kind, row, parsed.text, now)))
   }
 
   if (match) {
@@ -197,6 +241,7 @@ export async function globalSearch(query: string, options: SearchOptions = {}): 
           tagLike,
           limit: perKind * 7,
           ...(options.kinds ? { kinds: options.kinds } : {}),
+          ...(options.interactionKinds ? { interactionKinds: options.interactionKinds } : {}),
         })
         return rows.map((row) => tagHit(row, now))
       }),
@@ -223,7 +268,7 @@ function ftsHit(kind: RecordKind, row: FtsRecordRow, now: Date): SearchHit {
   }
 }
 
-function nameHit(kind: RecordKind, row: NameRow, now: Date): SearchHit {
+function nameHit(kind: RecordKind, row: NameRow, query: string, now: Date): SearchHit {
   const recency = recencyScore(row.recordDate, now)
   return {
     kind,
@@ -231,7 +276,11 @@ function nameHit(kind: RecordKind, row: NameRow, now: Date): SearchHit {
     title: row.title ?? '(untitled)',
     subtitle: row.subtitle,
     snippet: null,
-    score: combineScore({ lexical: NAME_HIT_SCORE, recency }),
+    // Tasks are titles, not names: like the CLI, they keep the flat score.
+    score:
+      kind === 'task'
+        ? combineScore({ lexical: NAME_HIT_SCORE, recency })
+        : entitySearchScore(query, [row.title, row.alternateName], recency),
   }
 }
 

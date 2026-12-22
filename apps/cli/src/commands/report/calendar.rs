@@ -13,10 +13,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{
-    clip_text, interaction_excerpts_batch, interaction_participants_batch, soon_cutoff,
+    clip_text, event_instant_sql, interaction_excerpts_batch, interaction_participants_batch,
     INTERACTION_EXCERPT_CHARS,
 };
-use crate::commands::{inclusive_upper_bound, to_like_pattern_lower, today};
+use crate::commands::{to_like_pattern_lower, today, utc_timestamp_arg};
 use crate::error::CliError;
 use crate::output::print_json;
 
@@ -113,32 +113,160 @@ fn is_date_only(value: &str) -> bool {
         && value.as_bytes().get(7) == Some(&b'-')
 }
 
+/// `day` (`YYYY-MM-DD`) moved by whole calendar days.
+fn shift_day(conn: &Connection, day: &str, days: i64) -> Result<String, CliError> {
+    Ok(conn.query_row(
+        "SELECT date(?1, ?2)",
+        params![day, format!("{days:+} days")],
+        |row| row.get(0),
+    )?)
+}
+
+/// The local calendar day containing an instant in Unix epoch milliseconds.
+fn local_day_of(conn: &Connection, ms: f64) -> Result<String, CliError> {
+    Ok(conn.query_row(
+        "SELECT date(?1, 'unixepoch', 'localtime')",
+        params![ms / 1000.0],
+        |row| row.get(0),
+    )?)
+}
+
 /// Parse a `YYYY-MM-DD` (in local time) or ISO-8601 date/time bound into Unix
-/// epoch milliseconds using SQLite's `unixepoch(..., 'subsec')`.
+/// epoch milliseconds. A timestamp without an offset is local time. Date-only
+/// upper bounds cover the whole day.
 fn parse_bound_to_epoch_ms(
     conn: &Connection,
+    name: &str,
     value: &str,
     upper_bound: bool,
 ) -> Result<f64, CliError> {
-    let seconds: Option<f64> = if is_date_only(value) {
-        let local_bound = if upper_bound {
-            format!("{value}T23:59:59.999")
+    let utc = utc_timestamp_arg(conn, name, value)?;
+    let local_time = if is_date_only(value) {
+        let day = if upper_bound {
+            shift_day(conn, value, 1)?
         } else {
-            format!("{value}T00:00:00.000")
+            value.to_string()
         };
-        conn.query_row(
-            "SELECT unixepoch(?1, 'utc', 'subsec')",
-            params![&local_bound],
-            |row| row.get(0),
-        )?
+        Some(day)
     } else {
-        conn.query_row("SELECT unixepoch(?1, 'subsec')", params![value], |row| {
-            row.get(0)
-        })?
+        let time = &value[10..];
+        let has_offset = time.ends_with(['Z', 'z']) || time.contains(['+', '-']);
+        (!has_offset).then(|| value.to_string())
     };
-    seconds
-        .map(|s| s * 1000.0)
-        .ok_or_else(|| CliError::Runtime(format!("invalid date or timestamp '{value}'")))
+    let seconds: f64 = match local_time {
+        Some(local) => conn.query_row(
+            "SELECT unixepoch(?1, 'utc', 'subsec')",
+            params![local],
+            |row| row.get(0),
+        )?,
+        None => conn.query_row("SELECT unixepoch(?1, 'subsec')", params![utc], |row| {
+            row.get(0)
+        })?,
+    };
+    let ms = seconds * 1000.0;
+    Ok(if upper_bound && is_date_only(value) {
+        ms - 1.0
+    } else {
+        ms
+    })
+}
+
+/// Resolved calendar window. `after`/`before` are the labels reported back.
+struct CalendarRange {
+    after: String,
+    before: String,
+    start_ms: f64,
+    end_ms: f64,
+}
+
+const DEFAULT_RANGE_DAYS: i64 = 14;
+
+/// Resolve optional calendar bounds: the twin of core's
+/// `resolveCalendarDateRange`, except that long spans are not clamped. A missing
+/// bound is derived from the one given, so the window always contains it.
+fn resolve_calendar_range(
+    conn: &Connection,
+    after: Option<&str>,
+    before: Option<&str>,
+) -> Result<CalendarRange, CliError> {
+    let clean = |raw: Option<&str>| {
+        raw.map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    let (after, before) = match (clean(after), clean(before)) {
+        (Some(after), Some(before)) => (after, before),
+        (Some(after), None) => {
+            let start = parse_bound_to_epoch_ms(conn, "after", &after, false)?;
+            let before = shift_day(conn, &local_day_of(conn, start)?, DEFAULT_RANGE_DAYS)?;
+            (after, before)
+        }
+        (None, before) => {
+            let today = today(conn)?;
+            match before {
+                None => {
+                    let before = shift_day(conn, &today, DEFAULT_RANGE_DAYS)?;
+                    (today, before)
+                }
+                Some(before) => {
+                    let end = parse_bound_to_epoch_ms(conn, "before", &before, true)?;
+                    let end_day = local_day_of(conn, end)?;
+                    let after = if end_day >= today {
+                        today
+                    } else {
+                        shift_day(conn, &end_day, -DEFAULT_RANGE_DAYS)?
+                    };
+                    (after, before)
+                }
+            }
+        }
+    };
+    let start_ms = parse_bound_to_epoch_ms(conn, "after", &after, false)?;
+    let end_ms = parse_bound_to_epoch_ms(conn, "before", &before, true)?;
+    if end_ms < start_ms {
+        return Err(CliError::Runtime(format!(
+            "calendar 'before' ({before}) must be on or after 'after' ({after})"
+        )));
+    }
+    Ok(CalendarRange {
+        after,
+        before,
+        start_ms,
+        end_ms,
+    })
+}
+
+impl CalendarRange {
+    /// Values for `?1`..`?4` of [`stored_event_window_sql`].
+    fn sql_params(&self, conn: &Connection) -> Result<Vec<SqlValue>, CliError> {
+        Ok(vec![
+            SqlValue::from(local_day_of(conn, self.start_ms)?),
+            SqlValue::from(local_day_of(conn, self.end_ms)?),
+            SqlValue::from(format_epoch_ms_iso(self.start_ms)),
+            SqlValue::from(format_epoch_ms_iso(self.end_ms)),
+        ])
+    }
+}
+
+/// SQL predicate for stored events overlapping a [`CalendarRange`], including ones
+/// already in progress. The twin of the window in core's
+/// `readDatabaseCalendarEvents`: dates without a time compare as local days,
+/// timestamps as instants. An event ending exactly at the start is over.
+fn stored_event_window_sql() -> &'static str {
+    "CASE
+       WHEN length(i.occurred_at) = 10 OR julianday(i.occurred_at) IS NULL THEN
+         substr(i.occurred_at, 1, 10) <= ?2
+         AND COALESCE(
+           CASE WHEN length(i.ended_at) = 10 THEN i.ended_at END,
+           substr(i.occurred_at, 1, 10)
+         ) >= ?1
+       ELSE
+         julianday(i.occurred_at) <= julianday(?4)
+         AND (
+           julianday(i.occurred_at) >= julianday(?3)
+           OR (length(i.ended_at) > 10 AND julianday(i.ended_at) > julianday(?3))
+         )
+     END"
 }
 
 /// Format Unix epoch milliseconds as an ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SS.fffZ`).
@@ -220,7 +348,7 @@ fn resolve_attendee_value(
     let normalized_email = attendee
         .email
         .as_deref()
-        .map(|e| e.trim().to_ascii_lowercase())
+        .map(|e| e.trim().to_lowercase())
         .filter(|e| !e.is_empty());
     let resolved = normalized_email
         .as_deref()
@@ -251,23 +379,17 @@ fn live_event_matches_query(
     query_lower: &str,
 ) -> bool {
     let contains =
-        |opt: Option<&str>| opt.is_some_and(|text| text.to_ascii_lowercase().contains(query_lower));
-    if event.title.to_ascii_lowercase().contains(query_lower)
+        |opt: Option<&str>| opt.is_some_and(|text| text.to_lowercase().contains(query_lower));
+    if event.title.to_lowercase().contains(query_lower)
         || contains(event.location.as_deref())
         || contains(event.notes.as_deref())
-        || event
-            .calendar_title
-            .to_ascii_lowercase()
-            .contains(query_lower)
-        || event
-            .calendar_source
-            .to_ascii_lowercase()
-            .contains(query_lower)
+        || event.calendar_title.to_lowercase().contains(query_lower)
+        || event.calendar_source.to_lowercase().contains(query_lower)
     {
         return true;
     }
     if let Some(org) = &event.organizer {
-        if org.name.to_ascii_lowercase().contains(query_lower) || contains(org.email.as_deref()) {
+        if org.name.to_lowercase().contains(query_lower) || contains(org.email.as_deref()) {
             return true;
         }
     }
@@ -296,7 +418,7 @@ fn format_live_calendar_events(
             .organizer
             .as_ref()
             .and_then(|o| o.email.as_deref())
-            .map(|e| e.trim().to_ascii_lowercase())
+            .map(|e| e.trim().to_lowercase())
             .filter(|e| !e.is_empty())
         {
             unique_emails.insert(email);
@@ -305,7 +427,7 @@ fn format_live_calendar_events(
             if let Some(email) = attendee
                 .email
                 .as_deref()
-                .map(|e| e.trim().to_ascii_lowercase())
+                .map(|e| e.trim().to_lowercase())
                 .filter(|e| !e.is_empty())
             {
                 unique_emails.insert(email);
@@ -316,7 +438,7 @@ fn format_live_calendar_events(
     let query_lower = query
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_ascii_lowercase);
+        .map(str::to_lowercase);
 
     let mut formatted = Vec::new();
     for event in active_events {
@@ -324,7 +446,7 @@ fn format_live_calendar_events(
             .organizer
             .as_ref()
             .and_then(|o| o.email.as_deref())
-            .map(|e| e.trim().to_ascii_lowercase())
+            .map(|e| e.trim().to_lowercase())
             .filter(|e| !e.is_empty());
 
         let mut participants: Vec<Value> = Vec::new();
@@ -335,7 +457,7 @@ fn format_live_calendar_events(
             let attendee_email = attendee
                 .email
                 .as_deref()
-                .map(|e| e.trim().to_ascii_lowercase())
+                .map(|e| e.trim().to_lowercase())
                 .filter(|e| !e.is_empty());
             let is_org = match (&event.organizer, &organizer_email, &attendee_email) {
                 (Some(_), Some(oe), Some(ae)) if oe == ae => true,
@@ -371,8 +493,20 @@ fn format_live_calendar_events(
         }
 
         let kind = if has_other_person { "meeting" } else { "event" };
-        let occurred_at = format_epoch_ms_iso(event.starts_at);
-        let ended_at = format_epoch_ms_iso(event.ends_at);
+        // An all-day event runs from local midnight, which as a UTC instant can fall
+        // on another date. Report local dates, as stored all-day events do.
+        let (occurred_at, ended_at) = if event.all_day {
+            let last_ms = (event.ends_at - 1.0).max(event.starts_at);
+            (
+                local_day_of(conn, event.starts_at)?,
+                local_day_of(conn, last_ms)?,
+            )
+        } else {
+            (
+                format_epoch_ms_iso(event.starts_at),
+                format_epoch_ms_iso(event.ends_at),
+            )
+        };
 
         if compact_upcoming {
             formatted.push(json!({
@@ -450,17 +584,17 @@ fn resolve_live_calendar_ids(settings: &CalendarSettings) -> Result<Vec<String>,
 fn fetch_live_events(
     conn: &Connection,
     settings: &CalendarSettings,
-    after: &str,
-    before: &str,
+    range: &CalendarRange,
     query: Option<&str>,
     limit: usize,
     compact_upcoming: bool,
 ) -> Result<Vec<Value>, CliError> {
-    let start_ms = parse_bound_to_epoch_ms(conn, after, false)?;
-    let end_ms = parse_bound_to_epoch_ms(conn, before, true)?;
     let calendar_ids = resolve_live_calendar_ids(settings)?;
-    let raw_events = brain_calendar::list_events(start_ms, end_ms, &calendar_ids)
-        .map_err(|err| CliError::Runtime(format!("failed to query EventKit events: {err}")))?;
+    let mut raw_events =
+        brain_calendar::list_events(range.start_ms, range.end_ms, &calendar_ids)
+            .map_err(|err| CliError::Runtime(format!("failed to query EventKit events: {err}")))?;
+    // EventKit also returns events that end exactly at the start of the window.
+    raw_events.retain(|event| event.ends_at > range.start_ms || event.starts_at >= range.start_ms);
     format_live_calendar_events(conn, &raw_events, query, limit, compact_upcoming)
 }
 
@@ -603,38 +737,16 @@ fn dedupe_calendar_events(candidates: Vec<(Value, String)>, limit: usize) -> Vec
 
 /// Upcoming events/meetings over the next 14 days for `brain today` /
 /// `brain report daily`, preferring live EventKit when enabled and authorized.
-fn local_today(conn: &Connection) -> Result<String, CliError> {
-    Ok(conn.query_row("SELECT date('now', 'localtime')", [], |row| row.get(0))?)
-}
-
-fn local_soon_cutoff(conn: &Connection, days: i64) -> Result<String, CliError> {
-    let modifier = format!("+{days} days");
-    Ok(conn.query_row(
-        "SELECT date('now', 'localtime', ?1)",
-        params![modifier],
-        |row| row.get(0),
-    )?)
-}
-
 pub(super) fn upcoming_events(
     conn: &Connection,
     limit: i64,
 ) -> Result<(Vec<Value>, &'static str), CliError> {
     let settings = read_calendar_settings(conn);
+    let range = resolve_calendar_range(conn, None, None)?;
     if settings.enabled
         && brain_calendar::authorization_status() == CalendarAuthorizationStatus::FullAccess
     {
-        let after = local_today(conn)?;
-        let before = local_soon_cutoff(conn, 14)?;
-        match fetch_live_events(
-            conn,
-            &settings,
-            &after,
-            &before,
-            None,
-            limit.max(0) as usize,
-            true,
-        ) {
+        match fetch_live_events(conn, &settings, &range, None, limit.max(0) as usize, true) {
             Ok(events) => return Ok((events, "eventkit")),
             Err(err) => {
                 eprintln!(
@@ -657,7 +769,7 @@ pub(super) fn upcoming_events(
     }
 
     let fetch_limit = limit.max(0).saturating_mul(3);
-    let mut stmt = conn.prepare(
+    let sql = format!(
         "SELECT i.id,
                 i.kind,
                 i.title,
@@ -673,13 +785,17 @@ pub(super) fn upcoming_events(
          WHERE i.archived_at IS NULL
            AND i.kind IN ('event', 'meeting')
            AND i.occurred_at IS NOT NULL
-           AND i.occurred_at >= date('now')
-           AND i.occurred_at <= date('now', '+14 days') || 'T23:59:59.999Z'
-         ORDER BY i.occurred_at ASC, i.id ASC
-         LIMIT ?1",
-    )?;
+           AND {}
+         ORDER BY {} ASC, i.id ASC
+         LIMIT ?5",
+        stored_event_window_sql(),
+        event_instant_sql("i.occurred_at")
+    );
+    let mut query_params = range.sql_params(conn)?;
+    query_params.push(SqlValue::from(fetch_limit));
+    let mut stmt = conn.prepare(&sql)?;
     let rows = stmt
-        .query_map(params![fetch_limit], |row| {
+        .query_map(params_from_iter(query_params), |row| {
             Ok(UpcomingRow {
                 id: row.get(0)?,
                 kind: row.get(1)?,
@@ -869,6 +985,7 @@ pub fn list_calendars(conn: &Connection, json_output: bool) -> Result<(), CliErr
 pub fn calendar_value(conn: &Connection, args: CalendarArgs<'_>) -> Result<Value, CliError> {
     let limit = if args.limit == 0 { 30 } else { args.limit };
     let query = args.query.map(str::trim).filter(|s| !s.is_empty());
+    let range = resolve_calendar_range(conn, args.after, args.before)?;
 
     let settings = read_calendar_settings(conn);
     let auth_status = brain_calendar::authorization_status();
@@ -888,31 +1005,12 @@ pub fn calendar_value(conn: &Connection, args: CalendarArgs<'_>) -> Result<Value
         }
     };
 
-    let explicit_after = args.after.map(str::trim).filter(|s| !s.is_empty());
-    let explicit_before = args.before.map(str::trim).filter(|s| !s.is_empty());
-
     if use_live {
-        let live_after = match explicit_after {
-            Some(v) => v.to_string(),
-            None => local_today(conn)?,
-        };
-        let live_before = match explicit_before {
-            Some(v) => v.to_string(),
-            None => local_soon_cutoff(conn, 14)?,
-        };
-        match fetch_live_events(
-            conn,
-            &settings,
-            &live_after,
-            &live_before,
-            query,
-            limit,
-            false,
-        ) {
+        match fetch_live_events(conn, &settings, &range, query, limit, false) {
             Ok(events) => {
                 return Ok(json!({
-                    "after": live_after,
-                    "before": live_before,
+                    "after": range.after,
+                    "before": range.before,
                     "query": query,
                     "calendarSource": "eventkit",
                     "count": events.len(),
@@ -927,16 +1025,6 @@ pub fn calendar_value(conn: &Connection, args: CalendarArgs<'_>) -> Result<Value
             }
         }
     }
-
-    let after = match explicit_after {
-        Some(v) => v.to_string(),
-        None => today(conn)?,
-    };
-    let before = match explicit_before {
-        Some(v) => v.to_string(),
-        None => soon_cutoff(conn, 14)?,
-    };
-    let before_bound = inclusive_upper_bound(&before);
 
     struct CalRow {
         id: String,
@@ -967,7 +1055,7 @@ pub fn calendar_value(conn: &Connection, args: CalendarArgs<'_>) -> Result<Value
         updated_at: String,
     }
 
-    let mut sql = String::from(
+    let mut sql = format!(
         "SELECT i.id,
                 i.kind,
                 i.title,
@@ -1001,10 +1089,10 @@ pub fn calendar_value(conn: &Connection, args: CalendarArgs<'_>) -> Result<Value
          WHERE i.archived_at IS NULL
            AND i.kind IN ('event', 'meeting')
            AND i.occurred_at IS NOT NULL
-           AND i.occurred_at >= ?
-           AND i.occurred_at <= ?",
+           AND {}",
+        stored_event_window_sql()
     );
-    let mut query_params = vec![SqlValue::from(after.clone()), SqlValue::from(before_bound)];
+    let mut query_params = range.sql_params(conn)?;
     if let Some(like) = query.and_then(to_like_pattern_lower) {
         sql.push_str(
             " AND (
@@ -1032,7 +1120,10 @@ pub fn calendar_value(conn: &Connection, args: CalendarArgs<'_>) -> Result<Value
         }
     }
     let fetch_limit = limit.saturating_mul(3).max(limit);
-    sql.push_str(" ORDER BY i.occurred_at ASC, i.id ASC LIMIT ?");
+    sql.push_str(&format!(
+        " ORDER BY {} ASC, i.id ASC LIMIT ?",
+        event_instant_sql("i.occurred_at")
+    ));
     query_params.push(SqlValue::from(fetch_limit as i64));
 
     let mut stmt = conn.prepare(&sql)?;
@@ -1141,8 +1232,8 @@ pub fn calendar_value(conn: &Connection, args: CalendarArgs<'_>) -> Result<Value
 
     let events = dedupe_calendar_events(candidates, limit);
     Ok(json!({
-        "after": after,
-        "before": before,
+        "after": range.after,
+        "before": range.before,
         "query": query,
         "calendarSource": "database",
         "count": events.len(),
@@ -1226,11 +1317,12 @@ mod tests {
         )
         .unwrap();
 
+        // Date bounds are local days, so allow for any offset from the UTC times.
         let cal = calendar_value(
             &conn,
             CalendarArgs {
-                after: Some(&when_day),
-                before: Some(&when_day),
+                after: Some(&shift_day(&conn, &when_day, -1).unwrap()),
+                before: Some(&shift_day(&conn, &when_day, 1).unwrap()),
                 limit: 10,
                 query: None,
                 source: CalendarSource::Auto,
@@ -1288,12 +1380,161 @@ mod tests {
         let conn = brain_schema::open_in_memory().unwrap();
         assert_eq!(format_epoch_ms_iso(0.0), "1970-01-01T00:00:00.000Z");
         // Leap day 2024-02-29T12:34:56.789Z
-        let ms = parse_bound_to_epoch_ms(&conn, "2024-02-29T12:34:56.789Z", false).unwrap();
+        let ms =
+            parse_bound_to_epoch_ms(&conn, "after", "2024-02-29T12:34:56.789Z", false).unwrap();
         assert_eq!(format_epoch_ms_iso(ms), "2024-02-29T12:34:56.789Z");
 
-        let day_start = parse_bound_to_epoch_ms(&conn, "2026-12-01", false).unwrap();
-        let day_end = parse_bound_to_epoch_ms(&conn, "2026-12-01", true).unwrap();
+        let day_start = parse_bound_to_epoch_ms(&conn, "after", "2026-12-01", false).unwrap();
+        let day_end = parse_bound_to_epoch_ms(&conn, "after", "2026-12-01", true).unwrap();
         assert_eq!((day_end - day_start).round() as i64, 86_399_999);
+    }
+
+    fn shifted_today(conn: &Connection, days: i64) -> String {
+        shift_day(conn, &today(conn).unwrap(), days).unwrap()
+    }
+
+    #[test]
+    fn calendar_range_is_anchored_to_the_given_bound() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        let labels = |after: Option<&str>, before: Option<&str>| {
+            let range = resolve_calendar_range(&conn, after, before).unwrap();
+            (range.after, range.before)
+        };
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let day = |days| shifted_today(&conn, days);
+
+        assert_eq!(labels(None, None), (day(0), day(14)));
+        assert_eq!(
+            labels(Some("2027-02-01"), None),
+            pair("2027-02-01", "2027-02-15")
+        );
+        assert_eq!(
+            labels(None, Some("2020-11-30")),
+            pair("2020-11-16", "2020-11-30")
+        );
+        assert_eq!(labels(None, Some(&day(40))), (day(0), day(40)));
+        assert_eq!(labels(Some(" "), Some(&day(0))), (day(0), day(0)));
+
+        for (after, before) in [
+            (Some("2026-06-02"), Some("2026-06-01")),
+            (Some("next tuesday"), None),
+            (None, Some("2026-02-30")),
+        ] {
+            assert!(resolve_calendar_range(&conn, after, before).is_err());
+        }
+    }
+
+    #[test]
+    fn timestamp_bound_without_an_offset_is_local_time() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        let ms = |value| parse_bound_to_epoch_ms(&conn, "after", value, false).unwrap();
+        assert_eq!(ms("2026-12-01T00:00:00"), ms("2026-12-01"));
+        assert_eq!(ms("2026-12-01T09:00:00+0900"), ms("2026-12-01T00:00:00Z"));
+    }
+
+    #[test]
+    fn stored_events_overlap_the_window_by_local_day_and_instant() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        // UTC timestamps for the given local times, as an importer would store them.
+        let utc = |local: &str| {
+            format_epoch_ms_iso(parse_bound_to_epoch_ms(&conn, "after", local, false).unwrap())
+        };
+        let add = |id: &str, start: &str, end: Option<&str>| {
+            conn.execute(
+                "INSERT INTO interactions (id, kind, title, occurred_at, ended_at)
+                 VALUES (?1, 'event', ?1, ?2, ?3)",
+                params![id, start, end],
+            )
+            .unwrap();
+        };
+        add("stay", "2026-12-20", Some("2026-12-27"));
+        add("checked-out", "2026-12-15", Some("2026-12-21"));
+        add("all-day", "2026-12-22", None);
+        add("evening", &utc("2026-12-22T23:30:00"), None);
+        add("next-morning", &utc("2026-12-23T00:30:00"), None);
+        add(
+            "overnight",
+            &utc("2026-12-21T22:00:00"),
+            Some(&utc("2026-12-22T06:00:00")),
+        );
+        add(
+            "ends-at-midnight",
+            &utc("2026-12-21T22:00:00"),
+            Some(&utc("2026-12-22T00:00:00")),
+        );
+        add("odd-zone", "2026-12-22T19:00:00 PST", None);
+
+        let value = calendar_value(
+            &conn,
+            CalendarArgs {
+                after: Some("2026-12-22"),
+                before: Some("2026-12-22"),
+                source: CalendarSource::Db,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let ids: Vec<&str> = value["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| event["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["stay", "overnight", "all-day", "odd-zone", "evening"]);
+    }
+
+    #[test]
+    fn upcoming_events_include_a_stay_in_progress() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        conn.execute(
+            "INSERT INTO interactions (id, kind, title, occurred_at, ended_at)
+             VALUES ('stay', 'event', 'Cabin', ?1, ?2)",
+            params![shifted_today(&conn, -2), shifted_today(&conn, 5)],
+        )
+        .unwrap();
+        let (events, source) = upcoming_events(&conn, 10).unwrap();
+        assert_eq!(source, "database");
+        assert_eq!(events.len(), 1);
+    }
+
+    #[test]
+    fn live_all_day_events_report_local_dates_and_queries_fold_case() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        let local = |value, end| parse_bound_to_epoch_ms(&conn, "after", value, end).unwrap();
+        let event = CalendarEvent {
+            id: "holiday".into(),
+            calendar_id: "cal".into(),
+            calendar_title: "Personal".into(),
+            calendar_source: "iCloud".into(),
+            calendar_color: None,
+            title: "\u{c9}lise birthday".into(),
+            starts_at: local("2026-12-25", false),
+            ends_at: local("2026-12-26", true),
+            all_day: true,
+            recurring: false,
+            availability: CalendarAvailability::Free,
+            canceled: false,
+            location: None,
+            url: None,
+            notes: None,
+            organizer: None,
+            attendees: vec![],
+        };
+        for query in [None, Some("\u{e9}lise"), Some("\u{c9}LISE")] {
+            for compact in [true, false] {
+                let formatted = format_live_calendar_events(
+                    &conn,
+                    std::slice::from_ref(&event),
+                    query,
+                    10,
+                    compact,
+                )
+                .unwrap();
+                assert_eq!(formatted.len(), 1, "{query:?}");
+                assert_eq!(formatted[0]["occurredAt"], "2026-12-25");
+                assert_eq!(formatted[0]["endedAt"], "2026-12-26");
+            }
+        }
     }
 
     #[test]
@@ -1318,8 +1559,10 @@ mod tests {
         )
         .unwrap();
 
-        let base_start = parse_bound_to_epoch_ms(&conn, "2026-12-02T15:00:00Z", false).unwrap();
-        let base_end = parse_bound_to_epoch_ms(&conn, "2026-12-02T15:30:00Z", false).unwrap();
+        let base_start =
+            parse_bound_to_epoch_ms(&conn, "after", "2026-12-02T15:00:00Z", false).unwrap();
+        let base_end =
+            parse_bound_to_epoch_ms(&conn, "after", "2026-12-02T15:30:00Z", false).unwrap();
 
         let events = vec![
             CalendarEvent {

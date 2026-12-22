@@ -228,4 +228,16 @@ describe('InteractionDetail structured events', () => {
     expect(screen.getByText('Picardo Office')).toBeDefined()
     expect(screen.getByText('agenda').tagName).toBe('STRONG')
   })
+
+  it('shows when a timestamped interaction occurred in local time', async () => {
+    const occurredAt = new Date(2026, 11, 22, 19, 5).toISOString()
+    installFakeBridge({
+      query: (sql) =>
+        sql.includes('from "interactions"') && sql.includes('where "id" = ?')
+          ? [{ ...interactionRow, occurred_at: occurredAt }]
+          : [],
+    })
+    renderWithProviders(<InteractionDetail id="i1" />)
+    expect(await screen.findByText('2026-12-22 19:05')).toBeDefined()
+  })
 })

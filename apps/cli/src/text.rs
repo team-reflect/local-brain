@@ -20,7 +20,8 @@ pub fn truncate_to_char_boundary(value: &str, max_chars: usize) -> &str {
 }
 
 /// Normalize newlines to `\n`, strip trailing line whitespace, collapse 3+ blank
-/// lines to one, and trim. Mirrors `normalizeText`.
+/// lines to one, and trim. Mirrors `normalizeText`, whose JS `trim()` also strips
+/// a byte order mark that Rust's does not count as whitespace.
 pub fn normalize_text(raw: &str) -> String {
     let unified = raw.replace("\r\n", "\n").replace('\r', "\n");
     let trimmed_lines: Vec<&str> = unified
@@ -42,7 +43,8 @@ pub fn normalize_text(raw: &str) -> String {
             out.push(ch);
         }
     }
-    out.trim().to_string()
+    out.trim_matches(|ch: char| ch.is_whitespace() || ch == '\u{feff}')
+        .to_string()
 }
 
 fn ends_with_wrote_colon(line: &str) -> bool {
@@ -505,6 +507,12 @@ I'll draft them Monday afternoon.";
                 let _ = is_quote_boundary(&lines, i);
             }
         }
+    }
+
+    #[test]
+    fn normalize_text_drops_a_byte_order_mark_like_the_app() {
+        assert_eq!(normalize_text("\u{feff}Hello\n"), "Hello");
+        assert_eq!(normalize_text("a\u{feff}b"), "a\u{feff}b");
     }
 
     #[test]

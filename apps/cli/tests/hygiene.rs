@@ -539,10 +539,12 @@ fn today_filters_future_recent_interactions_includes_upcoming_events_and_calenda
         })
         .unwrap();
     let after_day: String = conn
-        .query_row("SELECT date('now')", [], |r| r.get(0))
+        .query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))
         .unwrap();
     let before_day: String = conn
-        .query_row("SELECT date('now', '+10 days')", [], |r| r.get(0))
+        .query_row("SELECT date('now', 'localtime', '+10 days')", [], |r| {
+            r.get(0)
+        })
         .unwrap();
     drop(conn);
 
@@ -1086,4 +1088,210 @@ fn maintenance_refresh_recency_cli_and_exact_entity_search_floor() {
 
     let rerun = run_json(&root, &["maintenance", "refresh-recency"]);
     assert_eq!(rerun["updatedPeople"], 0);
+}
+
+fn texts(conn: &Connection, sql: &str) -> Vec<String> {
+    let mut stmt = conn.prepare(sql).unwrap();
+    let rows = stmt.query_map([], |row| row.get(0)).unwrap();
+    rows.collect::<Result<_, _>>().unwrap()
+}
+
+#[test]
+fn brief_set_without_a_date_uses_the_local_day() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("brain");
+    // 25 hours apart, so at any moment these two zones are on different days.
+    let dates = ["Pacific/Pago_Pago", "Pacific/Kiritimati"].map(|tz| {
+        let out = Command::new(BIN)
+            .env("TZ", tz)
+            .arg("--brain")
+            .arg(&root)
+            .args(["--json", "brief", "set", "--text", "Evening brief"])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let brief: Value = serde_json::from_slice(&out.stdout).unwrap();
+        brief["date"].as_str().unwrap().to_string()
+    });
+    assert!(dates[0] < dates[1], "{dates:?}");
+}
+
+#[test]
+fn tag_ensure_never_renames_an_unrelated_tag() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("brain");
+    let ensure = |name: &str| run_json(&root, &["tag", "ensure", "--name", name]);
+
+    let travel = ensure("旅行");
+    assert_eq!(travel["slug"], "旅行");
+    assert_ne!(ensure("家族")["id"], travel["id"]);
+    let cpp = ensure("C++");
+    assert_eq!(cpp["slug"], "c");
+    assert_eq!(ensure("C#")["slug"], "c-2");
+    assert_eq!(ensure("🎉")["slug"], "tag");
+    assert_eq!(ensure("❤")["slug"], "tag-2");
+
+    // The same tag spelled another way is still the same tag.
+    let crm = ensure("Friend CRM");
+    assert_eq!(crm["slug"], "friend-crm");
+    assert_eq!(ensure("friend-crm")["id"], crm["id"]);
+
+    // Tags written by older versions: a non-ASCII letter dropped from the slug, and
+    // no slug at all.
+    let conn = Connection::open(root.join("brain.sqlite")).unwrap();
+    conn.execute_batch(
+        "INSERT INTO tags (id, name, slug) VALUES ('old-cafe', 'Café', 'caf'), ('old-ru', 'Семья', '');",
+    )
+    .unwrap();
+    let cafe = ensure("café");
+    assert_eq!(
+        (&cafe["id"], &cafe["slug"]),
+        (&"old-cafe".into(), &"caf".into())
+    );
+    let family = ensure("Семья");
+    assert_eq!(
+        (&family["id"], &family["slug"]),
+        (&"old-ru".into(), &"семья".into())
+    );
+    assert_eq!(
+        texts(
+            &conn,
+            "SELECT name FROM tags WHERE name IN ('旅行', 'C++') ORDER BY name"
+        ),
+        ["C++", "旅行"]
+    );
+}
+
+#[test]
+fn tag_ensure_with_a_slug_renames_or_explains_the_conflict() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("brain");
+    let beta = run_json(&root, &["tag", "ensure", "--name", "Beta"]);
+    let renamed = run_json(
+        &root,
+        &["tag", "ensure", "--name", "Beta testers", "--slug", "beta"],
+    );
+    assert_eq!(renamed["id"], beta["id"]);
+    // A name alone leaves a custom slug in place.
+    assert_eq!(
+        run_json(&root, &["tag", "ensure", "--name", "Beta testers"])["slug"],
+        "beta"
+    );
+
+    run_json(&root, &["tag", "ensure", "--name", "Alpha"]);
+    let out = Command::new(BIN)
+        .arg("--brain")
+        .arg(&root)
+        .args(["tag", "ensure", "--name", "Alpha", "--slug", "beta"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("already belongs to tag 'Beta testers'"));
+}
+
+#[test]
+fn dedupe_notes_moves_citations_and_links_to_the_kept_note() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("brain");
+    run_json(&root, &["doctor"]);
+    let conn = Connection::open(root.join("brain.sqlite")).unwrap();
+    // `old` repeats `new`. `differs` shares only the title, and a memory cites it.
+    conn.execute_batch(
+        "INSERT INTO interactions (id, title) VALUES ('i', 'Sync');
+         INSERT INTO memories (id, claim) VALUES ('m1', 'one'), ('m2', 'two');
+         INSERT INTO ai_notes (id, interaction_id, title, content, updated_at) VALUES
+           ('new', 'i', 'Summary', 'Same text', '2026-01-03'),
+           ('old', 'i', 'Summary', 'Same text', '2026-01-02'),
+           ('differs', 'i', 'Summary', 'Other text', '2026-01-01');
+         INSERT INTO content_chunks (id, record_type, record_id, chunk_index, text) VALUES
+           ('c-new', 'ai_note', 'new', 0, 'Same text'),
+           ('c-old', 'ai_note', 'old', 0, 'Same text'),
+           ('c-differs', 'ai_note', 'differs', 0, 'Other text'),
+           ('c-src', 'interaction', 'i', 0, 'Source');
+         INSERT INTO evidence_refs (id, subject_type, subject_id, chunk_id) VALUES
+           ('e1', 'memory', 'm1', 'c-old'),
+           ('e2', 'ai_note', 'old', 'c-src'),
+           ('e3', 'memory', 'm2', 'c-differs'),
+           ('e4', 'memory', 'm2', 'c-old'),
+           ('e5', 'memory', 'm2', 'c-new');
+         INSERT INTO tags (id, name, slug) VALUES ('tag', 'Tag', 'tag');
+         INSERT INTO taggings (id, tag_id, record_type, record_id)
+           VALUES ('g', 'tag', 'ai_note', 'old');
+         INSERT INTO memory_links (id, memory_id, record_type, record_id)
+           VALUES ('l', 'm1', 'ai_note', 'old');",
+    )
+    .unwrap();
+
+    let args = ["maintenance", "dedupe-notes", "--all-matching-titles"];
+    let mut dry = run_json(&root, &[&args[..], &["--dry-run"]].concat());
+    assert_eq!(texts(&conn, "SELECT id FROM ai_notes").len(), 3);
+    let applied = run_json(&root, &args);
+    dry["dryRun"] = false.into();
+    assert_eq!(dry, applied, "dry run must report what apply does");
+    assert_eq!(applied["notesRemoved"], 1);
+    assert_eq!(applied["notesKeptForCitations"], 1);
+    assert_eq!(applied["evidenceRefsMoved"], 2);
+    assert_eq!(applied["evidenceRefsRemoved"], 1);
+
+    assert_eq!(
+        texts(&conn, "SELECT id FROM ai_notes ORDER BY id"),
+        ["differs", "new"]
+    );
+    assert_eq!(
+        texts(
+            &conn,
+            "SELECT subject_id || ' ' || chunk_id FROM evidence_refs ORDER BY 1"
+        ),
+        ["m1 c-new", "m2 c-differs", "m2 c-new", "new c-src"]
+    );
+    assert_eq!(
+        texts(
+            &conn,
+            "SELECT record_id FROM taggings UNION ALL SELECT record_id FROM memory_links"
+        ),
+        ["new", "new"]
+    );
+}
+
+#[test]
+fn clean_quotes_keeps_a_short_reply_above_a_long_quote() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("brain");
+    run_json(
+        &root,
+        &[
+            "add",
+            "interaction",
+            "--kind",
+            "email",
+            "--title",
+            "Re: Budget",
+            "--text",
+            "Approved: go ahead with the 40k zeppelin budget.\n> one\n> two\n> three\n> four",
+        ],
+    );
+    let cleaned = run_json(&root, &["maintenance", "clean-quotes"]);
+    assert_eq!(cleaned["cleanedChunks"], 0);
+}
+
+#[test]
+fn archiving_an_interaction_moves_participant_recency_back() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("brain");
+    run_json(&root, &["doctor"]);
+    let conn = Connection::open(root.join("brain.sqlite")).unwrap();
+    conn.execute_batch(
+        "INSERT INTO people (id, full_name, last_interaction_at)
+           VALUES ('p', 'Ann Lee', '2026-02-01T00:00:00Z');
+         INSERT INTO interactions (id, title, occurred_at) VALUES
+           ('early', 'One', '2026-01-01T00:00:00Z'), ('late', 'Two', '2026-02-01T00:00:00Z');
+         INSERT INTO interaction_participants (id, interaction_id, person_id) VALUES
+           ('ip1', 'early', 'p'), ('ip2', 'late', 'p');",
+    )
+    .unwrap();
+    run_json(&root, &["archive", "interaction", "late"]);
+    assert_eq!(
+        texts(&conn, "SELECT last_interaction_at FROM people"),
+        ["2026-01-01T00:00:00Z"]
+    );
 }

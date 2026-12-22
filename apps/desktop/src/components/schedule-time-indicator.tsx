@@ -1,5 +1,29 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { localDateString } from '@local-brain/core'
 import { formatClockTime } from './upcoming-schedule-helpers'
+
+/** Call `onTick` on each local minute boundary until the returned cleanup runs. */
+function subscribeToMinutes(onTick: () => void): () => void {
+  let timeoutId: ReturnType<typeof setTimeout>
+  const scheduleNextTick = (): void => {
+    const delayMs = Math.max(1000, 60_000 - (Date.now() % 60_000))
+    timeoutId = setTimeout(() => {
+      onTick()
+      scheduleNextTick()
+    }, delayMs)
+  }
+  scheduleNextTick()
+  return () => clearTimeout(timeoutId)
+}
+
+function currentLocalDate(): string {
+  return localDateString()
+}
+
+/** Today's local `YYYY-MM-DD`; re-renders the caller only when the date changes. */
+export function useToday(): string {
+  return useSyncExternalStore(subscribeToMinutes, currentLocalDate)
+}
 
 /**
  * Live timestamp (ms since epoch) that refreshes on each local minute boundary
@@ -8,21 +32,7 @@ import { formatClockTime } from './upcoming-schedule-helpers'
 export function useCurrentTimeMs(): number {
   const [nowMs, setNowMs] = useState<number>(() => Date.now())
 
-  useEffect(() => {
-    let timeoutId: ReturnType<typeof setTimeout> | undefined
-    const scheduleNextTick = (): void => {
-      const current = Date.now()
-      const delayMs = Math.max(1000, 60_000 - (current % 60_000))
-      timeoutId = setTimeout(() => {
-        setNowMs(Date.now())
-        scheduleNextTick()
-      }, delayMs)
-    }
-    scheduleNextTick()
-    return () => {
-      if (timeoutId !== undefined) clearTimeout(timeoutId)
-    }
-  }, [])
+  useEffect(() => subscribeToMinutes(() => setNowMs(Date.now())), [])
 
   return nowMs
 }

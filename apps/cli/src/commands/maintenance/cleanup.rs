@@ -11,7 +11,9 @@ use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
 use super::db_file_bytes;
-use crate::commands::add::{delete_chunks_by_ids, delete_record_chunks_and_vectors};
+use crate::commands::add::{
+    delete_chunks_by_ids, delete_record_chunks_and_vectors, merge_ai_note_references,
+};
 use crate::commands::{compute_last_interaction_at, now_iso};
 use crate::error::CliError;
 use crate::output::print_json;
@@ -39,15 +41,18 @@ struct NoteRow {
 type NoteGroupKey = (String, String, String, String, String, String, String);
 
 /// Deduplicate `ai_notes` sharing subject/kind/title (and normalized content
-/// unless `--all-matching-titles` is set), keeping the newest row and deleting
-/// dependent chunks, embeddings, vectors, and evidence refs.
+/// unless `--all-matching-titles` is set), keeping the newest row. Citations, tags,
+/// and links move to it; the older rows go with their chunks, embeddings, and
+/// vectors. An older note is left in place when another record cites text the kept
+/// note does not have. `--dry-run` runs the same steps and rolls them back.
 pub fn dedupe_notes(
     conn: &mut Connection,
     json_output: bool,
     args: DedupeNotesArgs,
 ) -> Result<(), CliError> {
+    let tx = conn.transaction()?;
     let rows: Vec<NoteRow> = {
-        let mut stmt = conn.prepare(
+        let mut stmt = tx.prepare(
             "SELECT id, interaction_id, document_id, subject_type, subject_id,
                     kind, title, content, updated_at, created_at
              FROM ai_notes
@@ -72,7 +77,9 @@ pub fn dedupe_notes(
 
     let mut groups: BTreeMap<NoteGroupKey, Vec<NoteRow>> = BTreeMap::new();
     for row in rows {
-        let content_key = if args.all_matching_titles {
+        let title_key = row.title.as_deref().unwrap_or("").trim().to_string();
+        // Untitled notes have no title to match on, so they always compare content.
+        let content_key = if args.all_matching_titles && !title_key.is_empty() {
             String::new()
         } else {
             normalize_text(&row.content)
@@ -83,14 +90,19 @@ pub fn dedupe_notes(
             row.subject_type.clone().unwrap_or_default(),
             row.subject_id.clone().unwrap_or_default(),
             row.kind.clone(),
-            row.title.as_deref().unwrap_or("").trim().to_string(),
+            title_key,
             content_key,
         );
         groups.entry(key).or_default().push(row);
     }
 
     let mut duplicate_groups: Vec<Value> = Vec::new();
-    let mut to_remove: Vec<String> = Vec::new();
+    let mut notes_removed = 0usize;
+    let mut notes_kept_for_citations = 0usize;
+    let mut chunks_removed = 0usize;
+    let mut embeddings_removed = 0usize;
+    let mut evidence_refs_moved = 0usize;
+    let mut evidence_refs_removed = 0usize;
     for (_key, mut members) in groups {
         if members.len() <= 1 {
             continue;
@@ -103,7 +115,25 @@ pub fn dedupe_notes(
                 .then_with(|| b.id.cmp(&a.id))
         });
         let keep = &members[0];
-        let drop_ids: Vec<String> = members[1..].iter().map(|m| m.id.clone()).collect();
+        let mut drop_ids: Vec<&str> = Vec::new();
+        for duplicate in &members[1..] {
+            let Some(references) = merge_ai_note_references(&tx, &duplicate.id, &keep.id)? else {
+                notes_kept_for_citations += 1;
+                continue;
+            };
+            evidence_refs_moved += references.evidence_refs_moved;
+            evidence_refs_removed += references.evidence_refs_removed;
+            let (embeddings, chunks) =
+                delete_record_chunks_and_vectors(&tx, "ai_note", &duplicate.id, false)?;
+            embeddings_removed += embeddings;
+            chunks_removed += chunks;
+            notes_removed +=
+                tx.execute("DELETE FROM ai_notes WHERE id = ?1", params![duplicate.id])?;
+            drop_ids.push(&duplicate.id);
+        }
+        if drop_ids.is_empty() {
+            continue;
+        }
         duplicate_groups.push(json!({
             "kind": keep.kind,
             "title": keep.title,
@@ -111,58 +141,10 @@ pub fn dedupe_notes(
             "removeIds": drop_ids,
             "duplicateCount": drop_ids.len(),
         }));
-        to_remove.extend(drop_ids);
     }
-
-    let mut chunks_removed = 0usize;
-    let mut embeddings_removed = 0usize;
-    let mut evidence_refs_removed = 0usize;
-
     if args.dry_run {
-        for note_id in &to_remove {
-            chunks_removed += conn.query_row(
-                "SELECT COUNT(*) FROM content_chunks
-                 WHERE record_type = 'ai_note' AND record_id = ?1",
-                params![note_id],
-                |row| row.get::<_, i64>(0),
-            )? as usize;
-            embeddings_removed += conn.query_row(
-                "SELECT COUNT(*) FROM chunk_embeddings
-                 WHERE chunk_id IN (
-                   SELECT id FROM content_chunks
-                   WHERE record_type = 'ai_note' AND record_id = ?1
-                 )",
-                params![note_id],
-                |row| row.get::<_, i64>(0),
-            )? as usize;
-            evidence_refs_removed += conn.query_row(
-                "SELECT COUNT(*) FROM evidence_refs
-                 WHERE (subject_type = 'ai_note' AND subject_id = ?1)
-                    OR chunk_id IN (
-                      SELECT id FROM content_chunks
-                      WHERE record_type = 'ai_note' AND record_id = ?1
-                    )",
-                params![note_id],
-                |row| row.get::<_, i64>(0),
-            )? as usize;
-        }
-    } else if !to_remove.is_empty() {
-        let tx = conn.transaction()?;
-        for note_id in &to_remove {
-            evidence_refs_removed += tx.execute(
-                "DELETE FROM evidence_refs
-                 WHERE (subject_type = 'ai_note' AND subject_id = ?1)
-                    OR chunk_id IN (
-                      SELECT id FROM content_chunks
-                      WHERE record_type = 'ai_note' AND record_id = ?1
-                    )",
-                params![note_id],
-            )?;
-            let (emb, chk) = delete_record_chunks_and_vectors(&tx, "ai_note", note_id, false)?;
-            embeddings_removed += emb;
-            chunks_removed += chk;
-            tx.execute("DELETE FROM ai_notes WHERE id = ?1", params![note_id])?;
-        }
+        tx.rollback()?;
+    } else {
         tx.commit()?;
     }
 
@@ -170,9 +152,11 @@ pub fn dedupe_notes(
         "dryRun": args.dry_run,
         "allMatchingTitles": args.all_matching_titles,
         "duplicateGroups": duplicate_groups.len(),
-        "notesRemoved": to_remove.len(),
+        "notesRemoved": notes_removed,
+        "notesKeptForCitations": notes_kept_for_citations,
         "chunksRemoved": chunks_removed,
         "embeddingsRemoved": embeddings_removed,
+        "evidenceRefsMoved": evidence_refs_moved,
         "evidenceRefsRemoved": evidence_refs_removed,
         "groups": duplicate_groups,
     });
@@ -181,12 +165,14 @@ pub fn dedupe_notes(
     } else {
         let mode = if args.dry_run { "dry-run" } else { "applied" };
         println!(
-            "dedupe-notes ({mode}): {} group(s), {} note(s), {} chunk(s), {} embedding(s), {} evidence ref(s)",
+            "dedupe-notes ({mode}): {} group(s), {} note(s), {} chunk(s), {} embedding(s), {} evidence ref(s) moved, {} removed, {} note(s) kept for citations",
             duplicate_groups.len(),
-            to_remove.len(),
+            notes_removed,
             chunks_removed,
             embeddings_removed,
+            evidence_refs_moved,
             evidence_refs_removed,
+            notes_kept_for_citations,
         );
         Ok(())
     }
@@ -226,22 +212,12 @@ fn looks_like_quote_header_or_chain(lines: &[&str]) -> bool {
         .any(|(idx, raw)| raw.trim().starts_with('>') || is_quote_boundary(lines, idx))
 }
 
-/// Return true when an email content chunk is mostly quoted reply noise:
-/// either >50% of non-empty lines begin with `>`, or it contains a quoted reply
-/// chain/header and stripping quoted replies collapses it to empty/boilerplate.
+/// Return true when an email content chunk is only quoted reply noise: it contains
+/// `>` lines or a quoted reply chain/header, and nothing but boilerplate precedes
+/// it. A short reply above a long quote is content, however lopsided the ratio.
 fn is_quote_noise_chunk(text: &str) -> bool {
     let normalized = normalize_text(text);
-    let non_empty: Vec<&str> = normalized
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect();
-    if non_empty.is_empty() {
-        return true;
-    }
-
-    let quoted_lines = non_empty.iter().filter(|l| l.starts_with('>')).count();
-    if quoted_lines * 2 > non_empty.len() {
+    if normalized.is_empty() {
         return true;
     }
 
@@ -695,5 +671,36 @@ mod tests {
             wal_len_after_second, 0,
             "expected WAL file to remain 0 bytes after second vacuum, got {wal_len_after_second}"
         );
+    }
+
+    #[test]
+    fn matching_titles_mode_still_compares_untitled_notes_by_content() {
+        let mut conn = brain_schema::open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO interactions (id, title) VALUES ('i', 'Sync');
+             INSERT INTO ai_notes (id, interaction_id, title, content, updated_at) VALUES
+               ('u1', 'i', NULL, 'Alpha', '2026-01-01'),
+               ('u2', 'i', ' ', 'Beta', '2026-01-02'),
+               ('u3', 'i', NULL, 'Beta', '2026-01-03'),
+               ('t1', 'i', 'Summary', 'Alpha', '2026-01-01'),
+               ('t2', 'i', 'Summary', 'Beta', '2026-01-02');",
+        )
+        .unwrap();
+        dedupe_notes(
+            &mut conn,
+            true,
+            DedupeNotesArgs {
+                dry_run: false,
+                all_matching_titles: true,
+            },
+        )
+        .unwrap();
+        let mut stmt = conn.prepare("SELECT id FROM ai_notes ORDER BY id").unwrap();
+        let left: Vec<String> = stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(left, ["t2", "u1", "u3"]);
     }
 }

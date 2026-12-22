@@ -6,7 +6,10 @@ use super::super::relationship::{
     cleanup_orphan_relationship_evidence, normalize_relationship_kind,
 };
 use super::super::text::normalize_optional;
-use super::{sync_person_current_affiliation, UnlinkArgs};
+use super::{
+    has_current_affiliation, refresh_person_chunks, sync_person_current_affiliation, CurrentRole,
+    UnlinkArgs,
+};
 use crate::commands::compute_last_interaction_at;
 use crate::commands::record_ref::{parse_record_ref, require_record};
 use crate::error::CliError;
@@ -52,14 +55,32 @@ impl LinkSpec {
                 b,
                 resync_current_affiliation,
             } => {
+                let role_before = match resync_current_affiliation {
+                    Some(kind) => {
+                        let person_id = id_for(kind, left, right);
+                        Some((
+                            person_id,
+                            has_current_affiliation(conn, person_id)?,
+                            CurrentRole::load(conn, person_id)?,
+                        ))
+                    }
+                    None => None,
+                };
                 let sql = format!("DELETE FROM {table} WHERE {} = ?1 AND {} = ?2", a.1, b.1);
                 let changed = conn.execute(
                     &sql,
                     params![id_for(a.0, left, right), id_for(b.0, left, right)],
                 )?;
                 if changed > 0 {
-                    if let Some(kind) = resync_current_affiliation {
-                        sync_person_current_affiliation(conn, id_for(kind, left, right))?;
+                    if let Some((person_id, had_current, role)) = role_before {
+                        if had_current && !has_current_affiliation(conn, person_id)? {
+                            sync_person_current_affiliation(conn, person_id)?;
+                        } else {
+                            // Only past roles went: the current one still stands.
+                            role.restore(conn, person_id)?;
+                        }
+                        // The profile chunk includes the current role.
+                        refresh_person_chunks(conn, person_id)?;
                     }
                 }
                 changed

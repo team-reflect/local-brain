@@ -6,7 +6,9 @@ import { localDateString } from '../../db/time'
 import { cleanCalendarNotes, extractMeetingUrl } from '../../domains/calendar/events'
 import { resolveDisplayLocation } from '../../domains/calendar/notes'
 import { toLikePattern } from '../../retrieval/match-query'
+import { foldAccents, foldedNameContains } from '../../text/accent-fold'
 import { trimToNull } from '../../text/normalize'
+import { safeSlice } from '../../text/safe-slice'
 import type { ChatCalendarAttendee, ChatCalendarEvent } from './calendar-reader'
 
 const MAX_CHAT_CALENDAR_NOTES_CHARS = 320
@@ -52,7 +54,7 @@ export function truncateChatCalendarNotes(notes: string | null): string | null {
   const trimmed = notes.trim()
   if (!trimmed) return null
   if (trimmed.length <= MAX_CHAT_CALENDAR_NOTES_CHARS) return trimmed
-  return `${trimmed.slice(0, MAX_CHAT_CALENDAR_NOTES_CHARS - 1).trimEnd()}…`
+  return `${safeSlice(trimmed, MAX_CHAT_CALENDAR_NOTES_CHARS - 1).trimEnd()}…`
 }
 
 function parseCalendarMetadata(raw: string | null): {
@@ -161,6 +163,28 @@ function databaseEventRichness(event: ChatCalendarEvent, rawTitle: string | null
   return score
 }
 
+/**
+ * Case-insensitive substring match cheap enough for whole event bodies. SQLite
+ * lowercases ASCII only, so the query is also tried in the capitalizations an
+ * accented word usually has.
+ */
+function bodyContains(column: RawBuilder<unknown>, query: string): RawBuilder<unknown> {
+  const lower = query.toLowerCase()
+  const capitalized = lower.replace(/(^|[^\p{L}\p{N}])(\p{L})/gu, (_, before: string, letter: string) =>
+    `${before}${letter.toUpperCase()}`,
+  )
+  // LIKE already ignores ASCII case, so an ASCII query collapses to one pattern.
+  const spellings = new Map<string, string>()
+  for (const spelling of [lower, query, capitalized, query.toUpperCase(), foldAccents(query)]) {
+    spellings.set(spelling.replace(/[A-Z]/g, (letter) => letter.toLowerCase()), spelling)
+  }
+  const patterns = [...spellings.values()].flatMap((spelling) => toLikePattern(spelling) ?? [])
+  return sql`(${sql.join(
+    patterns.map((pattern) => sql`${column} LIKE ${pattern} ESCAPE '\\'`),
+    sql` OR `,
+  )})`
+}
+
 export async function readDatabaseCalendarEvents(
   after: string,
   before: string,
@@ -192,26 +216,30 @@ export async function readDatabaseCalendarEvents(
       OR (
         length(interactions.occurred_at) > 10
         AND julianday(interactions.occurred_at) <= julianday(${endIso})
-        AND COALESCE(
-          CASE WHEN length(interactions.ended_at) > 10 THEN julianday(interactions.ended_at) END,
-          julianday(interactions.occurred_at)
-        ) >= julianday(${startIso})
+        AND (
+          julianday(interactions.occurred_at) >= julianday(${startIso})
+          OR (
+            length(interactions.ended_at) > 10
+            AND julianday(interactions.ended_at) > julianday(${startIso})
+          )
+        )
       )
     )`,
   ]
 
-  const likePattern = query ? toLikePattern(query.toLowerCase()) : null
-  if (likePattern) {
+  if (query) {
+    const nameMatches = (column: string): RawBuilder<unknown> =>
+      sql`(${bodyContains(sql.raw(column), query)} OR ${foldedNameContains(sql.raw(column), query)})`
     clauses.push(sql`(
-      lower(COALESCE(interactions.title, '')) LIKE ${likePattern} ESCAPE '\\'
-      OR lower(COALESCE(interactions.location, '')) LIKE ${likePattern} ESCAPE '\\'
-      OR lower(COALESCE(interactions.summary, '')) LIKE ${likePattern} ESCAPE '\\'
-      OR lower(COALESCE(interactions.body_text, '')) LIKE ${likePattern} ESCAPE '\\'
-      OR lower(COALESCE(ied.venue_name, '')) LIKE ${likePattern} ESCAPE '\\'
-      OR lower(COALESCE(ied.address, '')) LIKE ${likePattern} ESCAPE '\\'
+      ${nameMatches('interactions.title')}
+      OR ${nameMatches('interactions.location')}
+      OR ${bodyContains(sql`interactions.summary`, query)}
+      OR ${bodyContains(sql`interactions.body_text`, query)}
+      OR ${nameMatches('ied.venue_name')}
+      OR ${nameMatches('ied.address')}
       OR (
         json_valid(interactions.metadata_json)
-        AND lower(COALESCE(json_extract(interactions.metadata_json, '$.calendarTitle'), '')) LIKE ${likePattern} ESCAPE '\\'
+        AND ${nameMatches("json_extract(interactions.metadata_json, '$.calendarTitle')")}
       )
       OR EXISTS (
         SELECT 1
@@ -219,9 +247,9 @@ export async function readDatabaseCalendarEvents(
         LEFT JOIN people p ON p.id = ip.person_id AND p.archived_at IS NULL
         WHERE ip.interaction_id = interactions.id
           AND (
-            lower(COALESCE(p.full_name, '')) LIKE ${likePattern} ESCAPE '\\'
-            OR lower(COALESCE(ip.display_name, '')) LIKE ${likePattern} ESCAPE '\\'
-            OR lower(COALESCE(ip.handle, '')) LIKE ${likePattern} ESCAPE '\\'
+            ${nameMatches('p.full_name')}
+            OR ${nameMatches('ip.display_name')}
+            OR ${nameMatches('ip.handle')}
           )
       )
     )`)

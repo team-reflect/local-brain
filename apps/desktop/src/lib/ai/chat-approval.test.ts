@@ -414,4 +414,54 @@ describe('handleChatToolApprovalResponse', () => {
       approval: { id: 'approval-1', approved: false },
     })
   })
+
+  it('persists results from the approved message once its thread is off screen', async () => {
+    const twoCards: UIMessage = {
+      ...pendingTaskMessage(),
+      parts: ['1', '2'].map((id) => ({
+        type: 'tool-create_task',
+        toolCallId: `tool-${id}`,
+        state: 'approval-requested',
+        input: { title: `Task ${id}` },
+        approval: { id: `approval-${id}` },
+      })),
+    }
+    rememberChatApprovalDatabaseIdentity('approval-2', {
+      databasePath: '/test/brain.sqlite',
+      generation: 1,
+    })
+    let currentMessages: UIMessage[] = [twoCards]
+    let failFirst: (error: Error) => void = () => undefined
+    let finishSecond: (output: Record<string, unknown>) => void = () => undefined
+    coreMocks.executeChatWriteTool
+      .mockReturnValueOnce(new Promise((_resolve, reject) => { failFirst = reject }))
+      .mockReturnValueOnce(new Promise((resolve) => { finishSecond = resolve }))
+    const options = approvalOptions(new QueryClient(), () => currentMessages, (messages) => {
+      currentMessages = messages
+    })
+    const first = handleChatToolApprovalResponse({ id: 'approval-1', approved: true }, options)
+    await vi.waitFor(() => expect(coreMocks.executeChatWriteTool).toHaveBeenCalledTimes(1))
+    const second = handleChatToolApprovalResponse({ id: 'approval-2', approved: true }, options)
+    await vi.waitFor(() => expect(coreMocks.executeChatWriteTool).toHaveBeenCalledTimes(2))
+
+    const otherThread = [userMessage('user-other')]
+    currentMessages = otherThread
+    failFirst(new Error('Title is required.'))
+    await first
+    finishSecond({ kind: 'task', action: 'created', id: 'task-2' })
+    await second
+
+    expect(currentMessages).toBe(otherThread)
+    const saved = coreMocks.updateChatMessageSnapshot.mock.calls.at(-1)?.[0] as {
+      conversationId: string
+      status: string
+      uiMessageJson: { parts: unknown[] }
+    }
+    expect(saved).toMatchObject({ conversationId: 'chat-1', status: 'done' })
+    expect(saved.uiMessageJson.parts).toMatchObject([
+      { state: 'output-error', errorText: 'Title is required.' },
+      { state: 'output-available', output: { id: 'task-2' } },
+    ])
+    expect(coreMocks.executeChatWriteTool).toHaveBeenCalledTimes(2)
+  })
 })

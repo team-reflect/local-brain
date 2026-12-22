@@ -1,7 +1,7 @@
 import type { RecordKind } from '../domains/relations/types'
 import { parseSearchQuery } from './search-query'
 import { globalSearch } from './search'
-import type { SearchHit } from './search-types'
+import type { SearchHit, SearchOptions } from './search-types'
 import { retrieve, type RetrievedChunk, type SourceRecordType } from './retrieve'
 import { RRF_K } from '../embeddings/semantic'
 import { sanitizeSnippet } from '../text/sanitize-snippet'
@@ -39,7 +39,7 @@ function semanticSearchHits(chunks: readonly RetrievedChunk[]): SearchHit[] {
       kind,
       id: chunk.recordId,
       title: chunk.recordTitle ?? '(untitled)',
-      subtitle: null,
+      subtitle: chunk.interactionKind ?? null,
       snippet: sanitized.length > 0 ? sanitized : null,
       score: chunk.semanticScore ?? chunk.score,
     }
@@ -78,18 +78,33 @@ function fusePaletteHits(lexical: readonly SearchHit[], semantic: readonly Searc
 /**
  * Command-palette search: existing global lexical/name/tag search plus semantic
  * supplementation for plain-text queries when local vectors can contribute.
+ * Scoping by `kinds` / `interactionKinds` happens before any limit, so a scoped
+ * search fills the whole result cap instead of filtering an unscoped page.
  */
-export async function paletteSearch(query: string, options: { limit?: number } = {}): Promise<SearchHit[]> {
+export async function paletteSearch(
+  query: string,
+  options: Pick<SearchOptions, 'limit' | 'kinds' | 'interactionKinds'> = {},
+): Promise<SearchHit[]> {
   const limit = options.limit ?? DEFAULT_LIMIT
+  const { kinds, interactionKinds } = options
   const parsed = parseSearchQuery(query)
-  const wantsSemantic = parsed.tagFilters.length === 0 && parsed.text.trim().length > 0
+  const semanticTypes = kinds
+    ? NAVIGABLE_RETRIEVAL_TYPES.filter((type) => kinds.includes(type))
+    : NAVIGABLE_RETRIEVAL_TYPES
+  const wantsSemantic =
+    parsed.tagFilters.length === 0 && parsed.text.trim().length > 0 && semanticTypes.length > 0
   const [lexical, semantic] = await Promise.all([
-    globalSearch(query, { limit }),
+    globalSearch(query, {
+      limit,
+      ...(kinds ? { kinds, perKind: limit } : {}),
+      ...(interactionKinds ? { interactionKinds } : {}),
+    }),
     wantsSemantic
       ? retrieve(parsed.text, {
           mode: 'semantic',
           limit,
-          recordTypes: NAVIGABLE_RETRIEVAL_TYPES,
+          recordTypes: semanticTypes,
+          ...(interactionKinds ? { kinds: interactionKinds } : {}),
         })
       : Promise.resolve(null),
   ])

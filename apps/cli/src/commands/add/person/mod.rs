@@ -19,7 +19,9 @@ use super::identity::{
     external_kind, find_external_identity, insert_external_identity, source_id,
     ExternalIdentityWrite,
 };
+use super::links::replace_chunks;
 use super::person_import::{assess_person_import, PersonImportAssessment};
+use super::person_profile_text;
 use super::text::{normalize_email, normalize_optional};
 use crate::error::CliError;
 use crate::id::new_id;
@@ -54,6 +56,14 @@ pub struct AddPersonArgs<'a> {
     pub title: Option<&'a str>,
     pub role: Option<&'a str>,
     pub current: bool,
+}
+
+/// Rebuild a person's search text after a profile write, in that write's
+/// transaction, so search never serves a superseded name or note.
+fn refresh_profile_chunks(conn: &Connection, id: &str) -> Result<(), CliError> {
+    let text = person_profile_text(conn, id)?;
+    replace_chunks(conn, "person", id, &text)?;
+    Ok(())
 }
 
 fn enrich_duplicate_person(
@@ -94,27 +104,22 @@ pub fn add_person(conn: &mut Connection, json: bool, args: AddPersonArgs) -> Res
     }
     let emails = normalize_email_handles(args.emails.iter().copied());
     let phones = normalize_values(args.phones.iter().copied(), normalize_optional);
-    let source_id = source_id(conn, args.source_slug)?;
+    let tx = conn.transaction()?;
+    let source_id = source_id(&tx, args.source_slug)?;
     let kind = external_kind(args.external_kind);
 
-    let existing_by_external = find_external_identity(
-        conn,
-        "person",
-        source_id.as_deref(),
-        &kind,
-        args.external_id,
-    )?;
+    let existing_by_external =
+        find_external_identity(&tx, "person", source_id.as_deref(), &kind, args.external_id)?;
     if !args.allow_duplicate {
-        guard_external_person_match(conn, existing_by_external.as_deref(), full_name, &emails)?;
+        guard_external_person_match(&tx, existing_by_external.as_deref(), full_name, &emails)?;
     }
     let existing = match existing_by_external {
         Some(id) => Some(id),
-        None => find_duplicate_person(conn, full_name, &emails)?,
+        None => find_duplicate_person(&tx, full_name, &emails)?,
     };
     let force_duplicate = existing.is_some() && args.allow_duplicate;
     if let Some(existing) = existing {
         if !args.allow_duplicate {
-            let tx = conn.transaction()?;
             insert_person_handles(&tx, &existing, &emails, &phones, source_id.as_deref())?;
             enrich_duplicate_person(&tx, &existing, &args, &emails, &phones)?;
             insert_external_identity(
@@ -126,6 +131,7 @@ pub fn add_person(conn: &mut Connection, json: bool, args: AddPersonArgs) -> Res
                     kind: &kind,
                     external_id: args.external_id,
                     url: args.original_url,
+                    matched_existing: true,
                     force_duplicate: false,
                 },
             )?;
@@ -138,13 +144,13 @@ pub fn add_person(conn: &mut Connection, json: bool, args: AddPersonArgs) -> Res
                 args.role,
                 args.current,
             )?;
+            refresh_profile_chunks(&tx, &existing)?;
             tx.commit()?;
             return report_person(json, &existing, true);
         }
     }
 
     let id = new_id();
-    let tx = conn.transaction()?;
     let primary_email = primary_email_for(&tx, &id, &emails)?;
     tx.execute(
         "INSERT INTO people (
@@ -173,6 +179,7 @@ pub fn add_person(conn: &mut Connection, json: bool, args: AddPersonArgs) -> Res
             kind: &kind,
             external_id: args.external_id,
             url: args.original_url,
+            matched_existing: false,
             force_duplicate,
         },
     )?;
@@ -231,15 +238,16 @@ pub fn add_person_from_email(
     if !assessment.should_create_person {
         return report_person_assessment(json, None, false, false, &assessment);
     }
-    let source_id = source_id(conn, args.source_slug)?;
+    let tx = conn.transaction()?;
+    let source_id = source_id(&tx, args.source_slug)?;
     let emails = normalize_email_handles([args.email]);
     let phones = normalize_values(args.phone, normalize_optional);
     let existing_by_email = match emails.first() {
-        Some(email) => find_person_by_normalized_email(conn, &email.normalized)?,
+        Some(email) => find_person_by_normalized_email(&tx, &email.normalized)?,
         None => None,
     };
     let existing_by_external = find_external_identity(
-        conn,
+        &tx,
         "person",
         source_id.as_deref(),
         "contact",
@@ -257,17 +265,16 @@ pub fn add_person_from_email(
         }
     }
     guard_external_person_match(
-        conn,
+        &tx,
         existing_by_external.as_deref(),
         &assessment.normalized_name,
         &emails,
     )?;
     let existing = match existing_by_email.or(existing_by_external) {
         Some(id) => Some(id),
-        None => find_duplicate_person(conn, &assessment.normalized_name, &emails)?,
+        None => find_duplicate_person(&tx, &assessment.normalized_name, &emails)?,
     };
     if let Some(existing) = existing {
-        let tx = conn.transaction()?;
         insert_person_handles(&tx, &existing, &emails, &phones, source_id.as_deref())?;
         enrich_duplicate_person_email(
             &tx,
@@ -290,6 +297,7 @@ pub fn add_person_from_email(
                 kind: "contact",
                 external_id: args.external_id,
                 url: None,
+                matched_existing: true,
                 force_duplicate: false,
             },
         )?;
@@ -302,12 +310,12 @@ pub fn add_person_from_email(
             None,
             args.current,
         )?;
+        refresh_profile_chunks(&tx, &existing)?;
         tx.commit()?;
         return report_person_assessment(json, Some(&existing), false, true, &assessment);
     }
 
     let id = new_id();
-    let tx = conn.transaction()?;
     tx.execute(
         "INSERT INTO people (id, full_name, primary_email, primary_phone, headline, location, notes)
          VALUES (?1,?2,?3,?4,?5,?6,?7)",
@@ -334,6 +342,7 @@ pub fn add_person_from_email(
             kind: "contact",
             external_id: args.external_id,
             url: None,
+            matched_existing: false,
             force_duplicate: false,
         },
     )?;

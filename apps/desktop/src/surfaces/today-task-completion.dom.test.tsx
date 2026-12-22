@@ -25,7 +25,7 @@ describe('TodaySurface task completion', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Complete Send quote' }))
     await waitFor(() => expect(writes).toHaveLength(1))
     expect(await screen.findByText('1 source')).toBeDefined()
-    expect(screen.queryByText('The price changes tomorrow.')).toBeNull()
+    await waitFor(() => expect(screen.queryByText('The price changes tomorrow.')).toBeNull())
     expect(screen.getByText('Stock is low.')).toBeDefined()
     await act(async () => {
       deferred.reject(new Error('Write failed'))

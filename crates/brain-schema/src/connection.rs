@@ -4,12 +4,12 @@
 use std::ffi::{c_char, c_int};
 use std::path::Path;
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rusqlite::ffi::{sqlite3, sqlite3_api_routines};
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 
-use crate::error::SchemaError;
+use crate::error::{is_locked, SchemaError};
 use crate::migrations::migrate;
 use crate::paths::{bootstrap_brain_root, BrainPaths};
 
@@ -48,18 +48,39 @@ pub fn register_sqlite_vec() -> Result<(), SchemaError> {
     result.clone().map_err(SchemaError::VecRegistration)
 }
 
+const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
+
 /// Apply the connection settings the desktop app and CLI must share so they can
-/// safely coexist on the same database file (WAL + a busy timeout).
-fn configure(conn: &Connection) -> Result<(), SchemaError> {
-    conn.busy_timeout(Duration::from_millis(5000))
+/// safely coexist on the same database file: WAL, a busy timeout, and
+/// transactions that take the write lock up front. SQLite skips the busy
+/// timeout when a transaction that has already read upgrades to writing, so a
+/// deferred read-then-write transaction fails at once while another process
+/// writes.
+fn configure(conn: &mut Connection) -> Result<(), SchemaError> {
+    conn.set_transaction_behavior(TransactionBehavior::Immediate);
+    conn.busy_timeout(BUSY_TIMEOUT)
         .map_err(|err| SchemaError::Pragma(err.to_string()))?;
+    enable_wal(conn).map_err(|err| SchemaError::Pragma(err.to_string()))?;
     conn.execute_batch(
-        "PRAGMA journal_mode = WAL;\
-         PRAGMA foreign_keys = ON;\
+        "PRAGMA foreign_keys = ON;\
          PRAGMA synchronous = NORMAL;",
     )
     .map_err(|err| SchemaError::Pragma(err.to_string()))?;
     Ok(())
+}
+
+/// Switch to WAL. Converting a brand-new database needs an exclusive lock that
+/// SQLite does not wait for, so wait here while another process converts it.
+fn enable_wal(conn: &Connection) -> rusqlite::Result<()> {
+    let deadline = Instant::now() + BUSY_TIMEOUT;
+    loop {
+        match conn.execute_batch("PRAGMA journal_mode = WAL;") {
+            Err(err) if is_locked(&err) && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            result => return result,
+        }
+    }
 }
 
 /// Open (creating if needed) and migrate the durable brain database at `path`.
@@ -71,7 +92,7 @@ pub fn open_and_migrate(path: &Path) -> Result<Connection, SchemaError> {
         }
     }
     let mut conn = Connection::open(path).map_err(|err| SchemaError::Open(err.to_string()))?;
-    configure(&conn)?;
+    configure(&mut conn)?;
     migrate(&mut conn)?;
     Ok(conn)
 }

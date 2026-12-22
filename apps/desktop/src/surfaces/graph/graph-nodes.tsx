@@ -245,7 +245,9 @@ export function selectLabelForNode(node: PositionedNode): string {
 }
 
 export function clip(label: string): string {
-  return label.length > 22 ? `${label.slice(0, 21)}…` : label
+  // Count code points so the cut never splits an emoji.
+  const characters = Array.from(label)
+  return characters.length > 22 ? `${characters.slice(0, 21).join('')}…` : label
 }
 
 /** Thicken an interaction edge by how many interactions connect the pair. */

@@ -124,7 +124,10 @@ stale tasks, duplicate AI notes, unresolved participants), counts, and recent
 interactions (up to `now`) with source, participant, summary, and readable
 excerpt fields when imported source text is available. Use `brain calendar` to
 list upcoming events and meetings chronologically with structured booking,
-lodging, and flight metadata. External agents can use `brain --json report
+lodging, and flight metadata. Its date-only bounds are local days and include
+events already in progress. With one bound given, the other defaults to 14 days
+from it, or to today for a future `--before`. All-day events report `YYYY-MM-DD`
+dates instead of timestamps. External agents can use `brain --json report
 daily` as the complete context payload for generating a narrative daily brief
 outside Tauri, and persist it via `brain --json brief set --text-file brief.md`
 (keyed by `YYYY-MM-DD`, matching Desktop Today).
@@ -160,7 +163,8 @@ calls and do not enforce permissions.
   `brain_retrieve` has no read-only hint even when called with `lexicalOnly`.
 - **Writes** include `brain_tasks_add`, `brain_tasks_update`,
   `brain_tasks_complete`, `brain_remember` and `brain_add_relationship`.
-  These tools have no read-only hint.
+  These tools have no read-only hint. They reject unknown argument names.
+- An argument of the wrong type is an `isError` result that names it.
 - **Resources** include `brain://today`, `brain://projects` and `brain://health`.
 
 ## Maintenance Commands
@@ -175,8 +179,16 @@ brain --json maintenance stale-tasks [--older-than-days 30] [--include-with-due]
 brain --json maintenance vacuum
 ```
 
-`brain maintenance clean-quotes` removes deeply quoted email reply noise chunks
-(and their embeddings/vectors) while preserving any chunk referenced by
+`brain maintenance dedupe-notes` keeps the newest copy and moves citations, tags,
+and links to it. An older note stays when another record cites text the kept note
+does not have (`notesKeptForCitations`). `--all-matching-titles` ignores content
+only for notes that have a title.
+
+`brain maintenance stale-tasks` skips tasks with a due date and tasks scheduled
+after the staleness cutoff unless `--include-with-due` is passed.
+
+`brain maintenance clean-quotes` removes chunks that are only quoted email reply
+noise (and their embeddings/vectors) while preserving any chunk referenced by
 `evidence_refs`. `brain maintenance index-tasks` backfills `content_chunks` for
 active tasks that do not have chunks yet (new and updated tasks are automatically
 chunked on write). `brain maintenance refresh-recency` recalculates
@@ -188,14 +200,17 @@ when the anchor, kind, and title match (exact identical repeats are returned as
 no-op duplicates even without `--upsert`). Pass `--strip-quoted-replies` on
 `brain import interaction` or `brain add interaction` to remove nested email
 reply chains before chunking. `brain repair participants relink` also accepts
-opaque messaging handles (`@lid`, `@s.whatsapp.net`, `@g.us`, `@broadcast`).
+opaque messaging handles (`@lid`, `@s.whatsapp.net`, `@g.us`, `@broadcast`) and
+usernames.
 
 `brain search` mirrors the desktop palette's local lexical search for quick
 lookup/navigation. Ordinary text searches record names/titles, document and
 interaction FTS, assets, chunked content, and matching tag names or slugs. A
 `#tag-slug` token is an exact tag filter; multiple `#tag` tokens are ANDed. Tags
 with spaces remain searchable by plain text, while precise filters should use the
-tag slug.
+tag slug. `brain tag ensure --name` reuses a tag spelled the same way apart from
+case and separators; a different name whose slug is taken gets a numbered slug.
+Pass `--slug` to rename the tag that has it.
 
 For grounded agent answers, use the two-step `retrieve` / `get-records` path.
 `brain retrieve` searches universal `content_chunks` and returns chunk-oriented
@@ -204,6 +219,8 @@ date, snippet, and score. Then call `brain get-records <recordRef> --chunk
 <chunkId>` to load the title, date, and bounded chunk text. To browse recent
 records, omit the query and pass structural filters such as
 `--record-type interaction --kind email --sort recency --after 2026-06-01`.
+Date arguments must be `YYYY-MM-DD` or an ISO-8601 timestamp. Except for
+`brain calendar`, a date without a time is a UTC day.
 
 ## Write Phases
 
@@ -298,6 +315,16 @@ When a person/org external identity matches an active record but the incoming
 email, domain, or normalized name conflicts, the CLI returns JSON error kind
 `external_identity_conflict` with `existingRecordId` and `conflictingFields`.
 Treat that as an import bug or repair task, not as a reason to force enrichment.
+
+One `(source, kind, external id)` triple names one record. When an active record of
+another type already owns it, for example a meeting and its notes document both
+imported with kind `meeting`, the write fails with the same error kind and stores
+nothing. Give each record type its own `--external-kind`.
+
+Re-importing an interaction by its external identity fills blank fields only. With
+`--refresh` or `--replace-body`, a supplied `--occurred-at`, `--ended-at`, or
+`--location` also replaces the stored value, so a rescheduled event moves. Documents
+with an external identity of their own are never merged because their text matches.
 
 `record_provenance` is a separate trail of how a Local Brain record was created
 or enriched: imported source records, generated AI notes, extracted facts,
@@ -492,8 +519,10 @@ brain --json person phone add <person-id> --phone "+1 555 0100"
 ```
 
 `merge person` moves contact handles, affiliations, participant rows, typed links,
-tags, source identities, and fact/memory references onto the target, then archives
-the source. Source provenance stays attached to the archived source, and the
+suggestion links, tags, source identities, and fact/memory references onto the
+target, then archives the source. When both people have the same link, the target's
+row stays and takes any details it lacks. `--dry-run` runs the merge and rolls it
+back, so its report matches the applied one. Source provenance stays attached to the archived source, and the
 target gets an explicit merge provenance event. It refuses to merge away the self
 person; merge duplicate shells into self instead. Always dry-run large cleanup
 merges first.

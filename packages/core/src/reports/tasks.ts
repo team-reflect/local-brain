@@ -53,15 +53,17 @@ function bucketFor(
     const due = task.dueAt.slice(0, 10)
     if (due < today) return 'overdue'
     if (due === today) return 'today'
+  }
+  // Work planned for today belongs in Today however far off its deadline is.
+  // Rust twin: `today.rs` in apps/cli.
+  const scheduled = task.scheduledFor?.slice(0, 10)
+  if (scheduled && scheduled <= today) return 'today'
+  if (task.dueAt) {
+    const due = task.dueAt.slice(0, 10)
     const soonCutoff = dayKey(new Date(now.getTime() + soonDays * 86_400_000))
     if (due <= soonCutoff) return 'soon'
   }
-  if (task.scheduledFor) {
-    const sched = task.scheduledFor.slice(0, 10)
-    if (sched <= today) return 'today'
-    return 'scheduled'
-  }
-  return 'open'
+  return scheduled ? 'scheduled' : 'open'
 }
 
 function toBriefTask(

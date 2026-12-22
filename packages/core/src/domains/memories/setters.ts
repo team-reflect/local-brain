@@ -64,7 +64,7 @@ function memoryLinkKey(link: MemoryLinkValues): string {
 async function findActiveMemoryByClaim(
   claim: string,
   expectedIdentity?: DatabaseIdentity,
-): Promise<string | null> {
+): Promise<{ id: string; claim: string } | null> {
   const key = memoryClaimKey(claim)
   const readDb = expectedIdentity ? dbForDatabase(expectedIdentity) : db
   const rows = await readDb
@@ -72,7 +72,7 @@ async function findActiveMemoryByClaim(
     .select(['id', 'claim'])
     .where('archivedAt', 'is', null)
     .execute()
-  return rows.find((row) => memoryClaimKey(row.claim) === key)?.id ?? null
+  return rows.find((row) => memoryClaimKey(row.claim) === key) ?? null
 }
 
 async function addMissingMemoryLinks(
@@ -136,14 +136,15 @@ async function createMemoryUnlocked(
   const identity = expectedIdentity ?? (await activeDatabaseIdentity())
   const values = normalizeMemory(input)
   const normalizedLinks = links.map(normalizeMemoryLink)
-  const existingId = await findActiveMemoryByClaim(values.claim, identity)
-  if (existingId) {
-    await addMissingMemoryLinks(existingId, normalizedLinks, identity)
-    const projection = await contentChunkProjection('memory', existingId, values.claim, {
+  const existing = await findActiveMemoryByClaim(values.claim, identity)
+  if (existing) {
+    await addMissingMemoryLinks(existing.id, normalizedLinks, identity)
+    // Project the stored claim: the new wording may differ in case, and the row keeps its own.
+    const projection = await contentChunkProjection('memory', existing.id, existing.claim, {
       databaseIdentity: identity,
     })
     await batch(projection.statements, identity)
-    return { id: existingId, created: false }
+    return { id: existing.id, created: false }
   }
 
   const id = newId()
@@ -181,8 +182,8 @@ export function updateMemory(
     const values: MemoryPatch = { ...patch }
     if (patch.claim !== undefined) {
       values.claim = normalizeClaim(patch.claim)
-      const duplicateId = await findActiveMemoryByClaim(values.claim, identity)
-      if (duplicateId && duplicateId !== id) {
+      const duplicate = await findActiveMemoryByClaim(values.claim, identity)
+      if (duplicate && duplicate.id !== id) {
         throw new ValidationError('An active memory with this claim already exists.')
       }
     }

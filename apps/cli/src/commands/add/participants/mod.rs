@@ -10,7 +10,8 @@ mod relink;
 pub use audit::{audit_participants, ParticipantAuditArgs};
 pub use promote::{promote_participant, ParticipantPromoteArgs};
 pub(super) use relink::{
-    recompute_relationship_intelligence, relink_participants_for_handle, RelinkResult,
+    normalize_participant_handle, recompute_relationship_intelligence,
+    relink_participants_for_handle, RelinkResult,
 };
 pub use relink::{repair_participants_relink, ParticipantRelinkArgs};
 
@@ -258,6 +259,52 @@ mod tests {
         assert_eq!(wa_norm, "61466621201@s.whatsapp.net");
         let (_, group_norm) = normalized_repair_handle("120363012345@g.us", "--handle").unwrap();
         assert_eq!(group_norm, "120363012345@g.us");
+    }
+
+    #[test]
+    fn relink_matches_usernames_without_touching_similar_digits() {
+        let mut conn = brain_schema::open_in_memory().unwrap();
+        conn.execute(
+            "INSERT INTO people (id, full_name) VALUES ('p1', 'Alice')",
+            [],
+        )
+        .unwrap();
+        add_interaction_with_participants(
+            &conn,
+            "Chat",
+            &["Alice <Alice1>", "Bob <bob1>", "Short code <1>"],
+        );
+        // How rows were stored before usernames kept their letters.
+        conn.execute(
+            "UPDATE interaction_participants SET normalized_handle = '1', role = 'from'
+             WHERE handle = 'Alice1'",
+            [],
+        )
+        .unwrap();
+
+        repair_participants_relink(
+            &mut conn,
+            true,
+            ParticipantRelinkArgs {
+                handle: "alice1",
+                person_id: "p1",
+                from_person_id: None,
+                force: false,
+            },
+        )
+        .unwrap();
+        let linked: Vec<(String, String)> = conn
+            .prepare(
+                "SELECT handle, normalized_handle FROM interaction_participants
+                 WHERE person_id = 'p1'",
+            )
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(linked, [("Alice1".to_string(), "alice1".to_string())]);
+        assert!(normalized_repair_handle("Alice Wyatt", "--handle").is_err());
     }
 
     #[test]

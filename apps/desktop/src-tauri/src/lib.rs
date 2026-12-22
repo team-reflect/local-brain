@@ -16,10 +16,12 @@ mod embed;
 mod error;
 mod fs;
 mod onboarding;
+mod process_group;
 mod skill;
 mod window;
 
 pub use error::{AppError, AppResult};
+use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -27,25 +29,7 @@ pub fn run() {
     // active root. If neither exists we start without a database and let the
     // chooser drive the first open, matching Reflect Open's startup lifecycle.
     let brains = brains::BrainState::load();
-    let db_state = if let Some(active_root) = brains.active_root_candidate() {
-        match brains::open_root_for_brain(&brains, &active_root) {
-            Ok((paths, conn)) => {
-                if let Err(err) = brains.register_active(&paths.root_path, None) {
-                    eprintln!(
-                        "Could not register active brain {} at startup: {err}",
-                        paths.root_path.display()
-                    );
-                }
-                db::DbState::new(conn, paths)
-            }
-            Err(err) => db::DbState::empty_with_startup_error(format!(
-                "Could not open the remembered brain at {}: {err}",
-                active_root.display()
-            )),
-        }
-    } else {
-        db::DbState::empty()
-    };
+    let db_state = brains::open_startup_brain(&brains);
     if let Err(err) = skill::sync_brain_manifest(&db_state, &brains) {
         eprintln!("Could not sync agent skill brain manifest at startup: {err}");
     }
@@ -109,6 +93,11 @@ pub fn run() {
             calendar::calendar_list_events,
             calendar::calendar_open_system_settings,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running the Local Brain application");
+        .build(tauri::generate_context!())
+        .expect("error while running the Local Brain application")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                app.state::<cli_ai::CliAiState>().cancel_all();
+            }
+        });
 }

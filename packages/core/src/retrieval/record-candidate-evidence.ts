@@ -1,3 +1,4 @@
+import { foldAccents } from '../text/accent-fold'
 import type { InternalCandidateEvidenceHit } from './record-candidate-types'
 
 const QUESTION_WORDS = new Set([
@@ -67,12 +68,17 @@ export function normalizedEvidenceText(text: string): string {
   return text.normalize('NFKC').toLocaleLowerCase().trim().replace(/\s+/gu, ' ')
 }
 
-function evidenceTokens(text: string): ReadonlySet<string> {
-  return new Set(normalizedEvidenceText(text).match(/[\p{L}\p{N}]+/gu) ?? [])
+/** Accent-folded word tokens, for comparison against {@link matchingTerms}. */
+export function foldedTokens(text: string): string[] {
+  return foldAccents(text.normalize('NFKC')).match(/[\p{L}\p{N}]+/gu) ?? []
 }
 
-function matchingEvidenceTerms(tokens: ReadonlySet<string>, terms: readonly string[]): string[] {
-  return terms.filter((term) => tokens.has(term))
+/**
+ * Query terms present in {@link foldedTokens} output. Terms themselves stay
+ * unfolded because FTS5 folds fewer accents than this and must see the original.
+ */
+export function matchingTerms(tokens: ReadonlySet<string>, terms: readonly string[]): string[] {
+  return terms.filter((term) => tokens.has(foldAccents(term)))
 }
 
 interface AnswerShape {
@@ -102,11 +108,10 @@ function structuredAnswerShape(text: string, terms: readonly string[]): AnswerSh
   for (const match of text.matchAll(KEY_VALUE_LINE_PATTERN)) {
     const coreLabel = match[1]?.replace(/\([^\r\n)]*\)/gu, ' ') ?? ''
     const labelTokens = new Set(
-      (coreLabel.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
-        .filter((token) => !/^\d+$/u.test(token)),
+      foldedTokens(coreLabel).filter((token) => !/^\d+$/u.test(token)),
     )
-    const matchingTerms = terms.filter((term) => labelTokens.has(term))
-    if (matchingTerms.length < 2 && matchingTerms.length * 2 <= labelTokens.size) continue
+    const labelTerms = matchingTerms(labelTokens, terms)
+    if (labelTerms.length < 2 && labelTerms.length * 2 <= labelTokens.size) continue
     linkedFields += 1
     const rawValue = match[2] ?? ''
     const directValue = DIRECT_NUMERIC_VALUE_PATTERN.exec(rawValue.trimStart())
@@ -171,8 +176,8 @@ export function selectCandidateEvidence(
   const ranked = hits
     .map((hit, rank): RankedCandidateEvidenceHit => {
       const normalizedText = normalizedEvidenceText(hit.text)
-      const tokens = evidenceTokens(normalizedText)
-      const matchedTerms = matchingEvidenceTerms(tokens, terms)
+      const tokens = new Set(foldedTokens(hit.text))
+      const matchedTerms = matchingTerms(tokens, terms)
       const answer = answerShape(hit.text, quantitativeIntent, terms)
       return {
         hit,

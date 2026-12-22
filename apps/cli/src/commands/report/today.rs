@@ -12,12 +12,12 @@ use serde_json::{json, Value};
 
 use super::calendar::upcoming_events;
 use super::{
-    clip_text, emit, interaction_excerpt, interaction_participants, soon_cutoff,
+    clip_text, emit, event_instant_sql, interaction_excerpt, interaction_participants, soon_cutoff,
     INTERACTION_EXCERPT_CHARS,
 };
 use crate::commands::add::get_daily_brief_value;
 use crate::commands::maintenance::health_summary_for_today;
-use crate::commands::{now_iso, today};
+use crate::commands::{now_iso, today, utc_timestamp_arg};
 use crate::error::CliError;
 use crate::text::truncate_to_char_boundary;
 
@@ -90,29 +90,27 @@ fn fetch_task_assignees(conn: &Connection) -> Result<HashMap<String, Vec<Value>>
 }
 
 /// `overdue | today | soon | scheduled | open` for a task, given today's date and
-/// a soon window. Mirrors core `bucketFor`: a task scheduled for a future day is
+/// a soon window. Mirrors core `bucketFor`: a task scheduled for today or earlier
+/// is `today` even when it is due later, and one scheduled for a future day is
 /// `scheduled` (ranked with `soon`), not generic `open`.
 fn bucket_for(task: &TaskRow, today: &str, soon_cutoff: &str) -> &'static str {
-    if let Some(due) = &task.due_at {
-        let due = truncate_to_char_boundary(due, 10);
-        if due < today {
-            return "overdue";
-        }
-        if due == today {
-            return "today";
-        }
-        if due <= soon_cutoff {
-            return "soon";
-        }
+    let due = task.due_at.as_deref().map(day_of);
+    let scheduled = task.scheduled_for.as_deref().map(day_of);
+    if due.is_some_and(|due| due < today) {
+        "overdue"
+    } else if due == Some(today) || scheduled.is_some_and(|day| day <= today) {
+        "today"
+    } else if due.is_some_and(|due| due <= soon_cutoff) {
+        "soon"
+    } else if scheduled.is_some() {
+        "scheduled"
+    } else {
+        "open"
     }
-    if let Some(sched) = &task.scheduled_for {
-        let sched = truncate_to_char_boundary(sched, 10);
-        if sched <= today {
-            return "today";
-        }
-        return "scheduled";
-    }
-    "open"
+}
+
+fn day_of(value: &str) -> &str {
+    truncate_to_char_boundary(value, 10)
 }
 
 fn task_json(task: &TaskRow, bucket: &str, assignees: &[Value]) -> Value {
@@ -185,14 +183,15 @@ fn interaction_source(conn: &Connection, interaction_id: &str) -> Result<Option<
 }
 
 fn recent_interactions(conn: &Connection, limit: i64) -> Result<Vec<Value>, CliError> {
-    let mut stmt = conn.prepare(
+    let instant = event_instant_sql("COALESCE(occurred_at, created_at)");
+    let mut stmt = conn.prepare(&format!(
         "SELECT id, title, kind, occurred_at, summary, substr(body_text, 1, 1200)
          FROM interactions
          WHERE archived_at IS NULL
-           AND COALESCE(occurred_at, created_at) <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-         ORDER BY COALESCE(occurred_at, created_at) DESC, updated_at DESC
-         LIMIT ?1",
-    )?;
+           AND {instant} <= julianday('now')
+         ORDER BY {instant} DESC, updated_at DESC
+         LIMIT ?1"
+    ))?;
     let rows = stmt
         .query_map(params![limit], |row| {
             Ok(InteractionRow {
@@ -227,22 +226,22 @@ fn recent_interactions(conn: &Connection, limit: i64) -> Result<Vec<Value>, CliE
 }
 
 fn relationship_context(conn: &Connection, limit: i64) -> Result<Vec<Value>, CliError> {
-    let mut stmt = conn.prepare(
+    let instant = event_instant_sql("i.occurred_at");
+    // With a single MAX(), SQLite takes the bare `occurred_at` from the row that
+    // holds the maximum, so the date is reported exactly as stored.
+    let mut stmt = conn.prepare(&format!(
         "WITH signals AS (
            SELECT p.id,
                   p.full_name,
                   p.headline,
                   MAX(CASE
-                    WHEN i.archived_at IS NULL
-                     AND i.occurred_at IS NOT NULL
-                     AND i.occurred_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                    THEN i.occurred_at
-                  END) AS last_interaction_at,
+                    WHEN i.archived_at IS NULL AND {instant} <= julianday('now')
+                    THEN {instant}
+                  END) AS last_instant,
+                  i.occurred_at AS last_occurred_at,
                   COUNT(DISTINCT CASE
                     WHEN i.archived_at IS NULL
-                     AND i.occurred_at IS NOT NULL
-                     AND i.occurred_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                     AND i.occurred_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-365 days')
+                     AND {instant} BETWEEN julianday('now', '-365 days') AND julianday('now')
                     THEN i.id
                   END) AS recent_interactions,
                   COUNT(DISTINCT CASE
@@ -262,16 +261,19 @@ fn relationship_context(conn: &Connection, limit: i64) -> Result<Vec<Value>, Cli
            SELECT id,
                   full_name,
                   headline,
-                  last_interaction_at,
+                  last_instant,
+                  CASE WHEN last_instant IS NOT NULL THEN last_occurred_at END
+                    AS last_interaction_at,
                   recent_interactions,
                   open_tasks,
-                  CAST(julianday('now') - julianday(last_interaction_at) AS INTEGER) AS days_since_last
+                  CAST(julianday('now') - last_instant AS INTEGER) AS days_since_last
            FROM signals
          ),
          scores AS (
            SELECT id,
                   full_name,
                   headline,
+                  last_instant,
                   last_interaction_at,
                   recent_interactions,
                   open_tasks,
@@ -301,9 +303,9 @@ fn relationship_context(conn: &Connection, limit: i64) -> Result<Vec<Value>, Cli
                 open_tasks
          FROM scores
          WHERE recent_interactions > 0 OR open_tasks > 0
-         ORDER BY relationship_strength DESC, last_interaction_at DESC
-         LIMIT ?1",
-    )?;
+         ORDER BY relationship_strength DESC, last_instant DESC
+         LIMIT ?1"
+    ))?;
     let rows = stmt.query_map(params![limit], |row| {
         Ok(json!({
             "personId": row.get::<_, String>(0)?,
@@ -510,7 +512,8 @@ pub fn plan_day(conn: &Connection, json: bool, limit: usize) -> Result<(), CliEr
 
 /// `brain changes --since <iso>` — records created/updated at or after a timestamp.
 pub fn changes(conn: &Connection, json: bool, since: &str, limit: usize) -> Result<(), CliError> {
-    let out = recent_changes_since(conn, since, None, limit)?;
+    let since_utc = utc_timestamp_arg(conn, "since", since)?;
+    let out = recent_changes_since(conn, &since_utc, None, limit)?;
     emit(json, &json!({ "since": since, "changes": out }))
 }
 
@@ -633,17 +636,27 @@ pub fn import_context(conn: &Connection, json: bool, limit: usize) -> Result<(),
 
     // Per-source import watermark: the newest imported interaction and how many,
     // so an incremental import knows where to resume (e.g. "gmail newer_than …").
-    let mut stmt = conn.prepare(
-        "SELECT s.slug,
-                MAX(COALESCE(i.occurred_at, i.created_at)) AS latest,
-                COUNT(*) AS imported
-         FROM external_identities ei
-         JOIN sources s ON s.id = ei.source_id
-         JOIN interactions i ON i.id = ei.entity_id
-         WHERE ei.entity_type = 'interaction' AND i.archived_at IS NULL
-         GROUP BY s.slug
-         ORDER BY latest DESC",
-    )?;
+    // Future events must not count, or the next import would skip up to them. The
+    // bare date column comes from the MAX() row, as in `relationship_context`.
+    let instant = event_instant_sql("COALESCE(i.occurred_at, i.created_at)");
+    let mut stmt = conn.prepare(&format!(
+        "SELECT slug,
+                CASE WHEN latest_instant IS NOT NULL THEN latest END,
+                imported
+         FROM (
+           SELECT s.slug AS slug,
+                  MAX(CASE WHEN {instant} <= julianday('now') THEN {instant} END)
+                    AS latest_instant,
+                  COALESCE(i.occurred_at, i.created_at) AS latest,
+                  COUNT(*) AS imported
+           FROM external_identities ei
+           JOIN sources s ON s.id = ei.source_id
+           JOIN interactions i ON i.id = ei.entity_id
+           WHERE ei.entity_type = 'interaction' AND i.archived_at IS NULL
+           GROUP BY s.slug
+         )
+         ORDER BY latest_instant DESC"
+    ))?;
     let imports: Vec<Value> = stmt
         .query_map([], |row| {
             Ok(json!({
@@ -696,5 +709,60 @@ mod tests {
             project_id: None,
         };
         let _ = bucket_for(&row, "2026-06-19", "2026-06-26");
+    }
+
+    #[test]
+    fn a_task_scheduled_for_today_is_today_even_when_due_soon() {
+        let bucket = |due: Option<&str>, scheduled: Option<&str>| {
+            let row = TaskRow {
+                id: "t1".into(),
+                title: "Task".into(),
+                status: "open".into(),
+                due_at: due.map(Into::into),
+                scheduled_for: scheduled.map(Into::into),
+                priority: None,
+                project_id: None,
+            };
+            bucket_for(&row, "2026-06-19", "2026-06-26")
+        };
+        assert_eq!(bucket(Some("2026-06-22"), Some("2026-06-19")), "today");
+        assert_eq!(bucket(Some("2026-06-22"), Some("2026-06-10")), "today");
+        assert_eq!(bucket(Some("2026-07-22"), Some("2026-06-19")), "today");
+        assert_eq!(bucket(Some("2026-06-18"), Some("2026-06-19")), "overdue");
+        assert_eq!(bucket(Some("2026-06-22"), Some("2026-06-20")), "soon");
+        assert_eq!(bucket(Some("2026-07-22"), Some("2026-06-20")), "scheduled");
+        assert_eq!(bucket(Some("2026-07-22"), None), "open");
+    }
+
+    #[test]
+    fn recent_activity_compares_instants_not_text() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        // One hour from now, written with an offset that makes its text look past;
+        // and one hour ago, written so that it looks like the future.
+        let (future, past): (String, String) = conn
+            .query_row(
+                "SELECT strftime('%Y-%m-%dT%H:%M:%S', 'now', '+1 hour', '-12 hours') || '-12:00',
+                        strftime('%Y-%m-%dT%H:%M:%S', 'now', '-1 hour', '+14 hours') || '+14:00'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        conn.execute_batch(&format!(
+            "INSERT INTO people (id, full_name) VALUES ('p1', 'Maya Chen');
+             INSERT INTO interactions (id, kind, occurred_at) VALUES
+               ('future', 'meeting', '{future}'),
+               ('past', 'meeting', '{past}'),
+               ('older', 'meeting', '2026-01-01T10:00:00Z');
+             INSERT INTO interaction_participants (id, interaction_id, person_id)
+               SELECT id, id, 'p1' FROM interactions;"
+        ))
+        .unwrap();
+        let recent = recent_interactions(&conn, 5).unwrap();
+        let ids: Vec<&str> = recent.iter().map(|r| r["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["past", "older"]);
+
+        let relationships = relationship_context(&conn, 5).unwrap();
+        assert_eq!(relationships.len(), 1);
+        assert_eq!(relationships[0]["lastInteractionAt"], past);
     }
 }

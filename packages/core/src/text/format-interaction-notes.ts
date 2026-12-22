@@ -1,4 +1,5 @@
 import { cleanCalendarNotes } from '../domains/calendar/events'
+import { stripImportArtifacts } from './ingestion-noise'
 
 /**
  * Clean human-facing formatting for historical SQLite interaction `bodyText`.
@@ -9,16 +10,13 @@ import { cleanCalendarNotes } from '../domains/calendar/events'
  * Normal prose and Markdown are returned intact.
  */
 
-const MULTILINE_FRONTMATTER_RE = /^\s*---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/
-const INLINE_FRONTMATTER_RE = /^\s*---\s+(?=[\s\S]*?:)[\s\S]*?\s+---(?:\s+|$)/
-const LINE_UUID_PIPE_RE = /^([ \t]*)[0-9a-f][0-9a-f-]{5,}[ \t]*\|[ \t]*/gim
-
 const LEGACY_HEADER_LINE_RE =
   /^(Source calendar|Calendar source|Event ID|Calendar event ID|Updated|Start|End|Location|Description|Attendees):[ \t]*(.*)$/i
 const LEGACY_CALENDAR_SOURCE_RE = /^(?:Source calendar|Calendar source|Calendar event ID):/im
 const LEGACY_STRONG_HEADER_RE = /^(?:Source calendar|Calendar source|Event ID|Calendar event ID):/im
 const LEGACY_FIELD_HEADER_RE = /^(?:Start|End|Location|Description|Attendees|Updated):/im
-const LEGACY_TIME_FIELD_RE = /^(?:Start|End):[ \t]*(.+)$/im
+// Only a machine-written time marks a dump; "Start: 7pm Friday" is someone's email.
+const LEGACY_TIME_FIELD_RE = /^(?:Start|End):[ \t]*(?:\{|\d{4}-\d{2}-\d{2})/im
 const LEGACY_JSON_START_RE = /^Start:[ \t]*\{/im
 const LEGACY_JSON_ATTENDEES_RE = /^Attendees:[ \t]*\[[ \t]*\{/im
 
@@ -332,13 +330,7 @@ function isLineBasedLegacyCalendarDump(text: string): boolean {
   if (LEGACY_CALENDAR_SOURCE_RE.test(text) && LEGACY_FIELD_HEADER_RE.test(text)) {
     return true
   }
-  if (LEGACY_STRONG_HEADER_RE.test(text)) {
-    const timeMatch = LEGACY_TIME_FIELD_RE.exec(text)
-    if (timeMatch?.[1] && parseLegacyTime(timeMatch[1].trim()) !== null) {
-      return true
-    }
-  }
-  return false
+  return LEGACY_STRONG_HEADER_RE.test(text) && LEGACY_TIME_FIELD_RE.test(text)
 }
 
 function parseLineBasedLegacyCalendarDump(text: string): LegacyCalendarDump {
@@ -405,6 +397,9 @@ function parseLineBasedLegacyCalendarDump(text: string): LegacyCalendarDump {
       attendeesRaw = `${attendeesRaw}\n${line}`
     } else if (title === null && line.trim().length > 0) {
       title = line.trim()
+    } else if (line.trim().length > 0) {
+      // Text outside any known field is still the user's; show it with the body.
+      descriptionLines.push(line)
     }
   }
 
@@ -427,11 +422,7 @@ function parseLineBasedLegacyCalendarDump(text: string): LegacyCalendarDump {
 export function formatInteractionNotes(value: string | null | undefined): string {
   if (!value) return ''
 
-  const cleaned = value
-    .replace(MULTILINE_FRONTMATTER_RE, '')
-    .replace(INLINE_FRONTMATTER_RE, '')
-    .replace(LINE_UUID_PIPE_RE, '$1')
-    .trim()
+  const cleaned = stripImportArtifacts(value)
 
   if (!cleaned) return ''
 

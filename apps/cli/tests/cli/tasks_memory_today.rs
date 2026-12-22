@@ -1070,3 +1070,165 @@ fn remember_rejects_blank_claim_and_is_immediately_retrievable() {
     assert_eq!(hits[0]["recordType"], "memory");
     assert_eq!(hits[0]["recordId"], memory_id);
 }
+
+#[test]
+fn add_task_normalizes_fields_like_update() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    let blank = run(&db, &["--json", "add", "task", "--title", "  "]);
+    assert!(!blank.status.success());
+    assert!(String::from_utf8_lossy(&blank.stderr).contains("title cannot be blank"));
+
+    run_json(
+        &db,
+        &[
+            "--json",
+            "add",
+            "task",
+            "--title",
+            "  Send   deck ",
+            "--due-at",
+            "",
+        ],
+    );
+    let conn = Connection::open(&db).unwrap();
+    let row: (String, Option<String>) = conn
+        .query_row("SELECT title, due_at FROM tasks", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(row, ("Send deck".to_string(), None));
+}
+
+#[test]
+fn add_task_rejects_links_to_missing_or_archived_people() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    run_json(&db, &["--json", "doctor"]);
+    let conn = Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "INSERT INTO people (id, full_name, archived_at)
+         VALUES ('gone', 'Archived Person', '2026-01-01T00:00:00Z');",
+    )
+    .unwrap();
+    for flags in [
+        ["--assignee", "gone"],
+        ["--link", "person:gone"],
+        ["--link", "document:nope"],
+    ] {
+        let out = run(
+            &db,
+            &[
+                &["--json", "add", "task", "--title", "Send deck"][..],
+                &flags,
+            ]
+            .concat(),
+        );
+        assert!(!out.status.success(), "{flags:?} must be rejected");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("not found"));
+    }
+    let tasks: i64 = conn
+        .query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(tasks, 0);
+}
+
+#[test]
+fn repeating_evidence_does_not_duplicate_the_citation() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    let interaction = seeded_interaction(&db, "Please send the deck by Friday.");
+    let evidence = format!("interaction:{}#0", interaction["id"].as_str().unwrap());
+    let task = run_json(
+        &db,
+        &[
+            "--json",
+            "add",
+            "task",
+            "--title",
+            "Send deck",
+            "--evidence",
+            &evidence,
+        ],
+    );
+    let task_id = task["id"].as_str().unwrap();
+    for _ in 0..2 {
+        run_json(
+            &db,
+            &[
+                "--json",
+                "tasks",
+                "update",
+                task_id,
+                "--evidence",
+                &evidence,
+            ],
+        );
+    }
+    let refs: i64 = Connection::open(&db)
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM evidence_refs", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(refs, 1);
+}
+
+#[test]
+fn parallel_project_and_fact_imports_do_not_fork_records() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    run_json(&db, &["--json", "doctor"]);
+    let conn = Connection::open(&db).unwrap();
+    conn.execute_batch("INSERT INTO people (id, full_name) VALUES ('p', 'Ann Lee');")
+        .unwrap();
+    let commands: [&[&str]; 2] = [
+        &["--json", "add", "project", "--name", "Garden"],
+        &[
+            "--json",
+            "add",
+            "fact",
+            "--subject",
+            "person:p",
+            "--key",
+            "likes",
+            "--value-text",
+            "tea",
+            "--source",
+            "manual",
+            "--external-id",
+            "f1",
+        ],
+    ];
+    // Hold the write lock while both copies of each command start, so neither can
+    // finish before the other has looked for duplicates.
+    conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let children: Vec<_> = commands
+        .iter()
+        .flat_map(|args| [args, args])
+        .map(|args| {
+            Command::new(BIN)
+                .arg("--db")
+                .arg(&db)
+                .args(*args)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    conn.execute_batch("COMMIT").unwrap();
+    for child in children {
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    for table in ["projects", "extracted_facts"] {
+        let count: i64 = conn
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1, "{table}");
+    }
+}

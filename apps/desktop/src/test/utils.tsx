@@ -14,13 +14,27 @@ export interface FakeBridgeOptions {
   query?: (sql: string, params: unknown[]) => Promise<unknown[]> | unknown[]
   /**
    * Answer specific non-db commands (e.g. `active_brain`, `list_brains`). Return
-   * `undefined` to fall through to the built-in defaults.
+   * `undefined` to fall through to the built-in defaults. A `db_batch` it leaves
+   * unanswered is offered again one statement at a time as `db_execute`, so a
+   * fixture need not know which writes travel with their search chunks.
    */
   respond?: (command: string, args: Record<string, unknown>) => unknown
   /**
    * Optional event subscription handler for native IPC events (e.g. `calendar:changed`).
    */
   listen?: (event: string, handler: (payload: unknown) => void) => Promise<() => void> | (() => void)
+}
+
+function answerBatch(
+  args: Record<string, unknown>,
+  respond: FakeBridgeOptions['respond'],
+): Promise<unknown[]> {
+  const { statements, ...pinned } = args
+  return Promise.all(
+    ((statements as Array<Record<string, unknown>> | undefined) ?? []).map(
+      (statement) => respond?.('db_execute', { ...statement, ...pinned }) ?? 1,
+    ),
+  )
 }
 
 /**
@@ -48,7 +62,7 @@ export function installFakeBridge(options: FakeBridgeOptions = {}): void {
         case 'db_execute':
           return Promise.resolve(1)
         case 'db_batch':
-          return Promise.resolve(((args['statements'] as unknown[]) ?? []).map(() => 1))
+          return answerBatch(args, options.respond)
         case 'active_database_identity':
         case 'embed_database_identity':
           return Promise.resolve({ databasePath: '/test/brain.sqlite', generation: 1 })

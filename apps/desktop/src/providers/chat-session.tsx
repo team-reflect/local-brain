@@ -23,7 +23,6 @@ import {
   invalidateChatTurnQueries,
   useConversations,
   useDeleteConversation,
-  useMessages,
   useRenameConversation,
 } from '../lib/queries/chat'
 import { queryKeys } from '../lib/queries/keys'
@@ -35,10 +34,10 @@ import {
   ChatStateContext,
   ChatSurfaceSyncContext,
 } from './chat-session-context'
+import { useStoredThread, useThreadHydration } from './chat-session-hydration'
 import {
   readPendingAskQuery,
   streamingMessageHasContent,
-  toUiMessage,
   useChatSessionAutomation,
   useChatSessionModel,
   useChatToolApproval,
@@ -47,6 +46,7 @@ import {
   type ChatSurfaceRouterBridge,
   type ChatSurfaceSyncActions,
   type PendingAskState,
+  type ThreadResetOptions,
 } from './chat-session-helpers'
 
 export {
@@ -89,13 +89,14 @@ export function ChatSessionProvider({ children }: { children: ReactNode }): Reac
   const pendingAskRef = useRef<PendingAskState | null>(pendingAsk)
   pendingAskRef.current = pendingAsk
   const routerBridgeRef = useRef<ChatSurfaceRouterBridge | null>(null)
+  const mountedSurfacesRef = useRef(0)
 
   const chatId = activeConversationId ?? draftConversationId
   const chatIdRef = useRef(chatId)
   chatIdRef.current = chatId
 
   const { modelState, modelSelectionRef, setSelectedModelValue } = useChatSessionModel()
-  const storedMessages = useMessages(activeConversationId)
+  const thread = useStoredThread(activeConversationId)
   const conversations = useConversations()
   const queryClient = useQueryClient()
   const deleteConversationMutation = useDeleteConversation()
@@ -136,10 +137,6 @@ export function ChatSessionProvider({ children }: { children: ReactNode }): Reac
     [modelSelectionRef, queryClient],
   )
 
-  const initialMessages = useMemo(
-    () => (storedMessages.data ?? []).map(toUiMessage),
-    [storedMessages.data],
-  )
   const messagesRef = useRef<UIMessage[]>([])
   const sendMessageRef = useRef<ReturnType<typeof useChat>['sendMessage']>(async () => undefined)
   const setMessagesRef = useRef<ReturnType<typeof useChat>['setMessages']>(() => undefined)
@@ -150,10 +147,12 @@ export function ChatSessionProvider({ children }: { children: ReactNode }): Reac
     messagesRef.current = nextMessages
     setMessagesRef.current(nextMessages)
   }, [])
+  const pendingRef = useRef(false)
   const { executingApprovalCount, executingApprovalCountRef, handleToolApprovalResponse } =
     useChatToolApproval({
       chatIdRef,
       messagesRef,
+      turnPendingRef: pendingRef,
       queryClient,
       setChatMessages,
       addToolApprovalResponseRef,
@@ -170,7 +169,7 @@ export function ChatSessionProvider({ children }: { children: ReactNode }): Reac
   const chat = useChat({
     id: chatId,
     transport,
-    messages: initialMessages,
+    messages: thread.messages,
     sendAutomaticallyWhen,
     onFinish: () => invalidateChatTurnQueries(queryClient, chatId),
   })
@@ -182,7 +181,6 @@ export function ChatSessionProvider({ children }: { children: ReactNode }): Reac
   addToolApprovalResponseRef.current = addToolApprovalResponse
   const stopRef = useRef(stop)
   stopRef.current = stop
-  const pendingRef = useRef(status === 'submitted' || status === 'streaming')
   pendingRef.current = status === 'submitted' || status === 'streaming'
   const renameMutationRef = useRef(renameConversationMutation.mutateAsync)
   renameMutationRef.current = renameConversationMutation.mutateAsync
@@ -201,22 +199,14 @@ export function ChatSessionProvider({ children }: { children: ReactNode }): Reac
     if (!activeConversationId) setHydratedConversationId(null)
   }, [activeConversationId])
 
-  useEffect(() => {
-    if (
-      !activeConversationId ||
-      hydratedConversationId === activeConversationId ||
-      status !== 'ready' ||
-      !storedMessages.data
-    ) {
-      return
-    }
-    setChatMessages(initialMessages)
-    setHydratedConversationId(activeConversationId)
-  }, [activeConversationId, hydratedConversationId, initialMessages, setChatMessages, status, storedMessages.data])
+  useThreadHydration({
+    activeConversationId, hydratedConversationId, setHydratedConversationId,
+    thread, status, messagesRef, setChatMessages,
+  })
 
   const pending = status === 'submitted' || status === 'streaming'
   const conversationHydrated = !activeConversationId || hydratedConversationId === activeConversationId
-  const historyUnavailable = Boolean(activeConversationId && storedMessages.isError)
+  const historyUnavailable = Boolean(activeConversationId && thread.isError)
   const waitingForHydration = Boolean(activeConversationId && !conversationHydrated && !historyUnavailable)
   const composerPending =
     pending ||
@@ -265,7 +255,7 @@ export function ChatSessionProvider({ children }: { children: ReactNode }): Reac
   )
 
   const resetThreadForNewChat = useCallback(
-    ({ clearComposer }: { clearComposer: boolean }): void => {
+    ({ clearComposer, replaceRoute = false }: ThreadResetOptions): void => {
       stopActiveTurn()
       sessionCounterRef.current += 1
       autoResumeHandledRef.current = true
@@ -278,13 +268,17 @@ export function ChatSessionProvider({ children }: { children: ReactNode }): Reac
       setActiveConversationId(undefined)
       setDraftConversationId(createChatId())
       setHydratedConversationId(null)
-      const bridge = routerBridgeRef.current
+      // A delete can finish after the user left Chat; their current page is not ours to change.
+      const bridge = mountedSurfacesRef.current > 0 ? routerBridgeRef.current : null
       if (
         bridge &&
         (hadActiveConversation ||
           (bridge.route.kind === 'chat' && bridge.route.conversationId !== undefined))
       ) {
-        bridge.navigate({ kind: 'chat' })
+        // Pushing over a bare `/chat?q=` entry would ask its question again on Back.
+        const reuseEntry =
+          replaceRoute || (bridge.route.kind === 'chat' && !bridge.route.conversationId)
+        bridge[reuseEntry ? 'replace' : 'navigate']({ kind: 'chat' })
       }
     },
     [setActiveConversationId, setAttachments, setChatMessages, setDraft, stopActiveTurn],
@@ -319,7 +313,7 @@ export function ChatSessionProvider({ children }: { children: ReactNode }): Reac
         if (!hadActiveConversation) {
           setActiveConversationId(targetChatId)
           setHydratedConversationId(targetChatId)
-          routerBridgeRef.current?.navigate({ kind: 'chat', conversationId: targetChatId })
+          routerBridgeRef.current?.replace({ kind: 'chat', conversationId: targetChatId })
         }
         await sendMessageRef.current({ id: createChatId(), role: 'user', parts })
         void queryClient.invalidateQueries({ queryKey: queryKeys.chatConversations() })
@@ -368,7 +362,7 @@ export function ChatSessionProvider({ children }: { children: ReactNode }): Reac
         (bridge?.route.kind === 'chat' && bridge.route.conversationId === id)
       if (deletingActive) stopActiveTurn()
       await deleteMutationRef.current(id)
-      if (deletingActive) resetThreadForNewChat({ clearComposer: true })
+      if (deletingActive) resetThreadForNewChat({ clearComposer: true, replaceRoute: true })
     },
     [resetThreadForNewChat, stopActiveTurn],
   )
@@ -385,8 +379,8 @@ export function ChatSessionProvider({ children }: { children: ReactNode }): Reac
         current?.query === queuedAsk ? current : { query: queuedAsk, freshThreadReady: false },
       )
     }
-    setSurfaceMountCount((count) => count + 1)
-    return () => setSurfaceMountCount((count) => Math.max(0, count - 1))
+    setSurfaceMountCount((mountedSurfacesRef.current += 1))
+    return () => setSurfaceMountCount((mountedSurfacesRef.current -= 1))
   }, [])
 
   const syncRouteConversation = useCallback(
@@ -414,11 +408,18 @@ export function ChatSessionProvider({ children }: { children: ReactNode }): Reac
         bridge?.route.kind === 'chat' &&
         bridge.route.conversationId === undefined
       ) {
-        bridge.navigate({ kind: 'chat', conversationId: activeConversationIdRef.current })
+        bridge.replace({ kind: 'chat', conversationId: activeConversationIdRef.current })
       }
     },
     [switchToConversation],
   )
+
+  // Back can reach a thread that was deleted. Writing there would be invisible.
+  useEffect(() => {
+    if (surfaceMountCount > 0 && activeConversationId && thread.isArchived) {
+      resetThreadForNewChat({ clearComposer: false, replaceRoute: true })
+    }
+  }, [thread.isArchived, activeConversationId, resetThreadForNewChat, surfaceMountCount])
 
   useChatSessionAutomation({
     surfaceMountCount,

@@ -43,18 +43,63 @@ export async function loadChunkMap(
   return new Map(rows.map((row) => [row.chunkIndex, row.id]))
 }
 
-/** Existing `person:organization` affiliation pairs for the given people. */
-export async function loadAffiliationPairs(
+/** One stored affiliation, as far as merging an extracted one needs to know. */
+export interface AffiliationRow {
+  id: string
+  personId: string
+  organizationId: string
+  title: string | null
+  isCurrent: number
+  endedOn: string | null
+}
+
+/** Every existing affiliation of the given people. */
+export async function loadAffiliations(
   personIds: readonly string[],
   databaseIdentity?: DatabaseIdentity,
-): Promise<Set<string>> {
-  if (personIds.length === 0) return new Set()
-  const rows = await (databaseIdentity ? dbForDatabase(databaseIdentity) : db)
+): Promise<AffiliationRow[]> {
+  if (personIds.length === 0) return []
+  return (databaseIdentity ? dbForDatabase(databaseIdentity) : db)
     .selectFrom('affiliations')
-    .select(['personId', 'organizationId'])
+    .select(['id', 'personId', 'organizationId', 'title', 'isCurrent', 'endedOn'])
     .where('personId', 'in', personIds)
+    .orderBy('updatedAt', 'desc')
+    .orderBy('id', 'desc')
     .execute()
-  return new Set(rows.map((row) => `${row.personId}:${row.organizationId}`))
+}
+
+/** The role cached on a person, which may be known without any affiliation. */
+export interface CurrentRole {
+  currentOrganizationId: string | null
+  currentTitle: string | null
+  currentDepartment: string | null
+  roleFamily: string | null
+  seniority: string | null
+}
+
+/** Cached roles of the given people, leaving out anyone without one. */
+export async function loadCurrentRoles(
+  personIds: readonly string[],
+  databaseIdentity?: DatabaseIdentity,
+): Promise<Map<string, CurrentRole>> {
+  if (personIds.length === 0) return new Map()
+  const rows = await (databaseIdentity ? dbForDatabase(databaseIdentity) : db)
+    .selectFrom('people')
+    .select([
+      'id',
+      'currentOrganizationId',
+      'currentTitle',
+      'currentDepartment',
+      'roleFamily',
+      'seniority',
+    ])
+    .where('id', 'in', personIds)
+    .execute()
+  return new Map(
+    rows
+      .filter(({ id: _id, ...role }) => Object.values(role).some((value) => value?.trim()))
+      .map(({ id, ...role }) => [id, role]),
+  )
 }
 
 /** Existing `from\0to\0kind` relationship keys touching any of the given people. */
@@ -73,14 +118,14 @@ export async function loadRelationshipKeys(
   return new Set(rows.map((row) => `${row.fromPersonId}\u0000${row.toPersonId}\u0000${row.kind}`))
 }
 
-/** Non-archived tasks as `{id, title}` candidates for duplicate-title avoidance. */
+/** Non-archived tasks as candidates for duplicate-title avoidance. */
 export function loadTaskCandidates(
   databaseIdentity?: DatabaseIdentity,
-): Promise<{ id: string; title: string }[]> {
+): Promise<{ id: string; title: string; status: string }[]> {
   return (databaseIdentity ? dbForDatabase(databaseIdentity) : db)
     .selectFrom('tasks')
     .where('archivedAt', 'is', null)
-    .select(['id', 'title'])
+    .select(['id', 'title', 'status'])
     .execute()
 }
 

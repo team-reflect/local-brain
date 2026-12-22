@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { localDateString, type Task, type TaskPatch } from '@local-brain/core'
+import { localCalendarDay } from '../../lib/date-format'
 import { useUpdateTask, type TaskWithIdentity } from '../../lib/queries'
 import { errorMessage } from '../../lib/utils'
 
@@ -26,8 +27,10 @@ export interface TaskDraft extends DraftSnapshot {
 }
 
 /**
- * Autosave for one keyed task editor. A write captures the current draft; edits
- * made during it become the next write. Blur and unmount flush the same draft.
+ * Autosave for one keyed task editor. A write sends only the fields that differ
+ * from the last known stored values; edits made during it become the next write.
+ * Refreshed records merge into every field the user has not touched. Blur and
+ * unmount flush the same draft.
  */
 export function useTaskDraft(task: TaskWithIdentity): TaskDraft {
   const [snapshot, setSnapshot] = useState<DraftSnapshot>(() => ({
@@ -38,7 +41,12 @@ export function useTaskDraft(task: TaskWithIdentity): TaskDraft {
   const state = useRef({
     form: snapshot.form,
     saved: snapshot.form,
-    saving: false,
+    /** Latest record received, with its timestamps untruncated. */
+    task: task as Task,
+    /** Fields in the pending write, or `null` when none is running. */
+    writing: null as ReadonlySet<keyof TaskForm> | null,
+    revision: 0,
+    failure: null as string | null,
     timer: undefined as ReturnType<typeof setTimeout> | undefined,
     mounted: false,
     databaseIdentity: task.databaseIdentity,
@@ -46,48 +54,71 @@ export function useTaskDraft(task: TaskWithIdentity): TaskDraft {
   const updateTask = useUpdateTask(task.id, state.databaseIdentity)
   const mutateAsync = updateTask.mutateAsync
 
-  const publish = useCallback(
-    (failure: string | null = null): void => {
-      if (!state.mounted) return
-      const error = validateForm(state.form) ?? failure
-      setSnapshot({
-        form: state.form,
-        error,
-        saveState: error
-          ? 'error'
-          : state.saving || !sameForm(state.form, state.saved)
-            ? 'saving'
-            : 'idle',
-      })
-    },
-    [state],
-  )
+  const publish = useCallback((): void => {
+    if (!state.mounted) return
+    const dirty = changedFields(state.form, state.saved).length > 0
+    const error = validateForm(state.form) ?? (dirty ? state.failure : null)
+    setSnapshot({
+      form: state.form,
+      error,
+      saveState: error ? 'error' : state.writing || dirty ? 'saving' : 'idle',
+    })
+  }, [state])
+
+  const mergeStored = useCallback((): void => {
+    const stored = stateFromTask(state.task)
+    const form = { ...state.form }
+    const saved = { ...state.saved }
+    for (const key of TASK_FORM_FIELDS) {
+      // This record may predate the pending write, so it cannot speak for its fields.
+      if (state.writing?.has(key)) continue
+      if (form[key] === saved[key]) {
+        // Saving trims text; adopting that would eat a space while the user types.
+        if (form[key].trim() === stored[key]) continue
+        form[key] = stored[key]
+      }
+      saved[key] = stored[key]
+    }
+    state.form = form
+    state.saved = saved
+  }, [state])
 
   const flush = useCallback(async (): Promise<void> => {
     clearTimeout(state.timer)
-    if (state.saving) return
-    if (validateForm(state.form) || sameForm(state.form, state.saved)) {
+    if (state.writing) return
+    const attempted = state.form
+    const fields = changedFields(attempted, state.saved)
+    if (validateForm(attempted) || fields.length === 0) {
       publish()
       return
     }
 
-    const attempted = state.form
-    state.saving = true
+    const attemptedRevision = state.revision
+    const knownTask = state.task
+    state.writing = new Set(fields)
+    state.failure = null
     publish()
     let failure: string | null = null
     try {
-      await mutateAsync(toTaskPatch(attempted))
-      state.saved = attempted
+      await mutateAsync(toTaskPatch(attempted, fields, state.task))
+      const saved = { ...state.saved }
+      for (const key of fields) saved[key] = attempted[key]
+      state.saved = saved
     } catch (cause) {
       failure = errorMessage(cause)
     } finally {
-      state.saving = false
-      // Compare drafts, not the saved baseline: reverting an in-flight edit
-      // still needs a write after that edit commits.
-      if (state.form !== attempted) void flush()
-      else publish(failure)
+      state.writing = null
+      // Nothing was stored, so a record received meanwhile speaks for every field.
+      if (failure !== null && state.task !== knownTask) mergeStored()
+      // Compare revisions, not values: reverting an in-flight edit still needs a
+      // write after that edit commits.
+      if (state.revision !== attemptedRevision) void flush()
+      else {
+        state.failure = failure
+        publish()
+      }
     }
-  }, [mutateAsync, publish, state])
+  }, [mergeStored, mutateAsync, publish, state])
 
   const flushRef = useRef(flush)
   useEffect(() => {
@@ -103,14 +134,16 @@ export function useTaskDraft(task: TaskWithIdentity): TaskDraft {
   }, [state])
 
   useEffect(() => {
-    if (state.saving || !sameForm(state.form, state.saved)) return
-    state.form = state.saved = stateFromTask(task)
+    state.task = task
+    mergeStored()
     publish()
-  }, [publish, state, task])
+  }, [mergeStored, publish, state, task])
 
   const patchForm = useCallback(
     (patch: Partial<TaskForm>): void => {
       state.form = { ...state.form, ...patch }
+      state.revision += 1
+      state.failure = null
       clearTimeout(state.timer)
       publish()
       if (!validateForm(state.form)) state.timer = setTimeout(() => void flushRef.current(), 350)
@@ -128,18 +161,64 @@ function validateForm(form: TaskForm): string | null {
   return Number.isInteger(priority) && priority >= 0 ? null : 'Priority must be a whole number'
 }
 
-function toTaskPatch(form: TaskForm): TaskPatch {
-  return {
-    title: form.title.trim(),
-    description: form.description,
-    status: form.status,
-    priority: form.priority.trim() === '' ? null : Number(form.priority),
-    projectId: form.projectId || null,
-    dueAt: form.dueAt || null,
-    scheduledFor: form.scheduledFor || null,
-    completedAt:
-      form.status === 'done' ? form.completedAt || todayDate() : form.completedAt || null,
+const TASK_FORM_FIELDS = [
+  'title',
+  'description',
+  'status',
+  'priority',
+  'projectId',
+  'dueAt',
+  'scheduledFor',
+  'completedAt',
+] as const satisfies ReadonlyArray<keyof TaskForm>
+
+function changedFields(form: TaskForm, saved: TaskForm): Array<keyof TaskForm> {
+  return TASK_FORM_FIELDS.filter((key) => form[key] !== saved[key])
+}
+
+function toTaskPatch(
+  form: TaskForm,
+  fields: ReadonlyArray<keyof TaskForm>,
+  stored: Task,
+): TaskPatch {
+  const patch: TaskPatch = {}
+  for (const field of fields) {
+    switch (field) {
+      case 'title':
+        patch.title = form.title.trim()
+        break
+      case 'description':
+        patch.description = form.description
+        break
+      case 'status':
+        patch.status = form.status
+        break
+      case 'priority':
+        patch.priority = form.priority.trim() === '' ? null : Number(form.priority)
+        break
+      case 'projectId':
+        patch.projectId = form.projectId || null
+        break
+      case 'dueAt':
+        patch.dueAt = form.dueAt || null
+        break
+      case 'scheduledFor':
+        patch.scheduledFor = form.scheduledFor || null
+        break
+      case 'completedAt':
+        patch.completedAt = form.completedAt || (form.status === 'done' ? todayDate() : null)
+        break
+    }
   }
+  // updateTask stamps a new completion time when only the status is sent. Keep a
+  // completion date the task already has, with its original time when known.
+  if (patch.status === 'done' && patch.completedAt === undefined && form.completedAt) {
+    patch.completedAt =
+      localCalendarDay(stored.completedAt) === form.completedAt
+        ? stored.completedAt
+        : form.completedAt
+  }
+  return patch
 }
 
 function stateFromTask(task: Task): TaskForm {
@@ -151,12 +230,8 @@ function stateFromTask(task: Task): TaskForm {
     projectId: task.projectId ?? '',
     dueAt: task.dueAt?.slice(0, 10) ?? '',
     scheduledFor: task.scheduledFor?.slice(0, 10) ?? '',
-    completedAt: task.completedAt?.slice(0, 10) ?? '',
+    completedAt: localCalendarDay(task.completedAt) ?? '',
   }
-}
-
-function sameForm(a: TaskForm, b: TaskForm): boolean {
-  return (Object.keys(a) as Array<keyof TaskForm>).every((key) => a[key] === b[key])
 }
 
 /** Local calendar date for a task's completion field. */

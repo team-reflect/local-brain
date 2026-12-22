@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { SettingsSurface } from '.'
+import { BrainSettings } from './brain'
 import { installFakeBridge, renderWithProviders } from '../../test/utils'
 
 const ACTIVE = {
@@ -105,5 +106,67 @@ describe('Settings → Brain', () => {
       ).toBe(true),
     )
     await waitFor(() => expect(screen.getByText('No active brain.')).toBeDefined())
+  })
+
+  it('keeps the typed name and shows why a rename or color change failed', async () => {
+    installFakeBridge({
+      respond: (command) => {
+        switch (command) {
+          case 'active_brain':
+            return ACTIVE
+          case 'list_brains':
+            return [ACTIVE]
+          case 'rename_brain':
+            return Promise.reject({ kind: 'io', message: 'Rename was not saved.' })
+          case 'set_brain_color':
+            return Promise.reject({ kind: 'io', message: 'Color was not saved.' })
+          default:
+            return undefined
+        }
+      },
+    })
+    renderWithProviders(<BrainSettings />)
+
+    const name = (await screen.findByDisplayValue('My brain')) as HTMLInputElement
+    fireEvent.change(name, { target: { value: 'Work' } })
+    fireEvent.keyDown(name, { key: 'Enter' })
+    expect(await screen.findByText('Rename was not saved.')).toBeDefined()
+    expect(name.value).toBe('Work')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Brain color' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Teal' }))
+    expect(await screen.findByText('Color was not saved.')).toBeDefined()
+  })
+
+  it('shows the new name after one rename, however often Enter is pressed', async () => {
+    let current = ACTIVE
+    let renames = 0
+    installFakeBridge({
+      respond: (command, args) => {
+        switch (command) {
+          case 'active_brain':
+            return current
+          case 'list_brains':
+            return [current]
+          case 'rename_brain':
+            renames += 1
+            current = { ...ACTIVE, name: String(args['name']) }
+            return current
+          default:
+            return undefined
+        }
+      },
+    })
+    renderWithProviders(<BrainSettings />)
+
+    const name = (await screen.findByDisplayValue('My brain')) as HTMLInputElement
+    fireEvent.change(name, { target: { value: ' Work ' } })
+    fireEvent.keyDown(name, { key: 'Enter' })
+    await waitFor(() => expect(renames).toBe(1))
+    fireEvent.keyDown(name, { key: 'Enter' })
+
+    // The trimmed saved name replaces the draft once it is back from the bridge.
+    await waitFor(() => expect(name.value).toBe('Work'))
+    expect(renames).toBe(1)
   })
 })

@@ -24,6 +24,7 @@ import {
 import {
   buildArchivedBodyText,
   buildParticipantRows,
+  calendarCopyKey,
   collectNonSelfEventIdentities,
   currentUserEmails,
   effectiveEventEndMs,
@@ -36,6 +37,7 @@ import {
 } from './archive-rules'
 import {
   ensureAppleCalendarSourceId,
+  loadArchivedCalendarCopies,
   loadExistingInteractionCandidates,
   loadExistingOccurrenceKeys,
 } from './archive-store'
@@ -211,9 +213,12 @@ export async function archiveCompletedCalendarEvents(
     }
   }
 
-  const [peopleByEmail, existingCandidates] = await Promise.all([
+  const [peopleByEmail, existingCandidates, archivedCopies] = await Promise.all([
     resolveCalendarPeopleByEmail(allHumanEmails, identity),
     loadExistingInteractionCandidates(identity, eligible, existingSource?.id ?? null),
+    existingSource
+      ? loadArchivedCalendarCopies(identity, eligible, existingSource.id)
+      : new Map<string, Set<string>>(),
   ])
 
   const toArchive: CalendarEvent[] = []
@@ -228,15 +233,22 @@ export async function archiveCompletedCalendarEvents(
 
     const normalizedEventTitle = normalizeTitleForCrossSourceMatch(event.title)
     const nonSelf = collectNonSelfEventIdentities(event, peopleByEmail)
-    const isDuplicate = existingCandidates.some((candidate) =>
-      matchesExistingCandidate(
-        event,
-        normalizedEventTitle,
-        nonSelf.emails,
-        nonSelf.personIds,
-        candidate,
-      ),
+    // Same-title events on one calendar are distinct; across calendars they are
+    // copies of one invite, as in filterDisplayableCalendarEvents.
+    const copyCalendarIds = archivedCopies.get(
+      calendarCopyKey(event.title, event.startsAt, effectiveEventEndMs(event)),
     )
+    const isDuplicate =
+      [...(copyCalendarIds ?? [])].some((calendarId) => calendarId !== event.calendarId) ||
+      existingCandidates.some((candidate) =>
+        matchesExistingCandidate(
+          event,
+          normalizedEventTitle,
+          nonSelf.emails,
+          nonSelf.personIds,
+          candidate,
+        ),
+      )
 
     if (isDuplicate) {
       skippedDuplicate += 1
@@ -272,8 +284,8 @@ export async function archiveCompletedCalendarEvents(
   let hasLoopError = false
   let loopError: unknown
 
-  try {
-    for (const event of toArchive) {
+  for (const event of toArchive) {
+    try {
       const interactionId = newId()
       const externalIdentityId = newId()
       const occurrenceKey = `${event.id}:${event.startsAt}`
@@ -376,10 +388,18 @@ export async function archiveCompletedCalendarEvents(
         if (row.personId !== undefined) touchedPersonIds.add(row.personId)
       }
       options.onEventArchived?.(interactionId)
+    } catch (error) {
+      if (!hasLoopError) {
+        hasLoopError = true
+        loopError = error
+      }
+      // The brain changed underneath this pass, so no later write can succeed.
+      // Anything else is specific to this event and must not block the rest.
+      if (isAppError(error) && error.kind === 'stale') {
+        loopError = error
+        break
+      }
     }
-  } catch (error) {
-    hasLoopError = true
-    loopError = error
   }
 
   const isStaleLoopError = hasLoopError && isAppError(loopError) && loopError.kind === 'stale'

@@ -1,8 +1,6 @@
 //! Profile field merging, affiliation/external-identity bespoke movers, and
 //! merge provenance for `brain merge person`.
 
-use std::collections::HashSet;
-
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::json;
 
@@ -36,6 +34,22 @@ const MERGE_PROFILE_FIELDS: &[&str] = &[
     "seniority",
 ];
 
+/// The subset of [`MERGE_PROFILE_FIELDS`] that describes the current job.
+const CURRENT_ROLE_FIELDS: &[&str] = &[
+    "current_title",
+    "current_department",
+    "current_organization_id",
+    "role_family",
+    "seniority",
+];
+
+fn merge_profile_fields(fill_current_role: bool) -> impl Iterator<Item = &'static str> {
+    MERGE_PROFILE_FIELDS
+        .iter()
+        .copied()
+        .filter(move |field| fill_current_role || !CURRENT_ROLE_FIELDS.contains(field))
+}
+
 struct AffiliationMergeRow {
     id: String,
     organization_id: String,
@@ -47,6 +61,10 @@ struct AffiliationMergeRow {
     seniority: Option<String>,
     is_current: i64,
     is_primary: i64,
+    started_on: Option<String>,
+    ended_on: Option<String>,
+    notes: Option<String>,
+    evidence_ref_id: Option<String>,
 }
 
 type ExternalIdentityConflict = (String, String, String, String, String);
@@ -99,9 +117,9 @@ pub(super) fn profile_fields_filled(
     conn: &Connection,
     from_person_id: &str,
     to_person_id: &str,
+    fill_current_role: bool,
 ) -> Result<usize, CliError> {
-    let sum_terms = MERGE_PROFILE_FIELDS
-        .iter()
+    let sum_terms = merge_profile_fields(fill_current_role)
         .map(|field| {
             format!(
                 "CASE WHEN source.{field} IS NOT NULL
@@ -216,58 +234,6 @@ fn load_person_relationships_for(
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-}
-
-/// Dry-run estimate for migrating `person_relationships` from `from_person_id`
-/// onto `to_person_id`: counts moved rows, deduplicated merges, and dropped
-/// self-loops.
-pub(super) fn plan_person_relationships(
-    conn: &Connection,
-    from_person_id: &str,
-    to_person_id: &str,
-) -> Result<PersonRelationshipMergeStats, CliError> {
-    let target_rows = load_person_relationships_for(conn, to_person_id)?;
-    let mut existing_keys: HashSet<(String, String, String)> = target_rows
-        .into_iter()
-        .filter(|row| row.from_person_id != from_person_id && row.to_person_id != from_person_id)
-        .map(|row| {
-            let (f, t) = canonical_relationship_endpoints(
-                row.from_person_id,
-                row.to_person_id,
-                &row.direction,
-            );
-            (f, t, row.kind)
-        })
-        .collect();
-
-    let source_rows = load_person_relationships_for(conn, from_person_id)?;
-    let mut stats = PersonRelationshipMergeStats::default();
-    for row in source_rows {
-        let remapped_from = if row.from_person_id == from_person_id {
-            to_person_id.to_string()
-        } else {
-            row.from_person_id
-        };
-        let remapped_to = if row.to_person_id == from_person_id {
-            to_person_id.to_string()
-        } else {
-            row.to_person_id
-        };
-        if remapped_from == remapped_to {
-            stats.dropped += 1;
-            continue;
-        }
-        let (new_from, new_to) =
-            canonical_relationship_endpoints(remapped_from, remapped_to, &row.direction);
-        let key = (new_from, new_to, row.kind);
-        if existing_keys.contains(&key) {
-            stats.merged += 1;
-        } else {
-            existing_keys.insert(key);
-            stats.moved += 1;
-        }
-    }
-    Ok(stats)
 }
 
 /// Migrate `person_relationships` referencing `from_person_id` onto
@@ -433,7 +399,8 @@ pub(super) fn move_affiliations(
     let rows = {
         let mut stmt = conn.prepare(
             "SELECT id, organization_id, title, COALESCE(title, ''), department, role,
-                    role_family, seniority, is_current, is_primary
+                    role_family, seniority, is_current, is_primary,
+                    started_on, ended_on, notes, evidence_ref_id
              FROM affiliations
              WHERE person_id = ?1
              ORDER BY created_at, id",
@@ -450,6 +417,10 @@ pub(super) fn move_affiliations(
                 seniority: row.get(7)?,
                 is_current: row.get(8)?,
                 is_primary: row.get(9)?,
+                started_on: row.get(10)?,
+                ended_on: row.get(11)?,
+                notes: row.get(12)?,
+                evidence_ref_id: row.get(13)?,
             })
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
@@ -486,6 +457,18 @@ pub(super) fn move_affiliations(
                        WHEN (seniority IS NULL OR trim(seniority) = '') AND ?6 IS NOT NULL THEN ?6 ELSE seniority END,
                      is_current = CASE WHEN ?7 = 1 THEN 1 ELSE is_current END,
                      is_primary = CASE WHEN ?8 = 1 THEN 1 ELSE is_primary END,
+                     started_on = COALESCE(NULLIF(trim(started_on), ''), ?9),
+                     -- An end date left on a current job hides the person as a
+                     -- current colleague, so a promoted row takes the source's.
+                     ended_on = CASE
+                       WHEN ?7 = 1 THEN ?10
+                       WHEN is_current = 1 THEN ended_on
+                       ELSE COALESCE(NULLIF(trim(ended_on), ''), ?10) END,
+                     notes = CASE
+                       WHEN COALESCE(trim(notes), '') = '' THEN ?11
+                       WHEN ?11 IS NULL OR trim(notes) = ?11 THEN notes
+                       ELSE notes || char(10) || char(10) || ?11 END,
+                     evidence_ref_id = COALESCE(evidence_ref_id, ?12),
                      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                  WHERE id = ?1",
                 params![
@@ -497,6 +480,10 @@ pub(super) fn move_affiliations(
                     row.seniority.as_deref(),
                     i64::from(promote_current),
                     i64::from(promote_primary),
+                    normalize_optional(row.started_on.as_deref()),
+                    normalize_optional(row.ended_on.as_deref()),
+                    normalize_optional(row.notes.as_deref()),
+                    row.evidence_ref_id.as_deref(),
                 ],
             )?;
             current_taken |= promote_current;
@@ -633,6 +620,7 @@ pub(super) fn fill_person_profile_from_source(
     conn: &Connection,
     from_person_id: &str,
     to_person_id: &str,
+    fill_current_role: bool,
 ) -> Result<(), CliError> {
     let (source_email, source_phone): (Option<String>, Option<String>) = conn.query_row(
         "SELECT primary_email, primary_phone FROM people WHERE id = ?1",
@@ -654,13 +642,12 @@ pub(super) fn fill_person_profile_from_source(
         None => false,
     };
 
-    let set_clauses = MERGE_PROFILE_FIELDS
-        .iter()
-        .filter(|&&field| {
+    let set_clauses = merge_profile_fields(fill_current_role)
+        .filter(|&field| {
             (field != "primary_email" || copy_email) && (field != "primary_phone" || copy_phone)
         })
         .map(|field| {
-            if *field == "current_organization_id" {
+            if field == "current_organization_id" {
                 format!(
                     "{field} = COALESCE(target.{field}, (SELECT {field} FROM people WHERE id = ?1))"
                 )

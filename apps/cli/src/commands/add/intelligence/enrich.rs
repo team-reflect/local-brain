@@ -2,6 +2,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::json;
 
 use super::report_written;
+use crate::commands::add::affiliation::{upsert_affiliation, AffiliateArgs};
 use crate::commands::add::identity::{insert_record_provenance, source_id, RecordProvenanceWrite};
 use crate::commands::add::links::replace_chunks;
 use crate::commands::add::text::{normalize_domain, normalize_optional};
@@ -126,6 +127,17 @@ pub fn enrich_person(
             normalize_optional(args.notes),
         ],
     )?;
+    if [
+        args.current_title,
+        args.current_department,
+        args.role_family,
+        args.seniority,
+    ]
+    .into_iter()
+    .any(|value| normalize_optional(value).is_some())
+    {
+        write_role_to_current_affiliation(&tx, &args)?;
+    }
     let text = person_profile_text(&tx, args.id)?;
     let count = replace_chunks(&tx, "person", args.id, &text)?;
     insert_record_provenance(
@@ -144,6 +156,87 @@ pub fn enrich_person(
     )?;
     tx.commit()?;
     report_written(json_output, "person", args.id, count)
+}
+
+/// Carry the person's enriched role onto their current affiliation, if any. The
+/// `people` role columns are a cache that every affiliation write recomputes, so an
+/// enrichment stored only there would be lost.
+fn write_role_to_current_affiliation(
+    conn: &Connection,
+    args: &EnrichPersonArgs,
+) -> Result<(), CliError> {
+    let person_id = args.id;
+    let current: Option<(String, String, bool)> = conn
+        .query_row(
+            "SELECT id, organization_id, is_primary FROM affiliations
+             WHERE person_id = ?1 AND is_current = 1",
+            params![person_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((mut affiliation_id, organization_id, is_primary)) = current else {
+        return Ok(());
+    };
+    let (title, mut department, mut role_family, mut seniority): (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = conn.query_row(
+        "SELECT current_title, current_department, role_family, seniority
+         FROM people WHERE id = ?1",
+        params![person_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    )?;
+
+    // (person, organization, title) is unique, so when that title is already
+    // recorded at this employer its own row becomes the current one.
+    let titled_id: Option<String> = conn
+        .query_row(
+            "SELECT id FROM affiliations
+             WHERE person_id = ?1 AND organization_id = ?2 AND title = ?3 AND id <> ?4",
+            params![person_id, organization_id, title, affiliation_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(titled_id) = titled_id {
+        upsert_affiliation(
+            conn,
+            AffiliateArgs {
+                person_id,
+                organization_id: &organization_id,
+                title: title.as_deref(),
+                department: None,
+                role: None,
+                role_family: None,
+                seniority: None,
+                is_current: true,
+                is_primary,
+            },
+        )?;
+        affiliation_id = titled_id;
+        // That row keeps its own details: the cached ones describe the role left.
+        department = args.current_department.map(str::to_string);
+        role_family = args.role_family.map(str::to_string);
+        seniority = args.seniority.map(str::to_string);
+    }
+    conn.execute(
+        "UPDATE affiliations
+         SET title = COALESCE(?2, title),
+             department = COALESCE(?3, department),
+             role_family = COALESCE(?4, role_family),
+             seniority = COALESCE(?5, seniority),
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?1",
+        params![
+            affiliation_id,
+            normalize_optional(title.as_deref()),
+            normalize_optional(department.as_deref()),
+            normalize_optional(role_family.as_deref()),
+            normalize_optional(seniority.as_deref()),
+        ],
+    )?;
+    Ok(())
 }
 
 pub fn enrich_organization(

@@ -4,8 +4,12 @@ import {
   assertActiveDatabaseIdentity,
   type DatabaseIdentity,
 } from '../../db/identity'
+import { addLocalDays } from '../../domains/calendar/date-range'
 import { listProjects } from '../../domains/projects/getters'
-import { searchRecordCandidates } from '../../retrieval/record-candidates'
+import {
+  searchRecordCandidates,
+  type RecordCandidateSearchOptions,
+} from '../../retrieval/record-candidates'
 import type { RelatedRecordRef } from '../../retrieval/related-records'
 import { RETRIEVABLE_SOURCE_KINDS } from '../../retrieval/types'
 import { trimToNull } from '../../text/normalize'
@@ -61,8 +65,12 @@ const recordFilterFields = {
     .max(12)
     .optional()
     .describe('Optional interaction kinds from the brain overview, such as email, meeting, or call.'),
-  after: optionalString.describe('Only records on/after this ISO 8601 date.'),
-  before: optionalString.describe('Only records on/before this ISO 8601 (UTC) date.'),
+  after: optionalString.describe(
+    'Only records on/after this YYYY-MM-DD local date or ISO 8601 timestamp with offset.',
+  ),
+  before: optionalString.describe(
+    'Only records on/before this YYYY-MM-DD local date (whole day) or ISO 8601 timestamp with offset.',
+  ),
   relatedTo: z
     .array(relatedRecordSchema)
     .max(5)
@@ -95,6 +103,48 @@ async function guardedRead<T>(
   return result
 }
 
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/
+
+/** The local midnight starting a `YYYY-MM-DD` day, or null for any other input. */
+function localDayStart(value: string | undefined): Date | null {
+  const match = value === undefined ? null : DATE_ONLY.exec(value)
+  return match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : null
+}
+
+/** Stored dates are UTC and compared as text, so an offset timestamp is rewritten as UTC. */
+function utcTimestamp(value: string): string {
+  const parsed = /T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(value) ? Date.parse(value) : Number.NaN
+  return Number.isNaN(parsed) ? value : new Date(parsed).toISOString()
+}
+
+/**
+ * The model reasons in the user's local days while records store UTC instants, so
+ * a date-only bound becomes the UTC instants that day spans on this device. The
+ * day itself is kept for records that store only a date.
+ */
+function localDateBounds(
+  after: string | undefined,
+  before: string | undefined,
+): Pick<RecordCandidateSearchOptions, 'after' | 'before' | 'afterDay' | 'beforeDay'> {
+  const afterStart = localDayStart(after)
+  const beforeStart = localDayStart(before)
+  return {
+    ...(after
+      ? afterStart
+        ? { after: afterStart.toISOString(), afterDay: after }
+        : { after: utcTimestamp(after) }
+      : {}),
+    ...(before
+      ? beforeStart
+        ? {
+            before: new Date(addLocalDays(beforeStart, 1).getTime() - 1).toISOString(),
+            beforeDay: before,
+          }
+        : { before: utcTimestamp(before) }
+      : {}),
+  }
+}
+
 function buildRecordSearchOptions(
   input: RecordFilterInput,
   sort: 'relevance' | 'recency',
@@ -111,8 +161,7 @@ function buildRecordSearchOptions(
       ? { recordTypes: input.recordTypes }
       : {}),
     ...(input.kinds && input.kinds.length > 0 ? { kinds: input.kinds } : {}),
-    ...(after ? { after } : {}),
-    ...(before ? { before } : {}),
+    ...localDateBounds(after, before),
     ...(relatedTo ? { relatedTo } : {}),
   }
 }
@@ -323,9 +372,10 @@ function createChatReadTools(options: BuildChatReadToolsOptions) {
           .describe(`Max projects to return (default ${DEFAULT_PROJECTS_LIMIT})`),
       }),
       execute: async ({ status, limit }) => {
+        const statusValue = nonBlank(status)
         const projects = await guardedRead(identity, () =>
           listProjects({
-            ...(status !== undefined ? { status } : { activeOnly: true }),
+            ...(statusValue ? { status: statusValue } : { activeOnly: true }),
             limit: limit ?? DEFAULT_PROJECTS_LIMIT,
           }),
         )

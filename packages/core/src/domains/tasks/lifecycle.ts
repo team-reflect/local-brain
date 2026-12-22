@@ -1,3 +1,5 @@
+import { localDateString } from '../../db/time'
+
 /** Every supported durable task lifecycle status, in user-facing progression order. */
 export const TASK_STATUSES = [
   'open',
@@ -34,15 +36,23 @@ export function isOpenTaskStatus(value: string): boolean {
   return OPEN_TASK_STATUS_SET.has(value)
 }
 
+/** Instant and local day a task must predate to be stale. */
+export function staleTaskCutoff(now: Date = new Date()): { updatedBefore: string; scheduledBefore: string } {
+  const cutoff = new Date(now.getTime() - STALE_TASK_DAYS * MS_PER_DAY)
+  return { updatedBefore: cutoff.toISOString(), scheduledBefore: localDateString(cutoff) }
+}
+
 /**
  * Return whether a task is stale: active (open/in_progress/waiting/blocked),
- * unarchived, undated (`dueAt === null`), and not updated for more than
- * {@link STALE_TASK_DAYS} days.
+ * unarchived, undated (`dueAt === null`), not scheduled for later than the
+ * cutoff, and not updated for more than {@link STALE_TASK_DAYS} days. Mirrors
+ * `brain maintenance stale-tasks`.
  */
 export function isTaskStale(
   task: {
     status: string
     dueAt: string | null
+    scheduledFor?: string | null
     updatedAt: string
     archivedAt?: string | null
   },
@@ -51,7 +61,9 @@ export function isTaskStale(
   if (task.archivedAt) return false
   if (!isOpenTaskStatus(task.status)) return false
   if (task.dueAt !== null) return false
+  const { updatedBefore, scheduledBefore } = staleTaskCutoff(now)
+  if (task.scheduledFor && task.scheduledFor.slice(0, 10) >= scheduledBefore) return false
   const updatedMs = Date.parse(task.updatedAt)
   if (Number.isNaN(updatedMs)) return false
-  return now.getTime() - updatedMs > STALE_TASK_DAYS * MS_PER_DAY
+  return updatedMs < Date.parse(updatedBefore)
 }

@@ -6,6 +6,8 @@ import {
   useRemoveEvidenceRef,
   useUnlinkMemory,
 } from '../lib/queries'
+import { errorMessage } from '../lib/utils'
+import { Alert } from './alert'
 import { Badge } from './badge'
 import { CitationList } from './citation-list'
 import { Section } from './section'
@@ -30,6 +32,7 @@ function MemoryCard({
   const archive = useArchiveMemory()
   const unlink = useUnlinkMemory()
   const removeEvidence = useRemoveEvidenceRef()
+  const error = unlink.error ?? archive.error ?? removeEvidence.error
 
   return (
     <li className="flex flex-col gap-1.5">
@@ -68,6 +71,7 @@ function MemoryCard({
           </div>
         ) : null}
       </div>
+      {error ? <Alert variant="error">{errorMessage(error)}</Alert> : null}
       {citations.data ? (
         <CitationList
           title="Evidence"
@@ -88,6 +92,7 @@ function CompactMemoryCard({
 }): ReactNode {
   const archive = useArchiveMemory()
   const unlink = useUnlinkMemory()
+  const error = unlink.error ?? archive.error
 
   return (
     <li className="group flex flex-col gap-1.5 py-2.5">
@@ -126,6 +131,7 @@ function CompactMemoryCard({
           </div>
         ) : null}
       </div>
+      {error ? <Alert variant="error">{errorMessage(error)}</Alert> : null}
     </li>
   )
 }

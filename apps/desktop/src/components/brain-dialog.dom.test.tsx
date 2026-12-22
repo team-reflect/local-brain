@@ -75,3 +75,58 @@ describe('BrainDialog native picker', () => {
     expect(pickBrainToCreate).not.toHaveBeenCalled()
   })
 })
+
+describe('BrainDialog while a brain is being created', () => {
+  it('submits once and cannot be dismissed until the switch settles', async () => {
+    let finish: (brain: typeof NEW_BRAIN) => void = () => {}
+    let creates = 0
+    installFakeBridge({
+      respond: (command) => {
+        if (command !== 'create_brain') return undefined
+        creates += 1
+        return new Promise((resolve) => {
+          finish = resolve
+        })
+      },
+    })
+    const onClose = vi.fn()
+    renderWithProviders(<BrainDialog open mode="create" onClose={onClose} />)
+
+    const path = screen.getByLabelText(/Brain folder/)
+    fireEvent.change(path, { target: { value: '/data/New' } })
+    fireEvent.keyDown(path, { key: 'Enter' })
+    fireEvent.keyDown(path, { key: 'Enter' })
+
+    const cancel = screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement
+    await waitFor(() => expect(cancel.disabled).toBe(true))
+    fireEvent.keyDown(path, { key: 'Enter' })
+    fireEvent.keyDown(path, { key: 'Escape' })
+    expect(creates).toBe(1)
+    expect(onClose).not.toHaveBeenCalled()
+
+    finish(NEW_BRAIN)
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('can be retried or cancelled after a failure', async () => {
+    installFakeBridge({
+      respond: (command) =>
+        command === 'create_brain'
+          ? Promise.reject({ kind: 'parse', message: 'That folder already contains files.' })
+          : undefined,
+    })
+    const onClose = vi.fn()
+    renderWithProviders(<BrainDialog open mode="create" onClose={onClose} />)
+
+    fireEvent.change(screen.getByLabelText(/Brain folder/), { target: { value: '/data/New' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create brain' }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe('That folder already contains files.')
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: 'Create brain' }) as HTMLButtonElement).disabled).toBe(false),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+})

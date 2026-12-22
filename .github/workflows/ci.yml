@@ -35,7 +35,6 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BEFORE_SHA: ${{ github.event.before }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           GITHUB_SHA: ${{ github.sha }}
         run: |
@@ -47,27 +46,14 @@ jobs:
           rust_desktop=false
           run_all=false
 
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+          # Automatic release ships the master head on the strength of this run
+          # alone. An earlier push may have failed or been cancelled, so only pull
+          # requests may skip jobs by path.
+          if [ "$EVENT_NAME" != "pull_request" ]; then
             run_all=true
           else
             changed_files="$(mktemp)"
-            zero_sha="0000000000000000000000000000000000000000"
-            if [ "$EVENT_NAME" = "pull_request" ]; then
-              base="$BASE_SHA"
-              head="$GITHUB_SHA"
-              git diff --name-only "$base" "$head" > "$changed_files"
-            elif [ "$EVENT_NAME" = "push" ]; then
-              base="$BEFORE_SHA"
-              head="$GITHUB_SHA"
-              if [ -z "$base" ] || [ "$base" = "$zero_sha" ]; then
-                git diff-tree --no-commit-id --name-only -r "$head" > "$changed_files"
-              else
-                git diff --name-only "$base" "$head" > "$changed_files"
-              fi
-            else
-              run_all=true
-              : > "$changed_files"
-            fi
+            git diff --name-only "$BASE_SHA" "$GITHUB_SHA" > "$changed_files"
 
             while IFS= read -r changed_path; do
               [ -n "$changed_path" ] || continue
@@ -99,7 +85,7 @@ jobs:
 
               case "$changed_path" in
                 Cargo.toml|Cargo.lock|.cargo/config.toml|apps/cli/*|crates/brain-calendar/*|\
-                crates/brain-schema/*|crates/brain-embed/*)
+                crates/brain-schema/*|crates/brain-embed/*|skills/brain/*)
                   rust_core=true
                   ;;
               esac

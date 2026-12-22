@@ -91,14 +91,34 @@ function findToolCallCloseIndex(
   return { closeIndex: -1, scannedTo: Math.max(startIndex, safeLimit + 1) }
 }
 
+/**
+ * Index just past the first blank line in `text`, or -1. `lineIsBlank` says
+ * whether the line `text` continues has held only whitespace so far.
+ */
+function blankLineEnd(text: string, lineIsBlank: boolean): number {
+  let blank = lineIsBlank
+  for (let index = 0; index < text.length; index += 1) {
+    const ch = text[index]
+    if (ch === '\n') {
+      if (blank) return index + 1
+      blank = true
+    } else if (ch !== ' ' && ch !== '\t' && ch !== '\r') {
+      blank = false
+    }
+  }
+  return -1
+}
+
 type CodeSpanState = { kind: 'inline'; len: number } | { kind: 'fence'; len: number }
 
 function updateLinePrefixState(
   text: string,
-  state: { atLineStart: boolean; leadingSpaces: number },
+  state: { atLineStart: boolean; leadingSpaces: number; blank: boolean },
 ): void {
   for (let index = 0; index < text.length; index += 1) {
     const ch = text[index]
+    if (ch === '\n') state.blank = true
+    else if (ch !== ' ' && ch !== '\t' && ch !== '\r') state.blank = false
     if (ch === '\n' || ch === '\r') {
       state.atLineStart = true
       state.leadingSpaces = 0
@@ -128,7 +148,7 @@ export function createToolCallStreamParser(options: {
   let toolScannedIndex = 0
   let toolStringState = { inString: false, escaped: false }
   let codeState: CodeSpanState | null = null
-  const linePrefix = { atLineStart: true, leadingSpaces: 0 }
+  const linePrefix = { atLineStart: true, leadingSpaces: 0, blank: true }
   let emittedVisibleText = false
   let pendingWhitespace = ''
 
@@ -168,6 +188,21 @@ export function createToolCallStreamParser(options: {
 
         // Find the earliest backtick or (when outside a code span/fence) `<`.
         const tickIndex = pending.indexOf('`')
+        // An inline span cannot cross a blank line, so an unmatched backtick must
+        // not hide later tool calls. Longer runs may be fences this parser does not
+        // recognize (nested in a list or quote), so those keep hiding their content.
+        if (codeState?.kind === 'inline' && codeState.len < 3) {
+          const spanEnd = blankLineEnd(
+            tickIndex === -1 ? pending : pending.slice(0, tickIndex),
+            linePrefix.blank,
+          )
+          if (spanEnd !== -1) {
+            emitVisibleText(pending.slice(0, spanEnd))
+            pending = pending.slice(spanEnd)
+            codeState = null
+            continue
+          }
+        }
         const ltIndex = codeState === null ? pending.indexOf('<') : -1
         const nextSpecial =
           tickIndex === -1

@@ -16,8 +16,8 @@ use serde_json::{json, Value};
 
 use super::super::to_match_query;
 use super::query::{
-    preview_of, recency_score, record_ref, CHUNK_RECORD_DATE, CHUNK_RECORD_JOINS,
-    CHUNK_RECORD_TITLE, CHUNK_VISIBILITY_FILTER,
+    chunk_record_day_sql, preview_of, recency_score, record_ref, CHUNK_RECORD_DATE,
+    CHUNK_RECORD_JOINS, CHUNK_RECORD_TITLE, CHUNK_VISIBILITY_FILTER,
 };
 use crate::error::CliError;
 use crate::output::{diag, print_json};
@@ -52,6 +52,8 @@ pub(super) struct RetrievedChunkRow {
     pub(super) record_id: String,
     pub(super) record_title: Option<String>,
     pub(super) record_date: Option<String>,
+    /// `record_date` as a Julian day, set where results are sorted by date.
+    pub(super) record_day: Option<f64>,
     pub(super) chunk_index: i64,
     pub(super) score: f64,
     pub(super) lexical_score: f64,
@@ -81,14 +83,16 @@ fn retrieve_hit_json(hit: &RetrievedChunkRow) -> Value {
 /// Reusable hybrid retrieval returning the structured JSON response payload.
 ///
 /// Pass an already-loaded `LocalEmbedder` (for example from a long-lived
-/// `brain mcp` server) to avoid cold-loading the embedding model per call, or `None` to
-/// lazily load the local model only when embeddings exist in the database.
+/// `brain mcp` server) to avoid cold-loading the embedding model per call. With
+/// `None`, `allow_lazy_load` decides whether to load the local model when
+/// embeddings exist in the database, or to stay lexical.
 pub fn retrieve_value(
     conn: &Connection,
     args: RetrieveArgs<'_>,
     embedder: Option<&mut LocalEmbedder>,
+    allow_lazy_load: bool,
 ) -> Result<Value, CliError> {
-    let outcome = retrieve_outcome(conn, args, embedder, true)?;
+    let outcome = retrieve_outcome(conn, args, embedder, allow_lazy_load)?;
     Ok(json!({
         "query": outcome.query,
         "mode": outcome.mode,
@@ -152,18 +156,13 @@ pub(super) fn retrieve_outcome<E: TextEmbedder>(
     let should_try_semantic = sort == "relevance"
         && !args.lexical_only
         && args.limit > 0
-        && (embedder.is_some() || brain_embed::supported())
+        && (embedder.is_some() || (allow_lazy_load && brain_embed::supported()))
         && has_embeddings(conn).unwrap_or(false);
 
     if should_try_semantic {
         let query_vector = match embedder {
             Some(warm) => warm.embed_query(query),
-            None if allow_lazy_load => {
-                LocalEmbedder::load_default().and_then(|mut loaded| loaded.embed_query(query))
-            }
-            None => Err(brain_embed::EmbedError::Model(
-                "semantic embedder not provided".into(),
-            )),
+            None => LocalEmbedder::load_default().and_then(|mut loaded| loaded.embed_query(query)),
         };
 
         match query_vector {
@@ -181,6 +180,7 @@ pub(super) fn retrieve_outcome<E: TextEmbedder>(
                             &filter,
                             sort,
                             candidate_limit,
+                            args.limit,
                             max_per_record,
                         )?;
                         let fused =
@@ -211,7 +211,15 @@ pub(super) fn retrieve_outcome<E: TextEmbedder>(
         }
     }
 
-    let hits = retrieve_lexical(conn, query, &filter, sort, args.limit, max_per_record)?;
+    let hits = retrieve_lexical(
+        conn,
+        query,
+        &filter,
+        sort,
+        args.limit,
+        args.limit,
+        max_per_record,
+    )?;
     Ok(RetrieveOutcome {
         query: query.to_string(),
         mode: "lexical",
@@ -222,7 +230,7 @@ pub(super) fn retrieve_outcome<E: TextEmbedder>(
 
 /// `brain retrieve` — agent-oriented grounded recall over universal chunks.
 pub fn retrieve(conn: &Connection, json: bool, args: RetrieveArgs<'_>) -> Result<(), CliError> {
-    let value = retrieve_value(conn, args, None)?;
+    let value = retrieve_value(conn, args, None, true)?;
     if json {
         print_json(&value)
     } else {
@@ -272,6 +280,7 @@ fn retrieve_browse(
     query_params.extend(filter.params.iter().cloned());
     query_params.push(SqlValue::from(limit as i64));
 
+    let record_day = chunk_record_day_sql();
     let sql = format!(
         "WITH first_chunks AS (
            SELECT *,
@@ -290,13 +299,13 @@ fn retrieve_browse(
                 cc.chunk_index,
                 {CHUNK_RECORD_TITLE} AS title,
                 {CHUNK_RECORD_DATE} AS record_date,
-                julianday('now') - julianday({CHUNK_RECORD_DATE})
+                julianday('now') - {record_day}
          FROM first_chunks cc
          {CHUNK_RECORD_JOINS}
          WHERE cc.rn = 1
            AND {CHUNK_VISIBILITY_FILTER}
            {}
-         ORDER BY {CHUNK_RECORD_DATE} DESC
+         ORDER BY {record_day} DESC
          LIMIT ?",
         filter.sql
     );
@@ -314,6 +323,7 @@ fn retrieve_browse(
             chunk_index: row.get(5)?,
             record_title: row.get(6)?,
             record_date: row.get(7)?,
+            record_day: None,
             score: recency_score(age_days),
             lexical_score: 0.0,
         })

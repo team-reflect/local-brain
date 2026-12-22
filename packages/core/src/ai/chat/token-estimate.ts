@@ -22,6 +22,12 @@ export function partTokens(part: ContentPart): number {
       return textTokens(part.text)
     case 'image':
       return IMAGE_TOKENS
+    case 'file':
+      // `convertToModelMessages` emits attached images as file parts; their
+      // base64 payload is billed as an image, not as text.
+      return part.mediaType.startsWith('image/')
+        ? IMAGE_TOKENS
+        : textTokens(JSON.stringify(part))
     default:
       return textTokens(JSON.stringify(part))
   }

@@ -24,6 +24,7 @@ Ship the new search experience.`
   it('strips single-line collapsed YAML frontmatter', () => {
     const raw = '--- title: Kitchen Remodel updated: 2026-10-07T18:17:57.621Z --- Countertop quote arrived.'
     expect(sanitizeSnippet(raw)).toBe('Countertop quote arrived.')
+    expect(sanitizeSnippet('--- \ntags: [arch]\n--- Engine summary.')).toBe('Engine summary.')
   })
 
   it('strips Reflect UUID and hex pipe prefixes at start or after ellipsis', () => {
@@ -34,6 +35,14 @@ Ship the new search experience.`
       '…[budget] review with Alex',
     )
     expect(sanitizeSnippet('abc123def | Follow up tomorrow')).toBe('Follow up tomorrow')
+  })
+
+  it('keeps dates and numbers before a pipe, and prose between rules', () => {
+    expect(sanitizeSnippet('2026-01-05 | Kickoff call')).toBe('2026-01-05 | Kickoff call')
+    expect(sanitizeSnippet('1234567 | invoice')).toBe('1234567 | invoice')
+    expect(sanitizeSnippet('---\nAgenda\n- Budget\n---\nAction items: call Dana')).toBe(
+      'Agenda - Budget Action items: call Dana',
+    )
   })
 
   it('strips raw ISO 8601 timestamps while preserving plain dates and prose', () => {

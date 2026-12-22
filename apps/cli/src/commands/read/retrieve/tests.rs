@@ -270,6 +270,7 @@ fn normalized_evidence_text_and_rrf_dedupe_collapse_equivalent_passages() {
         record_id: id.into(),
         record_title: Some(id.into()),
         record_date: None,
+        record_day: None,
         chunk_index: 0,
         score: lex,
         lexical_score: lex,
@@ -906,4 +907,346 @@ fn scoped_exact_semantic_scores_unpromoted_participant_and_combined_person_proje
     assert!(outcome.semantic_available);
     assert_eq!(outcome.hits.len(), 1);
     assert_eq!(outcome.hits[0].record_id, "i-robyn-nz");
+}
+
+fn seed_interaction(conn: &Connection, id: &str, occurred_at: &str, chunks: &[String]) {
+    conn.execute(
+        "INSERT INTO interactions (id, kind, title, occurred_at) VALUES (?1, 'note', ?1, ?2)",
+        params![id, occurred_at],
+    )
+    .unwrap();
+    seed_chunks(conn, "interaction", id, chunks);
+}
+
+fn seed_chunks(conn: &Connection, record_type: &str, record_id: &str, chunks: &[String]) {
+    for (index, text) in chunks.iter().enumerate() {
+        conn.execute(
+            "INSERT INTO content_chunks (id, record_type, record_id, chunk_index, text, content_hash)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                format!("{record_id}-{index}"),
+                record_type,
+                record_id,
+                index as i64,
+                text,
+                crate::text::content_hash(text)
+            ],
+        )
+        .unwrap();
+    }
+}
+
+fn lexical_ids(conn: &Connection, args: RetrieveArgs<'_>) -> Vec<String> {
+    retrieve_outcome(
+        conn,
+        RetrieveArgs {
+            lexical_only: true,
+            ..args
+        },
+        None::<&mut FixedQueryEmbedder>,
+        false,
+    )
+    .unwrap()
+    .hits
+    .into_iter()
+    .map(|hit| hit.record_id)
+    .collect()
+}
+
+#[test]
+fn archived_records_do_not_use_up_the_limit() {
+    let conn = brain_schema::open_in_memory().unwrap();
+    for index in 0..60 {
+        let id = format!("t-{index}");
+        conn.execute(
+            "INSERT INTO tasks (id, title, archived_at) VALUES (?1, 'Old', '2026-01-01T00:00:00Z')",
+            params![id],
+        )
+        .unwrap();
+        seed_chunks(&conn, "task", &id, &[format!("budget budget {index}")]);
+    }
+    seed_interaction(
+        &conn,
+        "live",
+        "2026-06-01T10:00:00Z",
+        &["A much longer note that mentions the budget only once in passing.".into()],
+    );
+    for sort in ["relevance", "recency"] {
+        let ids = lexical_ids(
+            &conn,
+            RetrieveArgs {
+                query: Some("budget"),
+                sort,
+                limit: 5,
+                ..Default::default()
+            },
+        );
+        assert_eq!(ids, ["live"], "sort {sort}");
+    }
+}
+
+#[test]
+fn one_long_record_does_not_crowd_out_the_others() {
+    let conn = brain_schema::open_in_memory().unwrap();
+    let long: Vec<String> = (0..260).map(|i| format!("budget budget {i}")).collect();
+    seed_interaction(&conn, "long", "2026-06-09T10:00:00Z", &long);
+    for index in 0..5 {
+        seed_interaction(
+            &conn,
+            &format!("other-{index}"),
+            "2026-06-01T10:00:00Z",
+            &[format!(
+                "Longer note number {index} which mentions the budget once, among other things."
+            )],
+        );
+    }
+    for sort in ["relevance", "recency"] {
+        for limit in [5, 20] {
+            let ids: HashSet<String> = lexical_ids(
+                &conn,
+                RetrieveArgs {
+                    query: Some("budget"),
+                    sort,
+                    limit,
+                    ..Default::default()
+                },
+            )
+            .into_iter()
+            .collect();
+            assert_eq!(ids.len(), limit.min(6), "sort {sort}, limit {limit}");
+        }
+    }
+}
+
+#[test]
+fn a_large_limit_is_not_silently_capped() {
+    let conn = brain_schema::open_in_memory().unwrap();
+    for index in 0..300 {
+        seed_interaction(
+            &conn,
+            &format!("i-{index}"),
+            "2026-06-01T10:00:00Z",
+            &[format!("budget item {index}")],
+        );
+    }
+    for after in [None, Some("2026-01-01")] {
+        let ids = lexical_ids(
+            &conn,
+            RetrieveArgs {
+                query: Some("budget"),
+                sort: "relevance",
+                limit: 400,
+                after,
+                ..Default::default()
+            },
+        );
+        assert_eq!(ids.len(), 300);
+    }
+}
+
+#[test]
+fn recency_sort_keeps_exact_matches_ahead_of_newer_loose_ones() {
+    let conn = brain_schema::open_in_memory().unwrap();
+    seed_interaction(
+        &conn,
+        "exact",
+        "2026-01-05T10:00:00Z",
+        &["The everlywell credentials are in the vault.".into()],
+    );
+    for index in 0..30 {
+        seed_interaction(
+            &conn,
+            &format!("loose-{index:02}"),
+            &format!("2026-05-{:02}T10:00:00Z", index + 1),
+            &[format!("Rotated credentials batch {index}.")],
+        );
+    }
+    let ids = lexical_ids(
+        &conn,
+        RetrieveArgs {
+            query: Some("everlywell credentials"),
+            sort: "recency",
+            limit: 3,
+            ..Default::default()
+        },
+    );
+    // Still newest first, with the exact match among them.
+    assert_eq!(ids, ["loose-29", "loose-28", "exact"]);
+}
+
+#[test]
+fn relaxed_search_keeps_hits_matched_by_stemming_or_accent_folding() {
+    let conn = brain_schema::open_in_memory().unwrap();
+    for (id, text) in [
+        ("stem", "The credential was rotated."),
+        ("accent", "José signed the lease."),
+        // Only the Porter stemmer connects "relational" and "relate".
+        ("porter", "They relate well."),
+    ] {
+        seed_interaction(&conn, id, "2026-06-01T10:00:00Z", &[text.into()]);
+    }
+    for (query, id, highlight) in [
+        ("credentials audit", "stem", Some("[credential]")),
+        ("Jose contract", "accent", Some("[José]")),
+        ("relational audit", "porter", None),
+    ] {
+        let outcome = retrieve_outcome(
+            &conn,
+            RetrieveArgs {
+                query: Some(query),
+                sort: "relevance",
+                limit: 5,
+                lexical_only: true,
+                ..Default::default()
+            },
+            None::<&mut FixedQueryEmbedder>,
+            false,
+        )
+        .unwrap();
+        assert_eq!(outcome.hits.len(), 1, "{query}");
+        assert_eq!(outcome.hits[0].record_id, id);
+        if let Some(highlight) = highlight {
+            assert!(
+                outcome.hits[0].snippet.contains(highlight),
+                "{}",
+                outcome.hits[0].snippet
+            );
+        }
+    }
+}
+
+#[test]
+fn notes_facts_and_profiles_of_archived_records_are_hidden() {
+    let conn = brain_schema::open_in_memory().unwrap();
+    conn.execute_batch(
+        "INSERT INTO interactions (id, kind, title) VALUES ('i1', 'email', 'Mail');
+         INSERT INTO people (id, full_name) VALUES ('p1', 'Maya Chen');
+         INSERT INTO organizations (id, name) VALUES ('o1', 'Quokka');
+         INSERT INTO ai_notes (id, interaction_id, kind, title, content)
+           VALUES ('n-mail', 'i1', 'summary', 'Mail summary', 'zanzibar');
+         INSERT INTO ai_notes (id, subject_type, subject_id, kind, title, content)
+           VALUES ('n-brief', 'daily_brief', '2026-06-01', 'daily_brief', 'Brief', 'zanzibar');
+         INSERT INTO extracted_facts
+           (id, subject_type, subject_id, key, value_text, source_record_type, source_record_id)
+           VALUES ('f-subject', 'organization', 'o1', 'k1', 'zanzibar', NULL, NULL),
+                  ('f-source', 'person', 'p1', 'k2', 'zanzibar', 'interaction', 'i1');
+         INSERT INTO organization_profiles (id, organization_id, one_line_description, researched_at)
+           VALUES ('op1', 'o1', 'Zanzibar trader', '2026-06-01T10:00:00Z');",
+    )
+    .unwrap();
+    for (record_type, id) in [
+        ("ai_note", "n-mail"),
+        ("ai_note", "n-brief"),
+        ("extracted_fact", "f-subject"),
+        ("extracted_fact", "f-source"),
+        ("organization_profile", "op1"),
+    ] {
+        seed_chunks(&conn, record_type, id, &[format!("zanzibar {id}")]);
+    }
+    let visible = || -> HashSet<String> {
+        lexical_ids(
+            &conn,
+            RetrieveArgs {
+                query: Some("zanzibar"),
+                sort: "relevance",
+                limit: 10,
+                ..Default::default()
+            },
+        )
+        .into_iter()
+        .collect()
+    };
+    assert_eq!(visible().len(), 5);
+
+    // Profiles are dated by their research, so date filters can find them.
+    let profiles = lexical_ids(
+        &conn,
+        RetrieveArgs {
+            query: Some("zanzibar"),
+            record_types: vec!["organization_profile"],
+            sort: "relevance",
+            limit: 10,
+            after: Some("2026-06-01"),
+            before: Some("2026-06-01"),
+            ..Default::default()
+        },
+    );
+    assert_eq!(profiles, ["op1"]);
+
+    conn.execute_batch(
+        "UPDATE interactions SET archived_at = '2026-06-02T00:00:00Z';
+         UPDATE organizations SET archived_at = '2026-06-02T00:00:00Z';",
+    )
+    .unwrap();
+    assert_eq!(visible(), HashSet::from(["n-brief".to_string()]));
+}
+
+#[test]
+fn dates_with_different_offsets_filter_and_sort_chronologically() {
+    let conn = brain_schema::open_in_memory().unwrap();
+    // `later` is 04:30Z on June 2, though its text sorts before `earlier`.
+    seed_interaction(
+        &conn,
+        "later",
+        "2026-06-01T23:30:00-05:00",
+        &["budget one".into()],
+    );
+    seed_interaction(
+        &conn,
+        "earlier",
+        "2026-06-02T03:00:00Z",
+        &["budget two".into()],
+    );
+    // SQLite cannot parse this offset; the record is still found by its day.
+    seed_interaction(
+        &conn,
+        "odd",
+        "2026-05-20T10:00:00 PST",
+        &["budget three".into()],
+    );
+
+    for query in [Some("budget"), None] {
+        let ids = |after, before| {
+            lexical_ids(
+                &conn,
+                RetrieveArgs {
+                    query,
+                    sort: "recency",
+                    limit: 5,
+                    after,
+                    before,
+                    ..Default::default()
+                },
+            )
+        };
+        assert_eq!(ids(Some("2026-05-01"), None), ["later", "earlier", "odd"]);
+        assert_eq!(ids(Some("2026-06-02T04:00:00Z"), None), ["later"]);
+        assert_eq!(ids(Some("2026-06-02T06:00:00+0200"), None), ["later"]);
+        assert_eq!(ids(None, Some("2026-06-02T03:30:00Z")), ["earlier", "odd"]);
+        assert_eq!(ids(None, Some("2026-05-20")), ["odd"]);
+    }
+
+    for bad in [
+        "yesterday",
+        "now",
+        "June 2 2026",
+        "2026-06",
+        "2026",
+        "2026-02-30",
+        "2026-06-01Tnoon",
+    ] {
+        let result = retrieve_outcome(
+            &conn,
+            RetrieveArgs {
+                query: Some("budget"),
+                limit: 5,
+                after: Some(bad),
+                ..Default::default()
+            },
+            None::<&mut FixedQueryEmbedder>,
+            false,
+        );
+        let message = result.err().expect(bad).to_string();
+        assert!(message.contains("'after'"), "{message}");
+    }
 }

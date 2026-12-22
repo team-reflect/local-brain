@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 use super::organization::{find_or_create_organization, insert_organization_links};
 use super::project::{find_or_create_project, insert_project_links};
 use super::text::{normalize_name, normalize_optional, normalize_title};
+use crate::commands::record_ref::{record_table, require_record};
 use crate::commands::{LinkKind, LinkRef};
 use crate::error::CliError;
 use crate::id::new_id;
@@ -117,6 +118,9 @@ pub fn suggest(conn: &mut Connection, json: bool, args: SuggestArgs) -> Result<(
     // commits and then sees the inserted row instead of racing past the scan and
     // forking a duplicate.
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    for link in &args.links {
+        require_record(&tx, link.kind.as_str(), &link.id)?;
+    }
     let matched = {
         let mut stmt = tx.prepare("SELECT id, title, status FROM suggestions WHERE kind = ?1")?;
         let rows = stmt.query_map(params![kind], |row| {
@@ -316,6 +320,30 @@ fn load_suggestion(conn: &Connection, id: &str) -> Result<SuggestionRow, CliErro
     })
 }
 
+/// The cited records an accepted suggestion can be relinked to. Older versions
+/// stored links unchecked, so one naming a record that does not exist is passed
+/// over rather than making the suggestion impossible to accept.
+fn relinkable(conn: &Connection, links: Vec<LinkRef>) -> Result<Vec<LinkRef>, CliError> {
+    let mut found = Vec::with_capacity(links.len());
+    for link in links {
+        let Some(record) = record_table(link.kind.as_str()) else {
+            continue;
+        };
+        let exists: bool = conn.query_row(
+            &format!(
+                "SELECT EXISTS(SELECT 1 FROM {} WHERE id = ?1)",
+                record.table
+            ),
+            params![link.id],
+            |row| row.get(0),
+        )?;
+        if exists {
+            found.push(link);
+        }
+    }
+    Ok(found)
+}
+
 pub fn accept_suggestion(conn: &mut Connection, json: bool, id: &str) -> Result<(), CliError> {
     let suggestion = load_suggestion(conn, id)?;
     if suggestion.status != "open" {
@@ -329,11 +357,14 @@ pub fn accept_suggestion(conn: &mut Connection, json: bool, id: &str) -> Result<
         .name
         .clone()
         .unwrap_or_else(|| suggestion.title.clone());
-    let links = suggestion_links(conn, id)?;
     let tx = conn.transaction()?;
+    let mut links = relinkable(&tx, suggestion_links(&tx, id)?)?;
     let (record_type, record_id) = match SuggestionKind::from_str(&suggestion.kind) {
         Some(SuggestionKind::Project) => {
             let project_id = find_or_create_project(&tx, &name, payload.summary.as_deref())?;
+            // Projects do not link to each other: a cited one stays evidence on the
+            // suggestion, as in the app.
+            links.retain(|link| link.kind != LinkKind::Project);
             insert_project_links(&tx, &project_id, &links)?;
             ("project", project_id)
         }
@@ -822,5 +853,57 @@ mod tests {
             .unwrap();
         assert_eq!(count, 1, "no second suggestion row");
         assert_eq!(status, "dismissed", "dismissal is durable");
+    }
+
+    #[test]
+    fn suggest_rejects_links_to_missing_records() {
+        let mut conn = brain_schema::open_in_memory().unwrap();
+        let link = LinkRef {
+            kind: LinkKind::Interaction,
+            id: "nope".into(),
+        };
+        let result = suggest(&mut conn, true, project_suggestion("Garden", vec![link]));
+        assert!(matches!(result, Err(CliError::NotFound(_))));
+    }
+
+    #[test]
+    fn accept_passes_over_links_a_project_cannot_take() {
+        let mut conn = brain_schema::open_in_memory().unwrap();
+        conn.execute(
+            "INSERT INTO projects (id, name) VALUES ('other', 'Other')",
+            [],
+        )
+        .unwrap();
+        let interaction = interaction_id(&conn);
+        let links = vec![
+            LinkRef {
+                kind: LinkKind::Project,
+                id: "other".into(),
+            },
+            LinkRef {
+                kind: LinkKind::Interaction,
+                id: interaction.clone(),
+            },
+        ];
+        suggest(&mut conn, true, project_suggestion("Garden", links)).unwrap();
+        let id: String = conn
+            .query_row("SELECT id FROM suggestions", [], |row| row.get(0))
+            .unwrap();
+        // Written by a version that did not check links.
+        conn.execute(
+            "INSERT INTO suggestion_links (id, suggestion_id, record_type, record_id)
+             VALUES ('dangling', ?1, 'interaction', 'nope')",
+            params![id],
+        )
+        .unwrap();
+        accept_suggestion(&mut conn, true, &id).unwrap();
+        let linked: String = conn
+            .query_row(
+                "SELECT group_concat(interaction_id) FROM project_interactions",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(linked, interaction);
     }
 }

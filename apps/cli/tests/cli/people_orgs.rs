@@ -853,3 +853,109 @@ fn suggest_project_accept_and_dedupe_json_contract() {
     let out = run(&db, &["--json", "suggest", "dismiss", &sid]);
     assert!(!out.status.success());
 }
+
+#[test]
+fn names_with_uppercase_accented_letters_are_found() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    let add = |args: &[&str]| -> String {
+        let mut full = vec!["--json", "add"];
+        full.extend(args);
+        run_json(&db, &full)["id"].as_str().unwrap().to_string()
+    };
+    let elodie = add(&["person", "--full-name", "Élodie Durand"]);
+    let ivan = add(&["person", "--full-name", "Иван Петров"]);
+    let org = add(&["organization", "--name", "Électricité de France"]);
+    let project = add(&["project", "--name", "Été 2026"]);
+    let task = add(&["task", "--title", "Écrire à Zoé"]);
+    let link = format!("person:{elodie}");
+    let interaction = add(&[
+        "interaction",
+        "--kind",
+        "note",
+        "--title",
+        "Budget",
+        "--text",
+        "Élodie agreed to the budget.",
+        "--link",
+        &link,
+    ]);
+
+    for (kind, name, id) in [
+        ("person", "Élodie Durand", &elodie),
+        ("person", "élodie", &elodie),
+        ("person", "ÉLODIE DUR", &elodie),
+        ("person", "иван петров", &ivan),
+        ("organization", "Électricité de France", &org),
+        ("project", "Été", &project),
+    ] {
+        let shown = run_json(&db, &["--json", "show", kind, name]);
+        assert_eq!(shown["id"], **id, "show {kind} {name}");
+    }
+    for (query, id) in [
+        ("élodie durand", &elodie),
+        ("ИВАН", &ivan),
+        ("électricité", &org),
+        ("été", &project),
+        ("écrire", &task),
+    ] {
+        let found = run_json(&db, &["--json", "search", query]);
+        assert!(
+            found["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|hit| hit["id"] == **id),
+            "search {query}: {found}"
+        );
+    }
+    let retrieved = run_json(
+        &db,
+        &["--json", "retrieve", "budget", "--person", "Élodie Durand"],
+    );
+    assert_eq!(retrieved["hits"][0]["recordId"], interaction);
+    let evidence = format!("interaction:{interaction}~Élodie agreed");
+    add(&["task", "--title", "Follow up", "--evidence", &evidence]);
+}
+
+#[test]
+fn a_person_is_found_by_any_of_their_emails() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    let person = |name: &str, email: &str| -> String {
+        run_json(
+            &db,
+            &[
+                "--json",
+                "add",
+                "person",
+                "--full-name",
+                name,
+                "--email",
+                email,
+            ],
+        )["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let maya = person("Maya Chen", "maya@work.com");
+    run_json(
+        &db,
+        &[
+            "--json",
+            "person",
+            "email",
+            "add",
+            &maya,
+            "--email",
+            "Maya@Home.com",
+        ],
+    );
+    let shown = run_json(&db, &["--json", "show", "person", "maya@home.com"]);
+    assert_eq!(shown["id"], maya);
+    for query in ["maya@home.com", "HOME.com"] {
+        let found = run_json(&db, &["--json", "search", query]);
+        assert_eq!(found["results"][0]["id"], maya, "{query}");
+    }
+}

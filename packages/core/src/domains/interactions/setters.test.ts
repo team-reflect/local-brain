@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest'
-import { createInteraction } from './setters'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { db } from '../../db/client'
 import { captureDbBridge } from '../../test/bridge'
+import { createPerson } from '../people/setters'
+import { createInteraction } from './setters'
 
 interface BatchStatement {
   sql: string
@@ -92,5 +94,73 @@ describe('createInteraction participant validation', () => {
     const flat = inserts.flatMap((insert) => insert.params)
     expect(flat.filter((value) => value === 'robin@example.com')).toHaveLength(1)
     expect(flat.filter((value) => value === 'person-1')).toHaveLength(1)
+  })
+})
+
+interface SqliteDatabaseHandle {
+  close: () => void
+}
+
+interface SqliteHarnessModule {
+  freshDatabase: () => SqliteDatabaseHandle
+  installSqliteBridge: (database: SqliteDatabaseHandle) => void
+}
+
+describe('createInteraction participant resolution (real SQLite)', () => {
+  let database: SqliteDatabaseHandle | undefined
+
+  beforeEach(async () => {
+    const harnessPath: string = '../../db/sqlite-harness.mjs'
+    const harness = (await import(/* @vite-ignore */ harnessPath)) as SqliteHarnessModule
+    database = harness.freshDatabase()
+    harness.installSqliteBridge(database)
+  })
+
+  afterEach(() => {
+    database?.close()
+    database = undefined
+  })
+
+  const participants = (interactionId: string) =>
+    db
+      .selectFrom('interactionParticipants')
+      .select(['personId', 'handle', 'normalizedHandle', 'role'])
+      .where('interactionId', '=', interactionId)
+      .orderBy('normalizedHandle')
+      .execute()
+
+  it('links an email or phone handle to the one active person who holds it', async () => {
+    const mayaId = await createPerson({ fullName: 'Maya', primaryEmail: 'maya@x.com' })
+    const omarId = await createPerson({ fullName: 'Omar', primaryPhone: '+1 555 010 0000' })
+    await createPerson({ fullName: 'Shared A', primaryPhone: '555-0199' })
+    await createPerson({ fullName: 'Shared B', primaryPhone: '555-0199' })
+
+    const id = await createInteraction(INTERACTION, [
+      { handle: 'Maya@X.com', role: 'to' },
+      { handle: '+1 (555) 010-0000', role: 'to' },
+      { handle: 'tel:+1 555 0177', role: 'to' },
+      { handle: '555 0199', role: 'to' },
+      { handle: 'Acct15550100000', role: 'to' },
+    ])
+
+    expect(await participants(id)).toEqual([
+      { personId: omarId, handle: '+1 (555) 010-0000', normalizedHandle: '15550100000', role: 'to' },
+      // Two people hold this number, so it is left for the user to resolve.
+      { personId: null, handle: 'tel:+1 555 0177', normalizedHandle: '15550177', role: 'to' },
+      { personId: null, handle: '555 0199', normalizedHandle: '5550199', role: 'to' },
+      { personId: null, handle: 'Acct15550100000', normalizedHandle: 'acct15550100000', role: 'to' },
+      { personId: mayaId, handle: 'Maya@X.com', normalizedHandle: 'maya@x.com', role: 'to' },
+    ])
+  })
+
+  it('merges a handle that resolves to a person already listed', async () => {
+    const mayaId = await createPerson({ fullName: 'Maya', primaryEmail: 'maya@x.com' })
+    const id = await createInteraction(INTERACTION, [
+      { personId: mayaId, role: 'attendee' },
+      { handle: 'maya@x.com', role: 'to' },
+    ])
+    expect(await participants(id)).toEqual([
+      { personId: mayaId, handle: 'maya@x.com', normalizedHandle: 'maya@x.com', role: 'attendee' },
+    ])
   })
 })

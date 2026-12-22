@@ -3,7 +3,7 @@ import { CalendarDays } from 'lucide-react'
 import type { Project } from '@local-brain/core'
 import { ProjectFolder } from '../../../components/project-folder'
 import { WorkspaceToolbar } from '../../../components/workspace-toolbar'
-import { formatShortDate } from '../../../lib/date-format'
+import { formatShortDate, isoDatePrefix } from '../../../lib/date-format'
 import { useRouter } from '../../../routing/router'
 import { isArchivedProject, projectStatus } from '../../projects/project-status'
 
@@ -62,7 +62,7 @@ export function ProjectHeader({
               <span>
                 {label}{' '}
                 <time title={date} dateTime={date}>
-                  {formatShortDate(date)}
+                  {formatShortDate(isoDatePrefix(date) ?? date)}
                 </time>
               </span>
             </span>

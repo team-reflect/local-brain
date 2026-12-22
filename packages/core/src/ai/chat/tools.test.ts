@@ -402,12 +402,46 @@ describe('buildChatTools', () => {
       limit: 16,
       recordTypes: ['interaction'],
       kinds: ['email'],
-      after: '2026-06-01',
+      after: new Date(2026, 5, 1).toISOString(),
+      afterDay: '2026-06-01',
     })
     await expect(browseRecords.execute(browseRecords.inputSchema.parse({}))).rejects.toThrow(
       /Choose at least one browse filter/,
     )
     expect(() => browseRecords.inputSchema.parse({ recordTypes: ['interaction'], limit: 17 })).toThrow()
+  })
+
+  it('expands date-only bounds to the local day and rewrites offset timestamps as UTC', async () => {
+    coreMocks.searchRecordCandidates.mockResolvedValue({ candidates: [], semanticAvailable: false })
+    const browseRecords = toolByName(chatTools(), 'browse_records')
+
+    await browseRecords.execute(
+      browseRecords.inputSchema.parse({ after: '2026-12-21', before: '2026-12-21' }),
+    )
+    expect(coreMocks.searchRecordCandidates).toHaveBeenLastCalledWith(
+      '',
+      expect.objectContaining({
+        after: new Date(2026, 11, 21).toISOString(),
+        afterDay: '2026-12-21',
+        before: new Date(2026, 11, 21, 23, 59, 59, 999).toISOString(),
+        beforeDay: '2026-12-21',
+      }),
+    )
+
+    await browseRecords.execute(
+      browseRecords.inputSchema.parse({ after: '2026-12-21T18:00:00-08:00' }),
+    )
+    const options = coreMocks.searchRecordCandidates.mock.lastCall?.[1]
+    expect(options).toMatchObject({ after: '2026-12-22T02:00:00.000Z' })
+    expect(options).not.toHaveProperty('afterDay')
+  })
+
+  it('treats a blank project status as no filter', async () => {
+    coreMocks.listProjects.mockResolvedValue([])
+    const listProjects = toolByName(chatTools(), 'list_projects')
+
+    await listProjects.execute(listProjects.inputSchema.parse({ status: ' ' }))
+    expect(coreMocks.listProjects).toHaveBeenCalledWith({ activeOnly: true, limit: 30 })
   })
 
   it('caps search and browse to two discovery calls per turn', async () => {

@@ -25,6 +25,8 @@ export interface PersonCandidate {
   id: string
   fullName: string
   primaryEmail: string | null
+  /** Normalized secondary addresses from `person_emails`. */
+  otherEmails?: readonly string[]
 }
 
 export interface OrganizationCandidate {
@@ -40,7 +42,7 @@ export interface ProjectCandidate {
 
 /**
  * Match a proposed person against existing rows: exact email first (the strong
- * signal), then normalized full name. Returns the matched id or null.
+ * signal, primary before secondary addresses), then normalized full name. Returns the matched id or null.
  */
 export function matchPerson(
   proposed: Pick<ExtractedPerson, 'fullName' | 'primaryEmail'>,
@@ -48,7 +50,9 @@ export function matchPerson(
 ): string | null {
   const email = normalizeEmail(proposed.primaryEmail)
   if (email) {
-    const byEmail = candidates.find((c) => normalizeEmail(c.primaryEmail) === email)
+    const byEmail =
+      candidates.find((c) => normalizeEmail(c.primaryEmail) === email) ??
+      candidates.find((c) => c.otherEmails?.includes(email))
     if (byEmail) return byEmail.id
   }
   const name = normalizeName(proposed.fullName)
@@ -84,12 +88,31 @@ export function matchProject(
 }
 
 /** Load existing, non-archived people as match candidates. */
-export function loadPersonCandidates(databaseIdentity?: DatabaseIdentity): Promise<PersonCandidate[]> {
-  return (databaseIdentity ? dbForDatabase(databaseIdentity) : db)
-    .selectFrom('people')
-    .where('archivedAt', 'is', null)
-    .select(['id', 'fullName', 'primaryEmail'])
-    .execute()
+export async function loadPersonCandidates(
+  databaseIdentity?: DatabaseIdentity,
+): Promise<PersonCandidate[]> {
+  const readDb = databaseIdentity ? dbForDatabase(databaseIdentity) : db
+  const [people, emails] = await Promise.all([
+    readDb
+      .selectFrom('people')
+      .where('archivedAt', 'is', null)
+      .select(['id', 'fullName', 'primaryEmail'])
+      .execute(),
+    readDb.selectFrom('personEmails').select(['personId', 'normalizedEmail']).execute(),
+  ])
+  const emailsByPerson = new Map<string, string[]>()
+  for (const row of emails) {
+    const email = normalizeEmail(row.normalizedEmail)
+    if (!email) continue
+    const list = emailsByPerson.get(row.personId)
+    if (list) list.push(email)
+    else emailsByPerson.set(row.personId, [email])
+  }
+  return people.map((person) => {
+    const primary = normalizeEmail(person.primaryEmail)
+    const otherEmails = (emailsByPerson.get(person.id) ?? []).filter((email) => email !== primary)
+    return otherEmails.length > 0 ? { ...person, otherEmails } : person
+  })
 }
 
 /** Load existing, non-archived organizations as match candidates. */

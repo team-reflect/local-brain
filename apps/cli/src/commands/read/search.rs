@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use rusqlite::{params_from_iter, types::Value as SqlValue, Connection};
 use serde_json::{json, Value};
 
-use super::super::{to_like_pattern, to_like_pattern_lower, to_match_query};
+use super::super::{to_like_pattern_lower, to_match_query};
 use super::query::{
     combined_search_score, entity_search_score, lexical_score, parse_search_query,
     should_search_tag_hits, tag_filter_sql, tag_filter_sql_for_expr, CHUNK_RECORD_JOINS,
@@ -26,7 +26,7 @@ pub fn search_value(conn: &Connection, query: &str, limit: usize) -> Result<Valu
     // not a request for everything. Returning early stops a wildcard-only input
     // (e.g. "%") from collapsing into a `%%` LIKE that matches every record.
     let mq = to_match_query(&parsed.text, false);
-    let like = to_like_pattern(&parsed.text);
+    let like = to_like_pattern_lower(&parsed.text);
     if mq.is_none() && like.is_none() && parsed.tag_filters.is_empty() {
         return Ok(json!({
             "query": query,
@@ -34,7 +34,6 @@ pub fn search_value(conn: &Connection, query: &str, limit: usize) -> Result<Valu
             "results": hits,
         }));
     }
-    let tag_like = to_like_pattern_lower(&parsed.text);
 
     if let Some(mq) = mq.as_deref() {
         for (table, fts, kind, record_date) in [
@@ -134,12 +133,35 @@ pub fn search_value(conn: &Connection, query: &str, limit: usize) -> Result<Valu
 
         let chunk_tag_filter =
             tag_filter_sql_for_expr("cc.record_type", "cc.record_id", &parsed.tag_filters);
+        // Only each record's best chunk competes for the LIMIT, so one long
+        // transcript cannot push out every other record.
         let chunk_sql = format!(
-            "SELECT cc.record_type,
+            "WITH fts_hits AS MATERIALIZED (
+               SELECT rowid AS chunk_rowid, bm25(content_chunks_fts) AS bm25_score
+               FROM content_chunks_fts
+               WHERE content_chunks_fts MATCH ?1
+             ),
+             ranked AS (
+               SELECT fts_hits.chunk_rowid,
+                      fts_hits.bm25_score,
+                      ROW_NUMBER() OVER (
+                        PARTITION BY c.record_type, c.record_id
+                        ORDER BY fts_hits.bm25_score, c.chunk_index
+                      ) AS record_rank
+               FROM fts_hits
+               JOIN content_chunks c ON c.rowid = fts_hits.chunk_rowid
+               WHERE c.record_type NOT IN ('document', 'interaction', 'asset')
+             )
+             SELECT cc.record_type,
                     cc.record_id,
                     COALESCE({CHUNK_RECORD_TITLE}, '(untitled)') AS title,
-                    snippet(content_chunks_fts, 0, '[', ']', '…', 10),
-                    bm25(content_chunks_fts),
+                    (
+                      SELECT snippet(content_chunks_fts, 0, '[', ']', '…', 10)
+                      FROM content_chunks_fts
+                      WHERE content_chunks_fts MATCH ?1
+                        AND content_chunks_fts.rowid = ranked.chunk_rowid
+                    ),
+                    ranked.bm25_score,
                     julianday('now') - julianday(COALESCE(
                       p.updated_at,
                       o.updated_at,
@@ -151,14 +173,13 @@ pub fn search_value(conn: &Connection, query: &str, limit: usize) -> Result<Valu
                       ef.updated_at,
                       m.updated_at
                     ))
-             FROM content_chunks_fts
-             JOIN content_chunks cc ON cc.rowid = content_chunks_fts.rowid
+             FROM ranked
+             JOIN content_chunks cc ON cc.rowid = ranked.chunk_rowid
              {CHUNK_RECORD_JOINS}
-             WHERE content_chunks_fts MATCH ?
-               AND cc.record_type NOT IN ('document', 'interaction', 'asset')
+             WHERE ranked.record_rank = 1
                {}
                AND {CHUNK_VISIBILITY_FILTER}
-             ORDER BY bm25(content_chunks_fts)
+             ORDER BY ranked.bm25_score
              LIMIT ?",
             chunk_tag_filter.sql
         );
@@ -185,7 +206,7 @@ pub fn search_value(conn: &Connection, query: &str, limit: usize) -> Result<Valu
 
     if let Some(like) = like.as_deref() {
         let query_lower = parsed.text.trim().to_lowercase();
-        // People: match full_name, preferred_name, or primary_email; rank exact/prefix/substring matches high.
+        // People: match full_name, preferred_name, or any email; rank exact/prefix/substring matches high.
         {
             let tag_filter = tag_filter_sql("person", "people.id", &parsed.tag_filters);
             let sql = format!(
@@ -197,9 +218,14 @@ pub fn search_value(conn: &Connection, query: &str, limit: usize) -> Result<Valu
                  FROM people
                  WHERE archived_at IS NULL
                    AND (
-                     full_name LIKE ? ESCAPE '\\'
-                     OR COALESCE(preferred_name, '') LIKE ? ESCAPE '\\'
-                     OR COALESCE(primary_email, '') LIKE ? ESCAPE '\\'
+                     lower(full_name) LIKE ? ESCAPE '\\'
+                     OR lower(COALESCE(preferred_name, '')) LIKE ? ESCAPE '\\'
+                     OR lower(COALESCE(primary_email, '')) LIKE ? ESCAPE '\\'
+                     OR EXISTS (
+                       SELECT 1 FROM person_emails pe
+                       WHERE pe.person_id = people.id
+                         AND pe.normalized_email LIKE ? ESCAPE '\\'
+                     )
                    )
                    {}
                  ORDER BY (lower(full_name) = ? OR lower(COALESCE(preferred_name, '')) = ?) DESC,
@@ -210,6 +236,7 @@ pub fn search_value(conn: &Connection, query: &str, limit: usize) -> Result<Valu
             );
             let mut stmt = conn.prepare(&sql)?;
             let mut query_params = vec![
+                SqlValue::from(like.to_string()),
                 SqlValue::from(like.to_string()),
                 SqlValue::from(like.to_string()),
                 SqlValue::from(like.to_string()),
@@ -259,9 +286,9 @@ pub fn search_value(conn: &Connection, query: &str, limit: usize) -> Result<Valu
             let tag_filter = tag_filter_sql(kind, &record_id, &parsed.tag_filters);
             let record_date = format!("{table}.updated_at");
             let match_clause = if table == "organizations" {
-                "(name LIKE ? ESCAPE '\\' OR COALESCE(domain, '') LIKE ? ESCAPE '\\')"
+                "(lower(name) LIKE ? ESCAPE '\\' OR lower(COALESCE(domain, '')) LIKE ? ESCAPE '\\')"
             } else {
-                &format!("{name_col} LIKE ? ESCAPE '\\'")
+                &format!("lower({name_col}) LIKE ? ESCAPE '\\'")
             };
             let sql = format!(
                 "SELECT {table}.id, {name_col}, {subtitle_expr}, julianday('now') - julianday({record_date})
@@ -307,13 +334,8 @@ pub fn search_value(conn: &Connection, query: &str, limit: usize) -> Result<Valu
         }
     }
 
-    if should_search_tag_hits(conn, &parsed.text, tag_like.as_deref(), &parsed.tag_filters)? {
-        hits.extend(tag_hits(
-            conn,
-            tag_like.as_deref(),
-            &parsed.tag_filters,
-            limit,
-        )?);
+    if should_search_tag_hits(conn, &parsed.text, like.as_deref(), &parsed.tag_filters)? {
+        hits.extend(tag_hits(conn, like.as_deref(), &parsed.tag_filters, limit)?);
     }
 
     let hits = dedupe_and_rank_hits(hits, limit);

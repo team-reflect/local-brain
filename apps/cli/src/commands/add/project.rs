@@ -120,6 +120,7 @@ fn enrich_existing_project(
             kind: identity_kind,
             external_id: args.external_id,
             url: args.original_url,
+            matched_existing: true,
             force_duplicate: false,
         },
     )?;
@@ -161,11 +162,14 @@ pub fn add_project(
     let name = normalize_title(Some(args.name))
         .ok_or_else(|| CliError::Runtime("a project needs a name".into()))?;
     let status = normalize_optional(Some(args.status)).unwrap_or_else(|| "active".to_string());
-    let source_id = source_id(conn, args.source_slug)?;
+    // The duplicate lookups share the write transaction, so a parallel import of the
+    // same project waits and then finds this one.
+    let tx = conn.transaction()?;
+    let source_id = source_id(&tx, args.source_slug)?;
     let identity_kind = external_kind(args.external_kind);
 
     let existing_by_external = find_external_identity(
-        conn,
+        &tx,
         "project",
         source_id.as_deref(),
         &identity_kind,
@@ -173,17 +177,15 @@ pub fn add_project(
     )?;
     if let Some(existing) = existing_by_external.as_deref() {
         if !args.allow_duplicate {
-            let tx = conn.transaction()?;
             enrich_existing_project(&tx, existing, &args, source_id.as_deref(), &identity_kind)?;
             tx.commit()?;
             return report_project(json, existing, true);
         }
     }
 
-    let existing_by_name = find_duplicate_project(conn, &name)?;
+    let existing_by_name = find_duplicate_project(&tx, &name)?;
     if let Some(existing) = existing_by_name.as_deref() {
         if !args.allow_duplicate {
-            let tx = conn.transaction()?;
             enrich_existing_project(&tx, existing, &args, source_id.as_deref(), &identity_kind)?;
             tx.commit()?;
             return report_project(json, existing, true);
@@ -192,7 +194,6 @@ pub fn add_project(
 
     let force_duplicate = existing_by_external.is_some() || existing_by_name.is_some();
     let id = new_id();
-    let tx = conn.transaction()?;
     tx.execute(
         "INSERT INTO projects
          (id, name, status, kind, summary, notes, started_on, target_date)
@@ -218,6 +219,7 @@ pub fn add_project(
             kind: &identity_kind,
             external_id: args.external_id,
             url: args.original_url,
+            matched_existing: false,
             force_duplicate,
         },
     )?;

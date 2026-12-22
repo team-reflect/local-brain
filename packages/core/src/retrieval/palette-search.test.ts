@@ -21,6 +21,7 @@ function semanticRow(overrides: {
   recordTitle: string
   text?: string
   distance?: number
+  interactionKind?: string
 }) {
   return {
     text: overrides.text ?? `semantic text ${overrides.chunkId}`,
@@ -150,6 +151,24 @@ describe('paletteSearch', () => {
     expect(hits.map((hit) => hit.id)).toEqual(['d1'])
     expect(commands).not.toContain('embed_status')
     expect(commands).not.toContain('embed_query')
+  })
+
+  it('labels a semantic-only interaction with its kind so type chips can place it', async () => {
+    installPaletteBridge({
+      semanticRows: [
+        semanticRow({
+          chunkId: 's1',
+          recordType: 'interaction',
+          recordId: 'i1',
+          recordTitle: 'Contractor thread',
+          interactionKind: 'email',
+        }),
+      ],
+    })
+
+    expect(await paletteSearch('renovation money')).toMatchObject([
+      { kind: 'interaction', id: 'i1', subtitle: 'email' },
+    ])
   })
 
   it('ignores non-navigable semantic source types', async () => {

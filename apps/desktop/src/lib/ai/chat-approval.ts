@@ -40,6 +40,12 @@ interface ApprovalLeaseRecord {
 }
 
 const inFlightRestoredApprovalIds = new Set<string>()
+/**
+ * Latest copy of each message with a decision in flight, keyed by message id, so
+ * a result still lands after the user switches threads. Shared because several
+ * cards of one message can settle at once.
+ */
+const settlingMessages = new Map<string, { message: UIMessage; decisions: number }>()
 const liveApprovalLeases = new Map<string, ApprovalLeaseRecord>()
 const revokedApprovalLeases = new Map<string, ApprovalLeaseRecord>()
 const approvalLeaseRecords = new WeakMap<ChatApprovalLease, ApprovalLeaseRecord>()
@@ -107,6 +113,7 @@ export function clearChatApprovalLeases(): void {
   liveApprovalLeases.clear()
   revokedApprovalLeases.clear()
   inFlightRestoredApprovalIds.clear()
+  settlingMessages.clear()
 }
 
 function messageStatus(message: UIMessage): ChatStatus {
@@ -253,10 +260,30 @@ function applyApprovalToolPartUpdate(
   responseId: string,
   updatePart: (part: ToolPart) => ToolPart,
 ): { message: UIMessage; part: ToolPart } | null {
-  const next = replaceApprovalToolPart(options.getMessages(), responseId, updatePart)
+  const onScreen = replaceApprovalToolPart(options.getMessages(), responseId, updatePart)
+  if (onScreen) options.setMessages(onScreen.messages)
+  const next = onScreen ?? replaceApprovalToolPart(
+    [...settlingMessages.values()].map((entry) => entry.message),
+    responseId,
+    updatePart,
+  )
   if (!next) return null
-  options.setMessages(next.messages)
+  const settling = settlingMessages.get(next.message.id)
+  if (settling) settling.message = next.message
   return { message: next.message, part: next.part }
+}
+
+function holdSettlingMessage(message: UIMessage): () => void {
+  const entry = settlingMessages.get(message.id) ?? { message, decisions: 0 }
+  entry.message = message
+  entry.decisions += 1
+  settlingMessages.set(message.id, entry)
+  return () => {
+    entry.decisions -= 1
+    if (entry.decisions === 0 && settlingMessages.get(message.id) === entry) {
+      settlingMessages.delete(message.id)
+    }
+  }
 }
 
 function settleRevokedApproval(
@@ -300,9 +327,11 @@ export async function handleChatToolApprovalResponse(
     inFlightRestoredApprovalIds.add(response.id)
   }
 
-  const target = findApprovalTarget(options.getMessages(), response.id, true)
+  const messages = options.getMessages()
+  const target = findApprovalTarget(messages, response.id, true)
+  const targetMessage = target ? messages[target.messageIndex] : undefined
   const toolName = target ? toolNameFromPart(target.part) : null
-  if (!target || !toolName || !isChatWriteToolName(toolName)) {
+  if (!target || !targetMessage || !toolName || !isChatWriteToolName(toolName)) {
     try {
       const settledTarget = findApprovalTarget(options.getMessages(), response.id, false)
       if (!settledTarget) await options.addToolApprovalResponse(response)
@@ -316,6 +345,7 @@ export async function handleChatToolApprovalResponse(
     }
   }
 
+  const releaseMessage = holdSettlingMessage(targetMessage)
   try {
     let identity: DatabaseIdentity
     try {
@@ -421,6 +451,7 @@ export async function handleChatToolApprovalResponse(
       )
     }
   } finally {
+    releaseMessage()
     if (liveLease?.state === 'in-flight') liveLease.state = 'finished'
     if (liveApprovalLeases.get(response.id) === liveLease) {
       liveApprovalLeases.delete(response.id)
