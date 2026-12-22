@@ -45,8 +45,6 @@ import {
 } from './upcoming-schedule-view'
 
 // lib/task-utils.test.ts still imports this from here.
-export { detectEventConflicts } from './upcoming-schedule-helpers'
-
 function isAccessBlocked(status: CalendarAuthorizationStatus | undefined): boolean {
   return status === 'denied' || status === 'restricted' || status === 'writeOnly'
 }

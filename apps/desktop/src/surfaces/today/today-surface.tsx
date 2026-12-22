@@ -20,11 +20,11 @@ import {
   useSelf,
   useTasks,
 } from '../../lib/queries'
+import { timeOfDayGreeting } from '../../lib/date-format'
 import {
   extractFirstName,
   groupTodayTasks,
   selectNeedsAttentionTasks,
-  timeOfDayGreeting,
 } from '../../lib/task-utils'
 import { WorkspaceToolbar } from '../../components/workspace-toolbar'
 import { useOnboardingModal } from '../../providers/onboarding-modal'

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Task, UpcomingEvent } from '@local-brain/core'
-import { detectEventConflicts } from '../components/upcoming-schedule'
+import { detectEventConflicts } from '../components/upcoming-schedule-helpers'
 import {
   computeSnoozeDate,
   extractFirstName,

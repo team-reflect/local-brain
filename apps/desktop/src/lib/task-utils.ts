@@ -5,10 +5,7 @@ import {
   isoDatePrefix,
   MS_PER_DAY,
   parseIsoDateUtc,
-  timeOfDayGreeting,
 } from './date-format'
-
-export { addDaysToIsoDate, timeOfDayGreeting }
 
 export interface TodayTaskGroups {
   due: Task[]
