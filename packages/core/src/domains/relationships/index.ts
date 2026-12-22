@@ -35,7 +35,6 @@ export {
   validateNewPersonRelationship,
   validatePersonRelationshipPatch,
   type CanonicalRelationshipKind,
-  type DirectedRelationshipKind,
   type RelationshipDirection,
   type RelationshipRole,
   type NewPersonRelationship,

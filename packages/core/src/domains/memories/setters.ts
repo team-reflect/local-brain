@@ -224,15 +224,3 @@ export function unlinkMemoryFromRecord(
       .where('recordId', '=', recordId),
   )
 }
-
-/** Link an existing memory to a record (the inverse of {@link unlinkMemoryFromRecord}). */
-export function linkMemoryToRecord(
-  memoryId: string,
-  recordType: string,
-  recordId: string,
-  role: string | null = null,
-): Promise<number> {
-  return execute(
-    db.insertInto('memoryLinks').values({ id: newId(), memoryId, recordType, recordId, role }),
-  )
-}

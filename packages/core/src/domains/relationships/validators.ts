@@ -31,8 +31,6 @@ export const DIRECTED_RELATIONSHIP_KINDS = [
   'investor',
 ] as const
 
-export type DirectedRelationshipKind = (typeof DIRECTED_RELATIONSHIP_KINDS)[number]
-
 export type RelationshipDirection = 'undirected' | 'directed'
 
 export type RelationshipRole = 'outgoing' | 'incoming' | 'mutual'

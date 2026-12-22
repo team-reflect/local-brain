@@ -1,7 +1,7 @@
 import { db, dbForDatabase } from '../../db/client'
 import { batch } from '../../db/commands'
 import { activeDatabaseIdentity, type DatabaseIdentity } from '../../db/identity'
-import { archiveRecord, updateRecord } from '../../db/records'
+import { updateRecord } from '../../db/records'
 import { nowIso } from '../../db/time'
 import { contentChunkProjection } from '../../ingest/content-projection'
 import { ORGANIZATION_PROFILE_COLUMNS, organizationProfileText } from '../../ingest/entity-profile'
@@ -69,12 +69,4 @@ export async function updateOrganization(
     identity,
   )
   return affected ?? 0
-}
-
-/** Soft-delete: archive rather than remove, so links and history survive. */
-export function archiveOrganization(
-  id: string,
-  expectedIdentity?: DatabaseIdentity,
-): Promise<number> {
-  return archiveRecord('organizations', id, expectedIdentity)
 }

@@ -10,7 +10,6 @@ export {
   updateMemory,
   archiveMemory,
   unlinkMemoryFromRecord,
-  linkMemoryToRecord,
   type CreatedMemory,
   type MemoryLinkInput,
   type NewMemory,

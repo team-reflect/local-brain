@@ -1,5 +1,5 @@
 import type { ZodType } from 'zod'
-import { db, readDatabase } from '../../db/client'
+import { readDatabase } from '../../db/client'
 import type { DatabaseIdentity } from '../../db/identity'
 
 /**
@@ -47,26 +47,4 @@ export async function getValidatedSetting<T>(
   if (raw === undefined) return fallback
   const parsed = schema.safeParse(raw)
   return parsed.success ? parsed.data : fallback
-}
-
-export interface SettingEntry {
-  key: string
-  value: unknown
-}
-
-export async function listSettings(): Promise<SettingEntry[]> {
-  const rows = await db
-    .selectFrom('settings')
-    .select(['key', 'valueJson'])
-    .orderBy('key', 'asc')
-    .execute()
-  return rows.map((row) => {
-    let value: unknown
-    try {
-      value = JSON.parse(row.valueJson)
-    } catch {
-      value = null
-    }
-    return { key: row.key, value }
-  })
 }
