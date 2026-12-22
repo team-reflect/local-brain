@@ -16,9 +16,6 @@ use rusqlite::Connection;
 use crate::error::CliError;
 use crate::output::{diag, print_json};
 
-// The SQLite vec0 schema must always match the embedding runtime's vector width.
-const _: () = assert!(brain_embed::VECTOR_DIM == brain_schema::EMBEDDING_DIMS);
-
 /// Emit download progress to stderr every 16 MiB (and at completion).
 const DOWNLOAD_PROGRESS_STEP: u64 = 16 * 1024 * 1024;
 

@@ -56,6 +56,9 @@ pub const MODEL_ID: &str = "embeddinggemma-300m-q8_0-d256";
 /// re-normalized) and enforced by `vec0`.
 pub const VECTOR_DIM: usize = 256;
 
+// The SQLite vec0 schema must always match the embedding runtime's vector width.
+const _: () = assert!(VECTOR_DIM == brain_schema::EMBEDDING_DIMS);
+
 /// Pinned Hugging Face repository for EmbeddingGemma 300M Q8_0 GGUF.
 pub const MODEL_REPO: &str = "ggml-org/embeddinggemma-300M-GGUF";
 
@@ -215,8 +218,6 @@ impl From<rusqlite::Error> for EmbedError {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const _: () = assert!(VECTOR_DIM == brain_schema::EMBEDDING_DIMS);
 
     #[test]
     fn keeps_the_leading_dimensions_as_a_unit_vector() {

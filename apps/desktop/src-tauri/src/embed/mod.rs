@@ -21,9 +21,6 @@ use crate::error::{AppError, AppResult};
 
 pub use runtime::{ChunkToEmbed, EmbedState, EmbedStatus};
 
-// The SQLite vec0 schema must always match the embedding runtime's vector width.
-const _: () = assert!(brain_embed::VECTOR_DIM == brain_schema::EMBEDDING_DIMS);
-
 /// Current runtime status. Poll this; it carries live download progress.
 #[tauri::command]
 pub fn embed_status(state: State<'_, EmbedState>) -> AppResult<EmbedStatus> {
