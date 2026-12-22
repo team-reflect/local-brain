@@ -163,14 +163,3 @@ export async function planDay(options: PlanDayOptions = {}): Promise<BriefTask[]
   }
   return buckets.flatMap((group) => group.sort(byPriority)).slice(0, limit)
 }
-
-/** Tasks blocked on someone/something else. */
-export function getWaitingItems(): Promise<Task[]> {
-  return db
-    .selectFrom('tasks')
-    .selectAll()
-    .where('archivedAt', 'is', null)
-    .where('status', 'in', ['waiting', 'blocked'])
-    .orderBy('updatedAt', 'desc')
-    .execute()
-}

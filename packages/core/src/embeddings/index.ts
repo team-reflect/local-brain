@@ -11,7 +11,6 @@ export {
 export {
   embedStatus,
   embedDatabaseIdentity,
-  embeddingDatabaseIdentitiesEqual,
   isEmbeddingDatabaseIdentityCurrent,
   embedEnsure,
   embedQuery,
@@ -19,7 +18,6 @@ export {
   embedDelete,
   embedClear,
   type ChunkToEmbed,
-  type EmbeddingDatabaseIdentity,
 } from './commands'
 export {
   semanticHits,
