@@ -1,3 +1,5 @@
+import { DAY_MS } from '../../db/time'
+
 /** Every supported durable task lifecycle status, in user-facing progression order. */
 export const TASK_STATUSES = [
   'open',
@@ -20,7 +22,6 @@ export const TERMINAL_TASK_STATUSES = ['done', 'cancelled'] as const satisfies r
 /** Undated open tasks not updated within this window are flagged as stale. */
 export const STALE_TASK_DAYS = 30
 
-const MS_PER_DAY = 86_400_000
 const TASK_STATUS_SET: ReadonlySet<string> = new Set(TASK_STATUSES)
 const OPEN_TASK_STATUS_SET: ReadonlySet<string> = new Set(OPEN_TASK_STATUSES)
 
@@ -53,5 +54,5 @@ export function isTaskStale(
   if (task.dueAt !== null) return false
   const updatedMs = Date.parse(task.updatedAt)
   if (Number.isNaN(updatedMs)) return false
-  return now.getTime() - updatedMs > STALE_TASK_DAYS * MS_PER_DAY
+  return now.getTime() - updatedMs > STALE_TASK_DAYS * DAY_MS
 }

@@ -5,6 +5,7 @@ import type { DatabaseIdentity } from '../../db/identity'
 import { archiveRecord, insertRecord, updateRecord } from '../../db/records'
 import { nowIso } from '../../db/time'
 import { trimToNull } from '../../text/normalize'
+import { uniqueTrimmed } from '../../unique-values'
 import { ValidationError } from '../../validation'
 import { isTaskStatus, TASK_STATUSES, type TaskStatus } from './lifecycle'
 import {
@@ -106,7 +107,7 @@ export async function bulkArchiveStaleTasks(
   reason?: string,
   expectedIdentity?: DatabaseIdentity,
 ): Promise<number> {
-  const uniqueIds = [...new Set(taskIds.map((id) => id.trim()).filter((id) => id.length > 0))]
+  const uniqueIds = uniqueTrimmed(taskIds)
   if (uniqueIds.length === 0) return 0
 
   const timestamp = nowIso()

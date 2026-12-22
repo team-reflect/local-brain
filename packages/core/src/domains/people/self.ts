@@ -9,7 +9,8 @@ import {
 } from '../../db/identity'
 import { nowIso } from '../../db/time'
 import { createSerialQueue } from '../../serial-queue'
-import { normalizeEmail, squish } from '../../text/normalize'
+import { squish } from '../../text/normalize'
+import { uniqueNormalizedEmails } from '../../unique-values'
 import { requireText } from '../../validation'
 import { getSelf } from './getters'
 import { planPersonInsert, planPersonUpdate } from './profile-records'
@@ -32,19 +33,6 @@ export type UpsertSelfProfileResult = string
  * `person_emails`.
  */
 const enqueueSelfProfileWrite = createSerialQueue()
-
-function normalizeUniqueEmails(emails?: readonly string[]): string[] {
-  if (!emails) return []
-  const seen = new Set<string>()
-  const normalized: string[] = []
-  for (const raw of emails) {
-    const email = normalizeEmail(raw)
-    if (!email || seen.has(email)) continue
-    seen.add(email)
-    normalized.push(email)
-  }
-  return normalized
-}
 
 /**
  * Create or update the brain's single `is_self = 1` person profile and sync
@@ -71,7 +59,7 @@ async function runUpsertSelfProfile(
 ): Promise<UpsertSelfProfileResult> {
   const fullName = squish(requireText('full name', input.fullName))
   const emailsProvided = input.emails !== undefined
-  const emails = normalizeUniqueEmails(input.emails)
+  const emails = uniqueNormalizedEmails(input.emails ?? [])
   const primaryEmail = emails[0] ?? null
 
   const identity = expectedIdentity ?? (await activeDatabaseIdentity())
@@ -118,7 +106,7 @@ async function runUpsertSelfProfile(
 
   const statements: Compilable[] = [...plannedUpdate.statements]
 
-  const removed = normalizeUniqueEmails(input.removeEmails).filter((email) => !emails.includes(email))
+  const removed = uniqueNormalizedEmails(input.removeEmails ?? []).filter((email) => !emails.includes(email))
   if (emailsProvided && removed.length > 0) {
     statements.push(
       db.deleteFrom('personEmails').where('personId', '=', existing.id).where('normalizedEmail', 'in', removed),

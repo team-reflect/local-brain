@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { aiProviderIdSchema } from '../../ai/provider-catalog'
 import type { DatabaseIdentity } from '../../db/identity'
+import { trimToNull } from '../../text/normalize'
 import { getSettingRaw } from './getters'
 import { setSetting } from './setters'
 
@@ -22,11 +23,7 @@ export function normalizeChatSystemPrompt(prompt: string): string {
 
 const nullableTrimmedModelSchema = z
   .union([z.string(), z.null()])
-  .transform((value) => {
-    if (value === null) return null
-    const trimmed = value.trim()
-    return trimmed.length > 0 ? trimmed : null
-  })
+  .transform((value) => trimToNull(value))
 
 /**
  * The model Chat last used: a CLI provider (`claude` | `codex`) plus an optional

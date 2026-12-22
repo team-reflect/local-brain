@@ -1,3 +1,6 @@
+/** Milliseconds in a 24-hour day. Not a calendar day: local days vary across DST. */
+export const DAY_MS = 86_400_000
+
 /**
  * ISO-8601 UTC timestamp matching the SQLite column format
  * (`strftime('%Y-%m-%dT%H:%M:%fZ')`). New rows let SQLite fill `created_at`/

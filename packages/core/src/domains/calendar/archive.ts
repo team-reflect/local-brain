@@ -1,6 +1,7 @@
 import { dbForDatabase } from '../../db/client'
 import { batch } from '../../db/commands'
 import { activeDatabaseIdentity, type DatabaseIdentity } from '../../db/identity'
+import { DAY_MS } from '../../db/time'
 import { isAppError } from '../../errors'
 import {
   getCalendarAuthorizationStatus,
@@ -8,6 +9,7 @@ import {
   listNativeCalendars,
   type CalendarEvent,
 } from '../../ipc/calendar'
+import { uniqueTrimmed } from '../../unique-values'
 import {
   CALENDAR_SETTINGS_KEY,
   calendarSettingsSchema,
@@ -25,7 +27,6 @@ import {
   effectiveEventEndMs,
   isExternalIdentityUniqueConflict,
   matchesExistingCandidate,
-  normalizeCalendarIdList,
   normalizeTitleForCrossSourceMatch,
   shouldArchiveCompletedCalendarEvent,
 } from './archive-rules'
@@ -85,7 +86,6 @@ export interface ArchiveCompletedCalendarEventsResult {
 }
 
 const MS_PER_MINUTE = 60_000
-const MS_PER_DAY = 86_400_000
 const DEFAULT_LOOKBACK_DAYS = 30
 const MIN_LOOKBACK_DAYS = 1
 const MAX_LOOKBACK_DAYS = 90
@@ -123,7 +123,7 @@ export async function archiveCompletedCalendarEvents(
 
   const calendarIds =
     options.calendarIds !== undefined
-      ? normalizeCalendarIdList(options.calendarIds)
+      ? uniqueTrimmed(options.calendarIds)
       : settings.selectedCalendarIds !== null
         ? settings.selectedCalendarIds
         : defaultSelectedCalendarIds(await listNativeCalendars())
@@ -147,7 +147,7 @@ export async function archiveCompletedCalendarEvents(
   const settleMinutes = Math.max(0, rawSettle)
 
   const cutoffMs = nowMs - settleMinutes * MS_PER_MINUTE
-  const windowStartMs = nowMs - lookbackDays * MS_PER_DAY
+  const windowStartMs = nowMs - lookbackDays * DAY_MS
   if (cutoffMs <= windowStartMs) {
     return emptyResult('archived')
   }

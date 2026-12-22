@@ -9,12 +9,8 @@ import type {
   People,
 } from '@local-brain/db'
 import { db } from '../../db/client'
-import { localDateString, nowIso } from '../../db/time'
-import {
-  DAY_MS,
-  parseChannelFromMetadata,
-  selectUpcomingCandidates,
-} from './upcoming-events'
+import { DAY_MS, localDateString, nowIso } from '../../db/time'
+import { parseChannelFromMetadata, selectUpcomingCandidates } from './upcoming-events'
 
 export type Interaction = Selectable<Interactions>
 export type InteractionParticipant = Selectable<People>

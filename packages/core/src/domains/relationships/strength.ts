@@ -1,3 +1,4 @@
+import { DAY_MS } from '../../db/time'
 import {
   effectiveRelationshipStrength,
   formatRelationshipKindLabel,
@@ -17,16 +18,14 @@ export const STRENGTH_WINDOW_DAYS = 365
 /** Broadcast interactions above this participant count are ignored for pairwise ties. */
 export const MAX_TIE_INTERACTION_PARTICIPANTS = 20
 
-const MS_PER_DAY = 86_400_000
-
 /** Whole days from `fromIso` to `toIso` (negative if `toIso` is earlier). */
 export function daysBetween(fromIso: string, toIso: string): number {
-  return Math.floor((Date.parse(toIso) - Date.parse(fromIso)) / MS_PER_DAY)
+  return Math.floor((Date.parse(toIso) - Date.parse(fromIso)) / DAY_MS)
 }
 
 /** `iso` shifted by `days`, as an ISO-8601 UTC timestamp. */
 export function addDays(iso: string, days: number): string {
-  return new Date(Date.parse(iso) + days * MS_PER_DAY).toISOString()
+  return new Date(Date.parse(iso) + days * DAY_MS).toISOString()
 }
 
 export interface RelationshipSignals {

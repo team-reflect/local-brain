@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { DatabaseIdentity } from '../../db/identity'
 import type { CalendarInfo } from '../../ipc/calendar'
 import { createSerialQueue } from '../../serial-queue'
+import { uniqueTrimmed } from '../../unique-values'
 import { getSettingRaw } from './getters'
 import { setSetting } from './setters'
 
@@ -35,21 +36,8 @@ function defaultCalendarSettings(): CalendarSettings {
 /** Default calendar settings when no persisted value exists or stored JSON is invalid. */
 export const DEFAULT_CALENDAR_SETTINGS: Readonly<CalendarSettings> = defaultCalendarSettings()
 
-function normalizeCalendarIds(ids: readonly string[]): string[] {
-  const seen = new Set<string>()
-  const normalized: string[] = []
-  for (const raw of ids) {
-    const trimmed = raw.trim()
-    if (trimmed.length > 0 && !seen.has(trimmed)) {
-      seen.add(trimmed)
-      normalized.push(trimmed)
-    }
-  }
-  return normalized
-}
-
 const selectedCalendarIdsSchema = z
-  .union([z.array(z.string()).transform(normalizeCalendarIds), z.null()])
+  .union([z.array(z.string()).transform(uniqueTrimmed), z.null()])
   .catch(null)
 
 /** Zod schema for `settings['calendar.v1']`, degrading invalid stored shapes safely. */
@@ -104,22 +92,15 @@ export function setCalendarSettings(
  * calendars. Returns `[]` if no calendars match so the user explicitly picks.
  */
 export function defaultSelectedCalendarIds(calendars: readonly CalendarInfo[]): string[] {
-  const seen = new Set<string>()
-  const selected: string[] = []
-  for (const calendar of calendars) {
-    if (
-      !calendar.allowsContentModifications ||
-      calendar.isSubscribed ||
-      calendar.calendarType === 'birthday' ||
-      calendar.calendarType === 'subscription'
-    ) {
-      continue
-    }
-    const id = calendar.id.trim()
-    if (id.length > 0 && !seen.has(id)) {
-      seen.add(id)
-      selected.push(id)
-    }
-  }
-  return selected
+  return uniqueTrimmed(
+    calendars
+      .filter(
+        (calendar) =>
+          calendar.allowsContentModifications &&
+          !calendar.isSubscribed &&
+          calendar.calendarType !== 'birthday' &&
+          calendar.calendarType !== 'subscription',
+      )
+      .map((calendar) => calendar.id),
+  )
 }

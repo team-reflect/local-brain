@@ -8,6 +8,7 @@ import {
   type CalendarEvent,
 } from '../../ipc/calendar'
 import { normalizeEmail, trimToNull } from '../../text/normalize'
+import { uniqueNormalizedEmails } from '../../unique-values'
 import {
   addLocalDays,
   resolveCalendarDateRange,
@@ -195,16 +196,7 @@ export async function resolveCalendarPeopleByEmail(
   emails: readonly string[],
   databaseIdentity?: DatabaseIdentity,
 ): Promise<Map<string, ResolvedCalendarPerson>> {
-  const uniqueEmails: string[] = []
-  const seen = new Set<string>()
-  for (const rawEmail of emails) {
-    const normalized = normalizeEmail(rawEmail)
-    if (normalized && !seen.has(normalized)) {
-      seen.add(normalized)
-      uniqueEmails.push(normalized)
-    }
-  }
-
+  const uniqueEmails = uniqueNormalizedEmails(emails)
   const resolved = new Map<string, ResolvedCalendarPerson>()
   if (uniqueEmails.length === 0) {
     return resolved

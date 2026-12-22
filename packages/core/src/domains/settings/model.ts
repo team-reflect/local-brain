@@ -4,6 +4,7 @@ import { batch } from '../../db/commands'
 import { activeDatabaseIdentity, type DatabaseIdentity } from '../../db/identity'
 import { nowIso } from '../../db/time'
 import { createSerialQueue } from '../../serial-queue'
+import { trimToNull } from '../../text/normalize'
 import { getSetting } from './getters'
 import { setSettingQuery } from './setters'
 
@@ -43,9 +44,7 @@ export const DEFAULT_MODEL_SETTINGS: ModelSettings = {
 }
 
 function normalizeOptionalString(value: unknown): string | null {
-  if (typeof value !== 'string') return null
-  const trimmed = value.trim()
-  return trimmed.length > 0 ? trimmed : null
+  return typeof value === 'string' ? trimToNull(value) : null
 }
 
 const nullableTrimmedStringSchema = z.unknown().transform(normalizeOptionalString)

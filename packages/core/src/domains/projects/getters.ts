@@ -1,7 +1,7 @@
 import { sql, type Selectable } from 'kysely'
 import type { Projects } from '@local-brain/db'
 import { db } from '../../db/client'
-import { nowIso } from '../../db/time'
+import { DAY_MS, nowIso } from '../../db/time'
 import { isOpenTaskStatus } from '../tasks/lifecycle'
 
 export type Project = Selectable<Projects>
@@ -50,7 +50,6 @@ export interface ListProjectSummariesOptions extends ListProjectsOptions {
   recentDays?: number
 }
 
-const DAY_MS = 86_400_000
 const DEFAULT_RECENT_DAYS = 14
 const MAX_TOP_PEOPLE = 4
 

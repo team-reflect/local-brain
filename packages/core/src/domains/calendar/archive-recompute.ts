@@ -2,6 +2,7 @@ import { db } from '../../db/client'
 import { execute } from '../../db/commands'
 import type { DatabaseIdentity } from '../../db/identity'
 import { isAppError } from '../../errors'
+import { uniqueTrimmed } from '../../unique-values'
 import { recomputeRelationshipIntelligence } from '../relationships/recompute'
 import { getSettingRaw } from '../settings/getters'
 import { setSetting } from '../settings/setters'
@@ -15,17 +16,7 @@ export const ARCHIVE_PENDING_RECOMPUTE_KEY = 'calendar.archivePendingRecompute.v
 
 export function parsePendingRecomputePersonIds(raw: unknown): string[] {
   if (!Array.isArray(raw)) return []
-  const seen = new Set<string>()
-  const ids: string[] = []
-  for (const item of raw) {
-    if (typeof item !== 'string') continue
-    const trimmed = item.trim()
-    if (trimmed.length > 0 && !seen.has(trimmed)) {
-      seen.add(trimmed)
-      ids.push(trimmed)
-    }
-  }
-  return ids
+  return uniqueTrimmed(raw.filter((item) => typeof item === 'string'))
 }
 
 export async function readPendingRecomputePersonIds(

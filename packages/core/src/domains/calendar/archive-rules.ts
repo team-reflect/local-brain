@@ -64,19 +64,6 @@ export interface ParticipantInsertRow {
   sourceId: string
 }
 
-export function normalizeCalendarIdList(ids: readonly string[]): string[] {
-  const seen = new Set<string>()
-  const normalized: string[] = []
-  for (const raw of ids) {
-    const trimmed = raw.trim()
-    if (trimmed.length > 0 && !seen.has(trimmed)) {
-      seen.add(trimmed)
-      normalized.push(trimmed)
-    }
-  }
-  return normalized
-}
-
 export function currentUserEmails(event: CalendarEvent): Set<string> {
   const emails = new Set<string>()
   if (event.organizer?.isCurrentUser) {

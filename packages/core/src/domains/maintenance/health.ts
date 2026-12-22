@@ -1,12 +1,11 @@
 import { sql, type Kysely } from 'kysely'
 import type { Database } from '@local-brain/db'
 import { db } from '../../db/client'
+import { DAY_MS } from '../../db/time'
 import { EMBEDDING_MODEL_ID } from '../../embeddings/model'
 import { DAILY_BRIEF_NOTE_KIND } from '../../reports/daily-brief-note'
 import { CALENDAR_SETTINGS_KEY, calendarSettingsSchema } from '../settings/calendar'
 import { OPEN_TASK_STATUSES, STALE_TASK_DAYS } from '../tasks/lifecycle'
-
-const MS_PER_DAY = 86_400_000
 
 /** A recently-active source older than this many days is counted as stale. */
 export const STALE_SOURCE_DAYS = 2
@@ -105,7 +104,7 @@ function computeDaysStale(iso: string | null, nowMs: number): number | null {
   if (!iso) return null
   const ts = Date.parse(iso)
   if (Number.isNaN(ts)) return null
-  const ageDays = Math.max(0, (nowMs - ts) / MS_PER_DAY)
+  const ageDays = Math.max(0, (nowMs - ts) / DAY_MS)
   return Math.round(ageDays * 10) / 10
 }
 
@@ -218,7 +217,7 @@ export async function getBrainHealth(
   const now = options.now ?? new Date()
   const nowMs = now.getTime()
   const nowIso = now.toISOString()
-  const staleTaskCutoffIso = new Date(nowMs - STALE_TASK_DAYS * MS_PER_DAY).toISOString()
+  const staleTaskCutoffIso = new Date(nowMs - STALE_TASK_DAYS * DAY_MS).toISOString()
 
   const [
     sourcesList,
