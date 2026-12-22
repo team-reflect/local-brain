@@ -1255,3 +1255,393 @@ fn enrich_organization_normalizes_domain() {
     let shown = run_json(&db, &["--json", "show", "organization", org_id]);
     assert_eq!(shown["domain"], "northwindstudio.co.uk");
 }
+
+/// Every completeness check, in the order `import audit` and `import finalize`
+/// report them.
+const COMPLETENESS_CHECKS: [&str; 9] = [
+    "sourceIdentity",
+    "rawText",
+    "participantsOrEntities",
+    "aiNote",
+    "extractedFacts",
+    "projectOrTaskLinks",
+    "evidenceBackedTasksOrMemories",
+    "tags",
+    "chunks",
+];
+
+fn finalize_missing(db: &Path, record: &str, waivers: &[&str]) -> Vec<String> {
+    let mut args = vec!["--json", "import", "finalize", "--record", record];
+    args.extend_from_slice(waivers);
+    let result = run_json(db, &args);
+    let missing: Vec<String> = serde_json::from_value(result["missing"].clone()).unwrap();
+    assert_eq!(result["complete"], missing.is_empty());
+    missing
+}
+
+/// The `missing` list `import audit` reports for one record; empty when the
+/// audit does not list it.
+fn audit_missing(db: &Path, record: &str) -> Vec<String> {
+    let audit = run_json(db, &["--json", "import", "audit", "--limit", "10"]);
+    let (kind, id) = record.split_once(':').unwrap();
+    audit["incomplete"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["kind"] == kind && row["id"] == id)
+        .map(|row| serde_json::from_value(row["missing"].clone()).unwrap())
+        .unwrap_or_default()
+}
+
+/// Satisfy one check at a time and require audit and finalize to agree on what is
+/// still missing after each step.
+fn assert_checks_clear_one_by_one(record: &str, seed: &str, steps: [(&str, &str); 9]) {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    run_json(&db, &["--json", "status"]);
+    let conn = Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "INSERT INTO people (id, full_name) VALUES ('p', 'Maya Chen');
+         INSERT INTO organizations (id, name) VALUES ('o', 'Acme');
+         INSERT INTO projects (id, name) VALUES ('pr', 'Alpha');
+         INSERT INTO tasks (id, title) VALUES ('t', 'Follow up');
+         INSERT INTO tags (id, name, slug) VALUES ('tag', 'Travel', 'travel');",
+    )
+    .unwrap();
+    conn.execute_batch(seed).unwrap();
+
+    let mut expected = COMPLETENESS_CHECKS.to_vec();
+    assert_eq!(audit_missing(&db, record), expected, "{record} initially");
+    assert_eq!(finalize_missing(&db, record, &[]), expected);
+    for (check, sql) in steps {
+        conn.execute_batch(sql).unwrap();
+        expected.retain(|missing| *missing != check);
+        assert_eq!(audit_missing(&db, record), expected, "audit after {check}");
+        assert_eq!(
+            finalize_missing(&db, record, &[]),
+            expected,
+            "finalize after {check}"
+        );
+    }
+    assert!(expected.is_empty());
+}
+
+#[test]
+fn import_audit_and_finalize_agree_on_every_interaction_check() {
+    assert_checks_clear_one_by_one(
+        "interaction:i",
+        // Archived facts and origin tasks never satisfy a check.
+        "INSERT INTO interactions (id, title, body_text) VALUES ('i', 'Call', '  ');
+         INSERT INTO extracted_facts (id, subject_type, subject_id, key, value_text, archived_at)
+           VALUES ('old-fact', 'interaction', 'i', 'k', 'v', '2026-01-01');
+         INSERT INTO tasks (id, title, origin_interaction_id, archived_at)
+           VALUES ('old-task', 'Old', 'i', '2026-01-01');",
+        [
+            (
+                "tags",
+                "INSERT INTO taggings (id, tag_id, record_type, record_id)
+                 VALUES ('tg', 'tag', 'interaction', 'i')",
+            ),
+            (
+                "rawText",
+                "UPDATE interactions SET body_text = 'Body' WHERE id = 'i'",
+            ),
+            (
+                "sourceIdentity",
+                "INSERT INTO external_identities (id, entity_type, entity_id, source_id, external_id)
+                 VALUES ('ei', 'interaction', 'i', 'source_gmail', 'x')",
+            ),
+            (
+                "participantsOrEntities",
+                "INSERT INTO interaction_participants (id, interaction_id, display_name)
+                 VALUES ('ip', 'i', 'Maya')",
+            ),
+            (
+                "aiNote",
+                "INSERT INTO ai_notes (id, interaction_id, content) VALUES ('an', 'i', 'Note')",
+            ),
+            (
+                "extractedFacts",
+                "INSERT INTO extracted_facts (id, subject_type, subject_id, key, value_text)
+                 VALUES ('ef', 'interaction', 'i', 'k', 'v')",
+            ),
+            (
+                "projectOrTaskLinks",
+                "INSERT INTO project_interactions (id, project_id, interaction_id)
+                 VALUES ('pi', 'pr', 'i')",
+            ),
+            (
+                "chunks",
+                "INSERT INTO content_chunks (id, record_type, record_id, chunk_index, text)
+                 VALUES ('cc', 'interaction', 'i', 0, 'Body');
+                 INSERT INTO evidence_refs (id, subject_type, subject_id, chunk_id)
+                 VALUES ('er-note', 'ai_note', 'an', 'cc')",
+            ),
+            (
+                "evidenceBackedTasksOrMemories",
+                "INSERT INTO evidence_refs (id, subject_type, subject_id, chunk_id)
+                 VALUES ('er', 'task', 't', 'cc')",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn import_audit_and_finalize_accept_the_alternate_interaction_sources() {
+    assert_checks_clear_one_by_one(
+        "interaction:i",
+        "INSERT INTO interactions (id) VALUES ('i');",
+        [
+            (
+                "sourceIdentity",
+                "INSERT INTO external_identities (id, entity_type, entity_id, source_id, external_id)
+                 VALUES ('ei', 'interaction', 'i', 'source_zoom', 'x')",
+            ),
+            (
+                "rawText",
+                "INSERT INTO interaction_transcripts (id, interaction_id, raw_text)
+                 VALUES ('tr', 'i', 'Hello')",
+            ),
+            (
+                "participantsOrEntities",
+                "INSERT INTO interaction_organizations (id, interaction_id, organization_id)
+                 VALUES ('io', 'i', 'o')",
+            ),
+            (
+                "aiNote",
+                "INSERT INTO ai_notes (id, subject_type, subject_id, content)
+                 VALUES ('an', 'interaction', 'i', 'Note')",
+            ),
+            (
+                "extractedFacts",
+                "INSERT INTO extracted_facts
+                   (id, subject_type, subject_id, key, value_text, source_record_type, source_record_id)
+                 VALUES ('ef', 'person', 'p', 'k', 'v', 'interaction', 'i')",
+            ),
+            (
+                "projectOrTaskLinks",
+                "UPDATE tasks SET origin_interaction_id = 'i' WHERE id = 't'",
+            ),
+            (
+                "chunks",
+                "INSERT INTO content_chunks (id, record_type, record_id, chunk_index, text)
+                 VALUES ('cc', 'interaction_transcript', 'tr', 0, 'Hello')",
+            ),
+            (
+                "evidenceBackedTasksOrMemories",
+                "INSERT INTO evidence_refs (id, subject_type, subject_id, chunk_id)
+                 VALUES ('er', 'memory', 'm', 'cc')",
+            ),
+            (
+                "tags",
+                "INSERT INTO taggings (id, tag_id, record_type, record_id)
+                 VALUES ('tg', 'tag', 'interaction', 'i')",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn import_audit_and_finalize_agree_on_every_document_check() {
+    let seed = "INSERT INTO documents (id, title) VALUES ('d', 'Memo');";
+    let identity = (
+        "sourceIdentity",
+        "INSERT INTO external_identities (id, entity_type, entity_id, source_id, external_id)
+         VALUES ('ei', 'document', 'd', 'source_file', 'x')",
+    );
+    let raw_text = (
+        "rawText",
+        "UPDATE documents SET body_text = 'Body' WHERE id = 'd'",
+    );
+    let chunks = (
+        "chunks",
+        "INSERT INTO content_chunks (id, record_type, record_id, chunk_index, text)
+         VALUES ('cc', 'document', 'd', 0, 'Body')",
+    );
+    let evidence = (
+        "evidenceBackedTasksOrMemories",
+        "INSERT INTO evidence_refs (id, subject_type, subject_id, chunk_id)
+         VALUES ('er', 'task', 't', 'cc')",
+    );
+    let tags = (
+        "tags",
+        "INSERT INTO taggings (id, tag_id, record_type, record_id)
+         VALUES ('tg', 'tag', 'document', 'd')",
+    );
+    assert_checks_clear_one_by_one(
+        "document:d",
+        seed,
+        [
+            identity,
+            raw_text,
+            (
+                "participantsOrEntities",
+                "INSERT INTO document_people (id, document_id, person_id) VALUES ('dp', 'd', 'p')",
+            ),
+            (
+                "aiNote",
+                "INSERT INTO ai_notes (id, document_id, content) VALUES ('an', 'd', 'Note')",
+            ),
+            (
+                "extractedFacts",
+                "INSERT INTO extracted_facts (id, subject_type, subject_id, key, value_text)
+                 VALUES ('ef', 'document', 'd', 'k', 'v')",
+            ),
+            (
+                "projectOrTaskLinks",
+                "INSERT INTO task_documents (id, task_id, document_id) VALUES ('td', 't', 'd')",
+            ),
+            chunks,
+            evidence,
+            tags,
+        ],
+    );
+    assert_checks_clear_one_by_one(
+        "document:d",
+        seed,
+        [
+            tags,
+            chunks,
+            evidence,
+            (
+                "projectOrTaskLinks",
+                "UPDATE tasks SET origin_document_id = 'd' WHERE id = 't'",
+            ),
+            (
+                "extractedFacts",
+                "INSERT INTO extracted_facts
+                   (id, subject_type, subject_id, key, value_text, source_record_type, source_record_id)
+                 VALUES ('ef', 'person', 'p', 'k', 'v', 'document', 'd')",
+            ),
+            (
+                "aiNote",
+                "INSERT INTO ai_notes (id, subject_type, subject_id, content)
+                 VALUES ('an', 'document', 'd', 'Note')",
+            ),
+            (
+                "participantsOrEntities",
+                "INSERT INTO document_organizations (id, document_id, organization_id)
+                 VALUES ('do', 'd', 'o')",
+            ),
+            raw_text,
+            identity,
+        ],
+    );
+}
+
+/// Kinds without a raw source only have the generic checks: they always count as
+/// having text, entities, and project links.
+#[test]
+fn import_finalize_applies_only_generic_checks_to_other_record_kinds() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    run_json(&db, &["--json", "status"]);
+    let conn = Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "INSERT INTO people (id, full_name) VALUES ('p', 'Maya Chen');
+         INSERT INTO tasks (id, title) VALUES ('t', 'Follow up');
+         INSERT INTO tags (id, name, slug) VALUES ('tag', 'Travel', 'travel');",
+    )
+    .unwrap();
+
+    assert_eq!(
+        finalize_missing(&db, "person:p", &[]),
+        [
+            "sourceIdentity",
+            "aiNote",
+            "extractedFacts",
+            "evidenceBackedTasksOrMemories",
+            "tags",
+            "chunks"
+        ]
+    );
+    assert_eq!(
+        finalize_missing(
+            &db,
+            "person:p",
+            &[
+                "--raw-text-unavailable",
+                "--no-derived-actions",
+                "--no-extracted-facts"
+            ]
+        ),
+        ["sourceIdentity", "aiNote", "tags"],
+        "unavailable raw text also waives chunks"
+    );
+
+    conn.execute_batch(
+        "INSERT INTO external_identities (id, entity_type, entity_id, source_id, external_id)
+           VALUES ('ei', 'person', 'p', 'source_gmail', 'x');
+         INSERT INTO ai_notes (id, subject_type, subject_id, content)
+           VALUES ('an', 'person', 'p', 'Note');
+         INSERT INTO extracted_facts (id, subject_type, subject_id, key, value_text)
+           VALUES ('ef', 'person', 'p', 'k', 'v');
+         INSERT INTO content_chunks (id, record_type, record_id, chunk_index, text)
+           VALUES ('cc', 'person', 'p', 0, 'Maya Chen');
+         INSERT INTO evidence_refs (id, subject_type, subject_id, chunk_id)
+           VALUES ('er', 'task', 't', 'cc');
+         INSERT INTO taggings (id, tag_id, record_type, record_id)
+           VALUES ('tg', 'tag', 'person', 'p');",
+    )
+    .unwrap();
+    assert!(finalize_missing(&db, "person:p", &[]).is_empty());
+    assert!(finalize_missing(&db, "person:p", &[]).is_empty());
+    let finalized: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM record_provenance
+             WHERE record_type = 'person' AND record_id = 'p' AND provenance_kind = 'finalized'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(finalized, 1, "repeat finalize writes no second row");
+}
+
+#[test]
+fn import_audit_lists_recent_unfinalized_records_per_kind() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    run_json(&db, &["--json", "status"]);
+    let conn = Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "INSERT INTO interactions (id, title, updated_at, archived_at) VALUES
+           ('i-old', 'Old', '2026-01-01', NULL),
+           ('i-untitled', NULL, '2026-01-02', NULL),
+           ('i-finalized', 'Done', '2026-01-03', NULL),
+           ('i-archived', 'Gone', '2026-01-04', '2026-01-04');
+         INSERT INTO documents (id, title, updated_at) VALUES ('d', 'Memo', '2026-01-01');
+         INSERT INTO record_provenance (id, record_type, record_id, provenance_kind)
+           VALUES ('rp', 'interaction', 'i-finalized', 'finalized');",
+    )
+    .unwrap();
+
+    let audit = run_json(&db, &["--json", "import", "audit", "--limit", "2"]);
+    assert_eq!(audit["checkedPerKind"], 2);
+    assert_eq!(audit["incompleteCount"], 2);
+    let listed: Vec<(&str, &str, &str)> = audit["incomplete"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["kind"].as_str().unwrap(),
+                row["id"].as_str().unwrap(),
+                row["title"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    // The finalized record is skipped after the per-kind limit is applied.
+    assert_eq!(
+        listed,
+        [
+            ("interaction", "i-untitled", "(untitled)"),
+            ("document", "d", "Memo")
+        ]
+    );
+
+    let text = run(&db, &["import", "audit", "--limit", "1"]);
+    assert_eq!(
+        String::from_utf8(text.stdout).unwrap(),
+        "document:d missing 9\n"
+    );
+}
