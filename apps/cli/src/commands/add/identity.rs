@@ -133,6 +133,24 @@ pub(super) struct RecordProvenanceWrite<'a> {
     pub metadata_json: Option<&'a str>,
 }
 
+impl<'a> RecordProvenanceWrite<'a> {
+    /// An event with only its required fields; set the rest with struct update.
+    pub(super) fn new(record_type: &'a str, record_id: &'a str, provenance_kind: &'a str) -> Self {
+        Self {
+            record_type,
+            record_id,
+            provenance_kind,
+            source_id: None,
+            original_path: None,
+            original_url: None,
+            model: None,
+            prompt_fingerprint: None,
+            metadata_json: None,
+        }
+    }
+}
+
+/// Append one provenance event, stamped with the current time.
 pub(super) fn insert_record_provenance(
     conn: &Connection,
     write: RecordProvenanceWrite,

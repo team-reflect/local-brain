@@ -216,15 +216,9 @@ fn enrich_existing_interaction(
     insert_record_provenance(
         tx,
         RecordProvenanceWrite {
-            record_type: "interaction",
-            record_id: existing,
-            provenance_kind: "imported",
             source_id: enrichment.source_id,
-            original_path: None,
             original_url: args.original_url,
-            model: None,
-            prompt_fingerprint: None,
-            metadata_json: None,
+            ..RecordProvenanceWrite::new("interaction", existing, "imported")
         },
     )?;
     Ok(chunk_count)
@@ -433,15 +427,9 @@ pub fn add_interaction(
     insert_record_provenance(
         &tx,
         RecordProvenanceWrite {
-            record_type: "interaction",
-            record_id: &id,
-            provenance_kind: "imported",
             source_id: source_id.as_deref(),
-            original_path: None,
             original_url: args.original_url,
-            model: None,
-            prompt_fingerprint: None,
-            metadata_json: None,
+            ..RecordProvenanceWrite::new("interaction", &id, "imported")
         },
     )?;
     tx.commit()?;

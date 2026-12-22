@@ -110,38 +110,17 @@ pub use intelligence::{
 };
 pub use interaction::{add_interaction, AddInteractionArgs};
 
-pub(crate) fn insert_chunks(
-    conn: &Connection,
-    record_type: &str,
-    record_id: &str,
-    body: &str,
-) -> Result<usize, CliError> {
-    links::insert_chunks(conn, record_type, record_id, body)
+pub(crate) use links::{delete_chunks_by_ids, delete_record_chunks_and_vectors, insert_chunks};
+
+/// Rebuild a person's searchable chunks from their profile fields, returning the
+/// chunk count. Shared across enrichment, rename, and merge.
+pub(super) fn refresh_person_chunks(conn: &Connection, person_id: &str) -> Result<usize, CliError> {
+    let text = person_profile_text(conn, person_id)?;
+    links::replace_chunks(conn, "person", person_id, &text)
 }
 
-pub(crate) fn task_chunk_body(title: &str, description: Option<&str>) -> String {
-    task::task_chunk_body(title, description)
-}
-
-pub(crate) fn delete_record_chunks_and_vectors(
-    conn: &Connection,
-    record_type: &str,
-    record_id: &str,
-    preserve_cited: bool,
-) -> Result<(usize, usize), CliError> {
-    links::delete_record_chunks_and_vectors(conn, record_type, record_id, preserve_cited)
-}
-
-pub(crate) fn delete_chunks_by_ids(
-    conn: &Connection,
-    chunk_ids: &[String],
-) -> Result<(usize, usize), CliError> {
-    links::delete_chunks_by_ids(conn, chunk_ids)
-}
-
-/// Concatenate a person's searchable profile fields into one string for
-/// `content_chunks` projection. Shared across enrichment, rename, and merge.
-pub(super) fn person_profile_text(conn: &Connection, id: &str) -> Result<String, CliError> {
+/// Concatenate a person's searchable profile fields into one string.
+fn person_profile_text(conn: &Connection, id: &str) -> Result<String, CliError> {
     conn.query_row(
         "SELECT trim(
             COALESCE(full_name, '') || ' ' ||
@@ -197,7 +176,7 @@ pub use task::{
     add_task, complete_task, update_task, AddTaskArgs, CompleteTaskArgs, UpdateTaskArgs,
 };
 pub(crate) use task::{
-    add_task_value, complete_task_value, normalize_task_status, update_task_value,
+    add_task_value, complete_task_value, normalize_task_status, task_chunk_body, update_task_value,
 };
 
 /// Find the first active (non-archived) row in `table` whose `name_col`,

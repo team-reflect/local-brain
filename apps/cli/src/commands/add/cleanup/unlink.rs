@@ -2,13 +2,13 @@ use rusqlite::{params, Connection};
 use serde_json::json;
 
 use super::super::identity::{insert_record_provenance, RecordProvenanceWrite};
+use super::super::participants::recompute_relationship_intelligence;
 use super::super::person::require_self_person_id;
 use super::super::relationship::{
     cleanup_orphan_relationship_evidence, normalize_relationship_kind,
 };
 use super::super::text::normalize_optional;
 use super::UnlinkArgs;
-use crate::commands::compute_last_interaction_at;
 use crate::commands::record_ref::{parse_record_ref, require_record};
 use crate::error::CliError;
 use crate::output::print_json;
@@ -215,15 +215,8 @@ fn provenance_for_unlink(
         insert_record_provenance(
             conn,
             RecordProvenanceWrite {
-                record_type: kind,
-                record_id: id,
-                provenance_kind: "unlinked",
-                source_id: None,
-                original_path: None,
-                original_url: None,
-                model: None,
-                prompt_fingerprint: None,
                 metadata_json: Some(metadata.as_str()),
+                ..RecordProvenanceWrite::new(kind, id, "unlinked")
             },
         )?;
     }
@@ -385,16 +378,7 @@ pub fn unlink_records(
     if changed > 0 {
         if relation_key(&left_kind, &right_kind) == "interaction|person" {
             let person_id = id_for("person", left, right);
-            let last_interaction_at = compute_last_interaction_at(&tx, person_id)?;
-            tx.execute(
-                "UPDATE people
-                 SET last_interaction_at = ?2,
-                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                 WHERE id = ?1
-                   AND is_self = 0
-                   AND archived_at IS NULL",
-                params![person_id, last_interaction_at.as_deref()],
-            )?;
+            recompute_relationship_intelligence(&tx, person_id)?;
         }
         provenance_for_unlink(&tx, &left_kind, &left_id, &right_kind, &right_id, &reason)?;
     }

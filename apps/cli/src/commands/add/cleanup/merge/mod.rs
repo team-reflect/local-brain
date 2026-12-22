@@ -12,11 +12,9 @@ use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
 use super::contacts::{EMAIL, PHONE};
-use super::{
-    insert_cleanup_provenance, refresh_person_chunks, sync_person_current_affiliation,
-    MergePersonArgs,
-};
+use super::{insert_cleanup_provenance, sync_person_current_affiliation, MergePersonArgs};
 use crate::commands::add::participants::recompute_relationship_intelligence;
+use crate::commands::add::refresh_person_chunks;
 use crate::commands::now_iso;
 use crate::commands::record_ref::require_record;
 use crate::error::CliError;

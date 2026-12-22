@@ -5,7 +5,7 @@ use super::report_written;
 use crate::commands::add::identity::{insert_record_provenance, source_id, RecordProvenanceWrite};
 use crate::commands::add::links::replace_chunks;
 use crate::commands::add::text::{normalize_domain, normalize_optional};
-use crate::commands::add::{normalize_json, person_profile_text};
+use crate::commands::add::{normalize_json, refresh_person_chunks};
 use crate::commands::now_iso;
 use crate::commands::record_ref::require_record;
 use crate::error::CliError;
@@ -126,21 +126,10 @@ pub fn enrich_person(
             normalize_optional(args.notes),
         ],
     )?;
-    let text = person_profile_text(&tx, args.id)?;
-    let count = replace_chunks(&tx, "person", args.id, &text)?;
+    let count = refresh_person_chunks(&tx, args.id)?;
     insert_record_provenance(
         &tx,
-        RecordProvenanceWrite {
-            record_type: "person",
-            record_id: args.id,
-            provenance_kind: "enriched",
-            source_id: None,
-            original_path: None,
-            original_url: None,
-            model: None,
-            prompt_fingerprint: None,
-            metadata_json: None,
-        },
+        RecordProvenanceWrite::new("person", args.id, "enriched"),
     )?;
     tx.commit()?;
     report_written(json_output, "person", args.id, count)
@@ -213,15 +202,11 @@ pub fn enrich_organization(
     insert_record_provenance(
         &tx,
         RecordProvenanceWrite {
-            record_type: "organization",
-            record_id: args.id,
-            provenance_kind: "enriched",
             source_id: source_id.as_deref(),
-            original_path: None,
             original_url: args.website,
             model: args.model,
             prompt_fingerprint: args.prompt_fingerprint,
-            metadata_json: None,
+            ..RecordProvenanceWrite::new("organization", args.id, "enriched")
         },
     )?;
     tx.commit()?;
@@ -398,15 +383,12 @@ fn upsert_organization_profile(
     insert_record_provenance(
         conn,
         RecordProvenanceWrite {
-            record_type: "organization_profile",
-            record_id: &id,
-            provenance_kind: "enriched",
             source_id,
-            original_path: None,
             original_url: args.website,
             model: args.model,
             prompt_fingerprint: args.prompt_fingerprint,
             metadata_json: args.raw_enrichment_json,
+            ..RecordProvenanceWrite::new("organization_profile", &id, "enriched")
         },
     )?;
     Ok(id)

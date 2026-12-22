@@ -349,15 +349,8 @@ pub(super) fn insert_merge_provenance(
     insert_record_provenance(
         conn,
         RecordProvenanceWrite {
-            record_type: "person",
-            record_id: to_person_id,
-            provenance_kind: "merged",
-            source_id: None,
-            original_path: None,
-            original_url: None,
-            model: None,
-            prompt_fingerprint: None,
             metadata_json: Some(metadata.as_str()),
+            ..RecordProvenanceWrite::new("person", to_person_id, "merged")
         },
     )
 }

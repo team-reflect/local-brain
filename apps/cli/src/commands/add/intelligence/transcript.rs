@@ -159,15 +159,12 @@ pub fn add_transcript(
     insert_record_provenance(
         &tx,
         RecordProvenanceWrite {
-            record_type: "interaction_transcript",
-            record_id: &id,
-            provenance_kind: "imported",
             source_id: source_id.as_deref(),
             original_path: args.storage_path,
             original_url: args.recording_url,
             model: args.transcribed_by,
-            prompt_fingerprint: None,
             metadata_json: metadata_json.as_deref(),
+            ..RecordProvenanceWrite::new("interaction_transcript", &id, "imported")
         },
     )?;
     let count = replace_chunks(&tx, "interaction_transcript", &id, &body)?;

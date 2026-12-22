@@ -195,7 +195,7 @@ pub(super) fn dedupe_exact_chunks_for_record(
 /// Chunk `body` and insert the ordered `content_chunks` rows for a record,
 /// returning the chunk count. The chunking is the Rust twin of the app's, so the
 /// derived FTS/embedding data matches regardless of which writer ingested it.
-pub(super) fn insert_chunks(
+pub(crate) fn insert_chunks(
     conn: &Connection,
     record_type: &str,
     record_id: &str,
@@ -206,6 +206,20 @@ pub(super) fn insert_chunks(
         insert_chunk_row(conn, record_type, record_id, index as i64, text)?;
     }
     Ok(chunks.len())
+}
+
+/// How many `content_chunks` rows a record has.
+pub(super) fn chunk_count(
+    conn: &Connection,
+    record_type: &str,
+    record_id: &str,
+) -> Result<usize, CliError> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM content_chunks WHERE record_type = ?1 AND record_id = ?2",
+        params![record_type, record_id],
+        |row| row.get(0),
+    )?;
+    Ok(count as usize)
 }
 
 /// Re-chunk `body` over a record's existing chunks: refresh the text (and hash)

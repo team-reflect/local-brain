@@ -5,9 +5,10 @@ use super::super::text::{
     normalize_email, normalize_optional, normalize_phone, normalize_title, valid_email,
 };
 use super::{
-    insert_cleanup_provenance, refresh_person_chunks, PersonContactArgs, PersonEmailMoveArgs,
-    PersonPhoneMoveArgs, PersonRenameArgs,
+    insert_cleanup_provenance, PersonContactArgs, PersonEmailMoveArgs, PersonPhoneMoveArgs,
+    PersonRenameArgs,
 };
+use crate::commands::add::refresh_person_chunks;
 use crate::commands::record_ref::require_record;
 use crate::error::CliError;
 use crate::id::new_id;

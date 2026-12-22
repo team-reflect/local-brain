@@ -5,7 +5,9 @@ use crate::commands::add::identity::{
     external_kind, find_external_identity, insert_external_identity, insert_record_provenance,
     source_id, ExternalIdentityWrite, RecordProvenanceWrite,
 };
-use crate::commands::add::links::{insert_chunks, insert_evidence_refs, replace_chunks};
+use crate::commands::add::links::{
+    chunk_count, insert_chunks, insert_evidence_refs, replace_chunks,
+};
 use crate::commands::add::normalize_json;
 use crate::commands::add::text::normalize_optional;
 use crate::commands::record_ref::{parse_record_ref, record_table, require_record};
@@ -89,12 +91,7 @@ pub fn add_fact(
     )?;
     if let Some(existing_id) = existing_by_identity.as_deref() {
         if !args.refresh {
-            let chunk_count: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM content_chunks
-                 WHERE record_type = 'extracted_fact' AND record_id = ?1",
-                params![existing_id],
-                |row| row.get(0),
-            )?;
+            let chunk_count = chunk_count(conn, "extracted_fact", existing_id)?;
             if json_output {
                 return print_json(&json!({
                     "kind": "extracted_fact",
@@ -153,15 +150,11 @@ pub fn add_fact(
         insert_record_provenance(
             &tx,
             RecordProvenanceWrite {
-                record_type: "extracted_fact",
-                record_id: existing_id,
-                provenance_kind: "refreshed",
                 source_id: source_id.as_deref(),
-                original_path: None,
-                original_url: None,
                 model: args.model,
                 prompt_fingerprint: args.prompt_fingerprint,
                 metadata_json: metadata_json.as_deref(),
+                ..RecordProvenanceWrite::new("extracted_fact", existing_id, "refreshed")
             },
         )?;
         tx.commit()?;
@@ -220,15 +213,11 @@ pub fn add_fact(
     insert_record_provenance(
         &tx,
         RecordProvenanceWrite {
-            record_type: "extracted_fact",
-            record_id: &id,
-            provenance_kind: "extracted",
             source_id: source_id.as_deref(),
-            original_path: None,
-            original_url: None,
             model: args.model,
             prompt_fingerprint: args.prompt_fingerprint,
             metadata_json: metadata_json.as_deref(),
+            ..RecordProvenanceWrite::new("extracted_fact", &id, "extracted")
         },
     )?;
     tx.commit()?;
@@ -325,20 +314,7 @@ pub fn promote_fact(
             params![new_id(), id, subject_type, subject_id],
         )?;
     }
-    insert_record_provenance(
-        &tx,
-        RecordProvenanceWrite {
-            record_type: "memory",
-            record_id: &id,
-            provenance_kind: "promoted",
-            source_id: None,
-            original_path: None,
-            original_url: None,
-            model: None,
-            prompt_fingerprint: None,
-            metadata_json: None,
-        },
-    )?;
+    insert_record_provenance(&tx, RecordProvenanceWrite::new("memory", &id, "promoted"))?;
     let mut stmt = tx.prepare(
         "SELECT chunk_id, quote_start, quote_end, note
          FROM evidence_refs

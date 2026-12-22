@@ -100,15 +100,8 @@ pub fn import_finalize(
         insert_record_provenance(
             conn,
             RecordProvenanceWrite {
-                record_type: &kind,
-                record_id: &id,
-                provenance_kind: "finalized",
-                source_id: None,
-                original_path: None,
-                original_url: None,
-                model: None,
-                prompt_fingerprint: None,
                 metadata_json: metadata_json.as_deref(),
+                ..RecordProvenanceWrite::new(&kind, &id, "finalized")
             },
         )?;
     }

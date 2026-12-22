@@ -12,8 +12,6 @@ use rusqlite::{params, Connection};
 use serde_json::json;
 
 use super::identity::{insert_record_provenance, RecordProvenanceWrite};
-use super::links::replace_chunks;
-use super::person_profile_text;
 use super::text::normalize_optional;
 use crate::error::CliError;
 
@@ -114,22 +112,10 @@ fn insert_cleanup_provenance(
     insert_record_provenance(
         conn,
         RecordProvenanceWrite {
-            record_type,
-            record_id,
-            provenance_kind,
-            source_id: None,
-            original_path: None,
-            original_url: None,
-            model: None,
-            prompt_fingerprint: None,
             metadata_json: metadata.as_deref(),
+            ..RecordProvenanceWrite::new(record_type, record_id, provenance_kind)
         },
     )
-}
-
-fn refresh_person_chunks(conn: &Connection, person_id: &str) -> Result<usize, CliError> {
-    let text = person_profile_text(conn, person_id)?;
-    replace_chunks(conn, "person", person_id, &text)
 }
 
 fn sync_person_current_affiliation(conn: &Connection, person_id: &str) -> Result<(), CliError> {

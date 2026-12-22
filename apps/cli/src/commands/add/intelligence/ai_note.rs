@@ -3,7 +3,9 @@ use serde_json::json;
 
 use super::report_written;
 use crate::commands::add::identity::{insert_record_provenance, source_id, RecordProvenanceWrite};
-use crate::commands::add::links::{insert_chunks, insert_evidence_refs, replace_chunks};
+use crate::commands::add::links::{
+    chunk_count, insert_chunks, insert_evidence_refs, replace_chunks,
+};
 use crate::commands::add::normalize_json;
 use crate::commands::add::text::normalize_optional;
 use crate::commands::record_ref::{parse_record_ref, require_record};
@@ -135,15 +137,11 @@ pub fn add_ai_note(
             insert_record_provenance(
                 &tx,
                 RecordProvenanceWrite {
-                    record_type: "ai_note",
-                    record_id: existing_id,
-                    provenance_kind: "refreshed",
                     source_id: source_id.as_deref(),
-                    original_path: None,
-                    original_url: None,
                     model: args.model,
                     prompt_fingerprint: args.prompt_fingerprint,
                     metadata_json: metadata_json.as_deref(),
+                    ..RecordProvenanceWrite::new("ai_note", existing_id, "refreshed")
                 },
             )?;
             tx.commit()?;
@@ -162,12 +160,7 @@ pub fn add_ai_note(
         .iter()
         .find(|(_, existing_content)| normalize_text(existing_content) == content)
     {
-        let chunk_count: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM content_chunks
-             WHERE record_type = 'ai_note' AND record_id = ?1",
-            params![existing_id],
-            |row| row.get(0),
-        )?;
+        let chunk_count = chunk_count(conn, "ai_note", existing_id)?;
         // Preserve `"duplicate": true` JSON key for backward compatibility.
         if json_output {
             return print_json(&json!({
@@ -211,15 +204,11 @@ pub fn add_ai_note(
     insert_record_provenance(
         &tx,
         RecordProvenanceWrite {
-            record_type: "ai_note",
-            record_id: &id,
-            provenance_kind: "generated",
             source_id: source_id.as_deref(),
-            original_path: None,
-            original_url: None,
             model: args.model,
             prompt_fingerprint: args.prompt_fingerprint,
             metadata_json: metadata_json.as_deref(),
+            ..RecordProvenanceWrite::new("ai_note", &id, "generated")
         },
     )?;
     tx.commit()?;

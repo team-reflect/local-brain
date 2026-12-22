@@ -243,15 +243,12 @@ pub fn brief_set(
     insert_record_provenance(
         &tx,
         RecordProvenanceWrite {
-            record_type: "ai_note",
-            record_id: &id,
-            provenance_kind: if updated { "refreshed" } else { "generated" },
-            source_id: None,
-            original_path: None,
-            original_url: None,
             model: args.model,
-            prompt_fingerprint: None,
-            metadata_json: None,
+            ..RecordProvenanceWrite::new(
+                "ai_note",
+                &id,
+                if updated { "refreshed" } else { "generated" },
+            )
         },
     )?;
     tx.commit()?;
