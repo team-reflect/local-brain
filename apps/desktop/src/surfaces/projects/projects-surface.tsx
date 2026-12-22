@@ -10,11 +10,11 @@ import { ProjectCreateDialog } from '../../components/project-create-dialog'
 import { QueryError } from '../../components/query-error'
 import { useProjectSummaries } from '../../lib/queries'
 import { SegmentedTrack } from '../../components/segmented-track'
+import { isArchivedProject } from '../../lib/project-status'
 import { cn } from '../../lib/utils'
 import { useRouter } from '../../routing/router'
 import { groupProjectsByActivity } from './project-groups'
 import { ProjectRow } from './project-row'
-import { isArchivedProject } from './project-status'
 
 type ProjectFilter = 'active' | 'all' | 'archived'
 

@@ -38,6 +38,7 @@ import {
   useAssigneesByTask,
   useTasks,
 } from '../lib/queries'
+import { isArchivedProject } from '../lib/project-status'
 import { errorMessage } from '../lib/utils'
 import type { TaskRouteView } from '../routing/route'
 import {
@@ -45,6 +46,7 @@ import {
   groupActiveTasks,
   isTerminalTaskStatus,
 } from '../lib/task-utils'
+import { useProjectNamesById } from './project-names'
 
 const GROUP_TITLE: Record<Exclude<TaskView, 'active'>, string> = {
   waiting: 'Waiting on others',
@@ -94,11 +96,7 @@ function TasksSurfaceContent({ initialView }: { initialView?: TaskRouteView | un
 
   const allTasks = tasks.data ?? []
 
-  const projectNamesById = useMemo(() => {
-    const map = new Map<string, string>()
-    for (const project of projects.data ?? []) map.set(project.id, project.name)
-    return map
-  }, [projects.data])
+  const projectNamesById = useProjectNamesById()
 
   const projectOptions = useMemo(
     () => selectableProjects(projects.data ?? [], allTasks),
@@ -111,17 +109,14 @@ function TasksSurfaceContent({ initialView }: { initialView?: TaskRouteView | un
   )
 
   const viewCounts = useMemo<Partial<Record<TaskView, number>>>(() => {
-    let active = 0
-    let waiting = 0
-    let stale = 0
-    let completed = 0
-    for (const task of projectFilteredTasks) {
-      if (!isTerminalTaskStatus(task.status)) active += 1
-      if (task.status === 'waiting' || task.status === 'blocked') waiting += 1
-      if (isTaskStale(task)) stale += 1
-      if (task.status === 'done') completed += 1
+    const countIn = (candidate: TaskView): number =>
+      projectFilteredTasks.filter((task) => taskMatchesView(task, candidate)).length
+    return {
+      active: countIn('active'),
+      waiting: countIn('waiting'),
+      stale: countIn('stale'),
+      completed: countIn('completed'),
     }
-    return { active, waiting, stale, completed }
   }, [projectFilteredTasks])
 
   const visibleTasks = useMemo(
@@ -324,10 +319,6 @@ function taskMatchesProject(task: Task, projectFilter: string): boolean {
 function selectableProjects(projects: readonly Project[], tasks: readonly Task[]): Project[] {
   const referencedIds = new Set(tasks.map((task) => task.projectId).filter((id): id is string => id !== null))
   return projects
-    .filter((project) => {
-      const status = project.status.toLowerCase()
-      const isActive = status !== 'completed' && status !== 'archived' && status !== 'cancelled'
-      return isActive || referencedIds.has(project.id)
-    })
+    .filter((project) => !isArchivedProject(project) || referencedIds.has(project.id))
     .sort((a, b) => a.name.localeCompare(b.name))
 }

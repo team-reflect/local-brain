@@ -31,6 +31,7 @@ import { useOnboardingModal } from '../../providers/onboarding-modal'
 import { FirstTask } from './first-task'
 import { useRouter } from '../../routing/router'
 import { usePaneScroll } from '../../routing/use-pane-scroll'
+import { useProjectNamesById } from '../project-names'
 import { NeedsAttentionCard } from './needs-attention-card'
 import { QuickAskBar } from './quick-ask-bar'
 import { RecentActivityCard } from './recent-activity-card'
@@ -79,11 +80,7 @@ function TodaySurfaceContent(): ReactNode {
   const generateBriefMutate = generateBrief.mutate
   const generateBriefPending = generateBrief.isPending
 
-  const projectNames = useMemo(() => {
-    const map = new Map<string, string>()
-    for (const project of projects.data ?? []) map.set(project.id, project.name)
-    return map
-  }, [projects.data])
+  const projectNames = useProjectNamesById()
 
   const allTasks = tasks.data ?? []
   const taskGroups = useMemo(() => groupTodayTasks(allTasks, today), [allTasks, today])

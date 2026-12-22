@@ -6,8 +6,8 @@ import { InitialsAvatar } from '../../components/detail-fields'
 import { ProjectFolder } from '../../components/project-folder'
 import { TaskDate } from '../../components/tasks/task-date'
 import { formatRelativeTimestamp } from '../../lib/date-format'
+import { isArchivedProject, projectStatus } from '../../lib/project-status'
 import { cn } from '../../lib/utils'
-import { isArchivedProject, projectStatus } from './project-status'
 
 /** A project opens as a page. The next task and contacts have independent inspector targets. */
 export function ProjectRow({
