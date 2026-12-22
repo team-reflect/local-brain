@@ -6,22 +6,10 @@ import {
   installMutableTaskBridge,
   rawTaskRow,
 } from '../../test/task-completion-fixtures'
+import { rawProjectRow } from '../../test/fixtures'
 import { renderWithProviders } from '../../test/utils'
 
-const PROJECT_ROW = {
-  id: 'project-1',
-  name: 'Launch',
-  summary: null,
-  status: 'active',
-  target_date: null,
-  completed_on: null,
-  archived_at: null,
-  created_at: '2026-07-01T08:00:00.000Z',
-  updated_at: '2026-07-01T08:00:00.000Z',
-  kind: null,
-  notes: null,
-  started_on: null,
-}
+const PROJECT_ROW = rawProjectRow()
 
 describe('linked task completion', () => {
   it('toggles the shared linked-task row without opening task navigation', async () => {

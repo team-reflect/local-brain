@@ -1,40 +1,10 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import type { CliAiDetection } from '@local-brain/core'
 import { EMBEDDING_MODEL_ID, setModelProvider } from '@local-brain/core'
 import { SettingsSurface } from '.'
+import { cliAiDetection, cliStatus, skillPayload, skillStatus } from '../../test/fixtures'
 import { installFakeBridge, renderWithProviders } from '../../test/utils'
-
-function makeDetection(overrides?: {
-  claude?: Partial<CliAiDetection['claude']>
-  codex?: Partial<CliAiDetection['codex']>
-}): CliAiDetection {
-  return {
-    claude: {
-      id: 'claude',
-      installed: false,
-      authenticated: false,
-      available: false,
-      binaryPath: null,
-      version: null,
-      authSummary: null,
-      detail: 'Install Claude Code CLI and run `claude auth login`.',
-      ...overrides?.claude,
-    },
-    codex: {
-      id: 'codex',
-      installed: false,
-      authenticated: false,
-      available: false,
-      binaryPath: null,
-      version: null,
-      authSummary: null,
-      detail: 'Install Codex CLI and run `codex login`.',
-      ...overrides?.codex,
-    },
-  }
-}
 
 describe('SettingsSurface (Plan 08)', () => {
   beforeEach(() => {
@@ -42,7 +12,7 @@ describe('SettingsSurface (Plan 08)', () => {
     installFakeBridge({
       queryRows: [],
       respond: (command) => {
-        if (command === 'cli_ai_detect') return makeDetection()
+        if (command === 'cli_ai_detect') return cliAiDetection()
         return undefined
       },
     })
@@ -90,7 +60,7 @@ describe('SettingsSurface (Plan 08)', () => {
       respond: (command) => {
         if (command === 'cli_ai_detect') {
           detectCalls += 1
-          return makeDetection({
+          return cliAiDetection({
             claude: {
               installed: true,
               authenticated: true,
@@ -144,7 +114,7 @@ describe('SettingsSurface (Plan 08)', () => {
       respond: (command, args) => {
         commands.push(command)
         if (command === 'cli_ai_detect') {
-          return makeDetection({
+          return cliAiDetection({
             claude: {
               installed: true,
               authenticated: true,
@@ -316,17 +286,11 @@ describe('SettingsSurface (Plan 08)', () => {
     installFakeBridge({
       respond: (command) => {
         if (command === 'cli_status') {
-          return {
-            supported: true,
-            bundledPath: '/Applications/Local Brain.app/Contents/MacOS/brain',
-            bundledVersion: 'brain 0.1.0',
-            installTargetPath: '/mock-home/.local/bin/brain',
-            installTargetDir: '/mock-home/.local/bin',
-            targetDirOnPath: true,
+          return cliStatus({
             installedPath: '/mock-home/Downloads/Local Brain.app/Contents/MacOS/brain',
             installedVersion: 'brain 0.0.9',
             installState: 'stale',
-          }
+          })
         }
         return undefined
       },
@@ -342,17 +306,7 @@ describe('SettingsSurface (Plan 08)', () => {
     installFakeBridge({
       respond: (command) => {
         if (command === 'cli_status') {
-          return {
-            supported: true,
-            bundledPath: '/Applications/Local Brain.app/Contents/MacOS/brain',
-            bundledVersion: 'brain 0.1.0',
-            installTargetPath: '/mock-home/.local/bin/brain',
-            installTargetDir: '/mock-home/.local/bin',
-            targetDirOnPath: true,
-            installedPath: null,
-            installedVersion: null,
-            installState: 'conflict',
-          }
+          return cliStatus({ installState: 'conflict' })
         }
         return undefined
       },
@@ -371,17 +325,7 @@ describe('SettingsSurface (Plan 08)', () => {
     installFakeBridge({
       respond: (command) => {
         if (command === 'cli_status') {
-          return {
-            supported: true,
-            bundledPath: '/Applications/Local Brain.app/Contents/MacOS/brain',
-            bundledVersion: 'brain 0.1.0',
-            installTargetPath: '/mock-home/.local/bin/brain',
-            installTargetDir: '/mock-home/.local/bin',
-            targetDirOnPath: false,
-            installedPath: null,
-            installedVersion: null,
-            installState: 'missing',
-          }
+          return cliStatus({ targetDirOnPath: false })
         }
         return undefined
       },
@@ -422,27 +366,10 @@ describe('SettingsSurface (Plan 08)', () => {
     installFakeBridge({
       respond: (command) => {
         if (command === 'skill_status') {
-          return {
-            supported: true,
-            installTargetDir: '/mock-home/.agents/skills',
-            installState: 'stale',
-            skills: [
-              {
-                id: 'brain',
-                installTargetDir: '/mock-home/.agents/skills/brain',
-                bundledHash: 'abc123abc123abc123',
-                installedHash: 'old123old123',
-                installState: 'stale',
-              },
-              {
-                id: 'brain-backfill',
-                installTargetDir: '/mock-home/.agents/skills/brain-backfill',
-                bundledHash: 'def456def456def456',
-                installedHash: 'def456def456def456',
-                installState: 'current',
-              },
-            ],
-          }
+          return skillStatus('stale', [
+            skillPayload('brain', 'stale', 'old123old123'),
+            skillPayload('brain-backfill', 'current'),
+          ])
         }
         return undefined
       },
@@ -458,27 +385,10 @@ describe('SettingsSurface (Plan 08)', () => {
     installFakeBridge({
       respond: (command) => {
         if (command === 'skill_status') {
-          return {
-            supported: true,
-            installTargetDir: '/mock-home/.agents/skills',
-            installState: 'missing',
-            skills: [
-              {
-                id: 'brain',
-                installTargetDir: '/mock-home/.agents/skills/brain',
-                bundledHash: 'abc123abc123abc123',
-                installedHash: 'abc123abc123abc123',
-                installState: 'current',
-              },
-              {
-                id: 'brain-backfill',
-                installTargetDir: '/mock-home/.agents/skills/brain-backfill',
-                bundledHash: 'def456def456def456',
-                installedHash: null,
-                installState: 'missing',
-              },
-            ],
-          }
+          return skillStatus('missing', [
+            skillPayload('brain', 'current'),
+            skillPayload('brain-backfill', 'missing'),
+          ])
         }
         return undefined
       },
@@ -495,27 +405,10 @@ describe('SettingsSurface (Plan 08)', () => {
     installFakeBridge({
       respond: (command) => {
         if (command === 'skill_status') {
-          return {
-            supported: true,
-            installTargetDir: '/mock-home/.agents/skills',
-            installState: 'conflict',
-            skills: [
-              {
-                id: 'brain',
-                installTargetDir: '/mock-home/.agents/skills/brain',
-                bundledHash: 'abc123abc123abc123',
-                installedHash: null,
-                installState: 'conflict',
-              },
-              {
-                id: 'brain-backfill',
-                installTargetDir: '/mock-home/.agents/skills/brain-backfill',
-                bundledHash: 'def456def456def456',
-                installedHash: null,
-                installState: 'missing',
-              },
-            ],
-          }
+          return skillStatus('conflict', [
+            skillPayload('brain', 'conflict'),
+            skillPayload('brain-backfill', 'missing'),
+          ])
         }
         return undefined
       },
@@ -534,27 +427,10 @@ describe('SettingsSurface (Plan 08)', () => {
     installFakeBridge({
       respond: (command) => {
         if (command === 'skill_status') {
-          return {
-            supported: true,
-            installTargetDir: '/mock-home/.agents/skills',
-            installState: 'conflict',
-            skills: [
-              {
-                id: 'brain',
-                installTargetDir: '/mock-home/.agents/skills/brain',
-                bundledHash: 'abc123abc123abc123',
-                installedHash: 'abc123abc123abc123',
-                installState: 'current',
-              },
-              {
-                id: 'brain-backfill',
-                installTargetDir: '/mock-home/.agents/skills/brain-backfill',
-                bundledHash: 'def456def456def456',
-                installedHash: null,
-                installState: 'conflict',
-              },
-            ],
-          }
+          return skillStatus('conflict', [
+            skillPayload('brain', 'current'),
+            skillPayload('brain-backfill', 'conflict'),
+          ])
         }
         return undefined
       },
@@ -575,27 +451,10 @@ describe('SettingsSurface (Plan 08)', () => {
       respond: (command) => {
         commands.push(command)
         if (command === 'skill_status') {
-          return {
-            supported: true,
-            installTargetDir: '/mock-home/.agents/skills',
-            installState: 'current',
-            skills: [
-              {
-                id: 'brain',
-                installTargetDir: '/mock-home/.agents/skills/brain',
-                bundledHash: 'abc123abc123abc123',
-                installedHash: 'abc123abc123abc123',
-                installState: 'current',
-              },
-              {
-                id: 'brain-backfill',
-                installTargetDir: '/mock-home/.agents/skills/brain-backfill',
-                bundledHash: 'def456def456def456',
-                installedHash: 'def456def456def456',
-                installState: 'current',
-              },
-            ],
-          }
+          return skillStatus('current', [
+            skillPayload('brain', 'current'),
+            skillPayload('brain-backfill', 'current'),
+          ])
         }
         return undefined
       },
@@ -882,17 +741,11 @@ describe('SettingsSurface (Plan 08)', () => {
     installFakeBridge({
       respond: (command) => {
         if (command === 'cli_status') {
-          return {
-            supported: true,
-            bundledPath: '/Applications/Local Brain.app/Contents/MacOS/brain',
-            bundledVersion: 'brain 0.1.0',
-            installTargetPath: '/mock-home/.local/bin/brain',
-            installTargetDir: '/mock-home/.local/bin',
-            targetDirOnPath: true,
+          return cliStatus({
             installedPath: '/Applications/Local Brain.app/Contents/MacOS/brain',
             installedVersion: 'brain 0.1.0',
             installState: 'current',
-          }
+          })
         }
         return undefined
       },

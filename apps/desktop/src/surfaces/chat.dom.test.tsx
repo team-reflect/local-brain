@@ -12,6 +12,7 @@ import { ASK_QUERY_EVENT } from '../components/command-palette'
 import { InspectorSheetProvider } from '../components/inspector-sheet'
 import { CHAT_IDLE_CUTOFF_MS } from '../providers/chat-session'
 import { useRouter } from '../routing/router'
+import { SIGNED_IN_CLI, cliAiDetection } from '../test/fixtures'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
 import { rememberChatApprovalDatabaseIdentity } from '../lib/ai/chat-approval'
 
@@ -100,60 +101,20 @@ const toolMessage = (
     ],
   }) as unknown as UIMessage
 
-function cliDetection(overrides?: {
-  claude?: Partial<CliAiDetection['claude']>
-  codex?: Partial<CliAiDetection['codex']>
-}): CliAiDetection {
-  return {
+/** Both CLIs signed in, as most Chat tests need. */
+function cliDetection(): CliAiDetection {
+  return cliAiDetection({
     claude: {
-      id: 'claude',
-      installed: true,
-      authenticated: true,
-      available: true,
+      ...SIGNED_IN_CLI,
       binaryPath: '/opt/homebrew/bin/claude',
       version: 'claude 2.1.0',
       authSummary: 'Claude Max (claude.ai)',
-      detail: null,
-      ...overrides?.claude,
     },
     codex: {
-      id: 'codex',
-      installed: true,
-      authenticated: true,
-      available: true,
+      ...SIGNED_IN_CLI,
       binaryPath: '/usr/local/bin/codex',
       version: 'codex 0.42.0',
       authSummary: 'Logged in using ChatGPT',
-      detail: null,
-      ...overrides?.codex,
-    },
-  }
-}
-
-function unavailableDetection(overrides?: {
-  claude?: Partial<CliAiDetection['claude']>
-  codex?: Partial<CliAiDetection['codex']>
-}): CliAiDetection {
-  return cliDetection({
-    claude: {
-      installed: false,
-      authenticated: false,
-      available: false,
-      binaryPath: null,
-      version: null,
-      authSummary: null,
-      detail: 'Install Claude Code CLI and run `claude auth login`.',
-      ...overrides?.claude,
-    },
-    codex: {
-      installed: false,
-      authenticated: false,
-      available: false,
-      binaryPath: null,
-      version: null,
-      authSummary: null,
-      detail: 'Install Codex CLI and run `codex login`.',
-      ...overrides?.codex,
     },
   })
 }
@@ -213,7 +174,7 @@ describe('ChatSurface', () => {
     installFakeBridge({
       respond: (command) => {
         if (command === 'cli_ai_detect') {
-          return unavailableDetection({
+          return cliAiDetection({
             claude: {
               installed: true,
               authenticated: false,

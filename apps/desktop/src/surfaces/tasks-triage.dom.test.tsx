@@ -5,42 +5,15 @@ import { localDateString } from '@local-brain/core'
 import { InspectorSheetProvider } from '../components/inspector-sheet'
 import { TasksSurface } from './tasks'
 import { addDaysToIsoDate } from '../lib/task-utils'
+import { rawProjectRow, type RawProjectRow } from '../test/fixtures'
 import { rawTaskRow, type RawTaskRow } from '../test/task-completion-fixtures'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
 
 const RECENT_ISO = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString()
 const STALE_ISO = new Date(Date.now() - 45 * 24 * 60 * 60 * 1000).toISOString()
 
-interface ProjectFixture {
-  id: string
-  name: string
-  status: string
-  kind: string | null
-  summary: string | null
-  notes: string | null
-  started_on: string | null
-  target_date: string | null
-  completed_on: string | null
-  created_at: string
-  updated_at: string
-  archived_at: string | null
-}
-
-function projectRow(id: string, name: string, status = 'active'): ProjectFixture {
-  return {
-    id,
-    name,
-    status,
-    kind: null,
-    summary: null,
-    notes: null,
-    started_on: null,
-    target_date: null,
-    completed_on: null,
-    created_at: RECENT_ISO,
-    updated_at: RECENT_ISO,
-    archived_at: null,
-  }
+function projectRow(id: string, name: string): RawProjectRow {
+  return rawProjectRow({ id, name, created_at: RECENT_ISO, updated_at: RECENT_ISO })
 }
 
 interface TriageWrite {
@@ -53,7 +26,7 @@ function installTriageBridge({
   projects = [],
 }: {
   tasks: RawTaskRow[]
-  projects?: ProjectFixture[]
+  projects?: RawProjectRow[]
 }): TriageWrite[] {
   const writes: TriageWrite[] = []
   const mutableTasks = tasks.map((task) => ({ ...task }))
