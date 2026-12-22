@@ -412,7 +412,6 @@ dependencies = [
  "rusqlite",
  "rustls",
  "serde",
- "sha2",
  "tempfile",
  "tokio",
  "tracing",

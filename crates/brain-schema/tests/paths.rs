@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use brain_schema::{
     atomic_write_bytes, bootstrap_brain_root, brains_manifest_path_for_home, open_and_migrate,
     read_brains_manifest, resolve_brain_root_from_env, resolve_db_path_from_env, sha256_hex,
-    validate_contained_relative_path, write_brains_manifest_atomic, BrainsManifest,
-    BrainsManifestEntry, BRAINS_MANIFEST_VERSION,
+    sha256_hex_reader, validate_contained_relative_path, write_brains_manifest_atomic,
+    BrainsManifest, BrainsManifestEntry, BRAINS_MANIFEST_VERSION,
 };
 
 #[test]
@@ -101,6 +101,13 @@ fn sha256_hex_matches_known_vectors() {
         sha256_hex(b"hello"),
         "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
     );
+}
+
+#[test]
+fn sha256_hex_reader_matches_the_in_memory_digest_across_buffers() {
+    let bytes = vec![7u8; (1 << 20) + 17];
+    assert_eq!(sha256_hex_reader(&b""[..]).unwrap(), sha256_hex(b""));
+    assert_eq!(sha256_hex_reader(&bytes[..]).unwrap(), sha256_hex(&bytes));
 }
 
 #[test]

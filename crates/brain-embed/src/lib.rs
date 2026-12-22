@@ -147,17 +147,6 @@ pub(crate) fn truncate_and_normalize(full: &[f32], dims: usize) -> Result<Vec<f3
     Ok(vector)
 }
 
-/// Format bytes as lowercase hex.
-pub(crate) fn hex_encode(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut hex = String::with_capacity(bytes.len() * 2);
-    for &byte in bytes {
-        hex.push(HEX[(byte >> 4) as usize] as char);
-        hex.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    hex
-}
-
 /// Errors surfaced by `brain-embed` operations.
 #[derive(Debug)]
 pub enum EmbedError {
