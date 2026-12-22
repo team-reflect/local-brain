@@ -88,7 +88,7 @@ function renderGraphWithInspector() {
         document: (id) => <div data-testid="inspector-body">Document dossier {id}</div>,
       }}
     >
-      <GraphSurface showHeader={false} />
+      <GraphSurface />
     </InspectorSheetProvider>,
   )
 }

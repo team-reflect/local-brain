@@ -1,12 +1,7 @@
-import type { ReactNode } from 'react'
 import type { Graph, GraphNodeKind } from '@local-brain/core'
-import { X } from 'lucide-react'
-import { Button } from '../../components/button'
-import { StrengthMeter } from '../../components/detail/strength-meter'
 import type { InspectorTarget } from '../../components/inspector-sheet'
 import { getProjectColor } from '../../lib/project-colors'
-import type { Route } from '../../routing/route'
-import type { GraphLayout, PositionedNode } from './graph-layout'
+import { clampRelationshipStrength, type PositionedNode } from './graph-layout'
 
 export type GraphFilterKind = GraphNodeKind | 'interaction' | 'relationship'
 export type VisibleGraphNodeKind = Exclude<GraphNodeKind, 'memory'>
@@ -195,24 +190,6 @@ export function filterGraphForView(
   }
 }
 
-export function routeForNode(node: PositionedNode): Route | null {
-  switch (node.kind) {
-    case 'self':
-    case 'person':
-      return { kind: 'person', id: node.id }
-    case 'organization':
-      return { kind: 'organization', id: node.id }
-    case 'project':
-      return { kind: 'project', id: node.id }
-    case 'task':
-      return { kind: 'task', id: node.id }
-    case 'document':
-      return { kind: 'document', id: node.id }
-    case 'memory':
-      return null
-  }
-}
-
 /** Convert a graph node into an InspectorSheet target, or `null` for non-inspectable kinds. */
 export function inspectorTargetForNode(
   node: Pick<PositionedNode, 'id' | 'kind'>,
@@ -234,11 +211,6 @@ export function inspectorTargetForNode(
   }
 }
 
-export function actionLabelForNode(node: PositionedNode): string {
-  const kind = node.kind === 'self' ? 'person' : node.kind
-  return `Open ${kind} ${node.label}`
-}
-
 export function selectLabelForNode(node: PositionedNode): string {
   const kind = node.kind === 'self' ? 'person' : node.kind
   return `Select ${kind} ${node.label}`
@@ -255,73 +227,15 @@ export function interactionEdgeWidth(weight: number | undefined): number {
 
 /** Thicken an explicit relationship edge proportionally to its 1–5 closeness strength. */
 export function relationshipEdgeWidth(strength: number | undefined): number {
-  const clamped = Math.max(1, Math.min(5, strength ?? 3))
-  return 1.1 + clamped * 0.45
+  return 1.1 + clampRelationshipStrength(strength) * 0.45
 }
 
-/** Distinct neighbours of a node among the edges currently drawn. */
-export function countConnections(layout: GraphLayout, nodeId: string): number {
-  const neighbours = new Set<string>()
-  for (const edge of layout.edges) {
-    if (edge.source.id === nodeId) neighbours.add(edge.target.id)
-    else if (edge.target.id === nodeId) neighbours.add(edge.source.id)
-  }
-  return neighbours.size
+/** Fade an explicit relationship edge in proportion to its 1–5 closeness strength. */
+export function relationshipEdgeOpacity(strength: number | undefined): number {
+  return 0.36 + (clampRelationshipStrength(strength) / 5) * 0.46
 }
 
-/** Contextual panel for the selected node: what it is, how connected, and a way in. */
-export function NodeDetailsPanel({
-  node,
-  connectionCount,
-  onOpen,
-  onClose,
-}: {
-  node: PositionedNode
-  connectionCount: number
-  onOpen: () => void
-  onClose: () => void
-}): ReactNode {
-  return (
-    <div
-      className="flex flex-col gap-2 rounded-md border border-border bg-background/95 p-2.5 shadow-[0_8px_28px_rgba(2,6,23,0.12)]"
-      role="group"
-      aria-label="Selected node"
-    >
-      <div className="flex items-start justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-          <span
-            aria-hidden="true"
-            className="inline-block size-2 shrink-0 rounded-full"
-            style={{ backgroundColor: nodeAccentColor(node) }}
-          />
-          {KIND_SINGULAR[node.kind as VisibleGraphNodeKind]}
-        </span>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Clear selection"
-          title="Clear selection"
-          className="-mr-1 -mt-1 inline-flex size-10 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-        >
-          <X className="size-3.5" />
-        </button>
-      </div>
-      <p className="break-words text-sm font-medium leading-snug text-foreground">{node.label}</p>
-      {node.kind === 'person' && node.relationshipStrength ? (
-        <StrengthMeter strength={node.relationshipStrength} showLabel />
-      ) : null}
-      <p className="text-xs text-muted-foreground">
-        {connectionCount} {connectionCount === 1 ? 'connection' : 'connections'}
-      </p>
-      <Button
-        variant="primary"
-        size="sm"
-        className="h-10 w-full"
-        onClick={onOpen}
-        aria-label={actionLabelForNode(node)}
-      >
-        Open page
-      </Button>
-    </div>
-  )
+/** Direction-independent key for the edge between two nodes. */
+export function undirectedEdgeKey(a: string, b: string): string {
+  return a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`
 }

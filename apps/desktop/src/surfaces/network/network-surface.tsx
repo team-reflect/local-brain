@@ -83,7 +83,7 @@ export function NetworkSurface({
             className="relative -mx-[var(--gutter)] -my-section h-full min-h-0 flex-1 overflow-hidden"
             data-testid="network-graph-layout"
           >
-            <GraphSurface showHeader={false} className="max-w-none" />
+            <GraphSurface />
           </div>
         ) : (
           <NetworkDirectory

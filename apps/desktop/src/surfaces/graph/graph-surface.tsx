@@ -14,11 +14,9 @@ import { StrengthMeter } from '../../components/detail/strength-meter'
 import { EmptyState } from '../../components/empty-state'
 import { useInspector } from '../../components/inspector-sheet'
 import { Loading } from '../../components/loading'
-import { PageHead } from '../../components/page-head'
 import { QueryError } from '../../components/query-error'
 import { blockingModalOpen } from '../../lib/commands/modal-guard'
 import { useGraph, useIntroPaths } from '../../lib/queries'
-import { cn } from '../../lib/utils'
 import { GraphCanvas, type IntroPathHighlightEdge } from './graph-canvas'
 import { GraphControlDock } from './graph-dock'
 import { GraphIntroCard } from './graph-intro-card'
@@ -28,11 +26,11 @@ import {
   DEFAULT_VISIBLE_KINDS,
   HIDDEN_NODE_KINDS,
   KIND_LABEL,
-  countConnections,
   filterGraphForView,
   inspectorTargetForNode,
   nodeAccentColor,
   singularKindLabel,
+  undirectedEdgeKey,
   type MinStrengthFilter,
   type VisibleGraphFilterKind,
   type VisibleGraphNodeKind,
@@ -43,13 +41,8 @@ import { useGraphViewport } from './use-graph-viewport'
 const GRAPH_INTRO_OPTIONS = { maxHops: 2, limit: 5 } as const
 const EMPTY_INTRO_PATHS: readonly IntroPath[] = []
 
-export function GraphSurface({
-  showHeader = true,
-  className,
-}: {
-  showHeader?: boolean
-  className?: string
-} = {}): ReactNode {
+/** The Network graph: filtered constellation, warm-intro paths and floating canvas tools. */
+export function GraphSurface(): ReactNode {
   const { target: inspectorTarget, openInspector } = useInspector()
   const graph = useGraph()
   const [visibleKinds, setVisibleKinds] = useState<ReadonlySet<VisibleGraphFilterKind>>(
@@ -120,7 +113,7 @@ export function GraphSurface({
     const byPair = new Map<string, IntroPathHighlightEdge>()
     const recordEdge = (a: string, b: string, isPrimary: boolean): void => {
       const [sourceId, targetId] = a < b ? [a, b] : [b, a]
-      const key = `${sourceId}\u0000${targetId}`
+      const key = undirectedEdgeKey(sourceId, targetId)
       const existing = byPair.get(key)
       if (!existing || (isPrimary && !existing.isPrimary)) {
         byPair.set(key, { sourceId, targetId, isPrimary })
@@ -166,7 +159,7 @@ export function GraphSurface({
     fit,
   } = useGraphViewport(layout)
 
-  // Precompute 1-hop adjacency map for fast hover spotlighting.
+  // 1-hop adjacency for hover spotlighting and the active node's connection count.
   const adjacency = useMemo(() => {
     const map = new Map<string, Set<string>>()
     if (!layout) return map
@@ -204,10 +197,7 @@ export function GraphSurface({
     return layout.nodes.find((node) => node.id === activeId) ?? null
   }, [hoveredNodeId, layout, selectedNodeId])
 
-  const activeMetaConnections = useMemo(() => {
-    if (!layout || !activeMetaNode) return 0
-    return countConnections(layout, activeMetaNode.id)
-  }, [activeMetaNode, layout])
+  const activeMetaConnections = activeMetaNode ? (adjacency.get(activeMetaNode.id)?.size ?? 0) : 0
 
   useEffect(() => {
     if (!filteredGraph) return
@@ -326,8 +316,7 @@ export function GraphSurface({
   )
 
   return (
-    <div className={cn('mx-auto flex h-full min-h-0 w-full max-w-none flex-col gap-3', className)}>
-      {showHeader ? <PageHead eyebrow="Graph" title="Graph" /> : null}
+    <div className="mx-auto flex h-full min-h-0 w-full flex-col gap-3 max-w-none">
       {graph.isError && graph.data !== undefined ? (
         <QueryError
           title="Could not refresh the graph"

@@ -9,7 +9,7 @@ import {
 import { formatRelationshipKindLabel } from '@local-brain/core'
 import { GraphMarker } from './graph-marker'
 import type { GraphViewport } from './graph-geometry'
-import type { GraphLayout, PositionedNode } from './graph-layout'
+import type { GraphLayout, PositionedEdge, PositionedNode } from './graph-layout'
 import {
   KIND_COLOR,
   clip,
@@ -17,8 +17,10 @@ import {
   interactionEdgeWidth,
   maxVisibleLabelsForScale,
   nodeAccentColor,
+  relationshipEdgeOpacity,
   relationshipEdgeWidth,
   selectLabelForNode,
+  undirectedEdgeKey,
 } from './graph-nodes'
 
 const MIN_NODE_HIT_RADIUS = 16
@@ -36,9 +38,8 @@ function handleActivationKey(event: KeyboardEvent<SVGGElement>, activate: () => 
   activate()
 }
 
-function relationshipEdgeOpacity(strength: number | undefined): number {
-  const clamped = Math.max(1, Math.min(5, strength ?? 3))
-  return 0.36 + (clamped / 5) * 0.46
+function isIncident(edge: PositionedEdge, nodeId: string | null): boolean {
+  return nodeId !== null && (edge.source.id === nodeId || edge.target.id === nodeId)
 }
 
 export interface GraphCanvasProps {
@@ -48,8 +49,8 @@ export interface GraphCanvasProps {
   selectedNodeId: string | null
   hoveredNodeId: string | null
   spotlightNodes: ReadonlySet<string> | null
-  introPathNodeIds?: ReadonlySet<string> | null
-  introPathEdges?: readonly IntroPathHighlightEdge[]
+  introPathNodeIds: ReadonlySet<string> | null
+  introPathEdges: readonly IntroPathHighlightEdge[]
   onHoverNode: (nodeId: string | null) => void
   onNodeClick: (event: ReactMouseEvent, node: PositionedNode) => void
   onNodeActivate: (node: PositionedNode) => void
@@ -69,8 +70,8 @@ export function GraphCanvas({
   selectedNodeId,
   hoveredNodeId,
   spotlightNodes,
-  introPathNodeIds = null,
-  introPathEdges = [],
+  introPathNodeIds,
+  introPathEdges,
   onHoverNode,
   onNodeClick,
   onNodeActivate,
@@ -96,11 +97,7 @@ export function GraphCanvas({
     const keys = new Set<string>()
     for (const edge of introPathEdges) {
       if (!edge.isPrimary) continue
-      const [a, b] =
-        edge.sourceId < edge.targetId
-          ? [edge.sourceId, edge.targetId]
-          : [edge.targetId, edge.sourceId]
-      keys.add(`${a}\u0000${b}`)
+      keys.add(undirectedEdgeKey(edge.sourceId, edge.targetId))
     }
     return keys
   }, [introPathEdges])
@@ -162,9 +159,7 @@ export function GraphCanvas({
           {layout.edges
             .filter((edge) => edge.kind !== 'interaction' && edge.kind !== 'relationship')
             .map((edge, index) => {
-              const incidentToHover =
-                hoveredNodeId !== null &&
-                (edge.source.id === hoveredNodeId || edge.target.id === hoveredNodeId)
+              const incidentToHover = isIncident(edge, hoveredNodeId)
               const dimmed = dimBackgroundEdges && !incidentToHover
               const { source, target } = edge
               const color = nodeAccentColor(source.kind === 'project' || target.kind === 'self' ? source : target)
@@ -189,17 +184,11 @@ export function GraphCanvas({
           {layout.edges
             .filter((edge) => edge.kind === 'relationship')
             .map((edge, index) => {
-              const incidentToHover =
-                hoveredNodeId !== null &&
-                (edge.source.id === hoveredNodeId || edge.target.id === hoveredNodeId)
-              const [pairA, pairB] =
-                edge.source.id < edge.target.id
-                  ? [edge.source.id, edge.target.id]
-                  : [edge.target.id, edge.source.id]
+              const incidentToHover = isIncident(edge, hoveredNodeId)
               const inPrimaryIntroPath =
                 introModeActive &&
                 hoveredNodeId === null &&
-                primaryIntroEdgeKeys.has(`${pairA}\u0000${pairB}`)
+                primaryIntroEdgeKeys.has(undirectedEdgeKey(edge.source.id, edge.target.id))
               const dimmed = dimBackgroundEdges && !incidentToHover && !inPrimaryIntroPath
               const kindLabel = edge.relationshipKind
                 ? formatRelationshipKindLabel(edge.relationshipKind)
@@ -317,9 +306,7 @@ export function GraphCanvas({
             .filter((edge) => edge.kind === 'interaction')
             .map((edge, index) => {
               const interactionId = edge.interactionId
-              const incidentToHover =
-                hoveredNodeId !== null &&
-                (edge.source.id === hoveredNodeId || edge.target.id === hoveredNodeId)
+              const incidentToHover = isIncident(edge, hoveredNodeId)
               const dimmed = dimBackgroundEdges && !incidentToHover
               return (
                 <g
