@@ -4,6 +4,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { setBridge, type Task } from '@local-brain/core'
+import { installFakeBridge } from '../../test/utils'
 import { PALETTE_SEARCH_QUERY_KEY } from './search'
 import {
   useCreateTask,
@@ -115,12 +116,7 @@ describe('useSetTaskCompleted', () => {
 
 describe('useCreateTask', () => {
   it('refreshes task discovery and the selected project after creation', async () => {
-    setBridge({
-      invoke: (command) =>
-        command === 'db_execute'
-          ? Promise.resolve(1)
-          : Promise.reject(new Error(`Unexpected command: ${command}`)),
-    })
+    installFakeBridge()
     const queryClient = new QueryClient({
       defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
     })
@@ -259,8 +255,8 @@ describe('core data hooks (interactions, upcoming events, project summaries, peo
     const { result } = renderHook(() => useInteractions(5), { wrapper: Wrapper })
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
     expect(result.current.data).toHaveLength(1)
-    expect(seen[0]?.sql).toContain('"occurred_at" <= ?')
-    expect(seen[0]?.sql).toContain('order by "occurred_at" desc')
+    expect(seen[0]?.sql).toContain('julianday(occurred_at) <= julianday(?)')
+    expect(seen[0]?.sql).toContain('order by julianday(occurred_at) desc')
     expect(seen[0]?.params).toContain(5)
   })
 

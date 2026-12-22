@@ -128,6 +128,36 @@ describe('suggestions curation queue', () => {
     expect(chunks[0].text).toContain('Rhino Africa')
   })
 
+  it('accept of an organization prefers a name match over an older domain match and fills blanks', async () => {
+    database
+      .prepare(
+        `INSERT INTO organizations (id, name, domain, kind, created_at) VALUES
+           ('holdings', 'Acme Holdings', 'acme.com', NULL, '2020-01-01T00:00:00.000Z'),
+           ('acme', 'Acme', NULL, 'partner', '2021-01-01T00:00:00.000Z')`,
+      )
+      .run()
+    const accept = async (title, payload) =>
+      acceptSuggestion(await seedSuggestion({ kind: 'create_organization', title, payload }))
+    const org = (id) =>
+      database.prepare('SELECT name, domain, kind FROM organizations WHERE id = ?').get(id)
+
+    const named = await accept('Acme', { name: 'Acme', domain: 'https://acme.com/', kind: 'vendor' })
+    expect(named.recordId).toBe('acme')
+    // Only the blank domain is filled; the existing kind stays.
+    expect(org('acme')).toEqual({ name: 'Acme', domain: 'acme.com', kind: 'partner' })
+    expect(org('holdings')).toEqual({ name: 'Acme Holdings', domain: 'acme.com', kind: null })
+    expect(
+      database
+        .prepare("SELECT text FROM content_chunks WHERE record_type = 'organization' AND record_id = 'acme'")
+        .get().text,
+    ).toContain('acme.com')
+
+    // With no name match, the oldest org on that domain wins.
+    const byDomain = await accept('Acme Inc Group', { name: 'Acme Inc Group', domain: 'acme.com', kind: 'vendor' })
+    expect(byDomain.recordId).toBe('holdings')
+    expect(org('holdings').kind).toBe('vendor')
+  })
+
   it('dismiss flips status, and a resolved suggestion cannot be re-accepted (no partial write)', async () => {
     const interaction = await ingestInteraction({ kind: 'email', title: 'Thread', bodyText: 'x' })
     const id = await seedSuggestion({

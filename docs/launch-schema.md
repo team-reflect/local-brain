@@ -178,7 +178,8 @@ citation handle.
 
 `content_chunks` is a rebuildable projection, but each writer must keep its rows and
 hashes in the same transaction as the durable source change. App domain writes do this
-for documents, interactions, memories, and profile-bearing person/organization updates.
+for documents, interactions, memories, tasks, and profile-bearing person/organization
+updates.
 CLI import/enrichment does it for those records and its additional entity projections,
 including organization profiles, transcripts, AI notes, and extracted facts. A
 schema-supported record type need not have chunks when its current writer has no

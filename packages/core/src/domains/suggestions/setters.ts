@@ -5,8 +5,10 @@ import { newId } from '../../db/id'
 import { activeDatabaseIdentity, type DatabaseIdentity } from '../../db/identity'
 import { planOrganizationInsert } from '../../db/profile-records'
 import { nowIso } from '../../db/time'
+import { contentChunkProjection } from '../../ingest/content-projection'
+import { ORGANIZATION_PROFILE_COLUMNS, organizationProfileText } from '../../ingest/entity-profile'
 import { isAppError } from '../../errors'
-import { normalizeDomain, normalizeName } from '../../text/normalize'
+import { normalizeDomain, normalizeName, trimToNull } from '../../text/normalize'
 import { validateNewProject } from '../projects/validators'
 import { parseSuggestionPayload } from './getters'
 
@@ -45,11 +47,16 @@ async function findProjectByName(
     .selectFrom('projects')
     .select(['id', 'name'])
     .where('archivedAt', 'is', null)
+    .orderBy('createdAt', 'asc')
+    .orderBy('id', 'asc')
     .execute()
   return rows.find((row) => normalizeName(row.name) === key)?.id ?? null
 }
 
-/** An active org matching by case-folded name, then normalized domain (CLI parity). */
+/**
+ * The oldest active org matching by case-folded name, else by normalized domain
+ * (CLI parity): a name match anywhere beats a domain match.
+ */
 async function findOrganization(
   name: string,
   domain: string | null,
@@ -61,14 +68,48 @@ async function findOrganization(
     .selectFrom('organizations')
     .select(['id', 'name', 'domain'])
     .where('archivedAt', 'is', null)
+    .orderBy('createdAt', 'asc')
+    .orderBy('id', 'asc')
     .execute()
-  return (
-    rows.find(
-      (row) =>
-        normalizeName(row.name) === key ||
-        (normDomain != null && row.domain != null && normalizeDomain(row.domain) === normDomain),
-    )?.id ?? null
+  const match =
+    rows.find((row) => key !== '' && normalizeName(row.name) === key) ??
+    rows.find((row) => normDomain !== null && normalizeDomain(row.domain) === normDomain)
+  return match?.id ?? null
+}
+
+/** Fill a matched org's blank domain/kind from the suggestion, never replacing a value. */
+async function planOrganizationBlankFill(
+  id: string,
+  domain: string | null,
+  kind: string | null,
+  identity: DatabaseIdentity,
+): Promise<Compilable[]> {
+  const existing = await dbForDatabase(identity)
+    .selectFrom('organizations')
+    .select(ORGANIZATION_PROFILE_COLUMNS)
+    .where('id', '=', id)
+    .executeTakeFirst()
+  if (!existing) return []
+  const newDomain = trimToNull(existing.domain) === null ? normalizeDomain(domain) : null
+  const newKind = trimToNull(existing.kind) === null ? trimToNull(kind) : null
+  if (newDomain === null && newKind === null) return []
+  const patch = {
+    ...(newDomain !== null ? { domain: newDomain } : {}),
+    ...(newKind !== null ? { kind: newKind } : {}),
+  }
+  const projection = await contentChunkProjection(
+    'organization',
+    id,
+    organizationProfileText(existing, patch),
+    { databaseIdentity: identity },
   )
+  return [
+    db
+      .updateTable('organizations')
+      .set({ ...patch, updatedAt: nowIso() })
+      .where('id', '=', id),
+    ...projection.statements,
+  ]
 }
 
 /** Resolve (or stage the creation of) the project a `create_project` accept targets. */
@@ -98,7 +139,10 @@ async function resolveOrganization(
   identity: DatabaseIdentity,
 ): Promise<string> {
   const existing = await findOrganization(name, domain, identity)
-  if (existing) return existing
+  if (existing) {
+    stmts.push(...(await planOrganizationBlankFill(existing, domain, kind, identity)))
+    return existing
+  }
   const planned = await planOrganizationInsert({ name, domain, kind }, identity)
   stmts.push(...planned.statements)
   return planned.id

@@ -13,7 +13,7 @@ export {
   type DocumentLinks,
   type InteractionLinks,
 } from './getters'
-export { unlinkRecords, type LinkRef, type LinkableKind } from './setters'
+export { unlinkAffiliation, unlinkRecords, type LinkRef, type LinkableKind } from './setters'
 export {
   getRecordPreview,
   type RecordPreview,

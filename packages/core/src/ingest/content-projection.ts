@@ -12,6 +12,15 @@ export type ProjectedContentRecordType =
   | 'document'
   | 'interaction'
   | 'memory'
+  | 'task'
+
+/** Searchable text of a task: the twin of the CLI's `task_chunk_body`. */
+export function taskChunkText(title: string, description: string | null | undefined): string {
+  return [title, description ?? '']
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0)
+    .join('\n\n')
+}
 
 export interface ContentChunkProjectionOptions {
   /** Bind the projection read and the caller's final batch to one open brain. */

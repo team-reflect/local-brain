@@ -3,6 +3,7 @@ import {
   applyExtraction,
   archivePerson,
   archiveProject,
+  bulkArchiveStaleTasks,
   createDocument,
   createInteraction,
   createPerson,
@@ -246,5 +247,38 @@ describe('Wave 1 core correctness and visibility regressions', () => {
     const remainingParts = fitted.flatMap((m) => (Array.isArray(m.content) ? m.content : []))
     expect(remainingParts.some((p) => p.type === 'tool-approval-request')).toBe(false)
     expect(remainingParts.some((p) => p.type === 'tool-approval-response')).toBe(false)
+  })
+
+  it('bulkArchiveStaleTasks skips tasks completed, dated, or touched since they were listed', async () => {
+    const old = '2020-01-01T00:00:00.000Z'
+    const recent = new Date().toISOString()
+    const insert = database.prepare(
+      'INSERT INTO tasks (id, title, status, due_at, completed_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+    )
+    insert.run('stale', 'Stale', 'open', null, null, old)
+    insert.run('done', 'Done', 'done', null, old, old)
+    insert.run('dated', 'Dated', 'open', '2030-01-01', null, old)
+    insert.run('touched', 'Touched', 'open', null, null, recent)
+    const ids = ['stale', 'done', 'dated', 'touched']
+
+    expect(await bulkArchiveStaleTasks(ids, 'cleanup')).toBe(1)
+    expect((await getTask('stale'))?.status).toBe('cancelled')
+    expect(await getTask('done')).toMatchObject({ status: 'done', completedAt: old, description: null })
+    expect((await getTask('dated'))?.status).toBe('open')
+    expect((await getTask('touched'))?.status).toBe('open')
+    // Without a reason the same rules apply.
+    expect(await bulkArchiveStaleTasks(ids)).toBe(0)
+  })
+
+  it('stamps completedAt on a task created as done', async () => {
+    const done = await createTask({ title: 'Already sent', status: 'done' })
+    expect((await getTask(done))?.completedAt).toBeTruthy()
+    const dated = await createTask({
+      title: 'Sent earlier',
+      status: 'done',
+      completedAt: '2026-01-02T00:00:00.000Z',
+    })
+    expect((await getTask(dated))?.completedAt).toBe('2026-01-02T00:00:00.000Z')
+    expect((await getTask(await createTask({ title: 'Later' })))?.completedAt).toBeNull()
   })
 })

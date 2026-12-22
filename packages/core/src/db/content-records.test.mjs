@@ -4,6 +4,8 @@ import {
   createInteraction,
   getDocument,
   getInteraction,
+  ingestDocument,
+  ingestInteraction,
   updateDocument,
   updateInteraction,
 } from '@local-brain/core'
@@ -54,6 +56,33 @@ describe.each([
 
     expect((await get(id)).bodyText).toBe('Original body.')
     expect(chunks(id)).toEqual(originalChunks)
+  })
+
+  it('refreshes the content hash with the body', async () => {
+    const table = recordType === 'document' ? 'documents' : 'interactions'
+    const ingest = recordType === 'document' ? ingestDocument : ingestInteraction
+    const { id } = await ingest({ title: 'Title', bodyText: 'Original body.' })
+    await update(id, { bodyText: 'Edited body.' })
+
+    expect((await ingest({ bodyText: 'Edited body.' })).id).toBe(id)
+    expect((await ingest({ bodyText: 'Original body.' })).isDuplicate).toBe(false)
+
+    await update(id, { bodyText: null })
+    expect(
+      database.prepare(`SELECT content_hash AS hash FROM ${table} WHERE id = ?`).get(id).hash,
+    ).toBeNull()
+  })
+
+  it('imports title-only records with different titles separately', async () => {
+    const ingest = recordType === 'document' ? ingestDocument : ingestInteraction
+    const first = await ingest({ title: 'Lease', bodyText: '' })
+    const second = await ingest({ title: 'Passport', bodyText: '' })
+    expect(second).toMatchObject({ isDuplicate: false })
+    expect(second.id).not.toBe(first.id)
+    expect(await ingest({ title: ' Lease ', bodyText: '' })).toMatchObject({
+      id: first.id,
+      isDuplicate: true,
+    })
   })
 
   it('does not create orphan chunks when the record does not exist', async () => {

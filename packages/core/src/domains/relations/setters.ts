@@ -1,9 +1,13 @@
 import type { Compilable } from 'kysely'
-import { db } from '../../db/client'
-import { execute } from '../../db/commands'
+import { db, dbForDatabase } from '../../db/client'
+import { batch, execute } from '../../db/commands'
+import { activeDatabaseIdentity } from '../../db/identity'
 import { nowIso } from '../../db/time'
+import { contentChunkProjection } from '../../ingest/content-projection'
+import { PERSON_PROFILE_COLUMNS, personProfileText } from '../../ingest/entity-profile'
 import type { NavigableRecordType } from '../../retrieval/types'
 import { ValidationError } from '../../validation'
+import { recomputeRecencyUpdate } from '../relationships/recompute'
 
 /**
  * Correction setter for typed record links (Plan 05 step 8 — "unlink wrong
@@ -30,15 +34,11 @@ type Unlinker = (id: IdFor) => Compilable
 
 /**
  * One unlinker per non-asset relation, keyed by the two kinds sorted alphabetically
- * so lookup is order-independent. Asset links share one polymorphic table and are
- * handled directly in {@link unlinkRecords}.
+ * so lookup is order-independent. Asset links share one polymorphic table, and
+ * affiliations feed the person's search chunk, so {@link unlinkRecords} handles
+ * both directly.
  */
 const UNLINKERS: Record<string, Unlinker> = {
-  'organization|person': (id) =>
-    db
-      .deleteFrom('affiliations')
-      .where('personId', '=', id('person'))
-      .where('organizationId', '=', id('organization')),
   'person|project': (id) =>
     db
       .deleteFrom('projectPeople')
@@ -118,11 +118,75 @@ function relationKey(a: LinkableKind, b: LinkableKind): string {
 }
 
 /**
+ * Delete one person's matching affiliations and rebuild their profile chunk in
+ * the same transaction: a delete trigger rederives the person's current title,
+ * department, role family, and seniority from the roles that remain.
+ */
+async function deleteAffiliations(
+  personId: string,
+  removes: (affiliation: { id: string; organizationId: string }) => boolean,
+): Promise<number> {
+  const identity = await activeDatabaseIdentity()
+  const readDb = dbForDatabase(identity)
+  const [person, affiliations] = await Promise.all([
+    readDb
+      .selectFrom('people')
+      .select(PERSON_PROFILE_COLUMNS)
+      .where('id', '=', personId)
+      .executeTakeFirst(),
+    readDb
+      .selectFrom('affiliations')
+      .select(['id', 'organizationId', 'isCurrent'])
+      .where('personId', '=', personId)
+      .execute(),
+  ])
+  const removed = affiliations.filter(removes)
+  if (!person || removed.length === 0) return 0
+
+  // The trigger clears the cached role only when the current affiliation goes (at
+  // most one is current); removing a past role leaves the cache as it is.
+  const endsCurrentRole = removed.some((row) => row.isCurrent === 1)
+  const projection = await contentChunkProjection(
+    'person',
+    personId,
+    personProfileText(
+      person,
+      endsCurrentRole
+        ? { currentTitle: null, currentDepartment: null, roleFamily: null, seniority: null }
+        : {},
+    ),
+    { databaseIdentity: identity },
+  )
+  const [affected] = await batch(
+    [
+      db.deleteFrom('affiliations').where(
+        'id',
+        'in',
+        removed.map((row) => row.id),
+      ),
+      ...projection.statements,
+    ],
+    identity,
+  )
+  return affected ?? 0
+}
+
+/**
+ * Remove one role a person holds at an organization, keeping any other roles
+ * there. Resolves to the number of affiliations removed.
+ */
+export function unlinkAffiliation(personId: string, affiliationId: string): Promise<number> {
+  return deleteAffiliations(personId, (affiliation) => affiliation.id === affiliationId)
+}
+
+/**
  * Sever the link between two records, whichever order they are given. Throws if
  * the two kinds have no typed relation. Resolves to the number of rows removed
- * (0 if they were not actually linked).
+ * (0 if they were not actually linked). A person and organization lose every
+ * role between them; use {@link unlinkAffiliation} for a single role. Unlinking a
+ * person from an interaction also rederives when they were last seen.
  */
-export function unlinkRecords(a: LinkRef, b: LinkRef): Promise<number> {
+export async function unlinkRecords(a: LinkRef, b: LinkRef): Promise<number> {
   if (a.kind !== b.kind && (a.kind === 'asset' || b.kind === 'asset')) {
     const asset = a.kind === 'asset' ? a : b
     const target = a.kind === 'asset' ? b : a
@@ -135,16 +199,31 @@ export function unlinkRecords(a: LinkRef, b: LinkRef): Promise<number> {
     )
   }
 
-  const unlinker = UNLINKERS[relationKey(a.kind, b.kind)]
+  const idByKind: Partial<Record<LinkableKind, string>> = { [a.kind]: a.id, [b.kind]: b.id }
+  const idFor: IdFor = (kind) => {
+    const id = idByKind[kind]
+    if (id === undefined) throw new ValidationError(`missing ${kind} id for unlink`)
+    return id
+  }
+
+  const key = relationKey(a.kind, b.kind)
+  if (key === 'organization|person') {
+    const organizationId = idFor('organization')
+    return deleteAffiliations(
+      idFor('person'),
+      (affiliation) => affiliation.organizationId === organizationId,
+    )
+  }
+
+  const unlinker = UNLINKERS[key]
   if (!unlinker) {
     throw new ValidationError(`no typed link between ${a.kind} and ${b.kind}`)
   }
-  const idByKind: Partial<Record<LinkableKind, string>> = { [a.kind]: a.id, [b.kind]: b.id }
-  return execute(
-    unlinker((kind) => {
-      const id = idByKind[kind]
-      if (id === undefined) throw new ValidationError(`missing ${kind} id for unlink`)
-      return id
-    }),
-  )
+  const unlink = unlinker(idFor)
+  if (key !== 'interaction|person') return execute(unlink)
+  const [affected] = await batch([
+    unlink,
+    recomputeRecencyUpdate(nowIso()).where('id', '=', idFor('person')),
+  ])
+  return affected ?? 0
 }

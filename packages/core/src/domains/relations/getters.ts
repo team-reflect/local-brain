@@ -15,6 +15,7 @@ interface RawRow {
   title: string | null
   subtitle: string | null
   interactionKind?: string
+  affiliationId?: string
 }
 
 interface RawTaskRow {
@@ -35,6 +36,7 @@ function asLinks(kind: RecordKind, rows: readonly RawRow[]): LinkedRecord[] {
     title: row.title ?? '(untitled)',
     subtitle: row.subtitle,
     ...(row.interactionKind ? { interactionKind: row.interactionKind } : {}),
+    ...(row.affiliationId ? { affiliationId: row.affiliationId } : {}),
   }))
 }
 
@@ -85,6 +87,26 @@ async function linkedOrganizations(
     order by "organizations"."name" asc
   `.execute(db)
   return asLinks('organization', rows.rows)
+}
+
+/** One row per role, so each can be corrected on its own. */
+async function personAffiliationLinks(personId: string): Promise<LinkedRecord[]> {
+  const rows = await db
+    .selectFrom('affiliations')
+    .innerJoin('organizations', 'organizations.id', 'affiliations.organizationId')
+    .where('affiliations.personId', '=', personId)
+    .where('organizations.archivedAt', 'is', null)
+    .orderBy('organizations.name', 'asc')
+    .orderBy('affiliations.isCurrent', 'desc')
+    .orderBy('affiliations.id', 'asc')
+    .select([
+      'organizations.id as id',
+      'organizations.name as title',
+      'affiliations.title as subtitle',
+      'affiliations.id as affiliationId',
+    ])
+    .execute()
+  return asLinks('organization', rows)
 }
 
 async function linkedProjects(
@@ -155,7 +177,7 @@ async function linkedInteractions(
     inner join ${sql.id(joinTable)} on ${sql.id(joinTable, 'interaction_id')} = "interactions"."id"
     where ${sql.id(joinTable, filterColumn)} = ${recordId}
       and "interactions"."archived_at" is null
-    order by "interactions"."occurred_at" desc
+    order by julianday("interactions"."occurred_at") desc
   `.execute(db)
   return asLinks('interaction', rows.rows)
 }
@@ -185,7 +207,7 @@ export interface PersonLinks {
 
 export async function getPersonLinks(personId: string): Promise<PersonLinks> {
   const [organizations, projects, tasks, interactions, documents] = await Promise.all([
-    linkedOrganizations('affiliations', 'person_id', '"affiliations"."title"', personId),
+    personAffiliationLinks(personId),
     linkedProjects('project_people', 'person_id', personId),
     linkedTasks('task_people', 'person_id', personId),
     linkedInteractions('interaction_participants', 'person_id', personId),

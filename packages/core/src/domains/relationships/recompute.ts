@@ -1,3 +1,4 @@
+import { sql } from 'kysely'
 import { db, dbForDatabase } from '../../db/client'
 import { batch, execute } from '../../db/commands'
 import { activeDatabaseIdentity, type DatabaseIdentity } from '../../db/identity'
@@ -26,6 +27,41 @@ export interface RecomputeOptions {
   databaseIdentity?: DatabaseIdentity
 }
 
+/**
+ * Occurrence as a comparable instant. Stored timestamps may carry offsets, so
+ * text order is not time order; `julianday` matches the CLI's recency rule.
+ */
+const occurredDay = sql<number>`julianday("interactions"."occurred_at")`
+
+function occurredBy(asOf: string) {
+  return sql<boolean>`${occurredDay} <= julianday(${asOf})`
+}
+
+/**
+ * An update that rederives `last_interaction_at` for active, non-self people
+ * from the interactions present when it runs. Narrow it to the affected people
+ * and batch it after the write that changed their interactions.
+ */
+export function recomputeRecencyUpdate(asOf: string) {
+  return db
+    .updateTable('people')
+    .set({
+      lastInteractionAt: sql<string | null>`(
+        SELECT "interactions"."occurred_at"
+        FROM interactions
+        JOIN interaction_participants ip ON ip.interaction_id = "interactions"."id"
+        WHERE ip.person_id = people.id
+          AND "interactions"."archived_at" IS NULL
+          AND ${occurredBy(asOf)}
+        ORDER BY ${occurredDay} DESC, "interactions"."id" DESC
+        LIMIT 1
+      )`,
+      updatedAt: asOf,
+    })
+    .where('isSelf', '=', 0)
+    .where('archivedAt', 'is', null)
+}
+
 /** Recompute and persist one person's relationship hints. No-op for unknown/self rows. */
 export async function recomputeRelationshipIntelligence(
   personId: string,
@@ -47,9 +83,11 @@ export async function recomputeRelationshipIntelligence(
     .innerJoin('interactionParticipants', 'interactionParticipants.interactionId', 'interactions.id')
     .where('interactionParticipants.personId', '=', personId)
     .where('interactions.archivedAt', 'is', null)
-    .where('interactions.occurredAt', 'is not', null)
-    .where('interactions.occurredAt', '<=', asOf)
-    .select((eb) => eb.fn.max('interactions.occurredAt').as('lastAt'))
+    .where(occurredBy(asOf))
+    .select('interactions.occurredAt as lastAt')
+    .orderBy(occurredDay, 'desc')
+    .orderBy('interactions.id', 'desc')
+    .limit(1)
     .executeTakeFirst()
 
   const lastInteractionAt = lastRow?.lastAt ?? null
@@ -86,12 +124,13 @@ export async function recomputeAllRelationships(options: RecomputeOptions = {}):
       .innerJoin('interactionParticipants', 'interactionParticipants.interactionId', 'interactions.id')
       .where('interactionParticipants.personId', 'is not', null)
       .where('interactions.archivedAt', 'is', null)
-      .where('interactions.occurredAt', 'is not', null)
-      .where('interactions.occurredAt', '<=', asOf)
+      .where(occurredBy(asOf))
       .groupBy('interactionParticipants.personId')
-      .select((eb) => [
+      .select([
         'interactionParticipants.personId as personId',
-        eb.fn.max('interactions.occurredAt').as('lastAt'),
+        // SQLite takes this bare column from the row that supplied MAX().
+        'interactions.occurredAt as lastAt',
+        sql<number>`MAX(${occurredDay})`.as('lastDay'),
       ])
       .execute(),
   ])

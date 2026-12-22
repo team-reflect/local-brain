@@ -78,6 +78,7 @@ function installTriageBridge({
     respond: (command, args) => {
       if (command !== 'db_execute') return undefined
       const sql = String(args['sql'] ?? '')
+      if (sql.includes('content_chunks')) return undefined
       const params = (args['params'] as unknown[]) ?? []
       writes.push({ sql, params })
 

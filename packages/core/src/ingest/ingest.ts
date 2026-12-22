@@ -9,6 +9,7 @@ import { contentChunkProjection } from './content-projection'
 import { contentHash } from './hash'
 import { markForExtraction } from './extraction-queue'
 import { recomputeRelationshipIntelligence } from '../domains/relationships/recompute'
+import { squish } from '../text/normalize'
 import { validateNewDocument } from '../domains/documents/validators'
 import { validateNewInteraction } from '../domains/interactions/validators'
 
@@ -58,19 +59,23 @@ export interface IngestInteractionInput extends BaseIngestInput {
   externalId?: string | null
 }
 
-/** Lookup an existing, non-archived record by content hash. */
+/**
+ * Lookup an existing, non-archived record by content hash. Every empty body has
+ * the same hash, so a title-only record must also match by title.
+ */
 async function findDuplicate(
   table: 'documents' | 'interactions',
   hash: string,
+  titleOnly: string | null,
   identity: DatabaseIdentity,
 ): Promise<string | undefined> {
-  const row = await dbForDatabase(identity)
+  let query = dbForDatabase(identity)
     .selectFrom(table)
     .select('id')
     .where('contentHash', '=', hash)
     .where('archivedAt', 'is', null)
-    .limit(1)
-    .executeTakeFirst()
+  if (titleOnly !== null) query = query.where('title', '=', titleOnly)
+  const row = await query.limit(1).executeTakeFirst()
   return row?.id
 }
 
@@ -179,7 +184,8 @@ async function prepare(
 ): Promise<{ body: string; hash: string; dup: string | undefined }> {
   const body = normalizeText(input.bodyText)
   const hash = await contentHash(body)
-  const dup = await findDuplicate(table, hash, identity)
+  const titleOnly = body ? null : squish(input.title ?? '')
+  const dup = await findDuplicate(table, hash, titleOnly, identity)
   return { body, hash, dup }
 }
 

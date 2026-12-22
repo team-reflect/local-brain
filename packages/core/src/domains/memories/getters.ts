@@ -39,5 +39,7 @@ export function listMemoriesForRecord(recordType: string, recordId: string): Pro
     .where('memories.archivedAt', 'is', null)
     .orderBy('memories.createdAt', 'desc')
     .selectAll('memories')
+    // One memory can be linked to the same record under several roles.
+    .distinct()
     .execute()
 }

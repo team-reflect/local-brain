@@ -11,6 +11,7 @@ import {
   type NewPerson,
   type PersonPatch,
 } from '../domains/people/validators'
+import { planNewPersonHandles, planPrimaryHandleChanges } from '../domains/people/handles'
 import { planUnresolvedParticipantRelink } from '../domains/people/relink-participants'
 import { contentChunkProjection } from '../ingest/content-projection'
 import {
@@ -33,8 +34,8 @@ export interface PlannedProfileInsert<T> {
 }
 
 /**
- * Validate a new person and compile the insert + profile `content_chunks`
- * statements for inclusion in an atomic `batch(...)`.
+ * Validate a new person and compile the insert, its primary email/phone handle
+ * rows, and profile `content_chunks` statements for inclusion in an atomic `batch(...)`.
  */
 export async function planPersonInsert(
   input: NewPerson,
@@ -51,6 +52,7 @@ export async function planPersonInsert(
     clean,
     statements: [
       db.insertInto('people').values({ ...clean, id }),
+      ...(await planNewPersonHandles(id, clean, identity)),
       ...projection.statements,
     ],
   }
@@ -125,7 +127,8 @@ export interface PlannedProfileUpdate<T> {
 /**
  * Validate a person patch and compile the update + profile `content_chunks`
  * statements for inclusion in an atomic `batch(...)`. Returns `null` if the
- * person does not exist in `identity`.
+ * person does not exist in `identity`. Handle rows are the caller's to sync:
+ * the self profile and a primary-handle patch follow different rules.
  */
 export async function planPersonUpdate(
   id: string,
@@ -163,8 +166,9 @@ export async function planPersonUpdate(
 }
 
 /**
- * Update a person; profile-field patches refresh search chunks atomically in
- * the captured brain. Non-profile edits skip the chunk projection.
+ * Update a person; profile-field patches refresh search chunks and primary
+ * email/phone patches sync their handle rows atomically in the captured brain.
+ * Non-profile edits skip the chunk projection.
  */
 export async function updatePersonProfileRecord(
   id: string,
@@ -173,44 +177,36 @@ export async function updatePersonProfileRecord(
 ): Promise<number> {
   const clean = validatePersonPatch(patch)
   const changesProfile = PERSON_PROFILE_COLUMNS.some((column) => clean[column] !== undefined)
-  const hasHandlePatch = Boolean(clean.primaryEmail || clean.primaryPhone)
-  if (!changesProfile && !hasHandlePatch) {
+  const changesHandles = clean.primaryEmail !== undefined || clean.primaryPhone !== undefined
+  if (!changesProfile && !changesHandles) {
     return updateRecord('people', id, clean, expectedIdentity)
   }
 
   const identity = expectedIdentity ?? (await activeDatabaseIdentity())
-  if (!changesProfile) {
-    const existing = await dbForDatabase(identity)
-      .selectFrom('people')
-      .select('id')
-      .where('id', '=', id)
-      .executeTakeFirst()
-    if (!existing) return 0
-
-    const updateStatement = db
-      .updateTable('people')
-      .set({ ...clean, updatedAt: nowIso() })
-      .where('id', '=', id)
-    const relink = await planUnresolvedParticipantRelink(
-      id,
-      { emails: [clean.primaryEmail], phones: [clean.primaryPhone] },
-      identity,
-    )
-    const [affected] = await batch([updateStatement, ...relink.statements], identity)
+  const planned = await planPersonUpdate(id, clean, identity)
+  if (!planned) return 0
+  if (!changesHandles) {
+    const [affected] = await batch(planned.statements, identity)
     return affected ?? 0
   }
 
-  const planned = await planPersonUpdate(id, clean, identity)
-  if (!planned) return 0
+  const previous = await dbForDatabase(identity)
+    .selectFrom('people')
+    .select(['primaryEmail', 'primaryPhone'])
+    .where('id', '=', id)
+    .executeTakeFirst()
+  if (!previous) return 0
 
-  const relink = hasHandlePatch
-    ? await planUnresolvedParticipantRelink(
-        id,
-        { emails: [clean.primaryEmail], phones: [clean.primaryPhone] },
-        identity,
-      )
-    : null
-  const [affected] = await batch([...planned.statements, ...(relink?.statements ?? [])], identity)
+  const handles = await planPrimaryHandleChanges(id, previous, clean, identity)
+  const relink = await planUnresolvedParticipantRelink(
+    id,
+    { emails: [clean.primaryEmail], phones: [clean.primaryPhone] },
+    identity,
+  )
+  const [affected] = await batch(
+    [...planned.statements, ...handles, ...relink.statements],
+    identity,
+  )
   return affected ?? 0
 }
 

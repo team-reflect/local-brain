@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { StrictMode, type ReactNode } from 'react'
-import { act, renderHook, waitFor } from '@testing-library/react'
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { TaskWithIdentity } from '../../lib/queries'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { installFakeBridge } from '../../test/utils'
 import { useTaskDraft } from './use-task-draft'
 
@@ -42,7 +42,11 @@ function setup(
 ) {
   const writes = vi.fn(write)
   installFakeBridge({
-    respond: (command, args) => command === 'db_execute' ? writes(args['params'] as unknown[], args) : undefined,
+    queryRows: [{ title: task.title, description: task.description }],
+    respond: (command, args) =>
+      command === 'db_execute' && String(args['sql']).includes('update "tasks"')
+        ? writes(args['params'] as unknown[], args)
+        : undefined,
   })
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
   function Wrapper({ children }: { children: ReactNode }): ReactNode {
@@ -59,6 +63,13 @@ function columnsSet(call: [unknown[], Record<string, unknown>] | undefined): Rec
   const entries = columns.map((column, index) => [column, params[index]] as const)
   return Object.fromEntries(entries.filter(([column]) => column !== 'updated_at' && column !== 'id'))
 }
+
+// Unmounting flushes a dirty draft asynchronously. Let that write finish against
+// this test's bridge, or it lands in the next test's.
+afterEach(async () => {
+  cleanup()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+})
 
 describe('task draft autosave', () => {
   it('coalesces edits made during a write and flushes the latest draft on unmount', async () => {
@@ -199,7 +210,7 @@ describe('task draft autosave', () => {
     rerender({ ...task, title: 'Later external update' })
     expect(result.current.form.title).toBe('Local draft')
     await act(async () => result.current.flush())
-    expect(writes.mock.calls[0]?.[0][0]).toBe('Local draft')
+    expect(writes.mock.calls.map(columnsSet)).toEqual([{ title: 'Local draft' }])
   })
 
   it('writes only the edited field, so a completion made elsewhere survives', async () => {

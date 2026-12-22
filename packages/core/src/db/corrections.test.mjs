@@ -6,8 +6,11 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   applyExtraction,
+  archiveInteraction,
   archiveMemory,
   createInteraction,
+  createMemory,
+  createOrganization,
   createPerson,
   createProject,
   db,
@@ -28,6 +31,7 @@ import {
   recomputeAllRelationships,
   recomputeRelationshipIntelligence,
   removeEvidenceRef,
+  unlinkAffiliation,
   unlinkMemoryFromRecord,
   unlinkRecords,
   updateEvidenceRef,
@@ -72,6 +76,45 @@ describe('05b correction setters (real SQLite)', () => {
     expect(after.organizations).toHaveLength(0)
     // Both records survive — only the affiliation row was deleted.
     expect((await getPerson(alexId))?.fullName).toBe('Alex Rivera')
+  })
+
+  it('removes a single role, keeping the others at the same organization', async () => {
+    const personId = await createPerson({ fullName: 'Ada Lovelace' })
+    const orgId = await createOrganization({ name: 'Acme' })
+    const addRole = (id, title, isCurrent) =>
+      execute(
+        db
+          .insertInto('affiliations')
+          .values({ id, personId, organizationId: orgId, title, isCurrent, isPrimary: isCurrent }),
+      )
+    await addRole('role-engineer', 'Engineer', 0)
+    await addRole('role-cto', 'CTO', 1)
+
+    const { organizations } = await getPersonLinks(personId)
+    expect(organizations.map((row) => [row.id, row.affiliationId, row.subtitle])).toEqual([
+      [orgId, 'role-cto', 'CTO'],
+      [orgId, 'role-engineer', 'Engineer'],
+    ])
+
+    expect(await unlinkAffiliation(personId, 'role-engineer')).toBe(1)
+    expect((await getPersonLinks(personId)).organizations.map((row) => row.subtitle)).toEqual(['CTO'])
+    expect((await getPerson(personId))?.currentTitle).toBe('CTO')
+
+    // The person/organization pair still means every role between them.
+    await addRole('role-advisor', 'Advisor', 0)
+    expect(
+      await unlinkRecords({ kind: 'organization', id: orgId }, { kind: 'person', id: personId }),
+    ).toBe(2)
+    expect((await getPersonLinks(personId)).organizations).toHaveLength(0)
+  })
+
+  it('lists a memory once when it is linked to the record under two roles', async () => {
+    const personId = await createPerson({ fullName: 'Dee' })
+    const subject = { recordType: 'person', recordId: personId }
+    const { id } = await createMemory({ claim: 'Dee likes Tea' }, [subject])
+    await createMemory({ claim: 'Dee likes Tea' }, [{ ...subject, role: 'subject' }])
+
+    expect((await listMemoriesForRecord('person', personId)).map((memory) => memory.id)).toEqual([id])
   })
 
   it('unlinks a task from its project by clearing tasks.project_id (order-independent)', async () => {
@@ -207,6 +250,35 @@ describe('05b relationship intelligence recompute (real SQLite)', () => {
     expect(person?.lastInteractionAt).toBe(recentInteractionAt)
     // 2 recent interactions (+2), last seen 12d ago (+3) -> score 5 -> bucket 3.
     expect(person?.relationshipStrength).toBe(3)
+  })
+
+  it('rederives last seen when an interaction is unlinked or archived', async () => {
+    const personId = await createPerson({ fullName: 'Grace Hopper' })
+    const log = (title, occurredAt) =>
+      createInteraction({ kind: 'meeting', title, occurredAt }, [{ personId }])
+    const first = await log('First', '2026-03-01T10:00:00.000Z')
+    const second = await log('Second', '2026-04-01T10:00:00.000Z')
+    const third = await log('Third', '2026-05-01T10:00:00.000Z')
+    const stored = async () =>
+      (
+        await db
+          .selectFrom('people')
+          .select('lastInteractionAt')
+          .where('id', '=', personId)
+          .executeTakeFirst()
+      )?.lastInteractionAt
+    expect(await stored()).toBe('2026-05-01T10:00:00.000Z')
+
+    expect(await archiveInteraction(third)).toBe(1)
+    expect(await stored()).toBe('2026-04-01T10:00:00.000Z')
+
+    const person = { kind: 'person', id: personId }
+    expect(await unlinkRecords({ kind: 'interaction', id: second }, person)).toBe(1)
+    expect(await stored()).toBe('2026-03-01T10:00:00.000Z')
+
+    expect(await unlinkRecords(person, { kind: 'interaction', id: first })).toBe(1)
+    expect(await stored()).toBeNull()
+    expect((await getPerson(personId))?.lastSeenAt).toBeNull()
   })
 
   it('counts shared open tasks toward strength', async () => {

@@ -3,6 +3,8 @@ import { db, dbForDatabase } from '../../db/client'
 import type { DatabaseIdentity } from '../../db/identity'
 import { nowIso } from '../../db/time'
 import { isValidEmail, normalizeEmail, normalizePhone, trimToNull } from '../../text/normalize'
+import { recomputeRecencyUpdate } from '../relationships/recompute'
+import { isPhoneShaped, listEmailOwnerIds, listPhoneOwnerIds, ownedByOther } from './handles'
 
 /** Handles to retroactively match against unresolved `interaction_participants`. */
 export interface RelinkParticipantsInput {
@@ -29,22 +31,11 @@ interface MatchedParticipantRow {
   handle: string | null
   normalized: string
   rawHandle: string
+  role: string
   isCanonical: boolean
 }
 
 const SQLITE_IN_CHUNK_SIZE = 400
-
-/**
- * Only treat strings containing no letters and only phone punctuation + digits
- * (plus optional surrounding quotes from legacy imports) as phone-shaped so
- * alphanumeric account IDs containing digits never collide with phone numbers.
- */
-function isPhoneShaped(raw: string | null | undefined): boolean {
-  if (!raw) return false
-  const trimmed = raw.trim()
-  if (trimmed.length === 0) return false
-  return /^['"\s+()\-./0-9]+$/.test(trimmed) && normalizePhone(trimmed) !== null
-}
 
 function collectHandles(input: RelinkParticipantsInput): NormalizedHandleEntry[] {
   const entries: NormalizedHandleEntry[] = []
@@ -73,61 +64,6 @@ function collectHandles(input: RelinkParticipantsInput): NormalizedHandleEntry[]
   return entries
 }
 
-async function isEmailOwnedByOther(
-  readDb: ReturnType<typeof dbForDatabase>,
-  personId: string,
-  normalizedEmail: string,
-): Promise<boolean> {
-  const directOwner = await readDb
-    .selectFrom('people')
-    .select('id')
-    .where('archivedAt', 'is', null)
-    .where('id', '!=', personId)
-    .where(sql<boolean>`lower(trim(primary_email)) = ${normalizedEmail}`)
-    .limit(1)
-    .executeTakeFirst()
-  if (directOwner) return true
-
-  const secondaryOwner = await readDb
-    .selectFrom('personEmails')
-    .innerJoin('people', 'people.id', 'personEmails.personId')
-    .select('personEmails.personId')
-    .where('people.archivedAt', 'is', null)
-    .where('personEmails.personId', '!=', personId)
-    .where('personEmails.normalizedEmail', '=', normalizedEmail)
-    .limit(1)
-    .executeTakeFirst()
-  return secondaryOwner !== undefined
-}
-
-async function isPhoneOwnedByOther(
-  readDb: ReturnType<typeof dbForDatabase>,
-  personId: string,
-  normalizedPhone: string,
-): Promise<boolean> {
-  const secondaryOwner = await readDb
-    .selectFrom('personPhones')
-    .innerJoin('people', 'people.id', 'personPhones.personId')
-    .select('personPhones.personId')
-    .where('people.archivedAt', 'is', null)
-    .where('personPhones.personId', '!=', personId)
-    .where('personPhones.normalizedPhone', '=', normalizedPhone)
-    .limit(1)
-    .executeTakeFirst()
-  if (secondaryOwner) return true
-
-  const otherPrimaryPhones = await readDb
-    .selectFrom('people')
-    .select(['id', 'primaryPhone'])
-    .where('archivedAt', 'is', null)
-    .where('id', '!=', personId)
-    .where('primaryPhone', 'is not', null)
-    .execute()
-  return otherPrimaryPhones.some(
-    (row) => isPhoneShaped(row.primaryPhone) && normalizePhone(row.primaryPhone) === normalizedPhone,
-  )
-}
-
 async function findAlreadyLinkedInteractions(
   readDb: ReturnType<typeof dbForDatabase>,
   personId: string,
@@ -149,24 +85,35 @@ async function findAlreadyLinkedInteractions(
   return linked
 }
 
-function recomputePersonRecencyStatement(personId: string, asOf: string): Compilable {
-  return db
-    .updateTable('people')
-    .set({
-      lastInteractionAt: sql<string | null>`(
-        SELECT MAX(i.occurred_at)
-        FROM interactions i
-        JOIN interaction_participants ip ON ip.interaction_id = i.id
-        WHERE ip.person_id = people.id
-          AND i.archived_at IS NULL
-          AND i.occurred_at IS NOT NULL
-          AND i.occurred_at <= ${asOf}
-      )`,
-      updatedAt: asOf,
-    })
-    .where('id', '=', personId)
-    .where('isSelf', '=', 0)
-    .where('archivedAt', 'is', null)
+function handleSlot(interactionId: string, normalizedHandle: string, role: string): string {
+  return `${interactionId}\0${normalizedHandle}\0${role}`
+}
+
+/**
+ * `(interaction, handle, role)` slots already held by a resolved participant. The
+ * unique handle index allows one row per slot, so a legacy row for the same handle
+ * cannot be rewritten to its canonical form there.
+ */
+async function findOccupiedHandleSlots(
+  readDb: ReturnType<typeof dbForDatabase>,
+  interactionIds: readonly string[],
+  normalizedHandles: readonly string[],
+): Promise<Set<string>> {
+  const occupied = new Set<string>()
+  for (let start = 0; start < interactionIds.length; start += SQLITE_IN_CHUNK_SIZE) {
+    const rows = await readDb
+      .selectFrom('interactionParticipants')
+      .select(['interactionId', 'normalizedHandle', 'role'])
+      .where('personId', 'is not', null)
+      .where('interactionId', 'in', interactionIds.slice(start, start + SQLITE_IN_CHUNK_SIZE))
+      .where('normalizedHandle', 'in', normalizedHandles)
+      .execute()
+    for (const row of rows) {
+      if (row.normalizedHandle === null) continue
+      occupied.add(handleSlot(row.interactionId, row.normalizedHandle, row.role ?? ''))
+    }
+  }
+  return occupied
 }
 
 /**
@@ -194,10 +141,10 @@ export async function planUnresolvedParticipantRelink(
   const phoneHandles = handles.filter((entry) => entry.kind === 'phone')
 
   for (const entry of emailHandles) {
-    if (await isEmailOwnedByOther(readDb, personId, entry.normalized)) continue
+    if (ownedByOther(await listEmailOwnerIds(readDb, entry.normalized), personId)) continue
     const rows = await readDb
       .selectFrom('interactionParticipants')
-      .select(['id', 'interactionId', 'handle', 'normalizedHandle'])
+      .select(['id', 'interactionId', 'handle', 'normalizedHandle', 'role'])
       .where('personId', 'is', null)
       .where((eb) =>
         eb.or([
@@ -220,6 +167,7 @@ export async function planUnresolvedParticipantRelink(
           handle: row.handle,
           normalized: entry.normalized,
           rawHandle: entry.raw,
+          role: row.role ?? '',
           isCanonical: row.normalizedHandle === entry.normalized,
         })
       }
@@ -228,7 +176,7 @@ export async function planUnresolvedParticipantRelink(
 
   const ownedPhones: NormalizedHandleEntry[] = []
   for (const entry of phoneHandles) {
-    if (await isPhoneOwnedByOther(readDb, personId, entry.normalized)) continue
+    if (ownedByOther(await listPhoneOwnerIds(readDb, entry.normalized), personId)) continue
     ownedPhones.push(entry)
   }
 
@@ -239,7 +187,7 @@ export async function planUnresolvedParticipantRelink(
     // 1. Direct indexed match on already-normalized digit handles.
     const exactRows = await readDb
       .selectFrom('interactionParticipants')
-      .select(['id', 'interactionId', 'handle', 'normalizedHandle'])
+      .select(['id', 'interactionId', 'handle', 'normalizedHandle', 'role'])
       .where('personId', 'is', null)
       .where('normalizedHandle', 'in', normalizedPhones)
       .orderBy('interactionId')
@@ -255,6 +203,7 @@ export async function planUnresolvedParticipantRelink(
         handle: row.handle,
         normalized: entry.normalized,
         rawHandle: entry.raw,
+        role: row.role ?? '',
         isCanonical: true,
       })
     }
@@ -264,7 +213,7 @@ export async function planUnresolvedParticipantRelink(
     //    unrelated phones or emails into JavaScript).
     const legacyRows = await readDb
       .selectFrom('interactionParticipants')
-      .select(['id', 'interactionId', 'handle', 'normalizedHandle'])
+      .select(['id', 'interactionId', 'handle', 'normalizedHandle', 'role'])
       .where('personId', 'is', null)
       .where((eb) =>
         eb.or([
@@ -297,6 +246,7 @@ export async function planUnresolvedParticipantRelink(
         handle: row.handle,
         normalized: entry.normalized,
         rawHandle: entry.raw,
+        role: row.role ?? '',
         isCanonical: false,
       })
     }
@@ -313,6 +263,12 @@ export async function planUnresolvedParticipantRelink(
 
   const interactionIds = [...byInteraction.keys()]
   const alreadyLinked = await findAlreadyLinkedInteractions(readDb, personId, interactionIds)
+
+  const occupiedSlots = await findOccupiedHandleSlots(
+    readDb,
+    interactionIds,
+    handles.map((entry) => entry.normalized),
+  )
 
   const statements: Compilable[] = []
   let updatedRows = 0
@@ -348,7 +304,9 @@ export async function planUnresolvedParticipantRelink(
         .set({
           personId,
           handle: nextHandle,
-          normalizedHandle: keep.normalized,
+          ...(occupiedSlots.has(handleSlot(interactionId, keep.normalized, keep.role))
+            ? {}
+            : { normalizedHandle: keep.normalized }),
         })
         .where('id', '=', keep.id)
         .where('personId', 'is', null),
@@ -376,7 +334,7 @@ export async function planUnresolvedParticipantRelink(
   }
 
   if (updatedRows > 0) {
-    statements.push(recomputePersonRecencyStatement(personId, nowIso()))
+    statements.push(recomputeRecencyUpdate(nowIso()).where('id', '=', personId))
   }
 
   return { statements, updatedRows, mergedRows }
