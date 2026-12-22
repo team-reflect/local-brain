@@ -421,4 +421,108 @@ mod tests {
             "affiliating with an unknown organization must error"
         );
     }
+
+    type CurrentEmployment = [Option<String>; 5];
+
+    /// `people`'s denormalized organization, title, department, role family, and
+    /// seniority. The `affiliations_*_sync_person_current` triggers maintain them.
+    fn current_employment(conn: &Connection, person_id: &str) -> CurrentEmployment {
+        conn.query_row(
+            "SELECT current_organization_id, current_title, current_department,
+                    role_family, seniority
+             FROM people WHERE id = ?1",
+            params![person_id],
+            |row| {
+                Ok([
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ])
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn current_employment_follows_inserts_updates_and_unlinks() {
+        use crate::commands::add::{unlink_records, UnlinkArgs};
+
+        let mut conn = brain_schema::open_in_memory().unwrap();
+        let (person, org) = seed_person_and_org(&conn);
+        let other = gen_id();
+        conn.execute(
+            "INSERT INTO organizations (id, name) VALUES (?1, 'New Co')",
+            params![other],
+        )
+        .unwrap();
+        let upsert = |conn: &Connection, org: &str, title, seniority, current| {
+            upsert_affiliation(
+                conn,
+                AffiliateArgs {
+                    person_id: &person,
+                    organization_id: org,
+                    title,
+                    department: Some("Studio"),
+                    role: None,
+                    role_family: Some("design"),
+                    seniority,
+                    is_current: current,
+                    is_primary: false,
+                },
+            )
+            .unwrap();
+        };
+        let employment = |org: &str, title: Option<&str>, seniority: Option<&str>| {
+            [
+                Some(org.to_string()),
+                title.map(str::to_string),
+                Some("Studio".to_string()),
+                Some("design".to_string()),
+                seniority.map(str::to_string),
+            ]
+        };
+
+        upsert(&conn, &org, Some("Lead"), None, true);
+        assert_eq!(
+            current_employment(&conn, &person),
+            employment(&org, Some("Lead"), None),
+            "inserted current"
+        );
+        upsert(&conn, &other, Some("Advisor"), None, false);
+        assert_eq!(
+            current_employment(&conn, &person),
+            employment(&org, Some("Lead"), None),
+            "a past affiliation changes nothing"
+        );
+        upsert(&conn, &other, Some("Advisor"), Some("senior"), true);
+        assert_eq!(
+            current_employment(&conn, &person),
+            employment(&other, Some("Advisor"), Some("senior")),
+            "existing row filled and promoted"
+        );
+
+        let mut unlink = |org: &str| {
+            unlink_records(
+                &mut conn,
+                true,
+                UnlinkArgs {
+                    left: &format!("organization:{org}"),
+                    right: &format!("person:{person}"),
+                    reason: "left",
+                    kind: None,
+                    relationship_id: None,
+                },
+            )
+            .unwrap();
+            current_employment(&conn, &person)
+        };
+        assert_eq!(
+            unlink(&org),
+            employment(&other, Some("Advisor"), Some("senior")),
+            "unlinking a past employer keeps the current one"
+        );
+        assert_eq!(unlink(&other), [None, None, None, None, None]);
+    }
 }
