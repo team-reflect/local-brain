@@ -1,4 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryKey,
+  type UseMutationResult,
+} from '@tanstack/react-query'
 import {
   appVersion,
   cliInstall,
@@ -30,26 +36,29 @@ export function useAppVersion() {
   return useQuery({ queryKey: queryKeys.appVersion(), queryFn: appVersion })
 }
 
+/** Run an installer command and cache the status it returns, without a refetch. */
+function useInstallerMutation<TStatus>(
+  mutationFn: () => Promise<TStatus>,
+  statusKey: QueryKey,
+): UseMutationResult<TStatus, Error, void> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn,
+    onSuccess: (status) => queryClient.setQueryData(statusKey, status),
+    meta: { affectsChunks: false },
+  })
+}
+
 export function useCliStatus() {
   return useQuery({ queryKey: queryKeys.cliStatus(), queryFn: cliStatus })
 }
 
 export function useInstallCli() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: cliInstall,
-    onSuccess: (status) => queryClient.setQueryData(queryKeys.cliStatus(), status),
-    meta: { affectsChunks: false },
-  })
+  return useInstallerMutation(cliInstall, queryKeys.cliStatus())
 }
 
 export function useUninstallCli() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: cliUninstall,
-    onSuccess: (status) => queryClient.setQueryData(queryKeys.cliStatus(), status),
-    meta: { affectsChunks: false },
-  })
+  return useInstallerMutation(cliUninstall, queryKeys.cliStatus())
 }
 
 export function useSkillStatus() {
@@ -57,21 +66,11 @@ export function useSkillStatus() {
 }
 
 export function useInstallSkill() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: skillInstall,
-    onSuccess: (status) => queryClient.setQueryData(queryKeys.skillStatus(), status),
-    meta: { affectsChunks: false },
-  })
+  return useInstallerMutation(skillInstall, queryKeys.skillStatus())
 }
 
 export function useUninstallSkill() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: skillUninstall,
-    onSuccess: (status) => queryClient.setQueryData(queryKeys.skillStatus(), status),
-    meta: { affectsChunks: false },
-  })
+  return useInstallerMutation(skillUninstall, queryKeys.skillStatus())
 }
 
 export function useModelSettings() {

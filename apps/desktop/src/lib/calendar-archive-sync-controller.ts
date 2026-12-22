@@ -7,7 +7,7 @@ import {
 } from '@local-brain/core'
 import { isDatabaseIdentityActive } from './database-identity'
 import { createExclusiveRunner } from './exclusive-runner'
-import { queryKeys } from './queries/keys'
+import { invalidateQueryKeys, queryKeys } from './queries/keys'
 
 /** Short settle delay after opening a brain so initial Today rendering stays snappy. */
 export const CALENDAR_ARCHIVE_INITIAL_DELAY_MS = 2_500
@@ -22,9 +22,9 @@ export const CALENDAR_ARCHIVE_INTERVAL_MS = 30 * 60 * 1_000
 const CALENDAR_ARCHIVE_INVALIDATION_KEYS: readonly QueryKey[] = [
   queryKeys.brainHealth(),
   queryKeys.interactions(),
-  ['interaction'],
+  queryKeys.interactionDetails(),
   queryKeys.people(),
-  ['person'],
+  queryKeys.personDetails(),
   queryKeys.paletteSearch(),
   queryKeys.recordPreview(),
   queryKeys.graph(),
@@ -43,11 +43,7 @@ export const runExclusiveCalendarArchive = createExclusiveRunner()
  * including `embeddings-status` so `EmbeddingsSync` indexes the new chunks.
  */
 export async function invalidateCalendarArchiveQueries(queryClient: QueryClient): Promise<void> {
-  await Promise.all(
-    CALENDAR_ARCHIVE_INVALIDATION_KEYS.map((queryKey) =>
-      queryClient.invalidateQueries({ queryKey }),
-    ),
-  )
+  await invalidateQueryKeys(queryClient, CALENDAR_ARCHIVE_INVALIDATION_KEYS)
 }
 
 export interface CalendarArchiveSyncControllerOptions {

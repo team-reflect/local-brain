@@ -1,4 +1,4 @@
-import type { QueryClient } from '@tanstack/react-query'
+import type { QueryClient, QueryKey } from '@tanstack/react-query'
 import type {
   BriefReference,
   IntroPathOptions,
@@ -30,6 +30,8 @@ export const queryKeys = {
 
   people: (options?: ListPeopleOptions) =>
     options === undefined ? (['people'] as const) : (['people', options] as const),
+  /** Every cached person detail, whatever the id. */
+  personDetails: () => ['person'] as const,
   person: (id: string) => ['person', id] as const,
   personEmails: (id: string) => ['person', id, 'emails'] as const,
   personPhones: (id: string) => ['person', id, 'phones'] as const,
@@ -85,6 +87,8 @@ export const queryKeys = {
     asOf: string | null,
     includeEarlierToday = false,
   ) => ['upcoming-events', days, limit, asOf, includeEarlierToday] as const,
+  /** Every cached interaction detail, whatever the id. */
+  interactionDetails: () => ['interaction'] as const,
   interaction: (id: string) => ['interaction', id] as const,
   interactionParticipants: (id: string) => ['interaction', id, 'participants'] as const,
   interactionEventDetail: (id: string) => ['interaction', id, 'event-detail'] as const,
@@ -178,12 +182,18 @@ const BRAIN_RECORD_ROOT_KEYS: ReadonlyArray<readonly [string]> = [
   ['embeddings-status'],
 ]
 
+/** Invalidate each key (and its descendants), resolving once all active refetches settle. */
+export async function invalidateQueryKeys(
+  queryClient: QueryClient,
+  keys: readonly QueryKey[],
+): Promise<void> {
+  await Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })))
+}
+
 /**
  * Invalidate all record, neighborhood, search, graph, suggestion, and health
  * queries for the active brain without touching app-level settings/CLI/picker queries.
  */
 export async function invalidateBrainRecordQueries(queryClient: QueryClient): Promise<void> {
-  await Promise.all(
-    BRAIN_RECORD_ROOT_KEYS.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
-  )
+  await invalidateQueryKeys(queryClient, BRAIN_RECORD_ROOT_KEYS)
 }

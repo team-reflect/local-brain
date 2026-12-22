@@ -10,7 +10,7 @@ import {
   type NewPersonRelationship,
   type PersonConnectionsOptions,
 } from '@local-brain/core'
-import { queryKeys } from './keys'
+import { invalidateQueryKeys, queryKeys } from './keys'
 
 /**
  * Query and mutation hooks for person-to-person relationships, inferred/mutual
@@ -57,13 +57,13 @@ export function useIntroPaths(target: IntroTarget | null, options: IntroPathOpti
 async function invalidateRelationshipViews(
   queryClient: ReturnType<typeof useQueryClient>,
 ): Promise<void> {
-  await Promise.all([
-    queryClient.invalidateQueries({ queryKey: queryKeys.people() }),
-    queryClient.invalidateQueries({ queryKey: ['person'] }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.graph() }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.personRelationships() }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.personConnections() }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.introPaths() }),
+  await invalidateQueryKeys(queryClient, [
+    queryKeys.people(),
+    queryKeys.personDetails(),
+    queryKeys.graph(),
+    queryKeys.personRelationships(),
+    queryKeys.personConnections(),
+    queryKeys.introPaths(),
   ])
 }
 

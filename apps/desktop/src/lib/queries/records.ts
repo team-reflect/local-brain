@@ -59,7 +59,7 @@ import {
   type TaskPatch,
   type UpsertSelfProfileInput,
 } from '@local-brain/core'
-import { queryKeys } from './keys'
+import { invalidateQueryKeys, queryKeys } from './keys'
 import {
   applyOptimisticCompletion,
   cancelTaskViews,
@@ -92,12 +92,12 @@ export function useUpsertSelfProfile() {
   return useMutation({
     mutationFn: (input: UpsertSelfProfileInput) => upsertSelfProfile(input),
     onSuccess: async (personId) => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.self() }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.people() }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.person(personId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.personEmails(personId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.graph() }),
+      await invalidateQueryKeys(queryClient, [
+        queryKeys.self(),
+        queryKeys.people(),
+        queryKeys.person(personId),
+        queryKeys.personEmails(personId),
+        queryKeys.graph(),
       ])
     },
   })
@@ -159,10 +159,10 @@ export function useCreateProject() {
   return useMutation({
     mutationFn: (input: NewProject) => createProject(input),
     onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.projects() }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.projectSummaries() }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.graph() }),
+      await invalidateQueryKeys(queryClient, [
+        queryKeys.projects(),
+        queryKeys.projectSummaries(),
+        queryKeys.graph(),
       ])
     },
   })

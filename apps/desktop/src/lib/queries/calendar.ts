@@ -73,7 +73,7 @@ export function useLiveUpcomingEvents(
   enabled = true,
 ) {
   return useQuery<LiveCalendarEvent[]>({
-    queryKey: [...CALENDAR_LIVE_EVENTS_PREFIX, days, calendarIds] as const,
+    queryKey: queryKeys.calendarLiveEvents(days, calendarIds),
     queryFn: () => listLiveUpcomingEvents({ days, calendarIds }),
     enabled: enabled && calendarIds.length > 0,
   })
