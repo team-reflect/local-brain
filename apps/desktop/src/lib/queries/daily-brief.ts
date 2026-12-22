@@ -7,7 +7,13 @@ import {
   useQueryClient,
   type QueryClient,
 } from '@tanstack/react-query'
-import { briefSourceTitles, latestDailyBriefNote, localDateString, type BriefReference } from '@local-brain/core'
+import {
+  briefSourceTitles,
+  isAppError,
+  latestDailyBriefNote,
+  localDateString,
+  type BriefReference,
+} from '@local-brain/core'
 import { generateTodayDailyBrief } from '../ai/daily-brief'
 import { useActiveBrain } from './brains'
 import { queryKeys } from './keys'
@@ -35,7 +41,18 @@ export function useGenerateDailyBrief(date = localDateString()) {
   const runKey = hashKey(mutationKey)
   const { mutate } = useMutation({
     mutationKey,
-    mutationFn: generateTodayDailyBrief,
+    mutationFn: async () => {
+      try {
+        return await generateTodayDailyBrief()
+      } catch (error) {
+        // Switching brains abandoned this run. It was not a real attempt, so let
+        // Today start again when the user comes back to this brain.
+        if (isAppError(error) && error.kind === 'stale') {
+          automaticGenerations.get(queryClient)?.delete(runKey)
+        }
+        throw error
+      }
+    },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: queryKeys.dailyBriefNote(date) })
     },

@@ -23,7 +23,7 @@ import {
 } from '../../components/inspector-sheet'
 import { LinkedRecords } from '../../components/linked-records'
 import { MemoryList } from '../../components/memory-list'
-import { formatLastSeen } from '../../lib/date-format'
+import { formatLastSeen, localCalendarDay } from '../../lib/date-format'
 import {
   useExternalIdentities,
   useMemoriesForRecord,
@@ -286,7 +286,7 @@ export function PersonDetail({
                 {
                   label: 'Last seen',
                   value: p.lastSeenAt ? (
-                    <span className="tabular-nums font-mono text-xs">{p.lastSeenAt.slice(0, 10)}</span>
+                    <span className="tabular-nums font-mono text-xs">{localCalendarDay(p.lastSeenAt)}</span>
                   ) : null,
                 },
                 { label: 'Archived', value: p.archivedAt?.slice(0, 10) ?? null },

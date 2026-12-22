@@ -82,7 +82,7 @@ function PreviewBody({ preview }: { preview: RecordPreview }): ReactNode {
 
   if (preview.kind === 'project') {
     const { record, links } = preview
-    const targetDate = formatShortDate(record.targetDate) || null
+    const targetDate = formatShortDate(isoDatePrefix(record.targetDate) ?? record.targetDate) || null
     return (
       <div className="flex flex-col gap-3">
         <div className="flex items-center gap-2">

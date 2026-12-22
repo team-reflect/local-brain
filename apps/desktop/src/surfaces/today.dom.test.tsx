@@ -369,6 +369,15 @@ describe('automatic daily brief generation', () => {
     await waitFor(() => expect(aiMocks.generateTodayDailyBrief).toHaveBeenCalledTimes(2))
   })
 
+  it('starts again after a brain switch abandoned the automatic run', async () => {
+    aiMocks.generateTodayDailyBrief.mockRejectedValueOnce({
+      kind: 'stale',
+      message: 'The active brain changed.',
+    })
+    renderWithProviders(<VisitToday />)
+    await waitFor(() => expect(aiMocks.generateTodayDailyBrief).toHaveBeenCalledTimes(2))
+  })
+
   it('generates once for each brain', async () => {
     aiMocks.generateTodayDailyBrief.mockImplementation(() => new Promise(() => {}))
     renderWithProviders(<VisitToday />)
