@@ -448,7 +448,7 @@ describe('handleChatToolApprovalResponse', () => {
     const part = firstToolPart(currentMessages)
     expect(part).toMatchObject({ state, approval: { id: 'approval-1', approved } })
     expect(part['errorText']).toBe(errorText)
-    // Only a verified denial is saved; the other outcomes stay local to this view.
+    // With no expectedDatabasePath, only a verified denial is saved; other outcomes stay local.
     expect(coreMocks.updateChatMessageSnapshot).toHaveBeenCalledTimes(identityError ? 0 : 1)
 
     // The settled request cannot be approved afterwards.
