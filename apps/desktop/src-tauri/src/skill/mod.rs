@@ -571,6 +571,59 @@ mod tests {
         assert!(!review_script_target(&paths).exists());
     }
 
+    #[cfg(unix)]
+    fn set_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn failed_install_restores_the_previous_files() {
+        let temp = TempDir::new().unwrap();
+        let paths = paths_for(temp.path());
+        install_for(&paths).unwrap();
+        let stale = insert_marker("# old skill\n", &sha256_hex(b"# old skill\n"));
+        fs::write(install_target(&paths, brain_skill()), &stale).unwrap();
+        // The missing script is written last, into a directory that rejects it.
+        let script = review_script_target(&paths);
+        fs::remove_file(&script).unwrap();
+        set_mode(script.parent().unwrap(), 0o555);
+        if fs::write(&script, "").is_ok() {
+            return; // Running as root: permissions cannot make the write fail.
+        }
+
+        let err = install_and_sync_locked(&paths, &[]).unwrap_err();
+
+        assert!(!err.to_string().contains("roll back"), "{err}");
+        assert_eq!(
+            fs::read_to_string(install_target(&paths, brain_skill())).unwrap(),
+            stale
+        );
+        assert!(!brain_manifest_target(&paths, brain_skill()).exists());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn failed_rollback_is_reported_with_the_original_error() {
+        let temp = TempDir::new().unwrap();
+        let paths = paths_for(temp.path());
+        install_for(&paths).unwrap();
+        let brain_dir = install_dir(&paths, brain_skill());
+        set_mode(&brain_dir, 0o555);
+        if fs::write(brain_dir.join("probe"), "").is_ok() {
+            return; // Running as root: permissions cannot make the removal fail.
+        }
+
+        let err = uninstall_for(&paths).unwrap_err().to_string();
+        set_mode(&brain_dir, 0o755);
+
+        assert!(
+            err.contains("; also failed to roll back agent skill uninstall: "),
+            "{err}"
+        );
+    }
+
     #[test]
     fn uninstalls_current_managed_skill() {
         let temp = TempDir::new().unwrap();
