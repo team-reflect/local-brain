@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { CHAT_SYSTEM_PROMPT_KEY } from '@local-brain/core'
 import { AiProvidersSettings } from './ai-providers-settings'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
@@ -87,5 +87,57 @@ describe('AiProvidersSettings — Chat instructions', () => {
     )
     await waitFor(() => expect(textarea.value).toBe('Be concise.\nHighlight next actions first.'))
     await waitFor(() => expect(saveButton.disabled).toBe(true))
+  })
+})
+
+describe('AiProvidersSettings — CLI override fields', () => {
+  it.each([
+    { label: 'Claude CLI model', key: 'model.cliModels', saved: { claude: 'opus', codex: null } },
+    {
+      label: 'Claude CLI binary path',
+      key: 'model.cliBinaryPaths',
+      saved: { claude: 'opus', codex: null },
+    },
+  ])('$label reverts on Escape and saves the trimmed value from Save', async ({ label, key, saved }) => {
+    const statements: string[] = []
+    installFakeBridge({
+      respond: (command, args) => {
+        if (command === 'db_batch') statements.push(JSON.stringify(args))
+        return undefined
+      },
+    })
+    renderWithProviders(<AiProvidersSettings />)
+    fireEvent.click(screen.getByRole('button', { name: /Advanced: custom binary paths/ }))
+    const input = screen.getByLabelText(label) as HTMLInputElement
+    await waitFor(() => expect(input.disabled).toBe(false))
+    const field = within(input.parentElement as HTMLElement)
+
+    expect(field.queryByRole('button', { name: 'Save' })).toBeNull()
+    fireEvent.change(input, { target: { value: 'draft' } })
+    expect(field.getByRole('button', { name: 'Save' })).toBeDefined()
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(input.value).toBe('')
+    expect(field.queryByRole('button', { name: 'Save' })).toBeNull()
+
+    fireEvent.change(input, { target: { value: '   ' } })
+    fireEvent.blur(input)
+    expect(input.value).toBe('')
+    expect(statements).toEqual([])
+
+    fireEvent.change(input, { target: { value: '  opus ' } })
+    fireEvent.click(field.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(statements).toHaveLength(1))
+    expect(statements[0]).toContain(key)
+    expect(statements[0]).toContain(JSON.stringify(JSON.stringify(saved)))
+  })
+
+  it('offers curated models as suggestions but none for binary paths', () => {
+    installFakeBridge()
+    renderWithProviders(<AiProvidersSettings />)
+    fireEvent.click(screen.getByRole('button', { name: /Advanced: custom binary paths/ }))
+    const model = screen.getByLabelText('Codex CLI model')
+    const list = document.getElementById(model.getAttribute('list') ?? '')
+    expect(list?.querySelectorAll('option').length).toBeGreaterThan(0)
+    expect(screen.getByLabelText('Codex CLI binary path').hasAttribute('list')).toBe(false)
   })
 })

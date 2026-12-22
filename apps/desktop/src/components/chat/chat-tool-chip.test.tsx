@@ -901,3 +901,56 @@ describe('ChatToolChip — settled unfinished tool calls', () => {
     expect(container.querySelector('.animate-spin')).not.toBeNull()
   })
 })
+
+describe('ChatToolChip — read tool summaries', () => {
+  function chipText(part: ToolPart, settled = false): string | null {
+    const { container } = render(<ChatToolChip part={part} settled={settled} />)
+    return container.querySelector('.lb-tool-summary')?.textContent ?? null
+  }
+
+  it.each([
+    ['search_records', { query: 'roadmap' }, 'Searched "roadmap" · 2 results'],
+    ['search_records', { kinds: ['email'], sort: 'recency' }, 'Browsed recent email · 2 results'],
+    ['browse_records', { recordTypes: ['person'] }, 'Browsed people · 2 results'],
+    ['get_records', {}, 'Loaded records · 2 records'],
+    ['list_tasks', { statuses: ['open', 'waiting'] }, 'Listed open, waiting tasks · 2 tasks'],
+    ['list_projects', { status: 'active' }, 'Listed active projects · 2 projects'],
+    ['get_calendar_events', { query: 'sync' }, 'Checked calendar for "sync" · 2 events'],
+  ])('summarizes a settled %s call with %o', (name, input, expected) => {
+    expect(
+      chipText({ type: `tool-${name}`, state: 'output-available', input, output: { count: 2 } }),
+    ).toBe(expected)
+  })
+
+  it.each([
+    ['search_records', 'Browsed records · 2 results — Boom'],
+    ['get_records', 'Loaded records · 2 records — Boom'],
+    ['list_tasks', 'Listed tasks · 2 tasks — Boom'],
+    ['list_projects', 'Listed projects · 2 projects — Boom'],
+    // The calendar chip alone drops its count and source when the call failed.
+    ['get_calendar_events', 'Checked calendar — Boom'],
+  ])('summarizes a failed %s call', (name, expected) => {
+    expect(
+      chipText({
+        type: `tool-${name}`,
+        state: 'output-error',
+        input: {},
+        output: { count: 2, calendarSource: 'eventkit' },
+        errorText: 'Boom',
+      }),
+    ).toBe(expected)
+  })
+
+  it('keeps unknown tools neutral when they fail', () => {
+    const { container } = render(
+      <ChatToolChip part={{ type: 'tool-custom_lookup', state: 'output-error', errorText: 'Boom' }} />,
+    )
+    const chip = container.querySelector('.lb-tool-summary')
+    expect(chip?.textContent).toBe('custom lookup — Boom')
+    expect(chip?.className).not.toContain('text-destructive')
+  })
+
+  it('treats inherited object keys as unknown tools', () => {
+    expect(chipText({ type: 'tool-constructor', state: 'output-available' })).toBe('constructor')
+  })
+})

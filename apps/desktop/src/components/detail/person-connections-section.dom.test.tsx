@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { useState, type ReactNode } from 'react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import type {
   NewPersonRelationship,
   Person,
@@ -148,6 +149,31 @@ beforeEach(() => {
   ]
 })
 
+/** Reuses one section instance across people, as a route change does. */
+function PersonSwitcher(): ReactNode {
+  const [personId, setPersonId] = useState('p1')
+  return (
+    <>
+      {['p1', 'p2'].map((id) => (
+        <button key={id} type="button" onClick={() => setPersonId(id)}>
+          View {id}
+        </button>
+      ))}
+      <PersonConnectionsSection personId={personId} onOpenPerson={vi.fn()} />
+    </>
+  )
+}
+
+function openFormWithDraft(personId: string, notes: string): void {
+  fireEvent.click(screen.getByRole('button', { name: 'Add connection' }))
+  fireEvent.change(screen.getByLabelText('Person'), { target: { value: personId } })
+  fireEvent.change(screen.getByLabelText('Connection notes'), { target: { value: notes } })
+}
+
+function notesValue(): string {
+  return (screen.getByLabelText('Connection notes') as HTMLInputElement).value
+}
+
 describe('PersonConnectionsSection', () => {
   it('renders explicit relationships with direction cue, notes, strength, and inferred mutual connections', () => {
     const onOpenPerson = vi.fn()
@@ -222,5 +248,68 @@ describe('PersonConnectionsSection', () => {
         notes: 'Collaborated on proofs',
       })
     })
+  })
+
+  it('keeps the form and its draft when saving fails, and clears the draft on cancel', async () => {
+    upsertMutateAsync.mockRejectedValueOnce(new Error('disk full'))
+    renderWithProviders(<PersonConnectionsSection personId="p1" onOpenPerson={vi.fn()} />)
+
+    openFormWithDraft('p3', 'Kept draft')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(upsertMutateAsync).toHaveBeenCalledOnce())
+    await act(async () => {})
+    expect(notesValue()).toBe('Kept draft')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('form', { name: 'Add connection' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Add connection' }))
+    expect(notesValue()).toBe('')
+    expect((screen.getByLabelText('Person') as HTMLSelectElement).value).toBe('')
+  })
+
+  it('discards the open form and its draft when the viewed person changes', () => {
+    renderWithProviders(<PersonSwitcher />)
+
+    openFormWithDraft('p3', 'Draft for Ada')
+    fireEvent.click(screen.getByRole('button', { name: 'View p2' }))
+    expect(screen.queryByRole('form', { name: 'Add connection' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add connection' }))
+    expect(notesValue()).toBe('')
+    const options = [...(screen.getByLabelText('Person') as HTMLSelectElement).options]
+    expect(options.map((option) => option.value)).toEqual(['', 'p1', 'p3'])
+  })
+
+  it.each([
+    { path: ['View p2'], label: 'another person' },
+    { path: ['View p2', 'View p1'], label: 'the same person after a round trip' },
+  ])('does not let an in-flight save close the form opened for $label', async ({ path }) => {
+    let finishSave: () => void = () => {}
+    upsertMutateAsync.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishSave = () => resolve({ id: 'rel-new' })
+        }),
+    )
+    renderWithProviders(<PersonSwitcher />)
+
+    openFormWithDraft('p3', 'First save')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(upsertMutateAsync).toHaveBeenCalledWith(expect.objectContaining({ fromPersonId: 'p1' }))
+
+    for (const name of path) fireEvent.click(screen.getByRole('button', { name }))
+    openFormWithDraft('p3', 'Second draft')
+    await act(async () => finishSave())
+
+    expect(notesValue()).toBe('Second draft')
+  })
+
+  it('closes the form after its own save succeeds', async () => {
+    renderWithProviders(<PersonConnectionsSection personId="p1" onOpenPerson={vi.fn()} />)
+    openFormWithDraft('p3', 'Done')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('form', { name: 'Add connection' })).toBeNull(),
+    )
   })
 })
