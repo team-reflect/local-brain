@@ -313,7 +313,7 @@ pub fn brief_set(
 
 #[cfg(test)]
 mod tests {
-    use super::extract_brief_date;
+    use super::*;
 
     #[test]
     fn extract_brief_date_handles_multibyte_utf8_without_panicking() {
@@ -329,5 +329,95 @@ mod tests {
             extract_brief_date(None, None, Some("2026-04-20T08:30:00Z")),
             Some("2026-04-20".to_string())
         );
+    }
+
+    /// The provenance kinds and chunk labels recorded for one brief.
+    fn brief_side_effects(conn: &Connection, id: &str) -> (Vec<String>, Vec<String>) {
+        let column = |sql: &str| -> Vec<String> {
+            conn.prepare(sql)
+                .unwrap()
+                .query_map([id], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        (
+            column(
+                "SELECT provenance_kind || ':' || COALESCE(model, '') FROM record_provenance
+                 WHERE record_type = 'ai_note' AND record_id = ?1 ORDER BY rowid",
+            ),
+            column(
+                "SELECT citation_label FROM content_chunks
+                 WHERE record_type = 'ai_note' AND record_id = ?1",
+            ),
+        )
+    }
+
+    #[test]
+    fn brief_set_labels_chunks_records_provenance_and_collapses_duplicates() {
+        let mut conn = brain_schema::open_in_memory().unwrap();
+        let set = |conn: &mut Connection, content: &str, model: Option<&str>| {
+            brief_set(
+                conn,
+                true,
+                SetBriefArgs {
+                    date: Some("2026-06-21"),
+                    title: None,
+                    content: content.to_string(),
+                    model,
+                },
+            )
+            .unwrap();
+        };
+        set(&mut conn, "First", Some("agent-v1"));
+        let id: String = conn
+            .query_row("SELECT id FROM ai_notes", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            brief_side_effects(&conn, &id),
+            (
+                vec!["generated:agent-v1".to_string()],
+                vec!["Daily brief 2026-06-21".to_string()]
+            )
+        );
+
+        // An older note with the default title counts as the same day's brief.
+        conn.execute_batch(
+            "INSERT INTO ai_notes (id, kind, subject_type, subject_id, title, content, generated_at)
+             VALUES ('older', 'daily_brief', 'person', 'p', 'Daily brief - 2026-06-21', 'Old',
+                     '2026-01-01T00:00:00.000Z');
+             INSERT INTO content_chunks (id, record_type, record_id, chunk_index, text)
+             VALUES ('old-chunk', 'ai_note', 'older', 0, 'Old');
+             INSERT INTO evidence_refs (id, subject_type, subject_id, chunk_id)
+             VALUES ('old-ref', 'ai_note', 'older', 'old-chunk');",
+        )
+        .unwrap();
+        set(&mut conn, "Second", None);
+        assert_eq!(
+            brief_side_effects(&conn, &id),
+            (
+                vec!["generated:agent-v1".to_string(), "refreshed:".to_string()],
+                vec!["Daily brief 2026-06-21".to_string()]
+            )
+        );
+        let leftovers: i64 = conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM ai_notes WHERE id = 'older')
+                      + (SELECT COUNT(*) FROM content_chunks WHERE record_id = 'older')
+                      + (SELECT COUNT(*) FROM evidence_refs WHERE subject_id = 'older')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(leftovers, 0);
+
+        let dated = get_daily_brief_value(&conn, Some("2026-06-21"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(get_daily_brief_value(&conn, None).unwrap().unwrap(), dated);
+        assert_eq!(dated["id"], id);
+        assert_eq!(dated["date"], "2026-06-21");
+        assert_eq!(dated["content"], "Second");
+        assert_eq!(dated["model"], "agent-v1");
     }
 }
