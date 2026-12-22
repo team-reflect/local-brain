@@ -4,6 +4,7 @@ import {
   createCalendarArchiveSyncController,
   type CalendarArchiveSyncController,
 } from '../lib/calendar-archive-sync-controller'
+import { isCalendarConnected } from '../lib/calendar-access'
 import { useCalendarAuthorization, useCalendarSettings } from '../lib/queries'
 
 /**
@@ -18,9 +19,8 @@ export function CalendarArchiveSync(): null {
   const controllerRef = useRef<CalendarArchiveSyncController | null>(null)
 
   const shouldArchive =
-    calendarAuth.data === 'fullAccess' &&
-    calendarSettings.data?.enabled === true &&
-    calendarSettings.data.archivePastEvents !== false
+    isCalendarConnected(calendarAuth.data, calendarSettings.data) &&
+    calendarSettings.data?.archivePastEvents !== false
 
   useEffect(() => {
     const controller = createCalendarArchiveSyncController(queryClient)

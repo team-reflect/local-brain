@@ -6,6 +6,7 @@ import {
   type OnboardingLookback,
   type OnboardingSourceId,
 } from '@local-brain/core'
+import { isCalendarAccessBlocked, isCalendarConnected } from '../../lib/calendar-access'
 import { pickBrainDirectory } from '../../lib/native-dialog'
 import { agentNames, scheduleLabel } from '../../lib/setup-draft'
 import {
@@ -37,9 +38,9 @@ export function StepSources(): ReactNode {
   const settings = useCalendarSettings()
   const connect = useConnectCalendar()
   const openSettings = useOpenCalendarSystemSettings()
-  const connected = auth.data === 'fullAccess' && settings.data?.enabled
-  const calendars = useCalendars(Boolean(connected))
-  const blocked = auth.data && ['denied', 'restricted', 'writeOnly'].includes(auth.data)
+  const connected = isCalendarConnected(auth.data, settings.data)
+  const calendars = useCalendars(connected)
+  const blocked = isCalendarAccessBlocked(auth.data)
   const calendarError = connect.error ?? openSettings.error ?? auth.error ?? settings.error
   const [pickerError, setPickerError] = useState(false)
   const { sources, lookback, cadence } = draft

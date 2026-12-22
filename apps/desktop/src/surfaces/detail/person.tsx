@@ -16,10 +16,7 @@ import {
 } from '../../components/detail'
 import { CopyChip, DetailFields, InitialsAvatar } from '../../components/detail-fields'
 import { DetailPage } from '../../components/detail-page'
-import {
-  useInspector,
-  type InspectorTargetKind,
-} from '../../components/inspector-sheet'
+import { isInspectorTargetKind, useInspector } from '../../components/inspector-sheet'
 import { LinkedRecords } from '../../components/linked-records'
 import { MemoryList } from '../../components/memory-list'
 import { formatLastSeen } from '../../lib/date-format'
@@ -36,19 +33,6 @@ import {
 } from '../../lib/queries'
 import { compactText, filterPastLinkedInteractions } from '../../lib/record-format'
 import { useOpenLinkedRecord } from './use-open-linked-record'
-
-const EVIDENCE_INSPECTOR_KINDS = new Set<InspectorTargetKind>([
-  'interaction',
-  'document',
-  'person',
-  'organization',
-  'project',
-  'task',
-])
-
-function isInspectorRecordKind(value: string): value is InspectorTargetKind {
-  return EVIDENCE_INSPECTOR_KINDS.has(value as InspectorTargetKind)
-}
 
 function fullLocation({
   location,
@@ -229,7 +213,7 @@ export function PersonDetail({
               isSelf={Boolean(p.isSelf)}
               onOpenPerson={(personId) => openInspector({ kind: 'person', id: personId })}
               onOpenEvidence={(recordType, recordId) => {
-                if (isInspectorRecordKind(recordType)) {
+                if (isInspectorTargetKind(recordType)) {
                   openInspector({ kind: recordType, id: recordId })
                 }
               }}

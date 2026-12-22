@@ -3,7 +3,7 @@ import { ArrowRight, Clock } from 'lucide-react'
 import type { Task, TaskAssignee } from '@local-brain/core'
 import { TaskDate, TaskProjectLabel } from '../../components/tasks'
 import { formatRelativeTimestamp } from '../../lib/date-format'
-import { taskProjectName } from '../project-names'
+import { taskProjectName } from '../../lib/project-names'
 import { TaskAssigneeAvatar } from './task-assignee-avatar'
 
 export interface WaitingOnCardProps {

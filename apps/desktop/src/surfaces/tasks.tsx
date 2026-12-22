@@ -46,7 +46,7 @@ import {
   groupActiveTasks,
   isTerminalTaskStatus,
 } from '../lib/task-utils'
-import { useProjectNamesById } from './project-names'
+import { useProjectNamesById } from '../lib/project-names'
 
 const GROUP_TITLE: Record<Exclude<TaskView, 'active'>, string> = {
   waiting: 'Waiting on others',

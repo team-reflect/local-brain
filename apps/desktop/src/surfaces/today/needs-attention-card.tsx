@@ -8,7 +8,7 @@ import { TaskCompletionControl } from '../../components/task-completion-control'
 import { TaskDate, TaskProjectLabel } from '../../components/tasks'
 import { isTerminalTaskStatus } from '../../lib/task-utils'
 import { cn } from '../../lib/utils'
-import { taskProjectName } from '../project-names'
+import { taskProjectName } from '../../lib/project-names'
 import { TaskAssigneeAvatar } from './task-assignee-avatar'
 
 export interface NeedsAttentionCardProps {

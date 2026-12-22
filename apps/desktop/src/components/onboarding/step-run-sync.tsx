@@ -11,6 +11,7 @@ import {
   CalendarCheck,
 } from 'lucide-react'
 import { buildSyncPrompt, ONBOARDING_SOURCES, validSchedule } from '@local-brain/core'
+import { isCalendarConnected } from '../../lib/calendar-access'
 import { copyToClipboard } from '../../lib/onboarding'
 import { agentNames, scheduleLabel } from '../../lib/setup-draft'
 import {
@@ -68,7 +69,7 @@ export function StepRunSync({ root }: { root: string }): ReactNode {
     selfName: self.data?.fullName,
     selfEmails: selfEmailAddresses(self.data, emails.data),
     semanticEnabled: embeddings.data?.enabled === true,
-    calendarEnabled: calendar.data?.enabled === true && auth.data === 'fullAccess',
+    calendarEnabled: isCalendarConnected(auth.data, calendar.data),
   })
   const loading =
     calendar.isPending ||

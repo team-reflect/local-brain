@@ -6,6 +6,7 @@ import {
   localDateString,
   type CalendarAuthorizationStatus,
 } from '@local-brain/core'
+import { isCalendarAccessBlocked, isCalendarConnected } from '../lib/calendar-access'
 import { getProjectColor } from '../lib/project-colors'
 import {
   CALENDAR_AUTH_KEY,
@@ -45,10 +46,6 @@ import {
 } from './upcoming-schedule-view'
 
 // lib/task-utils.test.ts still imports this from here.
-function isAccessBlocked(status: CalendarAuthorizationStatus | undefined): boolean {
-  return status === 'denied' || status === 'restricted' || status === 'writeOnly'
-}
-
 /**
  * Compact executive schedule strip for Today. Uses live macOS EventKit
  * calendars (auto-refreshing via `calendar:changed`) and falls back cleanly
@@ -64,7 +61,7 @@ export function UpcomingSchedule({ connectedOnly = false }: { connectedOnly?: bo
   const status = authQuery.data
   const openCalendarSettings = (): void => navigate({ kind: 'settings', section: 'calendar' })
 
-  if (connectedOnly && (status !== 'fullAccess' || !settingsQuery.data?.enabled)) return null
+  if (connectedOnly && !isCalendarConnected(status, settingsQuery.data)) return null
   if (status === 'unsupported') {
     return (
       <LegacyUpcomingSchedule
@@ -158,8 +155,8 @@ function LiveUpcomingSchedule(props: {
   const openSystemSettings = useOpenCalendarSystemSettings()
   const { today, nowMs } = props
 
-  const blocked = isAccessBlocked(props.status)
-  const isConnected = props.status === 'fullAccess' && props.enabled
+  const blocked = isCalendarAccessBlocked(props.status)
+  const isConnected = isCalendarConnected(props.status, props)
   const needsDefaultCalendars = isConnected && props.selectedCalendarIds === null
   const calendarsQuery = useCalendars(needsDefaultCalendars)
   useCalendarChangeSubscription(isConnected)

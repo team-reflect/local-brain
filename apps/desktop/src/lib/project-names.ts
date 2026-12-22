@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import type { Task } from '@local-brain/core'
-import { useProjects } from '../lib/queries'
+import { useProjects } from './queries'
 
 /** Names of the unarchived projects, keyed by project id. */
 export function useProjectNamesById(): ReadonlyMap<string, string> {

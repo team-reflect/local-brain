@@ -1,18 +1,13 @@
 import { useState, type ReactNode } from 'react'
 import { ArrowUpRight, ChevronUp } from 'lucide-react'
-import {
-  APPLE_CALENDAR_SOURCE_SLUG,
-  type BrainHealth,
-  type BrainHealthSource,
-} from '@local-brain/core'
+import type { BrainHealth, BrainHealthSource } from '@local-brain/core'
 import {
   clampPct,
   classifyHealthAttention,
-  classifySourceLane,
   classifySourceStatus,
   formatIndexCoverage,
   formatSyncFreshness,
-  sortSourcesForDisplay,
+  partitionSourceLanes,
   type SourceStatus,
 } from '../lib/brain-health'
 import { useBrainHealth, useEmbeddingsStatus } from '../lib/queries'
@@ -43,16 +38,9 @@ export function SyncHealthPill(): ReactNode {
     attention.needsAttention = attention.syncStale || attention.staleTasksHigh
   }
   const pillLabel = formatPillLabel(health, attention)
-  const sortedSources = sortSourcesForDisplay(health.sources)
-  const showLiveCalendar = health.liveCalendarEnabled === true
-  const visibleSources = showLiveCalendar
-    ? sortedSources.filter(
-        (source) => source.slug.trim().toLowerCase() !== APPLE_CALENDAR_SOURCE_SLUG,
-      )
-    : sortedSources
-  const staleSources = visibleSources.filter((source) => classifySourceLane(source) === 'stale')
-  const nonStaleSources = visibleSources.filter((source) => classifySourceLane(source) !== 'stale')
-  const hasAnySources = showLiveCalendar || visibleSources.length > 0
+  const lanes = partitionSourceLanes(health)
+  const { showLiveCalendar } = lanes
+  const hasAnySources = showLiveCalendar || lanes.visible.length > 0
   const coveragePct = clampPct(health.embeddings.coveragePct)
 
   function openSyncSetup(): void {
@@ -136,7 +124,7 @@ export function SyncHealthPill(): ReactNode {
             <p className="mb-1.5 text-[11px] font-medium text-muted-foreground">Sources</p>
             {hasAnySources ? (
               <ul className="flex flex-col gap-1.5">
-                {staleSources.map((source) => renderSourceRow(source))}
+                {lanes.stale.map((source) => renderSourceRow(source))}
                 {showLiveCalendar ? (
                   <li
                     key="__live_apple_calendar__"
@@ -154,7 +142,7 @@ export function SyncHealthPill(): ReactNode {
                     </span>
                   </li>
                 ) : null}
-                {nonStaleSources.map((source) => renderSourceRow(source))}
+                {lanes.nonStale.map((source) => renderSourceRow(source))}
               </ul>
             ) : (
               <p className="text-xs text-muted-foreground">No sources synced yet.</p>
@@ -193,7 +181,7 @@ export function SyncHealthPill(): ReactNode {
           </div>
 
           <div className="flex flex-col gap-0.5 border-t border-border/60 p-1.5">
-            {!sortedSources.some((source) => source.count > 0) ? (
+            {!health.sources.some((source) => source.count > 0) ? (
               <button
                 type="button"
                 onClick={openSyncSetup}
