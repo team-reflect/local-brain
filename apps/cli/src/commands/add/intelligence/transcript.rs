@@ -39,26 +39,27 @@ pub fn add_transcript(
     json_output: bool,
     args: AddTranscriptArgs,
 ) -> Result<(), CliError> {
-    require_record(conn, "interaction", args.interaction_id)?;
     let body = normalize_text(&args.body);
     if body.is_empty() {
         return Err(CliError::Runtime("a transcript needs body text".into()));
     }
     let segments_json = normalize_json(args.segments_json, "--segments-json")?;
     let metadata_json = normalize_json(args.metadata_json, "--metadata-json")?;
-    let source_id = source_id(conn, args.source_slug)?;
+    let tx = conn.transaction()?;
+    require_record(&tx, "interaction", args.interaction_id)?;
+    let source_id = source_id(&tx, args.source_slug)?;
     let identity_kind = external_kind(args.external_kind);
     let hash = content_hash(&body);
 
     let existing_by_identity = find_external_identity(
-        conn,
+        &tx,
         "interaction_transcript",
         source_id.as_deref(),
         &identity_kind,
         args.external_id,
     )?;
     if let Some(existing_id) = existing_by_identity.as_deref() {
-        let linked_interaction_id = conn.query_row(
+        let linked_interaction_id = tx.query_row(
             "SELECT interaction_id FROM interaction_transcripts WHERE id = ?1",
             params![existing_id],
             |row| row.get::<_, String>(0),
@@ -70,7 +71,7 @@ pub fn add_transcript(
             )));
         }
     }
-    let existing_by_interaction = conn
+    let existing_by_interaction = tx
         .query_row(
             "SELECT id FROM interaction_transcripts WHERE interaction_id = ?1 LIMIT 1",
             params![args.interaction_id],
@@ -79,7 +80,18 @@ pub fn add_transcript(
         .optional()?;
     let existing = existing_by_identity.or(existing_by_interaction);
 
-    let tx = conn.transaction()?;
+    // (source_id, source_external_id) is unique, so a transcript left on an
+    // archived interaction must give up the key. Its text stays where it was.
+    tx.execute(
+        "UPDATE interaction_transcripts
+         SET source_external_id = NULL,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE source_id = ?1
+           AND source_external_id = ?2
+           AND interaction_id IN (SELECT id FROM interactions WHERE archived_at IS NOT NULL)",
+        params![source_id.as_deref(), normalize_optional(args.external_id)],
+    )?;
+
     let id = match existing {
         Some(id) => {
             tx.execute(

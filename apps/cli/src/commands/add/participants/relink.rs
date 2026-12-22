@@ -27,6 +27,21 @@ pub(crate) struct RelinkResult {
     pub merged_rows: usize,
 }
 
+/// The digits of a phone handle. A handle with letters is a username:
+/// reducing "alice1" to "1" would merge unrelated people.
+fn phone_handle(raw: &str) -> Option<String> {
+    if raw.contains('@') || raw.chars().any(char::is_alphabetic) {
+        return None;
+    }
+    normalize_phone(Some(raw))
+}
+
+/// The lookup form of a raw participant handle: digits for a phone, otherwise the
+/// trimmed, lowercased email or username.
+pub(crate) fn normalize_participant_handle(raw: &str) -> String {
+    phone_handle(raw).unwrap_or_else(|| raw.trim().to_lowercase())
+}
+
 fn is_opaque_messaging_handle(normalized: &str) -> bool {
     if normalized.chars().any(char::is_whitespace) {
         return false;
@@ -53,8 +68,12 @@ pub(super) fn normalized_repair_handle(
             "{flag} must be a valid email address or messaging handle"
         )));
     }
-    let normalized = normalize_phone(Some(&display))
-        .ok_or_else(|| CliError::Runtime(format!("{flag} must be an email or phone")))?;
+    let normalized = normalize_participant_handle(&display);
+    if normalized.chars().any(char::is_whitespace) {
+        return Err(CliError::Runtime(format!(
+            "{flag} must be an email, phone, or username"
+        )));
+    }
     Ok((display, normalized))
 }
 
@@ -72,7 +91,8 @@ pub(crate) fn recompute_relationship_intelligence(
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = ?1
            AND is_self = 0
-           AND archived_at IS NULL",
+           AND archived_at IS NULL
+           AND last_interaction_at IS NOT ?2",
         params![person_id, last_interaction_at.as_deref()],
     )?;
     Ok(last_interaction_at)
@@ -87,15 +107,16 @@ pub(crate) fn relink_participants_for_handle(
     display_handle: Option<&str>,
     display_name: Option<&str>,
 ) -> Result<RelinkResult, CliError> {
-    let is_phone_handle = !normalized_handle.contains('@')
-        && normalize_phone(Some(normalized_handle)).as_deref() == Some(normalized_handle);
+    let is_phone_handle = phone_handle(normalized_handle).as_deref() == Some(normalized_handle);
+    let is_username = !is_phone_handle && !normalized_handle.contains('@');
     let rows = {
         let mut stmt = conn.prepare(
-            "SELECT id, interaction_id, person_id, normalized_handle
+            "SELECT id, interaction_id, person_id, normalized_handle, handle
              FROM interaction_participants
              WHERE normalized_handle IS NOT NULL
                AND (
                  normalized_handle = ?1
+                 OR (?4 = 1 AND lower(trim(handle)) = ?1)
                  OR ?3 = 1
                )
                AND (
@@ -108,7 +129,8 @@ pub(crate) fn relink_participants_for_handle(
             params![
                 normalized_handle,
                 from_person_id,
-                i64::from(is_phone_handle)
+                i64::from(is_phone_handle),
+                i64::from(is_username)
             ],
             |row| {
                 Ok((
@@ -116,18 +138,26 @@ pub(crate) fn relink_participants_for_handle(
                     row.get::<_, String>(1)?,
                     row.get::<_, Option<String>>(2)?,
                     row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
                 ))
             },
         )?;
         let mut matched = Vec::new();
         for row in rows {
-            let (id, interaction_id, row_person_id, row_handle) = row?;
-            let exact_match = row_handle.as_deref() == Some(normalized_handle);
+            let (id, interaction_id, row_person_id, row_handle, raw_handle) = row?;
+            // The raw handle finds usernames stored before they kept their
+            // letters and case.
+            let exact_match = row_handle.as_deref() == Some(normalized_handle)
+                || (is_username
+                    && raw_handle.is_some_and(|raw| {
+                        normalize_participant_handle(&raw) == normalized_handle
+                    }));
             let legacy_phone_match = is_phone_handle
                 && !row_handle
                     .as_deref()
                     .is_some_and(|handle| handle.contains('@'))
-                && normalize_phone(row_handle.as_deref()).as_deref() == Some(normalized_handle);
+                && row_handle.as_deref().and_then(phone_handle).as_deref()
+                    == Some(normalized_handle);
             if exact_match || legacy_phone_match {
                 matched.push((id, interaction_id, row_person_id));
             }
@@ -177,6 +207,14 @@ pub(crate) fn relink_participants_for_handle(
         let keep = ids
             .next()
             .expect("participant grouping only contains non-empty id lists");
+        // Delete first: a sibling may already hold the canonical handle, which is
+        // unique per interaction and role.
+        for (id, _) in ids {
+            merged_rows += conn.execute(
+                "DELETE FROM interaction_participants WHERE id = ?1",
+                params![id],
+            )?;
+        }
         updated_rows += conn.execute(
             "UPDATE interaction_participants
              SET person_id = ?2,
@@ -196,12 +234,6 @@ pub(crate) fn relink_participants_for_handle(
                 normalized_handle
             ],
         )?;
-        for (id, _) in ids {
-            merged_rows += conn.execute(
-                "DELETE FROM interaction_participants WHERE id = ?1",
-                params![id],
-            )?;
-        }
     }
     recompute_relationship_intelligence(conn, person_id)?;
     if let Some(from_person_id) = from_person_id {

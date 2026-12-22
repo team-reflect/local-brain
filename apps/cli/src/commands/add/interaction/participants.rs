@@ -3,10 +3,11 @@
 
 use rusqlite::{params, Connection, OptionalExtension};
 
+use crate::commands::add::participants::normalize_participant_handle;
 use crate::commands::add::person::{
     find_person_by_normalized_email, find_person_by_normalized_phone, find_self_person_id,
 };
-use crate::commands::add::text::{normalize_optional, normalize_phone};
+use crate::commands::add::text::normalize_optional;
 use crate::error::CliError;
 use crate::id::new_id;
 
@@ -47,15 +48,7 @@ pub(super) fn parse_raw_participant(raw: &str) -> Result<Option<RawParticipant>,
             (Some(payload.clone()), None)
         };
 
-    let normalized_handle = handle.as_deref().map(|handle| {
-        if handle.contains('@') {
-            handle.to_lowercase()
-        } else if let Some(phone) = normalize_phone(Some(handle)) {
-            phone
-        } else {
-            handle.to_string()
-        }
-    });
+    let normalized_handle = handle.as_deref().map(normalize_participant_handle);
     if display_name.is_none() && normalized_handle.is_none() {
         return Err(CliError::Runtime(format!(
             "--participant '{raw}' is missing a name or handle"
@@ -126,6 +119,72 @@ pub(super) fn insert_self_participants(
     Ok(inserted)
 }
 
+struct MergedHandleRow {
+    /// Whether the person's row may take the incoming handle.
+    handle_is_free: bool,
+    display_name: Option<String>,
+}
+
+/// One (handle, role) pair is unique per interaction. When the person already has
+/// a row without a handle and an unresolved row holds the incoming one, both
+/// describe the same attendee: fold the unresolved row away so the person's row
+/// can take the handle. A row linked to somebody else keeps it.
+fn merge_unresolved_handle_row(
+    conn: &Connection,
+    interaction_id: &str,
+    participant: &RawParticipant,
+    person_id: &str,
+) -> Result<MergedHandleRow, CliError> {
+    let row = conn
+        .query_row(
+            "SELECT other.id, other.person_id IS NOT NULL, other.display_name
+             FROM interaction_participants own
+             JOIN interaction_participants other
+               ON other.interaction_id = own.interaction_id
+              AND other.id <> own.id
+              AND other.normalized_handle = ?3
+              AND COALESCE(other.role, '') = CASE
+                    WHEN trim(COALESCE(own.role, '')) = '' THEN ?4 ELSE own.role END
+             WHERE own.interaction_id = ?1
+               AND own.person_id = ?2
+               AND trim(COALESCE(own.normalized_handle, '')) = ''",
+            params![
+                interaction_id,
+                person_id,
+                participant.normalized_handle,
+                participant.role
+            ],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((id, linked_elsewhere, display_name)) = row else {
+        return Ok(MergedHandleRow {
+            handle_is_free: true,
+            display_name: None,
+        });
+    };
+    if linked_elsewhere {
+        return Ok(MergedHandleRow {
+            handle_is_free: false,
+            display_name: None,
+        });
+    }
+    conn.execute(
+        "DELETE FROM interaction_participants WHERE id = ?1",
+        params![id],
+    )?;
+    Ok(MergedHandleRow {
+        handle_is_free: true,
+        display_name,
+    })
+}
+
 fn insert_participant(
     conn: &Connection,
     interaction_id: &str,
@@ -140,7 +199,21 @@ fn insert_participant(
         return Ok(0);
     }
 
+    if let Some(handle) = participant.normalized_handle.as_deref() {
+        // Rows written before usernames kept their letters hold only the digits
+        // ("alice1" as "1"). Restore the key so this re-import finds its own row.
+        conn.execute(
+            "UPDATE OR IGNORE interaction_participants
+             SET normalized_handle = ?2
+             WHERE interaction_id = ?1
+               AND normalized_handle <> ?2
+               AND lower(trim(handle)) = ?2",
+            params![interaction_id, handle],
+        )?;
+    }
+
     if let Some(person_id) = person_id {
+        let merged = merge_unresolved_handle_row(conn, interaction_id, participant, person_id)?;
         let changed = conn.execute(
             "UPDATE interaction_participants
              SET role = CASE
@@ -163,9 +236,12 @@ fn insert_participant(
                 interaction_id,
                 person_id,
                 participant.role,
-                participant.handle,
-                participant.normalized_handle,
-                participant.display_name,
+                participant.handle.as_ref().filter(|_| merged.handle_is_free),
+                participant
+                    .normalized_handle
+                    .as_ref()
+                    .filter(|_| merged.handle_is_free),
+                participant.display_name.as_ref().or(merged.display_name.as_ref()),
                 source_id,
             ],
         )?;

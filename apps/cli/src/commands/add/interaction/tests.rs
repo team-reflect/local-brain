@@ -288,3 +288,168 @@ fn phone_participant_auto_resolves_to_matching_person_at_ingest() {
         .unwrap();
     assert_eq!(resolved.as_deref(), Some(person_id.as_str()));
 }
+
+#[test]
+fn parse_participant_keeps_usernames_apart_from_phones() {
+    let handle = |raw: &str| {
+        parse_raw_participant(raw)
+            .unwrap()
+            .unwrap()
+            .normalized_handle
+            .unwrap()
+    };
+    assert_eq!(handle("from:Alice <Alice1>"), "alice1");
+    assert_eq!(handle("from:Bob <bob1>"), "bob1");
+    assert_eq!(handle("from:Slack <U02AB>"), "u02ab");
+    assert_eq!(handle("from:Ada <+1 (512) 555-0199>"), "15125550199");
+}
+
+fn event_args<'a>(occurred_at: Option<&'a str>, refresh: bool) -> AddInteractionArgs<'a> {
+    AddInteractionArgs {
+        title: None,
+        occurred_at,
+        ended_at: occurred_at,
+        location: occurred_at,
+        refresh,
+        ..interaction_args("Quarterly review", Some("event-1"), false)
+    }
+}
+
+fn schedule(conn: &Connection) -> (Option<String>, Option<String>, Option<String>) {
+    conn.query_row(
+        "SELECT occurred_at, ended_at, location FROM interactions",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )
+    .unwrap()
+}
+
+#[test]
+fn refresh_moves_a_rescheduled_event_and_fills_a_blank_title() {
+    let mut conn = brain_schema::open_in_memory().unwrap();
+    let all = |value: &str| {
+        let value = Some(value.to_string());
+        (value.clone(), value.clone(), value)
+    };
+    let (first, second) = ("2026-01-10T10:00:00Z", "2026-02-11T14:00:00Z");
+    add_interaction(&mut conn, true, event_args(Some(first), false)).unwrap();
+
+    add_interaction(&mut conn, true, event_args(Some(second), false)).unwrap();
+    assert_eq!(schedule(&conn), all(first), "a plain re-import only fills");
+
+    add_interaction(&mut conn, true, event_args(Some(second), true)).unwrap();
+    assert_eq!(schedule(&conn), all(second));
+
+    let titled = AddInteractionArgs {
+        title: Some("Real title"),
+        ..event_args(None, true)
+    };
+    add_interaction(&mut conn, true, titled).unwrap();
+    assert_eq!(schedule(&conn), all(second), "omitted fields are kept");
+    let title: Option<String> = conn
+        .query_row("SELECT title FROM interactions", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(title.as_deref(), Some("Real title"));
+
+    let third = "2026-03-12T09:00:00Z";
+    let start_only = AddInteractionArgs {
+        ended_at: None,
+        location: None,
+        ..event_args(Some(third), true)
+    };
+    add_interaction(&mut conn, true, start_only).unwrap();
+    let (occurred_at, ended_at, _) = schedule(&conn);
+    assert_eq!(occurred_at.as_deref(), Some(third));
+    assert_eq!(ended_at, None, "the old end precedes the new start");
+}
+
+fn participant_rows(conn: &Connection) -> Vec<(Option<String>, Option<String>, Option<String>)> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT person_id, normalized_handle, display_name
+             FROM interaction_participants ORDER BY normalized_handle",
+        )
+        .unwrap();
+    let rows = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap();
+    rows.collect::<rusqlite::Result<_>>().unwrap()
+}
+
+#[test]
+fn reimport_restores_a_username_stored_as_digits() {
+    let mut conn = brain_schema::open_in_memory().unwrap();
+    let import = |conn: &mut Connection| {
+        let args = AddInteractionArgs {
+            raw_participants: vec!["from:Alice <alice1>", "from:Bob <bob1>"],
+            ..interaction_args("hi", Some("chat-1"), false)
+        };
+        add_interaction(conn, true, args).unwrap();
+    };
+    import(&mut conn);
+    // The old format: Alice reduced to her digits, Bob dropped as the same handle.
+    conn.execute_batch(
+        "DELETE FROM interaction_participants WHERE handle = 'bob1';
+         UPDATE interaction_participants SET normalized_handle = '1';",
+    )
+    .unwrap();
+
+    import(&mut conn);
+    let handles: Vec<_> = participant_rows(&conn)
+        .into_iter()
+        .map(|(_, handle, _)| handle.unwrap())
+        .collect();
+    assert_eq!(handles, ["alice1", "bob1"]);
+}
+
+#[test]
+fn self_participant_absorbs_its_own_unresolved_row() {
+    let mut conn = brain_schema::open_in_memory().unwrap();
+    conn.execute_batch(
+        "UPDATE people SET is_self = 0;
+         INSERT INTO people (id, full_name, is_self) VALUES ('me', 'You', 1);",
+    )
+    .unwrap();
+    let first = AddInteractionArgs {
+        links: vec![crate::commands::parse_link("person:me").unwrap()],
+        raw_participants: vec!["attendee:You <me@x.com>"],
+        ..interaction_args("hi", Some("event-1"), false)
+    };
+    add_interaction(&mut conn, true, first).unwrap();
+    assert_eq!(participant_rows(&conn).len(), 2);
+
+    let second = AddInteractionArgs {
+        self_participants: vec!["attendee:<me@x.com>"],
+        ..interaction_args("hi", Some("event-1"), false)
+    };
+    add_interaction(&mut conn, true, second).unwrap();
+    let expected = [Some("me"), Some("me@x.com"), Some("You")].map(|v| v.map(str::to_string));
+    let [person, handle, name] = expected;
+    assert_eq!(participant_rows(&conn), [(person, handle, name)]);
+}
+
+#[test]
+fn import_updates_recency_for_linked_people() {
+    let mut conn = brain_schema::open_in_memory().unwrap();
+    conn.execute(
+        "INSERT INTO people (id, full_name) VALUES ('p1', 'Ada')",
+        [],
+    )
+    .unwrap();
+    let import = |conn: &mut Connection, occurred_at| {
+        let args = AddInteractionArgs {
+            links: vec![crate::commands::parse_link("person:p1").unwrap()],
+            ..event_args(Some(occurred_at), true)
+        };
+        add_interaction(conn, true, args).unwrap();
+        conn.query_row(
+            "SELECT last_interaction_at FROM people WHERE id = 'p1'",
+            [],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .unwrap()
+    };
+    for occurred_at in ["2026-01-10T10:00:00Z", "2026-02-11T14:00:00Z"] {
+        assert_eq!(import(&mut conn, occurred_at).as_deref(), Some(occurred_at));
+    }
+}

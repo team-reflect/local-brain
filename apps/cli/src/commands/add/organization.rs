@@ -212,11 +212,12 @@ pub fn add_organization(
 ) -> Result<(), CliError> {
     let name = normalize_title(Some(args.name))
         .ok_or_else(|| CliError::Runtime("an organization needs a name".into()))?;
-    let source_id = source_id(conn, args.source_slug)?;
+    let tx = conn.transaction()?;
+    let source_id = source_id(&tx, args.source_slug)?;
     let identity_kind = external_kind(args.external_kind);
 
     let existing_by_external = find_external_identity(
-        conn,
+        &tx,
         "organization",
         source_id.as_deref(),
         &identity_kind,
@@ -224,7 +225,7 @@ pub fn add_organization(
     )?;
     if !args.allow_duplicate {
         guard_external_organization_match(
-            conn,
+            &tx,
             existing_by_external.as_deref(),
             &name,
             args.domain,
@@ -232,12 +233,11 @@ pub fn add_organization(
     }
     let existing = match existing_by_external {
         Some(id) => Some(id),
-        None => find_duplicate_organization(conn, &name, args.domain)?,
+        None => find_duplicate_organization(&tx, &name, args.domain)?,
     };
 
     if let Some(existing) = existing.as_deref() {
         if !args.allow_duplicate {
-            let tx = conn.transaction()?;
             enrich_duplicate_organization(&tx, existing, &args)?;
             insert_external_identity(
                 &tx,
@@ -258,7 +258,6 @@ pub fn add_organization(
 
     let force_duplicate = existing.is_some();
     let id = new_id();
-    let tx = conn.transaction()?;
     tx.execute(
         "INSERT INTO organizations (
            id, name, kind, domain, headline, location, summary, website,

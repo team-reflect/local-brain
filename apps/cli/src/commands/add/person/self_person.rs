@@ -7,6 +7,7 @@ use serde_json::json;
 use super::handles::{
     insert_person_handles, normalize_email_handles, normalize_values, primary_email_for,
 };
+use super::refresh_profile_chunks;
 use crate::commands::add::text::normalize_optional;
 use crate::error::CliError;
 use crate::id::new_id;
@@ -101,6 +102,7 @@ pub fn set_self(conn: &mut Connection, json: bool, args: SetSelfArgs) -> Result<
         }
     };
     insert_person_handles(&tx, &id, &emails, &phones, None)?;
+    refresh_profile_chunks(&tx, &id)?;
     tx.commit()?;
     report_self(conn, json, &id, created)
 }

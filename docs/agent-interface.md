@@ -188,7 +188,8 @@ when the anchor, kind, and title match (exact identical repeats are returned as
 no-op duplicates even without `--upsert`). Pass `--strip-quoted-replies` on
 `brain import interaction` or `brain add interaction` to remove nested email
 reply chains before chunking. `brain repair participants relink` also accepts
-opaque messaging handles (`@lid`, `@s.whatsapp.net`, `@g.us`, `@broadcast`).
+opaque messaging handles (`@lid`, `@s.whatsapp.net`, `@g.us`, `@broadcast`) and
+usernames.
 
 `brain search` mirrors the desktop palette's local lexical search for quick
 lookup/navigation. Ordinary text searches record names/titles, document and
@@ -298,6 +299,16 @@ When a person/org external identity matches an active record but the incoming
 email, domain, or normalized name conflicts, the CLI returns JSON error kind
 `external_identity_conflict` with `existingRecordId` and `conflictingFields`.
 Treat that as an import bug or repair task, not as a reason to force enrichment.
+
+One `(source, kind, external id)` triple names one record. When an active record of
+another type already owns it, for example a meeting and its notes document both
+imported with kind `meeting`, the write fails with the same error kind and stores
+nothing. Give each record type its own `--external-kind`.
+
+Re-importing an interaction by its external identity fills blank fields only. With
+`--refresh` or `--replace-body`, a supplied `--occurred-at`, `--ended-at`, or
+`--location` also replaces the stored value, so a rescheduled event moves. Documents
+with an external identity of their own are never merged because their text matches.
 
 `record_provenance` is a separate trail of how a Local Brain record was created
 or enriched: imported source records, generated AI notes, extracted facts,
