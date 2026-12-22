@@ -3,14 +3,14 @@ import type { LinkedRecord } from '@local-brain/core'
 import { routeForRecord } from '../routing/route'
 import { useRouter } from '../routing/router'
 import { Building2, ChevronRight, FileText, Folder, MessagesSquare } from 'lucide-react'
-import { formatLastSeen } from '../lib/date-format'
+import { formatLastSeen, localCalendarDay } from '../lib/date-format'
 import { InitialsAvatar } from './detail-fields'
 import { Section } from './section'
 
 /** Trim ISO timestamps used as subtitles down to a calm date. */
 function hint(subtitle: string | null): string | null {
   if (!subtitle) return null
-  return /^\d{4}-\d{2}-\d{2}T/.test(subtitle) ? subtitle.slice(0, 10) : subtitle
+  return /^\d{4}-\d{2}-\d{2}T/.test(subtitle) ? localCalendarDay(subtitle) : subtitle
 }
 
 /**

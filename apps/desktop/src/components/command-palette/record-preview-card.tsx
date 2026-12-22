@@ -1,7 +1,7 @@
 import { useMemo, type ReactNode } from 'react'
 import { CheckSquare, CornerDownLeft, Paperclip } from 'lucide-react'
 import { sanitizeSnippet, type RecordPreview } from '@local-brain/core'
-import { formatShortDate } from '../../lib/date-format'
+import { formatShortDate, isoDatePrefix } from '../../lib/date-format'
 import { getProjectColor } from '../../lib/project-colors'
 import { useRecordPreview } from '../../lib/queries'
 import { formatByteSize } from '../../lib/record-format'
@@ -115,7 +115,7 @@ function PreviewBody({ preview }: { preview: RecordPreview }): ReactNode {
     const { record, links } = preview
     const project = links.projects[0]
     const projectColor = project ? getProjectColor(project.title) : null
-    const dueDate = formatShortDate(record.dueAt ?? record.scheduledFor) || null
+    const dueDate = formatShortDate(isoDatePrefix(record.dueAt ?? record.scheduledFor)) || null
     return (
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">

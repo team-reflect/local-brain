@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { localDateString } from '@local-brain/core'
 import { InspectorSheetProvider } from '../components/inspector-sheet'
+import { RouteContent } from '../components/route-content'
+import { useRouter } from '../routing/router'
 import { TasksSurface } from './tasks'
 import { addDaysToIsoDate } from '../lib/task-utils'
 import { rawTaskRow, type RawTaskRow } from '../test/task-completion-fixtures'
@@ -114,7 +116,45 @@ function installTriageBridge({
   return writes
 }
 
+function RoutedTasks() {
+  const { route, navigate } = useRouter()
+  return (
+    <>
+      <button onClick={() => navigate({ kind: 'tasks' })}>Sidebar tasks</button>
+      <button onClick={() => navigate({ kind: 'tasks', view: 'stale' })}>Stale pill</button>
+      <RouteContent route={route} />
+    </>
+  )
+}
+
+function selectedView(): string | undefined {
+  return within(screen.getByRole('group', { name: 'Task views' }))
+    .getAllByRole('button')
+    .find((button) => button.getAttribute('aria-pressed') === 'true')
+    ?.textContent ?? undefined
+}
+
 describe('TasksSurface triage & filters', () => {
+  it('keeps the selected view and the route in step', async () => {
+    window.history.replaceState(null, '', '/tasks')
+    installTriageBridge({ tasks: [] })
+    renderWithProviders(<RoutedTasks />)
+    await screen.findByText('No tasks yet')
+
+    fireEvent.click(screen.getByText('Stale pill'))
+    expect(selectedView()).toMatch(/^Stale/)
+    fireEvent.click(screen.getByRole('button', { name: /^Active/ }))
+    expect(selectedView()).toMatch(/^Active/)
+    expect(window.location.search).toBe('')
+    fireEvent.click(screen.getByText('Stale pill'))
+    expect(selectedView()).toMatch(/^Stale/)
+
+    fireEvent.click(screen.getByText('Sidebar tasks'))
+    expect(selectedView()).toMatch(/^Active/)
+    fireEvent.click(screen.getByRole('button', { name: /^Waiting/ }))
+    expect(window.location.search).toBe('?view=waiting')
+  })
+
   it('filters by Active, Waiting, Stale (>30d), Completed, and the project picker', async () => {
     installTriageBridge({
       projects: [projectRow('proj-house', 'House'), projectRow('proj-finance', 'Finance')],

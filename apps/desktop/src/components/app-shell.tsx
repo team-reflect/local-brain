@@ -131,6 +131,14 @@ function AppShellInner(): ReactNode {
   const [actions, setActions] = useState<HTMLDivElement | null>(null)
   const slots = useMemo(() => ({ heading, actions }), [heading, actions])
 
+  // The effects below run once per history entry. `replace` updates the entry on
+  // screen (a tab, a canonical URL) without going anywhere, so it must not move the
+  // user's scroll position or focus.
+  const navigationTypeRef = useRef(navigationType)
+  useLayoutEffect(() => {
+    navigationTypeRef.current = navigationType
+  }, [navigationType])
+
   // The shell owns this route scroll container. Fresh entries start at the top;
   // browser Back/Forward restores the position previously held by that entry.
   // Offsets are saved as the user scrolls: by the time a new entry commits, the
@@ -140,7 +148,8 @@ function AppShellInner(): ReactNode {
     if (!main) return
 
     const positions = scrollPositionsRef.current
-    const target = (navigationType === 'pop' ? positions.get(entryKey) : undefined) ?? { left: 0, top: 0 }
+    const restored = navigationTypeRef.current === 'pop' ? positions.get(entryKey) : undefined
+    const target = restored ?? { left: 0, top: 0 }
     let clamped: number | null = null
     let deadline: number | undefined
     const content = new MutationObserver(() => restore())
@@ -173,7 +182,7 @@ function AppShellInner(): ReactNode {
       stop()
       main.removeEventListener('scroll', save)
     }
-  }, [entryKey, navigationType])
+  }, [entryKey])
 
   // Focus follows navigation without scrolling again so keyboard and screen-
   // reader users land in the newly rendered route content.
@@ -183,7 +192,7 @@ function AppShellInner(): ReactNode {
     } else {
       routeFocusReadyRef.current = true
     }
-  }, [entryKey, navigationType])
+  }, [entryKey])
 
   return (
     <InspectorSheetProvider>

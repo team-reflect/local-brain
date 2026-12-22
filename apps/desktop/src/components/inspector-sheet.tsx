@@ -223,6 +223,12 @@ export function InspectorSheetProvider({
       >
         <DrawerContent
           aria-describedby={undefined}
+          onEscapeKeyDown={(event) => {
+            if (!isEditableControl(event.target)) return
+            // The first Escape leaves the field; the next one closes the sheet.
+            event.preventDefault()
+            event.target.blur()
+          }}
           className="h-full max-h-full rounded-none rounded-l-2xl text-card-foreground data-[vaul-drawer-direction=right]:w-[520px] data-[vaul-drawer-direction=right]:max-w-[92vw] data-[vaul-drawer-direction=right]:sm:max-w-[92vw]"
         >
           {target ? (
@@ -265,6 +271,15 @@ export function InspectorSheetProvider({
         </DrawerContent>
       </Drawer>
     </InspectorContext.Provider>
+  )
+}
+
+function isEditableControl(target: EventTarget | null): target is HTMLElement {
+  return (
+    target instanceof HTMLElement &&
+    target.matches(
+      'textarea, select, input:not([type="checkbox"], [type="radio"], [type="button"]), [contenteditable="true"]',
+    )
   )
 }
 

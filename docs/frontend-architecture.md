@@ -53,8 +53,9 @@ Keep this direction one-way: components/surfaces never reach past the query hook
 to the bridge, and the bridge never imports React.
 
 Task detail uses `use-task-draft.ts` for autosave. It owns the current draft,
-last saved values, and one pending write. Edits made during a save replace the
-next draft; debounce, blur, and unmount all flush through the same path. The
+last saved values, and one pending write. A write sends only the fields the user
+changed, and refreshed records merge into the untouched ones, so agent edits
+survive. Edits made during a save replace the next draft; debounce, blur, and unmount all flush through the same path. The
 record's captured database identity follows every save so switching brains
 rejects stale edits in Rust.
 

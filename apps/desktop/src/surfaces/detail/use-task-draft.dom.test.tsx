@@ -52,6 +52,14 @@ function setup(
   return { ...hook, writes }
 }
 
+/** The columns one captured task update sets, without its `updated_at` stamp. */
+function columnsSet(call: [unknown[], Record<string, unknown>] | undefined): Record<string, unknown> {
+  const [params, args] = call ?? [[], {}]
+  const columns = [...String(args['sql']).matchAll(/"(\w+)" = \?/g)].map((match) => String(match[1]))
+  const entries = columns.map((column, index) => [column, params[index]] as const)
+  return Object.fromEntries(entries.filter(([column]) => column !== 'updated_at' && column !== 'id'))
+}
+
 describe('task draft autosave', () => {
   it('coalesces edits made during a write and flushes the latest draft on unmount', async () => {
     const first = deferredWrite()
@@ -192,5 +200,116 @@ describe('task draft autosave', () => {
     expect(result.current.form.title).toBe('Local draft')
     await act(async () => result.current.flush())
     expect(writes.mock.calls[0]?.[0][0]).toBe('Local draft')
+  })
+
+  it('writes only the edited field, so a completion made elsewhere survives', async () => {
+    const { result, writes } = setup()
+    act(() => result.current.patchForm({ title: 'Renamed' }))
+    await act(async () => result.current.flush())
+    expect(writes).toHaveBeenCalledTimes(1)
+    expect(columnsSet(writes.mock.calls[0])).toEqual({ title: 'Renamed' })
+  })
+
+  it('merges a refreshed record into untouched fields while another field is dirty', async () => {
+    const { result, rerender, writes } = setup()
+    act(() => result.current.patchForm({ title: 'Local draft' }))
+    rerender({ ...task, title: 'Agent title', status: 'waiting', projectId: 'project-1' })
+
+    expect(result.current.form).toMatchObject({
+      title: 'Local draft',
+      status: 'waiting',
+      projectId: 'project-1',
+    })
+    await act(async () => result.current.flush())
+    expect(columnsSet(writes.mock.calls[0])).toEqual({ title: 'Local draft' })
+    expect(result.current.saveState).toBe('idle')
+  })
+
+  it('shows changes that arrive during a save without undoing the field being saved', async () => {
+    const first = deferredWrite()
+    const { result, rerender, writes } = setup(() =>
+      writes.mock.calls.length === 1 ? first.promise : Promise.resolve(1),
+    )
+    act(() => {
+      result.current.patchForm({ title: 'Saving title' })
+      void result.current.flush()
+    })
+    await waitFor(() => expect(writes).toHaveBeenCalledTimes(1))
+    // Read before the title write committed, so it still holds the old title.
+    rerender({ ...task, status: 'waiting' })
+    act(() => result.current.patchForm({ description: 'Typed while saving' }))
+    expect(result.current.form).toMatchObject({ title: 'Saving title', status: 'waiting' })
+
+    await act(async () => first.resolve(1))
+    await waitFor(() => expect(result.current.saveState).toBe('idle'))
+    expect(writes.mock.calls.map(columnsSet)).toEqual([
+      { title: 'Saving title' },
+      { description: 'Typed while saving' },
+    ])
+    expect(result.current.form).toMatchObject({ title: 'Saving title', status: 'waiting' })
+  })
+
+  it('keeps a failed save and its error visible when a refreshed record arrives', async () => {
+    const { result, rerender, writes } = setup(() =>
+      Promise.reject({ kind: 'database', message: 'Database is busy' }),
+    )
+    act(() => result.current.patchForm({ title: 'Keep this draft' }))
+    await act(async () => result.current.flush())
+    rerender({ ...task, status: 'waiting' })
+
+    expect(writes).toHaveBeenCalledTimes(1)
+    expect(result.current.form).toMatchObject({ title: 'Keep this draft', status: 'waiting' })
+    expect(result.current.error).toBe('Database is busy')
+    expect(result.current.saveState).toBe('error')
+  })
+
+  it('flushes only the edited field on unmount', async () => {
+    const { result, writes, unmount } = setup()
+    act(() => result.current.patchForm({ priority: '1' }))
+    unmount()
+    await waitFor(() => expect(writes).toHaveBeenCalledTimes(1))
+    expect(columnsSet(writes.mock.calls[0])).toEqual({ priority: 1 })
+  })
+
+  it('keeps stored times through unrelated edits and shows the local completion day', async () => {
+    const completed = new Date(2026, 11, 22, 23, 30)
+    const lateEvening = {
+      ...task,
+      status: 'done',
+      dueAt: '2026-12-22T17:30:00-08:00',
+      scheduledFor: '2026-12-22T09:00:00-08:00',
+      completedAt: completed.toISOString(),
+    }
+    const { result, rerender, writes } = setup()
+    rerender(lateEvening)
+    expect(result.current.form).toMatchObject({
+      dueAt: '2026-12-22',
+      scheduledFor: '2026-12-22',
+      completedAt: '2026-12-22',
+    })
+
+    act(() => result.current.patchForm({ title: 'Renamed' }))
+    await act(async () => result.current.flush())
+    act(() => result.current.patchForm({ dueAt: '2026-12-24' }))
+    await act(async () => result.current.flush())
+    expect(writes.mock.calls.map(columnsSet)).toEqual([{ title: 'Renamed' }, { due_at: '2026-12-24' }])
+  })
+
+  it('keeps an existing completion time when only the status becomes done', async () => {
+    const completedAt = new Date(2026, 11, 20, 23, 30).toISOString()
+    const { result, rerender, writes } = setup()
+    rerender({ ...task, completedAt })
+    act(() => result.current.patchForm({ status: 'done' }))
+    await act(async () => result.current.flush())
+    expect(columnsSet(writes.mock.calls[0])).toEqual({ status: 'done', completed_at: completedAt })
+  })
+
+  it('does not trim the text being typed when the saved record comes back', async () => {
+    const { result, rerender } = setup()
+    act(() => result.current.patchForm({ title: 'Send the ' }))
+    await act(async () => result.current.flush())
+    rerender({ ...task, title: 'Send the' })
+    expect(result.current.form.title).toBe('Send the ')
+    expect(result.current.saveState).toBe('idle')
   })
 })

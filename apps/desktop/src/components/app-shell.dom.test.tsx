@@ -330,6 +330,26 @@ describe('AppShell', () => {
     expect(main.scrollTop).toBe(240)
   })
 
+  it('keeps scroll and focus when a route is replaced in place', () => {
+    const view = renderShell()
+    const main = screen.getByRole('main')
+    const control = screen.getAllByRole('button')[0]!
+    fireEvent.scroll(main, { target: { scrollTop: 240 } })
+    control.focus()
+
+    // The same history entry, as when a tab updates its URL.
+    routerMocks.route = { kind: 'tasks', view: 'stale' }
+    routerMocks.navigationType = 'replace'
+    view.rerender(
+      <UpdateProvider autoCheck={false}>
+        <AppShell />
+      </UpdateProvider>,
+    )
+
+    expect(main.scrollTop).toBe(240)
+    expect(document.activeElement).toBe(control)
+  })
+
   describe('when the browser clamps the scroll offset to shorter content', () => {
     function renderScrolledShell() {
       const view = renderShell()

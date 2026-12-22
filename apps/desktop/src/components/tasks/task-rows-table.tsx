@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { CircleAlert, Clock } from 'lucide-react'
 import type { Task, TaskAssignee, TaskStatus } from '@local-brain/core'
 import { activateRowFromKeyboard } from '../../lib/keyboard-row'
-import { formatShortDate } from '../../lib/date-format'
+import { formatShortDate, localCalendarDay } from '../../lib/date-format'
 import { isTerminalTaskStatus } from '../../lib/task-utils'
 import { InitialsAvatar } from '../detail-fields'
 import { cn } from '../../lib/utils'
@@ -207,7 +207,7 @@ export function TaskRowsTable({
                 {dateColumnMode === 'updated' ? (
                   <span
                     className="lb-tabular text-xs text-muted-foreground"
-                    title={displayedUpdatedAt.slice(0, 10)}
+                    title={localCalendarDay(displayedUpdatedAt) ?? undefined}
                   >
                     {formatShortDate(displayedUpdatedAt)}
                   </span>

@@ -15,6 +15,7 @@ import {
   sortSourcesForDisplay,
   type SourceStatus,
 } from '../lib/brain-health'
+import { localCalendarDay } from '../lib/date-format'
 import { useBrainHealth, useEmbeddingsStatus } from '../lib/queries'
 import { cn } from '../lib/utils'
 import { useOnboardingModal } from '../providers/onboarding-modal'
@@ -273,5 +274,5 @@ function formatPillLabel(
 
 function formatSourceDate(source: BrainHealthSource): string {
   if (!source.latestAt) return 'Never'
-  return source.latestAt.slice(0, 10)
+  return localCalendarDay(source.latestAt) ?? source.latestAt.slice(0, 10)
 }

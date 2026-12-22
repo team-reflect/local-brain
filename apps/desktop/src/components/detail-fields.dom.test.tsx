@@ -86,6 +86,9 @@ describe('InitialsAvatar', () => {
     rerender(<InitialsAvatar name="Picardo" />)
     expect(container.textContent).toBe('P')
 
+    rerender(<InitialsAvatar name="🌟 Nova Labs" />)
+    expect(container.textContent).toBe('🌟L')
+
     rerender(<InitialsAvatar name="   " />)
     expect(container.textContent).toBe('?')
   })
