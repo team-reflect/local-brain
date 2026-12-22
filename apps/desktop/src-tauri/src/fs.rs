@@ -231,42 +231,23 @@ fn scan_with_limits(
                 continue;
             };
 
-            let canonical = if file_type.is_symlink() {
-                // `entry.file_type()` uses lstat, so symlinks must be handled
-                // explicitly to classify outside-root targets as `"traversal"`,
-                // broken/cyclic symlinks as `"unreadable"`, and valid in-root
-                // targets by their resolved type.
-                match path.canonicalize() {
-                    Ok(canonical) => {
-                        if !canonical.starts_with(&root_canonical) {
-                            skip(&path, "traversal", &mut skipped);
-                            continue;
-                        }
-                        canonical
-                    }
-                    Err(_) => {
-                        skip(&path, "unreadable", &mut skipped);
-                        continue;
-                    }
-                }
-            } else if file_type.is_dir() || file_type.is_file() {
-                match path.canonicalize() {
-                    Ok(canonical) => {
-                        if !canonical.starts_with(&root_canonical) {
-                            skip(&path, "traversal", &mut skipped);
-                            continue;
-                        }
-                        canonical
-                    }
-                    Err(_) => {
-                        skip(&path, "unreadable", &mut skipped);
-                        continue;
-                    }
-                }
-            } else {
+            if !(file_type.is_symlink() || file_type.is_dir() || file_type.is_file()) {
                 skip(&path, "unsupported", &mut skipped);
                 continue;
+            }
+
+            // `entry.file_type()` uses lstat, so resolve symlinks here to
+            // classify outside-root targets as `"traversal"`, broken/cyclic
+            // symlinks as `"unreadable"`, and valid in-root targets by their
+            // resolved type.
+            let Ok(canonical) = path.canonicalize() else {
+                skip(&path, "unreadable", &mut skipped);
+                continue;
             };
+            if !canonical.starts_with(&root_canonical) {
+                skip(&path, "traversal", &mut skipped);
+                continue;
+            }
 
             if canonical.is_dir() {
                 if depth >= max_depth {
