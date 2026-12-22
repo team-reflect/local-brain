@@ -9,18 +9,10 @@ import {
 import { metaText, sectionLabel } from '../../lib/ui'
 import { Badge } from '../badge'
 import { Button } from '../button'
+import { isInspectorTargetKind } from '../inspector-sheet'
 import { Section } from '../section'
 import { AddConnectionForm } from './add-connection-form'
 import { StrengthMeter } from './strength-meter'
-
-const NAVIGABLE_EVIDENCE_TYPES = new Set([
-  'interaction',
-  'document',
-  'person',
-  'organization',
-  'project',
-  'task',
-])
 
 export interface PersonConnectionsSectionProps {
   personId: string
@@ -179,7 +171,7 @@ function PersonConnections({
                   ) : null}
                   {rel.evidence ? (
                     <div className="mt-1 flex items-center gap-1.5">
-                      {onOpenEvidence && NAVIGABLE_EVIDENCE_TYPES.has(rel.evidence.recordType) ? (
+                      {onOpenEvidence && isInspectorTargetKind(rel.evidence.recordType) ? (
                         <button
                           type="button"
                           onClick={() =>

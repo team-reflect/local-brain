@@ -1,26 +1,17 @@
 import type { ReactNode } from 'react'
 import type { CurationSuggestion } from '@local-brain/core'
 import { useAcceptSuggestion, useDismissSuggestion, useOpenSuggestions } from '../lib/queries'
-import type { Route } from '../routing/route'
+import { routeForRecord } from '../routing/route'
 import { useRouter } from '../routing/router'
 import { Badge } from './badge'
 import { Button } from './button'
+import { isInspectorTargetKind } from './inspector-sheet'
 import { Section } from './section'
 
 const KIND_LABEL: Record<string, string> = {
   create_project: 'Project',
   create_organization: 'Organization',
 }
-
-/** Record kinds a cited evidence link can navigate to. */
-const NAVIGABLE: ReadonlySet<string> = new Set([
-  'person',
-  'organization',
-  'project',
-  'task',
-  'document',
-  'interaction',
-])
 
 export interface SuggestionsViewProps {
   suggestions: CurationSuggestion[]
@@ -67,7 +58,7 @@ export function SuggestionsView({
                       <button
                         key={`${link.recordType}:${link.recordId}`}
                         type="button"
-                        disabled={!NAVIGABLE.has(link.recordType)}
+                        disabled={!isInspectorTargetKind(link.recordType)}
                         onClick={() => onOpenRecord(link.recordType, link.recordId)}
                         className="rounded bg-secondary/60 px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground disabled:pointer-events-none"
                       >
@@ -120,7 +111,9 @@ export function SuggestionsList(): ReactNode {
       onAccept={(id) => accept.mutate(id)}
       onDismiss={(id) => dismiss.mutate(id)}
       onOpenRecord={(recordType, recordId) => {
-        if (NAVIGABLE.has(recordType)) navigate({ kind: recordType, id: recordId } as Route)
+        if (!isInspectorTargetKind(recordType)) return
+        const route = routeForRecord(recordType, recordId)
+        if (route) navigate(route)
       }}
       pending={accept.isPending || dismiss.isPending}
       errorMessage={error?.message ?? null}
