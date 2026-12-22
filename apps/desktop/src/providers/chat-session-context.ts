@@ -6,7 +6,7 @@ import type {
   ChatSessionState,
   ChatSurfaceRouterBridge,
   ChatSurfaceSyncActions,
-} from './chat-session-helpers'
+} from './chat-session-types'
 
 export const ChatDraftContext = createContext<string | null>(null)
 export const ChatAttachmentsContext = createContext<readonly ChatAttachment[] | null>(null)

@@ -1,4 +1,5 @@
 import type { ToolUIPart, UIMessage } from 'ai'
+import type { ChatMessage } from '@local-brain/core'
 
 /**
  * A generic "part" from a persisted UIMessage. We work with plain JSON records
@@ -248,6 +249,17 @@ export function parsePersistedUiMessage(raw: unknown): UIMessage | null {
     if (parsed) parts.push(parsed)
   }
   return { id, role, parts }
+}
+
+/** Convert a persisted SQLite chat message row into an AI SDK UIMessage. */
+export function toUiMessage(message: ChatMessage): UIMessage {
+  return (
+    parsePersistedUiMessage(message.uiMessageJson) ?? {
+      id: message.id,
+      role: message.role,
+      parts: [{ type: 'text', text: message.contentText, state: 'done' }],
+    }
+  )
 }
 
 /** True when a streaming assistant message already has visible text, reasoning, or tool content. */
