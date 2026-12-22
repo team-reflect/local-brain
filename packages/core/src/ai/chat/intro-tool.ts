@@ -1,7 +1,8 @@
 import { tool } from 'ai'
 import { z } from 'zod'
-import { assertActiveDatabaseIdentity, type DatabaseIdentity } from '../../db/identity'
+import type { DatabaseIdentity } from '../../db/identity'
 import { findIntroPaths } from '../../domains/relationships/intros'
+import { guardedRead } from './guarded-read'
 
 const DEFAULT_INTRO_PATHS_LIMIT = 8
 const MAX_INTRO_PATHS_LIMIT = 15
@@ -36,15 +37,15 @@ export function createFindIntroPathsTool(identity: DatabaseIdentity | undefined)
         .describe(`Max ranked intro paths to return (default ${DEFAULT_INTRO_PATHS_LIMIT}).`),
     }),
     execute: async ({ targetKind, targetId, maxHops, limit }) => {
-      if (identity) await assertActiveDatabaseIdentity(identity)
-      const result = await findIntroPaths(
-        { kind: targetKind, id: targetId },
-        {
-          ...(maxHops !== undefined ? { maxHops: maxHops as 1 | 2 | 3 } : {}),
-          limit: limit ?? DEFAULT_INTRO_PATHS_LIMIT,
-        },
+      const result = await guardedRead(identity, () =>
+        findIntroPaths(
+          { kind: targetKind, id: targetId },
+          {
+            ...(maxHops !== undefined ? { maxHops: maxHops as 1 | 2 | 3 } : {}),
+            limit: limit ?? DEFAULT_INTRO_PATHS_LIMIT,
+          },
+        ),
       )
-      if (identity) await assertActiveDatabaseIdentity(identity)
       return {
         selfId: result.selfId,
         target: {

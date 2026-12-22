@@ -1,9 +1,6 @@
 import { tool } from 'ai'
 import { z } from 'zod'
-import {
-  assertActiveDatabaseIdentity,
-  type DatabaseIdentity,
-} from '../../db/identity'
+import type { DatabaseIdentity } from '../../db/identity'
 import { listProjects } from '../../domains/projects/getters'
 import { searchRecordCandidates } from '../../retrieval/record-candidates'
 import type { RelatedRecordRef } from '../../retrieval/related-records'
@@ -16,6 +13,7 @@ import {
   MAX_CHAT_CALENDAR_LIMIT,
   readChatCalendarEvents,
 } from './calendar-reader'
+import { guardedRead } from './guarded-read'
 import { createFindIntroPathsTool } from './intro-tool'
 import {
   DEFAULT_RECORD_DETAIL_CHARS,
@@ -83,16 +81,6 @@ type RecordFilterInput = z.infer<z.ZodObject<typeof recordFilterFields>>
 
 function nonBlank(value: string | undefined): string | undefined {
   return trimToNull(value) ?? undefined
-}
-
-async function guardedRead<T>(
-  identity: DatabaseIdentity | undefined,
-  read: () => Promise<T>,
-): Promise<T> {
-  if (identity) await assertActiveDatabaseIdentity(identity)
-  const result = await read()
-  if (identity) await assertActiveDatabaseIdentity(identity)
-  return result
 }
 
 function buildRecordSearchOptions(

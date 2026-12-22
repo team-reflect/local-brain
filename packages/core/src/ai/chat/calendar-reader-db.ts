@@ -8,11 +8,14 @@ import { resolveDisplayLocation } from '../../domains/calendar/notes'
 import { toLikePattern } from '../../retrieval/match-query'
 import { clipText } from '../../text/clip-text'
 import { trimToNull } from '../../text/normalize'
-import type { ChatCalendarAttendee, ChatCalendarEvent } from './calendar-reader'
+import {
+  MAX_CHAT_CALENDAR_ATTENDEES,
+  MAX_CHAT_CALENDAR_LIMIT,
+  type ChatCalendarAttendee,
+  type ChatCalendarEvent,
+} from './calendar-types'
 
 const MAX_CHAT_CALENDAR_NOTES_CHARS = 320
-const MAX_CHAT_CALENDAR_ATTENDEES = 20
-const MAX_CHAT_CALENDAR_LIMIT = 50
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/
 
 interface DatabaseCalendarRow {
