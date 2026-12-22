@@ -12,14 +12,6 @@ import {
 import { imageFilesFrom, type ChatAttachment } from '../../lib/ai/chat-attachments'
 import type { ChatModelOption } from '../../lib/ai/chat-model-options'
 
-// The chat session provider still imports the model options from here.
-export {
-  buildChatModelOptions,
-  defaultModelValue,
-  modelSelectionForValue,
-  type ChatModelOption,
-} from '../../lib/ai/chat-model-options'
-
 export const CHAT_COMPOSER_PLACEHOLDER = 'Ask about a person, project, or meeting…'
 
 export interface ChatComposerProps {

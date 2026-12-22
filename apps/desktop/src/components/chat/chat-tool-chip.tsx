@@ -20,12 +20,6 @@ import type { ChatSource } from './chat-sources'
 import { ChatToolSources } from './chat-tool-sources'
 import { ChatWriteToolChip, isWriteToolName } from './chat-write-tool-chip'
 
-// The chat session provider still imports these from here.
-export {
-  messageHasAwaitingToolApproval,
-  type ToolApprovalResponse,
-} from '../../lib/ai/ui-message-utils'
-
 /** A small inline spinner — 12 px, no dependency. */
 function Spinner(): ReactNode {
   return (

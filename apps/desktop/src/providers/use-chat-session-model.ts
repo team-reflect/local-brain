@@ -5,7 +5,7 @@ import {
   defaultModelValue,
   modelSelectionForValue,
   type ChatModelOption,
-} from '../components/chat/chat-composer'
+} from '../lib/ai/chat-model-options'
 import type { LanguageModelSelection } from '../lib/ai/provider'
 import {
   useChatSettings,

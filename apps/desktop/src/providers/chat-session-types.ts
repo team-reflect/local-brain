@@ -1,6 +1,6 @@
 import type { UIMessage } from 'ai'
 import type { ChatConversation, CliAiDetection } from '@local-brain/core'
-import type { ChatModelOption } from '../components/chat/chat-composer'
+import type { ChatModelOption } from '../lib/ai/chat-model-options'
 import type { LanguageModelSelection } from '../lib/ai/provider'
 import type { ToolApprovalResponse } from '../lib/ai/ui-message-utils'
 import type { Route } from '../routing/route'
