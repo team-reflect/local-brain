@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import type { UIMessage } from 'ai'
 import type { ChatConversation } from '@local-brain/core'
-import { ASK_QUERY_EVENT } from '../components/command-palette'
+import { ASK_QUERY_EVENT } from '../lib/ask-handoff'
 import type { ChatAttachment } from '../lib/ai/chat-attachments'
 import { uiMessageText } from '../lib/ai/ui-message-utils'
 import type {

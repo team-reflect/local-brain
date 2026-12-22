@@ -1,4 +1,4 @@
-import { ASK_QUERY_STORAGE_KEY } from '../components/command-palette'
+import { ASK_QUERY_STORAGE_KEY } from '../lib/ask-handoff'
 
 /** Read a pending Ask handoff query from `?q=` or sessionStorage. */
 export function readPendingAskQuery(): string | null {
