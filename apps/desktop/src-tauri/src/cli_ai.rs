@@ -1847,6 +1847,35 @@ mod tests {
     }
 
     #[test]
+    fn claude_partial_usage_reads_input_at_start_and_output_at_the_end_only() {
+        let mut parser = ClaudeStreamParser::new(None);
+        for line in [
+            r#"{"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":42,"output_tokens":1}}}}"#,
+            r#"{"type":"stream_event","event":{"type":"message_delta","usage":{"input_tokens":99,"output_tokens":7}}}"#,
+        ] {
+            assert!(parser.parse_line(line).is_empty());
+        }
+        assert_eq!(
+            parser.parse_line(r#"{"type":"result","subtype":"success","result":"Hi"}"#),
+            vec![
+                text_delta("Hi"),
+                CliAiEvent::Done {
+                    text: "Hi".to_string(),
+                    model: None,
+                    input_tokens: Some(42),
+                    output_tokens: Some(7),
+                },
+            ]
+        );
+        // A start event alone never reports output tokens.
+        let mut parser = ClaudeStreamParser::new(None);
+        parser.parse_line(
+            r#"{"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":42,"output_tokens":1}}}}"#,
+        );
+        assert_eq!(parser.output_tokens, None);
+    }
+
+    #[test]
     fn parses_claude_structured_output_fallback_and_model_usage() {
         let mut parser = ClaudeStreamParser::new(None);
         let events = parser.parse_line(
