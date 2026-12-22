@@ -4,6 +4,8 @@ use brain_embed::{apply_chunks, EmbedError, EmbeddedChunk, TextEmbedder, MODEL_I
 use rusqlite::{params, Connection};
 
 use super::ranking::{fuse_rrf, normalized_evidence_text};
+use super::scope::retrieval_filter;
+use super::semantic::retrieve_semantic;
 use super::{retrieve_outcome, RetrieveArgs, RetrievedChunkRow};
 
 struct FixedQueryEmbedder {
@@ -906,4 +908,73 @@ fn scoped_exact_semantic_scores_unpromoted_participant_and_combined_person_proje
     assert!(outcome.semantic_available);
     assert_eq!(outcome.hits.len(), 1);
     assert_eq!(outcome.hits[0].record_id, "i-robyn-nz");
+}
+
+#[test]
+fn semantic_leg_ranks_by_cosine_and_excludes_stale_hashes_and_other_models() {
+    let conn = brain_schema::open_in_memory().unwrap();
+    let mut near = basis(0);
+    near[0] = 0.9;
+    near[1] = 0.2;
+    for (id, text, vector) in [
+        ("exact", "Exact match chunk", basis(0)),
+        ("near", "Near match chunk", near),
+        ("far", "Orthogonal noise chunk", basis(1)),
+        ("stale", "Text edited after embedding", basis(0)),
+    ] {
+        seed_interaction_chunk(
+            &conn,
+            SeedInteraction {
+                interaction_id: id,
+                kind: "email",
+                title: id,
+                occurred_at: "2026-06-15T10:00:00Z",
+                chunk_id: id,
+                text,
+                vector,
+            },
+        );
+    }
+    conn.execute(
+        "UPDATE content_chunks SET content_hash = 'h-stale-v2' WHERE id = 'stale'",
+        [],
+    )
+    .unwrap();
+
+    // A visible chunk whose only vector came from a different model.
+    let other_text = "Other model chunk";
+    let other_hash = crate::text::content_hash(other_text);
+    conn.execute(
+        "INSERT INTO interactions (id, kind, title, occurred_at, body_text)
+         VALUES ('other', 'email', 'other', '2026-06-15T10:00:00Z', ?1)",
+        params![other_text],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO content_chunks
+         (id, record_type, record_id, chunk_index, text, content_hash)
+         VALUES ('other', 'interaction', 'other', 0, ?1, ?2)",
+        params![other_text, other_hash],
+    )
+    .unwrap();
+    apply_chunks(
+        &conn,
+        &[EmbeddedChunk {
+            chunk_id: "other".into(),
+            content_hash: other_hash,
+            model_id: "legacy-model".into(),
+            vector: basis(0),
+        }],
+    )
+    .unwrap();
+
+    let filter = retrieval_filter(&conn, &RetrieveArgs::default()).unwrap();
+    let hits = retrieve_semantic(&conn, &basis(0), &filter, false, 10).unwrap();
+    let ids: Vec<&str> = hits.iter().map(|hit| hit.chunk_id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec!["exact", "near"],
+        "orthogonal noise, stale hashes, and other models must be excluded"
+    );
+    assert!(hits[0].score > hits[1].score);
 }
