@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { EMBEDDING_MODEL_ID } from '../embeddings/model'
-import { setBridge } from '../ipc/bridge'
+import { getBridge, setBridge } from '../ipc/bridge'
 import { paletteSearch } from './palette-search'
 
 function lexicalDocumentRow(id: string, title: string, snippet: string | null = null) {
@@ -150,6 +150,31 @@ describe('paletteSearch', () => {
     expect(hits.map((hit) => hit.id)).toEqual(['d1'])
     expect(commands).not.toContain('embed_status')
     expect(commands).not.toContain('embed_query')
+  })
+
+  it('does not embed a query without any searchable words', async () => {
+    const commands = installPaletteBridge({
+      semanticRows: [
+        semanticRow({ chunkId: 's1', recordType: 'document', recordId: 'd2', recordTitle: 'Semantic note' }),
+      ],
+    })
+
+    expect(await paletteSearch('?!')).toEqual([])
+    expect(commands).not.toContain('embed_status')
+    expect(commands).not.toContain('embed_query')
+  })
+
+  it('returns lexical results when the embedding query fails', async () => {
+    installPaletteBridge({ lexicalRows: [lexicalDocumentRow('d1', 'Lexical note', '[Lexical] note')] })
+    const working = getBridge()
+    setBridge({
+      invoke: (command, args) =>
+        command === 'embed_query'
+          ? Promise.reject(new Error('model crashed'))
+          : working.invoke(command, args),
+    })
+
+    expect((await paletteSearch('planning')).map((hit) => hit.id)).toEqual(['d1'])
   })
 
   it('ignores non-navigable semantic source types', async () => {
