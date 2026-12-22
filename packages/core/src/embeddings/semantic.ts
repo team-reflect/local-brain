@@ -17,7 +17,7 @@ import {
   type RetrievedChunk,
   type SourceRecordType,
 } from '../retrieval/types'
-import { sanitizeSnippet } from '../text/sanitize-snippet'
+import { previewText } from '../text/sanitize-snippet'
 import { EMBEDDING_MODEL_ID } from './model'
 
 export { RRF_K } from '../retrieval/types'
@@ -80,11 +80,6 @@ export interface SemanticHitOptions {
   minUniqueRecords?: number
   /** Per-record cap used with record-diverse retrieval. */
   maxChunksPerRecord?: number
-}
-
-/** A short preview when there is no FTS snippet (semantic-only hits). */
-function previewOf(text: string, max = 240): string {
-  return sanitizeSnippet(text, { maxLength: max })
 }
 
 /**
@@ -157,7 +152,7 @@ function mapSemanticRows(rows: readonly SemanticHitRow[]): SemanticChunk[] {
         chunkId: row.chunkId,
         text: row.text,
         contentHash: row.contentHash,
-        snippet: previewOf(row.text),
+        snippet: previewText(row.text),
         recordType: row.recordType,
         recordId: row.recordId,
         recordTitle: row.recordTitle,

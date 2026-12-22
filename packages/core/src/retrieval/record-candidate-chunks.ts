@@ -4,7 +4,7 @@ import { embedQuery, embedStatus } from '../embeddings/commands'
 import { isEmbedReady } from '../embeddings/model'
 import { semanticHits } from '../embeddings/semantic'
 import { isEmbeddingsEnabled } from '../embeddings/status'
-import { sanitizeSnippet } from '../text/sanitize-snippet'
+import { previewText, sanitizeSnippet } from '../text/sanitize-snippet'
 import {
   chunkFilterClauses,
   chunkNavigationRecordId,
@@ -54,10 +54,6 @@ export function buildChunkFilters(
   }
 }
 
-function preview(text: string, max = 240): string {
-  return sanitizeSnippet(text, { maxLength: max })
-}
-
 function quantitativePreview(
   text: string,
   valueStart: number | null,
@@ -66,7 +62,7 @@ function quantitativePreview(
 ): string {
   const trimmed = text.trim()
   if (trimmed.length <= max) return trimmed
-  if (valueStart === null || valueEnd === null) return preview(trimmed, max)
+  if (valueStart === null || valueEnd === null) return previewText(trimmed, max)
   const center = Math.floor((valueStart + valueEnd) / 2)
   const start = Math.max(0, Math.min(text.length - max, center - Math.floor(max / 2)))
   const end = Math.min(text.length, start + max)
@@ -89,7 +85,7 @@ export function scoreCandidateEvidence(candidate: InternalCandidate, query: stri
     chunkIndex: Number(hit.chunkIndex),
     snippet: answerStrength > 0
       ? quantitativePreview(hit.text, answerValueStart, answerValueEnd)
-      : (hit.snippet ? sanitizeSnippet(hit.snippet) : preview(hit.text)),
+      : (hit.snippet ? sanitizeSnippet(hit.snippet) : previewText(hit.text)),
   }))
 }
 

@@ -2,11 +2,10 @@ import { scoreCandidateEvidence } from './record-candidate-chunks'
 import { normalizedEvidenceText } from './record-candidate-evidence'
 import {
   candidateKey,
-  candidateRecordTime,
   type InternalCandidate,
   type RecordCandidate,
 } from './record-candidate-types'
-import { RRF_K, type SortMode } from './types'
+import { recordTime, RRF_K, type SortMode } from './types'
 
 export function mergeCandidate(
   existing: InternalCandidate,
@@ -67,14 +66,14 @@ export function fuseRecordLists(
   }
   const ranked = [...fused.values()].sort((a, b) => {
     if (sort === 'recency') {
-      return candidateRecordTime(b.candidate.date) - candidateRecordTime(a.candidate.date) || b.score - a.score
+      return recordTime(b.candidate.date) - recordTime(a.candidate.date) || b.score - a.score
     }
     return (
       Number(b.candidate.exactTitle) - Number(a.candidate.exactTitle) ||
       b.candidate.termMatches - a.candidate.termMatches ||
       b.candidate.answerStrength - a.candidate.answerStrength ||
       b.score - a.score ||
-      candidateRecordTime(b.candidate.date) - candidateRecordTime(a.candidate.date)
+      recordTime(b.candidate.date) - recordTime(a.candidate.date)
     )
   })
   return ranked.map(({

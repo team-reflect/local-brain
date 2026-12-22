@@ -1,4 +1,5 @@
 import { cleanCalendarNotes } from '../domains/calendar/events'
+import { replaceFrontmatter } from './frontmatter'
 
 /**
  * Clean human-facing formatting for historical SQLite interaction `bodyText`.
@@ -9,8 +10,6 @@ import { cleanCalendarNotes } from '../domains/calendar/events'
  * Normal prose and Markdown are returned intact.
  */
 
-const MULTILINE_FRONTMATTER_RE = /^\s*---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/
-const INLINE_FRONTMATTER_RE = /^\s*---\s+(?=[\s\S]*?:)[\s\S]*?\s+---(?:\s+|$)/
 const LINE_UUID_PIPE_RE = /^([ \t]*)[0-9a-f][0-9a-f-]{5,}[ \t]*\|[ \t]*/gim
 
 const LEGACY_HEADER_LINE_RE =
@@ -427,11 +426,7 @@ function parseLineBasedLegacyCalendarDump(text: string): LegacyCalendarDump {
 export function formatInteractionNotes(value: string | null | undefined): string {
   if (!value) return ''
 
-  const cleaned = value
-    .replace(MULTILINE_FRONTMATTER_RE, '')
-    .replace(INLINE_FRONTMATTER_RE, '')
-    .replace(LINE_UUID_PIPE_RE, '$1')
-    .trim()
+  const cleaned = replaceFrontmatter(value, '').replace(LINE_UUID_PIPE_RE, '$1').trim()
 
   if (!cleaned) return ''
 

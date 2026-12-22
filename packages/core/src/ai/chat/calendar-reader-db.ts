@@ -6,6 +6,7 @@ import { localDateString } from '../../db/time'
 import { cleanCalendarNotes, extractMeetingUrl } from '../../domains/calendar/events'
 import { resolveDisplayLocation } from '../../domains/calendar/notes'
 import { toLikePattern } from '../../retrieval/match-query'
+import { clipText } from '../../text/clip-text'
 import { trimToNull } from '../../text/normalize'
 import type { ChatCalendarAttendee, ChatCalendarEvent } from './calendar-reader'
 
@@ -48,11 +49,8 @@ const interactionCalendarMetadataSchema = z
   .passthrough()
 
 export function truncateChatCalendarNotes(notes: string | null): string | null {
-  if (!notes) return null
-  const trimmed = notes.trim()
-  if (!trimmed) return null
-  if (trimmed.length <= MAX_CHAT_CALENDAR_NOTES_CHARS) return trimmed
-  return `${trimmed.slice(0, MAX_CHAT_CALENDAR_NOTES_CHARS - 1).trimEnd()}…`
+  const trimmed = trimToNull(notes)
+  return trimmed === null ? null : clipText(trimmed, MAX_CHAT_CALENDAR_NOTES_CHARS)
 }
 
 function parseCalendarMetadata(raw: string | null): {

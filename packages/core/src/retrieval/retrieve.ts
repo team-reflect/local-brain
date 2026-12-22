@@ -12,14 +12,15 @@ import {
   chunkVisibilityFilter,
   type ChunkFilters,
 } from './chunk-sources'
-import { sanitizeSnippet } from '../text/sanitize-snippet'
+import { previewText, sanitizeSnippet } from '../text/sanitize-snippet'
 import { toMatchQuery } from './match-query'
 import { combineScore, lexicalScore, recencyScore } from './ranking'
-import type {
-  RetrievalMode,
-  RetrievedChunk,
-  SortMode,
-  SourceRecordType,
+import {
+  recordTime,
+  type RetrievalMode,
+  type RetrievedChunk,
+  type SortMode,
+  type SourceRecordType,
 } from './types'
 
 export {
@@ -99,21 +100,9 @@ const CANDIDATE_MULTIPLIER = 4
 /** Multiplicative boost for a chunk whose record is in the active context. */
 const LINK_BOOST = 1.25
 
-/** Epoch millis for a record date, or -Infinity when missing/unparseable. */
-function recordTime(date: string | null): number {
-  if (!date) return Number.NEGATIVE_INFINITY
-  const parsed = Date.parse(date)
-  return Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed
-}
-
 /** Newest first, undated last; ties broken by combined score. */
 function byRecency(a: RetrievedChunk, b: RetrievedChunk): number {
   return recordTime(b.recordDate) - recordTime(a.recordDate) || b.score - a.score
-}
-
-/** A short plain preview for a chunk that has no FTS snippet (browse hits). */
-function previewOf(text: string, max = 240): string {
-  return sanitizeSnippet(text, { maxLength: max })
 }
 
 /**
@@ -226,7 +215,7 @@ async function browseHits(options: {
   return result.rows.map((row) => ({
     chunkId: row.chunkId,
     text: row.text,
-    snippet: previewOf(row.text),
+    snippet: previewText(row.text),
     recordType: row.recordType,
     recordId: row.recordId,
     recordTitle: row.recordTitle,

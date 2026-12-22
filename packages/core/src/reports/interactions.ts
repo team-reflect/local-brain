@@ -1,4 +1,6 @@
 import { db } from '../db/client'
+import { clipText } from '../text/clip-text'
+import { squish, trimToNull } from '../text/normalize'
 
 export interface BriefSource {
   name: string | null
@@ -36,16 +38,9 @@ interface RecentInteractionRow {
 const INTERACTION_EXCERPT_CHARS = 900
 const INTERACTION_CHUNK_LIMIT = 2
 
-function compactWhitespace(value: string | null | undefined): string | null {
-  const compact = value?.replace(/\s+/g, ' ').trim()
-  return compact ? compact : null
-}
-
 function clippedText(value: string | null | undefined, limit: number): string | null {
-  const compact = compactWhitespace(value)
-  if (!compact) return null
-  if (compact.length <= limit) return compact
-  return `${compact.slice(0, limit - 1).trimEnd()}…`
+  const compact = trimToNull(squish(value ?? ''))
+  return compact === null ? null : clipText(compact, limit)
 }
 
 async function interactionChunkMap(interactionIds: readonly string[]): Promise<Map<string, string[]>> {

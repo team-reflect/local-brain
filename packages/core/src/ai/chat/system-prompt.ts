@@ -1,6 +1,8 @@
 import type { Project } from '../../domains/projects/getters'
 import { normalizeChatSystemPrompt } from '../../domains/settings/chat'
 import type { SourceRecordType } from '../../retrieval/retrieve'
+import { clipText } from '../../text/clip-text'
+import { squish } from '../../text/normalize'
 import type { ChatBrainOverview } from './brain-overview'
 
 const MAX_SUMMARY_CHARS = 160
@@ -28,10 +30,7 @@ export interface ChatSystemPromptInput {
 }
 
 function compact(value: string, maxChars = MAX_SUMMARY_CHARS): string {
-  const normalized = value.replace(/\s+/g, ' ').trim()
-  return normalized.length > maxChars
-    ? `${normalized.slice(0, maxChars - 1).trimEnd()}…`
-    : normalized
+  return clipText(squish(value), maxChars)
 }
 
 function projectLine(project: Project): string {

@@ -1,3 +1,5 @@
+import { replaceFrontmatter } from './frontmatter'
+
 /**
  * Display sanitization for raw search snippets and record previews.
  *
@@ -16,12 +18,6 @@ export interface SanitizeSnippetOptions {
   /** Optional maximum character length; truncates cleanly with `…` when exceeded. */
   maxLength?: number
 }
-
-// Standard multiline YAML frontmatter at the start of a document or chunk.
-const MULTILINE_FRONTMATTER_RE = /^\s*---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/
-
-// Single-line / space-collapsed YAML frontmatter (e.g. from FTS snippets) containing key: value pairs.
-const INLINE_FRONTMATTER_RE = /^\s*---\s+(?=[\s\S]*?:)[\s\S]*?\s+---(?:\s+|$)/
 
 // Standalone horizontal rule lines left over from markdown dividers.
 const HORIZONTAL_RULE_RE = /(?:^|\r?\n)[ \t]*---+[ \t]*(?=\r?\n|$)/g
@@ -156,6 +152,13 @@ function stripLegacyCalendarNoise(value: string): string {
     .replace(LEGACY_CALENDAR_FIELD_LABEL_RE, ' ')
 }
 
+const PREVIEW_MAX_LENGTH = 240
+
+/** Clean plain chunk text into a short preview, for hits without an FTS snippet. */
+export function previewText(text: string, maxLength = PREVIEW_MAX_LENGTH): string {
+  return sanitizeSnippet(text, { maxLength })
+}
+
 /** Clean a raw snippet or document/interaction preview for compact UI display. */
 export function sanitizeSnippet(
   value: string | null | undefined,
@@ -163,9 +166,7 @@ export function sanitizeSnippet(
 ): string {
   if (!value) return ''
 
-  let text = stripLegacyCalendarNoise(value)
-    .replace(MULTILINE_FRONTMATTER_RE, ' ')
-    .replace(INLINE_FRONTMATTER_RE, ' ')
+  let text = replaceFrontmatter(stripLegacyCalendarNoise(value), ' ')
     .replace(GOOGLE_MEET_BLOCK_RE, ' ')
     .replace(GOOGLE_MEET_TRAILING_RE, ' ')
     .replace(HORIZONTAL_RULE_RE, ' ')
