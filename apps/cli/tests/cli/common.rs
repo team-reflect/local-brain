@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use std::io::Write;
 pub use std::path::Path;
 pub use std::process::{Command, Output, Stdio};
@@ -11,36 +9,51 @@ pub use tempfile::TempDir;
 
 pub const BIN: &str = env!("CARGO_BIN_EXE_brain");
 
+/// The built CLI, isolated from any brain selected in the caller's environment.
+fn brain() -> Command {
+    let mut command = Command::new(BIN);
+    command.env_remove("BRAIN_DB").env_remove("BRAIN_ROOT");
+    command
+}
+
+/// Assert the command succeeded and parse its stdout as JSON.
+fn expect_json(out: Output, args: &[&str]) -> Value {
+    assert!(
+        out.status.success(),
+        "command {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "stdout for {args:?} was not JSON ({e}): {}",
+            String::from_utf8_lossy(&out.stdout)
+        )
+    })
+}
+
 pub fn run(db: &Path, args: &[&str]) -> Output {
-    Command::new(BIN)
+    brain()
         .arg("--db")
         .arg(db)
         .args(args)
-        .env_remove("BRAIN_DB")
-        .env_remove("BRAIN_ROOT")
         .output()
         .expect("failed to run brain")
 }
 
 pub fn run_with_brain(root: &Path, args: &[&str]) -> Output {
-    Command::new(BIN)
+    brain()
         .arg("--brain")
         .arg(root)
         .args(args)
-        .env_remove("BRAIN_DB")
-        .env_remove("BRAIN_ROOT")
         .output()
         .expect("failed to run brain")
 }
 
 pub fn run_with_brain_stdin(root: &Path, args: &[&str], stdin: &str) -> Output {
-    let mut child = Command::new(BIN)
+    let mut child = brain()
         .arg("--brain")
         .arg(root)
         .args(args)
-        .env_remove("BRAIN_DB")
-        .env_remove("BRAIN_ROOT")
-        .env_remove("ANTHROPIC_API_KEY")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -56,48 +69,15 @@ pub fn run_with_brain_stdin(root: &Path, args: &[&str], stdin: &str) -> Output {
 }
 
 pub fn run_json(db: &Path, args: &[&str]) -> Value {
-    let out = run(db, args);
-    assert!(
-        out.status.success(),
-        "command {args:?} failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
-        panic!(
-            "stdout for {args:?} was not JSON ({e}): {}",
-            String::from_utf8_lossy(&out.stdout)
-        )
-    })
+    expect_json(run(db, args), args)
 }
 
 pub fn run_brain_json(root: &Path, args: &[&str]) -> Value {
-    let out = run_with_brain(root, args);
-    assert!(
-        out.status.success(),
-        "command {args:?} failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
-        panic!(
-            "stdout for {args:?} was not JSON ({e}): {}",
-            String::from_utf8_lossy(&out.stdout)
-        )
-    })
+    expect_json(run_with_brain(root, args), args)
 }
 
 pub fn run_brain_json_stdin(root: &Path, args: &[&str], stdin: &str) -> Value {
-    let out = run_with_brain_stdin(root, args, stdin);
-    assert!(
-        out.status.success(),
-        "command {args:?} failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
-        panic!(
-            "stdout for {args:?} was not JSON ({e}): {}",
-            String::from_utf8_lossy(&out.stdout)
-        )
-    })
+    expect_json(run_with_brain_stdin(root, args, stdin), args)
 }
 
 pub fn db_path(dir: &TempDir) -> std::path::PathBuf {

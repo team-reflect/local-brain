@@ -2,30 +2,15 @@
 //! commands, maintenance commands, and enriched today/report payloads.
 
 use std::path::Path;
-use std::process::Command;
 
 use rusqlite::{params, Connection};
 use serde_json::Value;
 use tempfile::TempDir;
 
-const BIN: &str = env!("CARGO_BIN_EXE_brain");
+use crate::common::run_brain_json;
 
 fn run_json(brain_root: &Path, args: &[&str]) -> Value {
-    let out = Command::new(BIN)
-        .arg("--brain")
-        .arg(brain_root)
-        .arg("--json")
-        .args(args)
-        .output()
-        .expect("run brain cli");
-    assert!(
-        out.status.success(),
-        "brain {:?} failed:\nstdout: {}\nstderr: {}",
-        args,
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr),
-    );
-    serde_json::from_slice(&out.stdout).expect("valid json stdout")
+    run_brain_json(brain_root, &[&["--json"], args].concat())
 }
 
 #[test]

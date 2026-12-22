@@ -19,36 +19,26 @@ struct McpClient {
 
 impl McpClient {
     fn spawn_with_brain(brain_root: &Path) -> Self {
-        let mut child = Command::new(BIN)
-            .arg("--brain")
-            .arg(brain_root)
-            .arg("mcp")
+        Self::spawn(Command::new(BIN).arg("--brain").arg(brain_root).arg("mcp"))
+    }
+
+    fn spawn_with_home_manifest(home_dir: &Path) -> Self {
+        Self::spawn(
+            Command::new(BIN)
+                .arg("mcp")
+                .env("HOME", home_dir)
+                .env_remove("BRAIN_ROOT")
+                .env_remove("BRAIN_DB"),
+        )
+    }
+
+    fn spawn(command: &mut Command) -> Self {
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .expect("spawn brain mcp");
-        let stdin = child.stdin.take().unwrap();
-        let stdout = BufReader::new(child.stdout.take().unwrap());
-        Self {
-            child,
-            stdin,
-            stdout,
-            next_id: 1,
-        }
-    }
-
-    fn spawn_with_home_manifest(home_dir: &Path) -> Self {
-        let mut child = Command::new(BIN)
-            .arg("mcp")
-            .env("HOME", home_dir)
-            .env_remove("BRAIN_ROOT")
-            .env_remove("BRAIN_DB")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn brain mcp via manifest");
         let stdin = child.stdin.take().unwrap();
         let stdout = BufReader::new(child.stdout.take().unwrap());
         Self {
