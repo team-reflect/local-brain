@@ -690,4 +690,68 @@ mod tests {
         };
         let _ = bucket_for(&row, "2026-06-19", "2026-06-26");
     }
+
+    #[test]
+    fn recent_interactions_cap_participants_and_excerpt_chunks_per_interaction() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO people (id, full_name) VALUES ('p-maya', 'Maya Chen');
+             INSERT INTO interactions (id, kind, title, body_text, occurred_at) VALUES
+               ('i-new', 'meeting', 'Crowd', 'unused body', '2026-02-02T10:00:00Z'),
+               ('i-old', 'note', 'Body only', '  body   preview ', '2026-01-01T10:00:00Z'),
+               ('i-bare', 'note', 'Bare', NULL, '2025-01-01T10:00:00Z');",
+        )
+        .unwrap();
+        for index in 0..3 {
+            conn.execute(
+                "INSERT INTO content_chunks (id, record_type, record_id, chunk_index, text)
+                 VALUES (?1, 'interaction', 'i-new', ?2, ?1)",
+                params![format!("chunk-{index}"), index],
+            )
+            .unwrap();
+        }
+        // One import writes its participants in a single instant, so created_at ties.
+        for index in 0..10 {
+            conn.execute(
+                "INSERT INTO interaction_participants
+                   (id, interaction_id, person_id, handle, normalized_handle, role, created_at)
+                 VALUES (?1, 'i-new', ?2, ?3, ?1, 'attendee', '2026-02-02T10:00:00.000Z')",
+                params![
+                    format!("ip-{index}"),
+                    (index == 1).then_some("p-maya"),
+                    (index != 2).then(|| format!("h{index}")),
+                ],
+            )
+            .unwrap();
+        }
+
+        let recent = recent_interactions(&conn, 5).unwrap();
+        let ids: Vec<_> = recent.iter().map(|item| item["id"].clone()).collect();
+        assert_eq!(ids, ["i-new", "i-old", "i-bare"]);
+
+        assert_eq!(recent[0]["excerpt"], "chunk-0 chunk-1");
+        let names: Vec<_> = recent[0]["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|person| person["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "h0",
+                "Maya Chen",
+                "Unknown participant",
+                "h3",
+                "h4",
+                "h5",
+                "h6",
+                "h7"
+            ]
+        );
+
+        assert_eq!(recent[1]["excerpt"], "body preview");
+        assert_eq!(recent[1]["participants"], json!([]));
+        assert_eq!(recent[2]["excerpt"], Value::Null);
+    }
 }
