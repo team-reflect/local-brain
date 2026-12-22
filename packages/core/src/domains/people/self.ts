@@ -9,6 +9,7 @@ import {
 } from '../../db/identity'
 import { planPersonInsert, planPersonUpdate } from '../../db/profile-records'
 import { nowIso } from '../../db/time'
+import { createSerialQueue } from '../../serial-queue'
 import { normalizeEmail, squish } from '../../text/normalize'
 import { requireText } from '../../validation'
 import { getSelf } from './getters'
@@ -30,16 +31,7 @@ export type UpsertSelfProfileResult = string
  * never interleave their read/plan/commit snapshots across `people` and
  * `person_emails`.
  */
-let selfProfileWriteQueue: Promise<void> = Promise.resolve()
-
-function enqueueSelfProfileWrite<T>(task: () => Promise<T>): Promise<T> {
-  const result = selfProfileWriteQueue.then(task, task)
-  selfProfileWriteQueue = result.then(
-    () => undefined,
-    () => undefined,
-  )
-  return result
-}
+const enqueueSelfProfileWrite = createSerialQueue()
 
 function normalizeUniqueEmails(emails?: readonly string[]): string[] {
   if (!emails) return []

@@ -6,6 +6,7 @@ import { newId } from '../../db/id'
 import { archiveRecord, type NewRecord, type RecordPatch } from '../../db/records'
 import { nowIso } from '../../db/time'
 import { contentChunkProjection } from '../../ingest/content-projection'
+import { createSerialQueue } from '../../serial-queue'
 import { requireText, ValidationError } from '../../validation'
 import { squish, trimToNull } from '../../text/normalize'
 
@@ -33,7 +34,7 @@ export interface CreatedMemory {
 }
 
 type MemoryLinkValues = Pick<MemoryLinks, 'recordType' | 'recordId' | 'role'>
-let memoryWriteLock: Promise<void> = Promise.resolve()
+const runMemoryWriteExclusive = createSerialQueue()
 
 function normalizeClaim(claim: string): string {
   return squish(requireText('claim', claim))
@@ -102,15 +103,6 @@ async function addMissingMemoryLinks(
     ),
     expectedIdentity,
   )
-}
-
-async function runMemoryWriteExclusive<T>(fn: () => Promise<T>): Promise<T> {
-  const run = memoryWriteLock.then(fn, fn)
-  memoryWriteLock = run.then(
-    () => undefined,
-    () => undefined,
-  )
-  return run
 }
 
 /**
