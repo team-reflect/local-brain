@@ -5,8 +5,8 @@ use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection, O
 use serde_json::{json, Value};
 
 use super::query::{
-    record_ref, CHUNK_RECORD_DATE, CHUNK_RECORD_JOINS, CHUNK_RECORD_TITLE, CHUNK_VISIBILITY_FILTER,
-    DEFAULT_RECORD_DETAIL_CHARS, MAX_RECORD_DETAIL_CHARS,
+    placeholders, record_ref, CHUNK_RECORD_DATE, CHUNK_RECORD_JOINS, CHUNK_RECORD_TITLE,
+    CHUNK_VISIBILITY_FILTER, DEFAULT_RECORD_DETAIL_CHARS, MAX_RECORD_DETAIL_CHARS,
 };
 use crate::commands::record_ref::parse_record_ref;
 use crate::error::CliError;
@@ -180,15 +180,13 @@ fn chunks_around_ids(
     record_id: &str,
     chunk_ids: &[&str],
 ) -> Result<Vec<(String, i64, String)>, CliError> {
-    let placeholders = std::iter::repeat_n("?", chunk_ids.len())
-        .collect::<Vec<_>>()
-        .join(", ");
+    let id_placeholders = placeholders(chunk_ids.len());
     let index_sql = format!(
         "SELECT chunk_index
          FROM content_chunks
          WHERE record_type = ?
            AND record_id = ?
-           AND id IN ({placeholders})"
+           AND id IN ({id_placeholders})"
     );
     let mut query_params = vec![
         SqlValue::from(record_type.to_string()),
@@ -212,9 +210,7 @@ fn chunks_around_ids(
         return Ok(Vec::new());
     }
 
-    let index_placeholders = std::iter::repeat_n("?", indexes.len())
-        .collect::<Vec<_>>()
-        .join(", ");
+    let index_placeholders = placeholders(indexes.len());
     let chunk_sql = format!(
         "SELECT id, chunk_index, text
          FROM content_chunks

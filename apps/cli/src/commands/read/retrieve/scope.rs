@@ -3,7 +3,9 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection};
 
 use super::RetrieveArgs;
-use crate::commands::read::query::{find_id, is_retrievable_record_type, CHUNK_RECORD_DATE};
+use crate::commands::read::query::{
+    find_id, is_retrievable_record_type, placeholders, CHUNK_RECORD_DATE,
+};
 use crate::commands::{inclusive_upper_bound, to_like_pattern_lower};
 use crate::error::CliError;
 
@@ -94,6 +96,26 @@ pub(super) struct RetrievalFilter {
     pub(super) has_unpushed_filter: bool,
     /// True when the resolved scope is provably empty (0 possible hits).
     pub(super) is_impossible: bool,
+}
+
+impl RetrievalFilter {
+    /// The record-type and scope predicates over `content_chunks` (as `cc_alias`)
+    /// that can run inside an inner CTE, with their parameters in clause order.
+    pub(super) fn pushdown_clauses(&self, cc_alias: &str) -> (Vec<String>, Vec<SqlValue>) {
+        let mut clauses = Vec::new();
+        let mut params = Vec::new();
+        if !self.record_types.is_empty() {
+            let type_placeholders = placeholders(self.record_types.len());
+            clauses.push(format!("{cc_alias}.record_type IN ({type_placeholders})"));
+            params.extend(self.record_types.iter().cloned().map(SqlValue::from));
+        }
+        if let Some(scope) = self.scope.as_ref() {
+            let (scope_sql, scope_params) = scope.to_sql_clause(cc_alias);
+            clauses.push(scope_sql);
+            params.extend(scope_params);
+        }
+        (clauses, params)
+    }
 }
 
 fn ids_json_array(ids: &[String]) -> String {
@@ -448,10 +470,8 @@ pub(super) fn retrieval_filter(
             }
             record_types.push((*record_type).to_string());
         }
-        let placeholders = std::iter::repeat_n("?", args.record_types.len())
-            .collect::<Vec<_>>()
-            .join(", ");
-        clauses.push(format!("cc.record_type IN ({placeholders})"));
+        let type_placeholders = placeholders(args.record_types.len());
+        clauses.push(format!("cc.record_type IN ({type_placeholders})"));
         params.extend(
             args.record_types
                 .iter()
@@ -461,11 +481,9 @@ pub(super) fn retrieval_filter(
 
     if !args.kinds.is_empty() {
         has_unpushed_filter = true;
-        let placeholders = std::iter::repeat_n("?", args.kinds.len())
-            .collect::<Vec<_>>()
-            .join(", ");
+        let kind_placeholders = placeholders(args.kinds.len());
         clauses.push(format!(
-            "(i.kind IN ({placeholders}) OR transcript_interaction.kind IN ({placeholders}))"
+            "(i.kind IN ({kind_placeholders}) OR transcript_interaction.kind IN ({kind_placeholders}))"
         ));
         params.extend(
             args.kinds

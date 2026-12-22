@@ -2,10 +2,8 @@ use brain_embed::{cosine_distance_f32_le, vector_json, MAX_COSINE_DISTANCE, MODE
 use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection};
 
 use super::scope::{ResolvedScope, RetrievalFilter};
-use super::RetrievedChunkRow;
-use crate::commands::read::query::{
-    preview_of, CHUNK_RECORD_DATE, CHUNK_RECORD_JOINS, CHUNK_RECORD_TITLE, CHUNK_VISIBILITY_FILTER,
-};
+use super::{chunk_row_columns, RetrievedChunkRow};
+use crate::commands::read::query::{preview_of, CHUNK_RECORD_JOINS, CHUNK_VISIBILITY_FILTER};
 use crate::error::CliError;
 
 pub(super) const HYBRID_CANDIDATE_MULTIPLIER: usize = 4;
@@ -48,15 +46,9 @@ fn retrieve_semantic_scoped_exact(
         return Ok(None);
     }
 
+    let chunk_columns = chunk_row_columns();
     let sql = format!(
-        "SELECT cc.id,
-                cc.text,
-                cc.content_hash,
-                cc.record_type,
-                cc.record_id,
-                cc.chunk_index,
-                {CHUNK_RECORD_TITLE} AS title,
-                {CHUNK_RECORD_DATE} AS record_date,
+        "SELECT {chunk_columns},
                 cv.embedding
          FROM content_chunks cc
          JOIN chunk_embeddings ce
@@ -75,23 +67,8 @@ fn retrieve_semantic_scoped_exact(
 
     let rows = stmt.query_map(params_from_iter(query_params), |row| {
         let blob: Vec<u8> = row.get(8)?;
-        let text: String = row.get(1)?;
-        Ok((
-            blob,
-            RetrievedChunkRow {
-                chunk_id: row.get(0)?,
-                snippet: preview_of(&text, 240),
-                text,
-                content_hash: row.get(2)?,
-                record_type: row.get(3)?,
-                record_id: row.get(4)?,
-                chunk_index: row.get(5)?,
-                record_title: row.get(6)?,
-                record_date: row.get(7)?,
-                score: 0.0,
-                lexical_score: 0.0,
-            },
-        ))
+        let hit = RetrievedChunkRow::from_row(row, |text| preview_of(text, 240))?;
+        Ok((blob, hit))
     })?;
 
     let mut scored: Vec<(f64, RetrievedChunkRow)> = Vec::new();
@@ -157,20 +134,14 @@ pub(super) fn retrieve_semantic(
         .max(MIN_VEC0_K)
         .min(max_k);
 
+    let chunk_columns = chunk_row_columns();
     let sql = format!(
         "WITH knn AS (
            SELECT rowid, distance
            FROM chunk_vectors
            WHERE embedding MATCH ? AND k = ?
          )
-         SELECT cc.id,
-                cc.text,
-                cc.content_hash,
-                cc.record_type,
-                cc.record_id,
-                cc.chunk_index,
-                {CHUNK_RECORD_TITLE} AS title,
-                {CHUNK_RECORD_DATE} AS record_date,
+         SELECT {chunk_columns},
                 knn.distance
          FROM knn
          JOIN chunk_embeddings ce
@@ -194,24 +165,10 @@ pub(super) fn retrieve_semantic(
         query_params.extend(filter.params.iter().cloned());
 
         let rows = stmt.query_map(params_from_iter(query_params), |row| {
-            let text: String = row.get(1)?;
             let distance: f64 = row.get(8)?;
-            Ok((
-                distance,
-                RetrievedChunkRow {
-                    chunk_id: row.get(0)?,
-                    snippet: preview_of(&text, 240),
-                    text,
-                    content_hash: row.get(2)?,
-                    record_type: row.get(3)?,
-                    record_id: row.get(4)?,
-                    chunk_index: row.get(5)?,
-                    record_title: row.get(6)?,
-                    record_date: row.get(7)?,
-                    score: 1.0 - distance,
-                    lexical_score: 0.0,
-                },
-            ))
+            let mut hit = RetrievedChunkRow::from_row(row, |text| preview_of(text, 240))?;
+            hit.score = 1.0 - distance;
+            Ok((distance, hit))
         })?;
 
         let mut hits = Vec::new();

@@ -185,6 +185,11 @@ pub(crate) fn like_prefix_lower(raw: &str) -> Option<String> {
     Some(format!("{}%", escape_like_chars(&needle)))
 }
 
+/// `n` comma-separated positional placeholders for an `IN (…)` list.
+pub(crate) fn placeholders(n: usize) -> String {
+    vec!["?"; n].join(", ")
+}
+
 /// Lowercase `LIKE` patterns for a fuzzy name lookup, in the order to try them:
 /// prefix (`foo%`), then substring (`%foo%`). Empty for blank input.
 pub(crate) fn name_like_patterns(raw: &str) -> impl Iterator<Item = String> {

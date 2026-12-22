@@ -8,10 +8,10 @@ use super::ranking::{
     title_and_participant_bonus_weighted,
 };
 use super::scope::RetrievalFilter;
-use super::RetrievedChunkRow;
+use super::{chunk_row_columns, RetrievedChunkRow};
 use crate::commands::read::query::{
     combined_search_score, highlight_snippet, lexical_score, recency_score, CHUNK_RECORD_DATE,
-    CHUNK_RECORD_JOINS, CHUNK_RECORD_TITLE, CHUNK_VISIBILITY_FILTER,
+    CHUNK_RECORD_JOINS, CHUNK_VISIBILITY_FILTER,
 };
 use crate::commands::to_match_query;
 use crate::error::CliError;
@@ -33,15 +33,9 @@ struct LexicalFtsQuery<'a> {
 }
 
 fn lexical_select_cols(bm25_expr: &str) -> String {
+    let chunk_columns = chunk_row_columns();
     format!(
-        "SELECT cc.id,
-                cc.text,
-                cc.content_hash,
-                cc.record_type,
-                cc.record_id,
-                cc.chunk_index,
-                {CHUNK_RECORD_TITLE} AS title,
-                {CHUNK_RECORD_DATE} AS record_date,
+        "SELECT {chunk_columns},
                 {bm25_expr},
                 julianday('now') - julianday({CHUNK_RECORD_DATE}),
                 CASE
@@ -73,9 +67,11 @@ fn query_lexical_fts_inner(
         // first (with `record_type` and pre-resolved `--person`/`--project` scope
         // pushed in when active), then join the 13 CHUNK_RECORD_JOINS tables only
         // on those top candidates.
-        let cte_sql = if spec.filter.record_types.is_empty() && spec.filter.scope.is_none() {
-            query_params.push(SqlValue::from(spec.match_query.to_string()));
-            query_params.push(SqlValue::from(inner_limit as i64));
+        let (inner_where, inner_params) = spec.filter.pushdown_clauses("cc_f");
+        query_params.push(SqlValue::from(spec.match_query.to_string()));
+        query_params.extend(inner_params);
+        query_params.push(SqlValue::from(inner_limit as i64));
+        let cte_sql = if inner_where.is_empty() {
             "WITH fts_hits AS (
                SELECT rowid, bm25(content_chunks_fts) AS bm25_score
                FROM content_chunks_fts
@@ -85,23 +81,6 @@ fn query_lexical_fts_inner(
              )"
             .to_string()
         } else {
-            query_params.push(SqlValue::from(spec.match_query.to_string()));
-            let mut inner_where = Vec::new();
-            if !spec.filter.record_types.is_empty() {
-                let ph = std::iter::repeat_n("?", spec.filter.record_types.len())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                inner_where.push(format!("cc_f.record_type IN ({ph})"));
-                for rt in &spec.filter.record_types {
-                    query_params.push(SqlValue::from(rt.clone()));
-                }
-            }
-            if let Some(scope) = spec.filter.scope.as_ref() {
-                let (scope_sql, scope_params) = scope.to_sql_clause("cc_f");
-                inner_where.push(scope_sql);
-                query_params.extend(scope_params);
-            }
-            query_params.push(SqlValue::from(inner_limit as i64));
             format!(
                 "WITH fts_hits AS (
                    SELECT content_chunks_fts.rowid AS rowid,
@@ -157,24 +136,15 @@ fn query_lexical_fts_inner(
 
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params_from_iter(query_params), |row| {
-        let text: String = row.get(1)?;
-        let bm25 = row.get::<_, f64>(8)?;
+        let lex = lexical_score(row.get::<_, f64>(8)?);
         let age_days = row.get::<_, Option<f64>>(9)?;
-        let lex = lexical_score(bm25);
-        let snippet = highlight_snippet(&text, spec.highlight_terms, 220);
         Ok(RawLexicalRow {
             row: RetrievedChunkRow {
-                chunk_id: row.get(0)?,
-                text,
-                content_hash: row.get(2)?,
-                snippet,
-                record_type: row.get(3)?,
-                record_id: row.get(4)?,
-                chunk_index: row.get(5)?,
-                record_title: row.get(6)?,
-                record_date: row.get(7)?,
                 score: combined_search_score(lex, age_days),
                 lexical_score: lex,
+                ..RetrievedChunkRow::from_row(row, |text| {
+                    highlight_snippet(text, spec.highlight_terms, 220)
+                })?
             },
             age_days,
             participants: row.get(10)?,
