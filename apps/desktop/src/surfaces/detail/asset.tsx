@@ -1,16 +1,14 @@
 import type { ReactNode } from 'react'
 import { DetailFields } from '../../components/detail-fields'
 import { DetailPage } from '../../components/detail-page'
-import { openLinkedRecord, useInspector } from '../../components/inspector-sheet'
 import { LinkedRecords } from '../../components/linked-records'
 import { PageHead } from '../../components/page-head'
 import { useAssetDetail, useUnlinkFrom } from '../../lib/queries'
 import { formatByteSize } from '../../lib/record-format'
-import { useRouter } from '../../routing/router'
+import { useOpenLinkedRecord } from './use-open-linked-record'
 
 export function AssetDetail({ id }: { id: string }): ReactNode {
-  const { navigate } = useRouter()
-  const { openInspector } = useInspector()
+  const openRecord = useOpenLinkedRecord()
   const detail = useAssetDetail(id)
   const onUnlink = useUnlinkFrom({ kind: 'asset', id })
 
@@ -35,7 +33,7 @@ export function AssetDetail({ id }: { id: string }): ReactNode {
             title="Linked records"
             records={linkedRecords}
             onUnlink={onUnlink}
-            onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
+            onOpenRecord={openRecord}
           />
         </>
       )}

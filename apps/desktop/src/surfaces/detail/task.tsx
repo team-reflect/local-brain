@@ -13,6 +13,7 @@ export function TaskDetail({ id }: { id: string }): ReactNode {
   const onUnlink = useUnlinkFrom({ kind: 'task', id })
   const inspector = useInspector()
 
+  // Stay in the inspector when already there; as a page, links navigate to the record's route.
   const onOpenLinkedRecord =
     inspector.target !== null
       ? (record: LinkedRecord): void => {
@@ -20,6 +21,10 @@ export function TaskDetail({ id }: { id: string }): ReactNode {
           if (kind) inspector.openInspector({ kind, id: record.id })
         }
       : undefined
+  const rowActions = {
+    onUnlink,
+    ...(onOpenLinkedRecord ? { onOpenRecord: onOpenLinkedRecord } : {}),
+  }
 
   return (
     <DetailPage query={task} notFoundTitle="Task not found">
@@ -31,38 +36,15 @@ export function TaskDetail({ id }: { id: string }): ReactNode {
           />
           {links.data ? (
             <div className="flex flex-col gap-4 border-t border-border/70 pt-4">
-              {links.data.assignees.length > 0 ? (
-                <LinkedRecords
-                  title="Assigned to"
-                  records={links.data.assignees}
-                  onUnlink={onUnlink}
-                  {...(onOpenLinkedRecord ? { onOpenRecord: onOpenLinkedRecord } : {})}
-                />
-              ) : null}
+              <LinkedRecords title="Assigned to" records={links.data.assignees} {...rowActions} />
               <LinkedRecords
                 title="People"
                 records={links.data.people.filter((p) => p.subtitle !== 'assignee')}
-                onUnlink={onUnlink}
-                {...(onOpenLinkedRecord ? { onOpenRecord: onOpenLinkedRecord } : {})}
+                {...rowActions}
               />
-              <LinkedRecords
-                title="Project"
-                records={links.data.projects}
-                onUnlink={onUnlink}
-                {...(onOpenLinkedRecord ? { onOpenRecord: onOpenLinkedRecord } : {})}
-              />
-              <LinkedRecords
-                title="Documents"
-                records={links.data.documents}
-                onUnlink={onUnlink}
-                {...(onOpenLinkedRecord ? { onOpenRecord: onOpenLinkedRecord } : {})}
-              />
-              <LinkedRecords
-                title="Interactions"
-                records={links.data.interactions}
-                onUnlink={onUnlink}
-                {...(onOpenLinkedRecord ? { onOpenRecord: onOpenLinkedRecord } : {})}
-              />
+              <LinkedRecords title="Project" records={links.data.projects} {...rowActions} />
+              <LinkedRecords title="Documents" records={links.data.documents} {...rowActions} />
+              <LinkedRecords title="Interactions" records={links.data.interactions} {...rowActions} />
             </div>
           ) : null}
         </>

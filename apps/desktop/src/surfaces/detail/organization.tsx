@@ -12,7 +12,7 @@ import {
 } from '../../components/detail'
 import { CopyChip, DetailFields } from '../../components/detail-fields'
 import { DetailPage } from '../../components/detail-page'
-import { openLinkedRecord, useInspector } from '../../components/inspector-sheet'
+import { useInspector } from '../../components/inspector-sheet'
 import { LinkedRecords } from '../../components/linked-records'
 import {
   useExternalIdentities,
@@ -22,9 +22,9 @@ import {
   useRecordProvenance,
   useUnlinkFrom,
 } from '../../lib/queries'
-import { filterPastLinkedInteractions } from '../../lib/record-format'
+import { compactText, filterPastLinkedInteractions } from '../../lib/record-format'
 import { OrganizationAvatar } from '../../components/organization-avatar'
-import { useRouter } from '../../routing/router'
+import { useOpenLinkedRecord } from './use-open-linked-record'
 
 function fullHeadquarters({
   hqCity,
@@ -35,13 +35,12 @@ function fullHeadquarters({
   hqRegion: string | null
   hqCountry: string | null
 }): string | null {
-  const value = [hqCity, hqRegion, hqCountry].filter(Boolean).join(', ')
-  return value || null
+  return compactText([hqCity, hqRegion, hqCountry])
 }
 
 export function OrganizationDetail({ id }: { id: string }): ReactNode {
-  const { navigate } = useRouter()
   const { openInspector } = useInspector()
+  const openRecord = useOpenLinkedRecord()
   const organization = useOrganization(id)
   const links = useOrganizationLinks(id)
   const people = useMemo(() => {
@@ -53,7 +52,7 @@ export function OrganizationDetail({ id }: { id: string }): ReactNode {
       else if (person.subtitle && previous.subtitle !== person.subtitle) {
         records.set(person.id, {
           ...person,
-          subtitle: [previous.subtitle, person.subtitle].filter(Boolean).join(' · '),
+          subtitle: compactText([previous.subtitle, person.subtitle], ' · '),
         })
       }
     }
@@ -113,7 +112,7 @@ export function OrganizationDetail({ id }: { id: string }): ReactNode {
                   title="People"
                   records={people}
                   onUnlink={onUnlink}
-                  onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
+                  onOpenRecord={openRecord}
                 />
                 <DossierTasksSection
                   title="Open tasks"
@@ -127,21 +126,21 @@ export function OrganizationDetail({ id }: { id: string }): ReactNode {
                   title="Recent interactions"
                   records={pastInteractions}
                   onUnlink={onUnlink}
-                  onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
+                  onOpenRecord={openRecord}
                 />
                 <LinkedRecords
                   profile
                   title="Projects"
                   records={links.data.projects}
                   onUnlink={onUnlink}
-                  onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
+                  onOpenRecord={openRecord}
                 />
                 <LinkedRecords
                   profile
                   title="Documents"
                   records={links.data.documents}
                   onUnlink={onUnlink}
-                  onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
+                  onOpenRecord={openRecord}
                 />
               </>
             ) : null}

@@ -9,7 +9,7 @@ import { ChatMarkdown } from '../../components/chat/chat-markdown'
 import { DossierTasksSection } from '../../components/detail'
 import { DetailFields, InitialsAvatar } from '../../components/detail-fields'
 import { DetailPage } from '../../components/detail-page'
-import { openLinkedRecord, useInspector } from '../../components/inspector-sheet'
+import { useInspector } from '../../components/inspector-sheet'
 import { LinkedRecords } from '../../components/linked-records'
 import { PageHead } from '../../components/page-head'
 import { Section } from '../../components/section'
@@ -20,11 +20,11 @@ import {
   useInteractionParticipants,
   useUnlinkFrom,
 } from '../../lib/queries'
-import { useRouter } from '../../routing/router'
+import { useOpenLinkedRecord } from './use-open-linked-record'
 
 export function InteractionDetail({ id }: { id: string }): ReactNode {
-  const { navigate } = useRouter()
   const { openInspector } = useInspector()
+  const openRecord = useOpenLinkedRecord()
   const interaction = useInteraction(id)
   const eventDetail = useInteractionEventDetail(id, interaction.data?.kind === 'event')
   const participants = useInteractionParticipants(id)
@@ -115,25 +115,25 @@ export function InteractionDetail({ id }: { id: string }): ReactNode {
                   title="Projects"
                   records={links.data.projects}
                   onUnlink={onUnlink}
-                  onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
+                  onOpenRecord={openRecord}
                 />
                 <LinkedRecords
                   title="Organizations"
                   records={links.data.organizations}
                   onUnlink={onUnlink}
-                  onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
+                  onOpenRecord={openRecord}
                 />
                 <LinkedRecords
                   title="Documents"
                   records={links.data.documents}
                   onUnlink={onUnlink}
-                  onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
+                  onOpenRecord={openRecord}
                 />
                 <LinkedRecords
                   title="Assets"
                   records={links.data.assets}
                   onUnlink={onUnlink}
-                  onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
+                  onOpenRecord={openRecord}
                 />
               </>
             ) : null}
