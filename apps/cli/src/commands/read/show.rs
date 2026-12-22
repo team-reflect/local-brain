@@ -706,6 +706,56 @@ mod tests {
     use serde_json::Value;
 
     use super::show_value;
+    use crate::error::CliError;
+
+    #[test]
+    fn show_resolves_names_by_id_then_exact_then_prefix_then_substring() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO people (id, full_name, preferred_name, primary_email, is_self, updated_at) VALUES
+               ('p-self', 'Alex', NULL, NULL, 1, '2026-01-01T00:00:00.000Z'),
+               ('p-ann', 'Ann', NULL, 'ann@example.com', 0, '2026-01-01T00:00:00.000Z'),
+               ('p-anna', 'Anna Lee', 'Banana', NULL, 0, '2026-01-02T00:00:00.000Z'),
+               ('p-joanne', 'Joanne', NULL, NULL, 0, '2026-01-09T00:00:00.000Z'),
+               ('p-pct', '50% Off_er', NULL, NULL, 0, '2026-01-01T00:00:00.000Z');
+             INSERT INTO organizations (id, name, domain, updated_at) VALUES
+               ('o-acme', 'Acme', 'acme.com', '2026-01-01T00:00:00.000Z'),
+               ('o-labs', 'Acme Labs', NULL, '2026-01-05T00:00:00.000Z'),
+               ('o-big', 'Big Acme', NULL, '2026-01-09T00:00:00.000Z');
+             INSERT INTO projects (id, name, status, updated_at) VALUES
+               ('j-new', 'Apollo Two', 'paused', '2026-01-09T00:00:00.000Z'),
+               ('j-live', 'Apollo One', 'active', '2026-01-01T00:00:00.000Z');",
+        )
+        .unwrap();
+
+        for (kind, key, expected) in [
+            ("person", "SELF", "p-self"),
+            ("person", "p-anna", "p-anna"),
+            ("person", " ann ", "p-ann"),
+            ("person", "ANN@example.com", "p-ann"),
+            ("person", "ann", "p-ann"),
+            ("person", "anna", "p-anna"),
+            ("person", "ban", "p-anna"),
+            ("person", "oann", "p-joanne"),
+            ("person", "%", "p-pct"),
+            ("person", "f_e", "p-pct"),
+            ("organization", "acme.com", "o-acme"),
+            ("organization", "acm", "o-labs"),
+            ("organization", "ig ac", "o-big"),
+            ("project", "apollo", "j-live"),
+            ("project", "two", "j-new"),
+        ] {
+            let shown = show_value(&conn, kind, key).unwrap();
+            assert_eq!(shown["id"], expected, "{kind} {key:?}");
+        }
+        for (kind, key) in [("person", " "), ("organization", "zz"), ("project", "acme")] {
+            let err = show_value(&conn, kind, key).unwrap_err();
+            assert!(
+                matches!(err, CliError::NotFound(_)),
+                "{kind} {key:?}: {err}"
+            );
+        }
+    }
 
     #[test]
     fn show_person_excludes_future_calendar_events_from_last_interaction_at() {
