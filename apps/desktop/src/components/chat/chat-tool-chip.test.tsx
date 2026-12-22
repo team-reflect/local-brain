@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen } from '@testing-library/react'
+import { rawTaskRow } from '../../test/task-completion-fixtures'
 import { installFakeBridge, renderWithProviders } from '../../test/utils'
 import {
   isToolPartAwaitingApproval,
@@ -15,24 +16,12 @@ function renderChip(part: ToolPart): void {
   render(<ChatToolChip part={part} />)
 }
 
-const taskRow = {
-  id: 'task-1',
+const taskRow = rawTaskRow({
   title: 'Send the investor update',
-  description: null,
-  status: 'open',
-  priority: null,
-  project_id: null,
   due_at: '2026-07-14',
-  scheduled_for: null,
-  completed_at: null,
-  origin_document_id: null,
-  origin_interaction_id: null,
-  source_record_type: null,
-  source_record_id: null,
   created_at: '2026-07-01T00:00:00.000Z',
   updated_at: '2026-07-12T00:00:00.000Z',
-  archived_at: null,
-}
+})
 
 function renderTaskChip(
   part: ToolPart,

@@ -9,6 +9,7 @@ import type {
   LiveCalendarEvent,
 } from '@local-brain/core'
 import { useRouter } from '../routing/router'
+import { nativeCalendarEvent } from '../test/fixtures'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
 import { InspectorSheetProvider } from './inspector-sheet'
 import { UpcomingSchedule } from './upcoming-schedule'
@@ -38,27 +39,12 @@ function localDayTime(dayOffset: number, hour: number, minute = 0): number {
 }
 
 function makeNativeEvent(overrides: Partial<CalendarEvent> = {}): CalendarEvent {
-  const start = localDayTime(0, 10, 0)
-  return {
-    id: 'evt-1',
-    calendarId: 'cal-work',
-    calendarTitle: 'Picardo',
-    calendarSource: 'alex@picardo.health',
-    calendarColor: '#4f46e5',
-    title: 'Product Sync',
-    startsAt: start,
-    endsAt: start + 45 * 60 * 1000,
-    allDay: false,
-    recurring: false,
-    availability: 'busy',
-    canceled: false,
+  return nativeCalendarEvent(localDayTime(0, 10, 0), {
     location: 'HQ Boardroom',
     url: 'https://meet.google.com/abc-defg-hij',
     notes: 'Review Q4 milestones.',
-    organizer: null,
-    attendees: [],
     ...overrides,
-  }
+  })
 }
 
 const SAMPLE_CALENDARS: CalendarInfo[] = [

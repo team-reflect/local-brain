@@ -1,4 +1,4 @@
-import type { CliAiDetection } from '@local-brain/core'
+import type { BrainInfo, CalendarEvent, CliAiDetection } from '@local-brain/core'
 
 /**
  * Typed payload builders for DOM tests. Each returns a complete default and
@@ -154,6 +154,48 @@ export function rawProjectRow(overrides: Partial<RawProjectRow> = {}): RawProjec
     created_at: '2026-07-01T08:00:00.000Z',
     updated_at: '2026-07-01T08:00:00.000Z',
     archived_at: null,
+    ...overrides,
+  }
+}
+
+/** The active brain stored at `databasePath`. */
+export function activeBrainAt(databasePath: string): BrainInfo {
+  return {
+    rootPath: databasePath.replace(/\/brain\.sqlite$/, ''),
+    databasePath,
+    assetsPath: `${databasePath}.assets`,
+    name: 'Test brain',
+    color: 'blue',
+    createdMs: 0,
+    lastOpenedMs: 0,
+    isActive: true,
+    schemaVersion: 1,
+  }
+}
+
+/** A 45-minute macOS calendar event at `start`, without place, link or notes unless overridden. */
+export function nativeCalendarEvent(
+  start: number,
+  overrides: Partial<CalendarEvent> = {},
+): CalendarEvent {
+  return {
+    id: 'evt-1',
+    calendarId: 'cal-work',
+    calendarTitle: 'Picardo',
+    calendarSource: 'alex@picardo.health',
+    calendarColor: '#4f46e5',
+    title: 'Product Sync',
+    startsAt: start,
+    endsAt: start + 45 * 60 * 1000,
+    allDay: false,
+    recurring: false,
+    availability: 'busy',
+    canceled: false,
+    location: null,
+    url: null,
+    notes: null,
+    organizer: null,
+    attendees: [],
     ...overrides,
   }
 }

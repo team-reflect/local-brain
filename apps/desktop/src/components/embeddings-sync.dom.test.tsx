@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   EMBEDDING_MODEL_ID,
-  type BrainInfo,
   type ChunkToEmbed,
   type EmbeddingsStatus,
   type EmbedStatus,
@@ -17,6 +16,7 @@ import {
   todayLocalDayKey,
 } from '../lib/queries'
 import { ACTIVE_BRAIN_KEY } from '../lib/queries/brains'
+import { activeBrainAt } from '../test/fixtures'
 
 /**
  * Auto-load policy (Bugbot #27 follow-up): `EmbeddingsSync` brings the runtime up
@@ -396,20 +396,6 @@ function renderSync(
   )
 }
 
-function brain(databasePath: string): BrainInfo {
-  return {
-    rootPath: databasePath.replace(/\/brain\.sqlite$/, ''),
-    databasePath,
-    assetsPath: `${databasePath}.assets`,
-    name: 'Test brain',
-    color: 'blue',
-    createdMs: 0,
-    lastOpenedMs: 0,
-    isActive: true,
-    schemaVersion: 1,
-  }
-}
-
 describe('EmbeddingsSync', () => {
   afterEach(() => setBridge({ invoke: () => Promise.reject(new Error('no bridge')) }))
 
@@ -625,11 +611,11 @@ describe('EmbeddingsSync', () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false, gcTime: Number.POSITIVE_INFINITY } },
     })
-    client.setQueryData(ACTIVE_BRAIN_KEY, brain('/test/brain.sqlite'))
+    client.setQueryData(ACTIVE_BRAIN_KEY, activeBrainAt('/test/brain.sqlite'))
     renderSync(client)
     await waitFor(() => expect(bridge.commands).toContain('embed_chunks'))
 
-    client.setQueryData(ACTIVE_BRAIN_KEY, brain('/test/other-brain.sqlite'))
+    client.setQueryData(ACTIVE_BRAIN_KEY, activeBrainAt('/test/other-brain.sqlite'))
     await act(async () => {
       finishEmbedding?.()
       await Promise.resolve()
