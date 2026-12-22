@@ -553,7 +553,10 @@ echo "{\"type\":\"item.delta\",\"item_type\":\"agent_message\",\"delta\":\"$sche
         let started = Instant::now();
         let events = thread::scope(|scope| {
             scope.spawn(|| {
-                while run.child.lock().unwrap().is_none() {
+                // Bounded, so a worker that never starts its child fails the test instead of hanging it.
+                while run.child.lock().unwrap().is_none()
+                    && started.elapsed() < Duration::from_secs(10)
+                {
                     thread::sleep(Duration::from_millis(5));
                 }
                 run.cancel();
