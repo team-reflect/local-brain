@@ -31,10 +31,10 @@ export function ChatSurface({
   conversationId: string | undefined
   initialQuery?: string | undefined
 }): ReactNode {
-  const { route, navigate } = useRouter()
+  const { route, navigate, replace } = useRouter()
   const effectiveInitialQuery =
     initialQuery ?? (route.kind === 'chat' ? route.initialQuery : undefined)
-  useSyncChatSurface(conversationId, { route, navigate }, effectiveInitialQuery)
+  useSyncChatSurface(conversationId, { route, navigate, replace }, effectiveInitialQuery)
 
   const { cliDetection, providerSetupState } = useChatModel()
   const {

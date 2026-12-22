@@ -1,6 +1,7 @@
 import type { Project } from '../../domains/projects/getters'
 import { normalizeChatSystemPrompt } from '../../domains/settings/chat'
 import type { SourceRecordType } from '../../retrieval/retrieve'
+import { safeSlice } from '../../text/safe-slice'
 import type { ChatBrainOverview } from './brain-overview'
 
 const MAX_SUMMARY_CHARS = 160
@@ -21,7 +22,10 @@ const RECORD_LABELS: Record<SourceRecordType, string> = {
 }
 
 export interface ChatSystemPromptInput {
+  /** The user's local calendar date (`YYYY-MM-DD`). */
   today: string
+  /** The user's IANA time zone; defaults to this device's. */
+  timeZone?: string
   overview: ChatBrainOverview | null
   /** Optional user-configured instructions appended below Local Brain's built-in rules. */
   customSystemPrompt?: string
@@ -30,7 +34,7 @@ export interface ChatSystemPromptInput {
 function compact(value: string, maxChars = MAX_SUMMARY_CHARS): string {
   const normalized = value.replace(/\s+/g, ' ').trim()
   return normalized.length > maxChars
-    ? `${normalized.slice(0, maxChars - 1).trimEnd()}…`
+    ? `${safeSlice(normalized, maxChars - 1).trimEnd()}…`
     : normalized
 }
 
@@ -95,13 +99,15 @@ function overviewLines(overview: ChatBrainOverview | null): string[] {
 /** Build the grounded per-turn system prompt for Local Brain Chat. */
 export function buildChatSystemPrompt({
   today,
+  timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
   overview,
   customSystemPrompt,
 }: ChatSystemPromptInput): string {
   const customInstructions = normalizeChatSystemPrompt(customSystemPrompt ?? '')
   return [
     'You are Local Brain, a private personal CRM and memory assistant.',
-    `Today's date is ${today}.`,
+    `Today's date is ${today} in the user's time zone, ${timeZone}. Date-only filters mean local days in that zone.`,
+    'Record timestamps ending in “Z” are UTC: convert them to that time zone before stating a date or time.',
     ...overviewLines(overview),
     '',
     'Grounding workflow:',

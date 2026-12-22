@@ -1,8 +1,4 @@
-import { localDateString, type LinkedRecord } from '@local-brain/core'
-
-const MULTILINE_FRONTMATTER_RE = /^\s*---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/
-const INLINE_FRONTMATTER_RE = /^\s*---\s+(?=[\s\S]*?:)[\s\S]*?\s+---(?:\s+|$)/
-const LINE_UUID_PIPE_RE = /^([ \t]*)[0-9a-f][0-9a-f-]{5,}[ \t]*\|[ \t]*/gim
+import { localDateString, stripImportArtifacts, type LinkedRecord } from '@local-brain/core'
 
 /** Join non-empty string values with `separator`, returning `null` if none remain. */
 export function compactText(
@@ -78,12 +74,7 @@ export function filterPastLinkedInteractions(
 
 /** Strip YAML frontmatter and Reflect UUID pipe prefixes while preserving readable paragraphs. */
 export function formatBodyProse(value: string | null | undefined): string {
-  if (!value) return ''
-  return value
-    .replace(MULTILINE_FRONTMATTER_RE, '')
-    .replace(INLINE_FRONTMATTER_RE, '')
-    .replace(LINE_UUID_PIPE_RE, '$1')
-    .trim()
+  return value ? stripImportArtifacts(value) : ''
 }
 
 /** Format a byte count into human-readable B / KB / MB units. */

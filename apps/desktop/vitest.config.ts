@@ -19,5 +19,8 @@ export default defineConfig({
     environment: 'node',
     execArgv,
     setupFiles: ['./src/test/setup.ts'],
+    // The real-SQLite helper reads migrations relative to its own file URL, which
+    // Vite's browser transform (used for jsdom tests) would rewrite.
+    server: { deps: { external: [/packages\/db\/testing\//] } },
   },
 })

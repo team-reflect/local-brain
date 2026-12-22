@@ -40,6 +40,12 @@ export function uiMessageText(message: UIMessage): string {
     .join('')
 }
 
+/** Error text a reloaded assistant turn ended with, or `null` when it did not fail. */
+export function uiMessageError(message: UIMessage): string | null {
+  const error = isRecord(message.metadata) ? message.metadata['error'] : undefined
+  return typeof error === 'string' && error ? error : null
+}
+
 /** Clone a {@link UIMessage} into a plain JSON-serializable record for SQLite storage. */
 export function uiMessageJson(message: UIMessage): Record<string, unknown> {
   const cloned: unknown = JSON.parse(JSON.stringify(message))

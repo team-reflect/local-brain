@@ -1,6 +1,7 @@
 import { db } from '../db/client'
 import { newId } from '../db/id'
 import { TASK_PERSON_ROLE_ASSIGNEE } from '../domains/tasks/getters'
+import { isOpenTaskStatus } from '../domains/tasks/lifecycle'
 import type { ExtractionResult } from './contracts'
 import { normalizeName } from './match'
 import { loadTaskCandidates } from './apply-store'
@@ -12,7 +13,9 @@ import type { DatabaseIdentity } from '../db/identity'
  * entity (its project, people, or organizations) would land partial — with a
  * missing project or dropped links — so the whole task is held back as a
  * suggestion rather than written incomplete. A title-duplicate of an existing
- * task is reused (linked + evidenced) without mutating its fields (correction 05b).
+ * open task is reused (linked + evidenced) without mutating its fields (correction
+ * 05b). A finished task is reused only when this source already produced it, so a
+ * recurring commitment is recorded again but re-applying a source is not.
  */
 export async function applyTasks(
   ctx: ApplyContext,
@@ -39,7 +42,12 @@ export async function applyTasks(
       task.projectRef != null ? (ctx.resolved.get(task.projectRef)?.id ?? null) : null
 
     const normalizedTitle = normalizeName(task.title)
-    const dup = candidates.find((c) => normalizeName(c.title) === normalizedTitle)
+    const sameTitle = candidates.filter((c) => normalizeName(c.title) === normalizedTitle)
+    const isNewCommitment = task.status == null || isOpenTaskStatus(task.status)
+    const dup =
+      sameTitle.find((c) => ctx.sourceLinks.task.has(c.id)) ??
+      sameTitle.find((c) => isOpenTaskStatus(c.status)) ??
+      (isNewCommitment ? undefined : sameTitle[0])
     if (dup) {
       ctx.resolve(task.ref, 'task', dup.id)
       ctx.summary.tasks.matched++
@@ -63,7 +71,7 @@ export async function applyTasks(
           : { originInteractionId: ctx.source.recordId }),
       }),
     )
-    candidates.push({ id, title: task.title })
+    candidates.push({ id, title: task.title, status: task.status ?? 'open' })
     ctx.resolve(task.ref, 'task', id)
     ctx.summary.tasks.created++
 

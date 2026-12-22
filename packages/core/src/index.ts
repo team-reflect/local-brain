@@ -13,6 +13,8 @@ export {
   squish,
   trimToNull,
 } from './text/normalize'
+export { stripImportArtifacts } from './text/ingestion-noise'
+export { safeSlice } from './text/safe-slice'
 export { sanitizeSnippet, type SanitizeSnippetOptions } from './text/sanitize-snippet'
 export { formatInteractionNotes } from './text/format-interaction-notes'
 

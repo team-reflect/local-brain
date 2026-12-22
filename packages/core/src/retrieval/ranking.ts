@@ -1,9 +1,17 @@
+import { foldAccents } from '../text/accent-fold'
+
 /**
  * Pure ranking math for retrieval. Kept free of I/O so it can be unit-tested in
  * isolation. The retrieval query does the heavy lexical work in SQLite (bm25);
  * these helpers combine that lexical signal with recency and explicit-link
  * boosts into one comparable score.
  */
+
+/** Name-match tiers shared with the CLI twin (`entity_search_score`). */
+export const NAME_HIT_SCORE = 0.6
+const ENTITY_EXACT_NAME_SCORE = 0.96
+const ENTITY_PREFIX_NAME_SCORE = 0.86
+const ENTITY_SUBSTRING_NAME_SCORE = 0.72
 
 /** Half-life (days) for the recency decay. ~A quarter feels "current". */
 export const RECENCY_HALF_LIFE_DAYS = 90
@@ -50,4 +58,38 @@ export interface RankInputs {
 export function combineScore({ lexical, recency, linked }: RankInputs): number {
   const base = lexical * 0.7 + recency * 0.3
   return linked ? base * 1.25 : base
+}
+
+/**
+ * Score a person, organization, or project name hit so an exact name outranks
+ * incidental mentions, with floors that keep a stale record from being buried.
+ * Mirrored in Rust by `entity_search_score` in apps/cli/src/commands/read/query.rs.
+ */
+export function entitySearchScore(
+  query: string,
+  names: readonly (string | null)[],
+  recency: number,
+): number {
+  const needle = foldAccents(query).trim()
+  let match = NAME_HIT_SCORE
+  let floor = 0
+  if (needle) {
+    for (const name of names) {
+      const candidate = foldAccents(name ?? '').trim()
+      if (!candidate) continue
+      if (candidate === needle) {
+        match = Math.max(match, ENTITY_EXACT_NAME_SCORE)
+        floor = Math.max(floor, ENTITY_EXACT_NAME_SCORE)
+      } else if (candidate.startsWith(needle)) {
+        match = Math.max(match, ENTITY_PREFIX_NAME_SCORE)
+        // Only a whole-word prefix ("Dan" in "Dan Smith") earns the floor.
+        if (/^[^\p{L}\p{N}]/u.test(candidate.slice(needle.length))) {
+          floor = Math.max(floor, ENTITY_PREFIX_NAME_SCORE)
+        }
+      } else if (candidate.includes(needle)) {
+        match = Math.max(match, ENTITY_SUBSTRING_NAME_SCORE)
+      }
+    }
+  }
+  return Math.max(floor, combineScore({ lexical: match, recency }))
 }

@@ -37,8 +37,8 @@ const baseComponents: Components = {
   ul: ({ children }: ComponentPropsWithoutRef<'ul'>) => (
     <ul className="my-1.5 list-disc space-y-1 pl-4">{children}</ul>
   ),
-  ol: ({ children }: ComponentPropsWithoutRef<'ol'>) => (
-    <ol className="my-1.5 list-decimal space-y-1 pl-4">{children}</ol>
+  ol: ({ children, start }: ComponentPropsWithoutRef<'ol'>) => (
+    <ol start={start} className="my-1.5 list-decimal space-y-1 pl-4">{children}</ol>
   ),
   li: ({ children }: ComponentPropsWithoutRef<'li'>) => (
     <li className="leading-normal">{children}</li>
@@ -67,6 +67,21 @@ const baseComponents: Components = {
   em: ({ children }: ComponentPropsWithoutRef<'em'>) => (
     <em className="italic">{children}</em>
   ),
+  // Never load an image: its URL can carry brain data to a server chosen by
+  // injected text, and rendering alone would send the request.
+  img: ({ alt, src }: ComponentPropsWithoutRef<'img'>) =>
+    typeof src === 'string' && /^https?:/i.test(src) ? (
+      <a
+        href={src}
+        className="text-primary underline underline-offset-2"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        {alt || src}
+      </a>
+    ) : (
+      <span>{alt}</span>
+    ),
   hr: () => <hr className="my-2 border-border" />,
   table: ({ children }: ComponentPropsWithoutRef<'table'>) => (
     <div className="my-2 overflow-x-auto">

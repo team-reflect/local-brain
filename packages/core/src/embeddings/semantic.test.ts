@@ -322,4 +322,37 @@ describe('semanticHits', () => {
     expect(requestedPastCutoff).toEqual([40])
     expect(cutoffHits.map((item) => item.chunkId)).toEqual(['near-chunk'])
   })
+
+  it('never asks sqlite-vec for more than 4096 neighbours and keeps the hits it has', async () => {
+    const requested: number[] = []
+    setBridge({
+      invoke: (command, args) => {
+        if (command !== 'db_query') return Promise.reject(new Error(`unexpected ${command}`))
+        const params = (args as { params: unknown[] }).params
+        const k = params.find((value): value is number => typeof value === 'number') ?? 0
+        requested.push(k)
+        if (k > 4_096) return Promise.reject(new Error(`k value in knn query too large: ${k}`))
+        return Promise.resolve([
+          {
+            chunkId: 'rare',
+            text: 'rare text',
+            recordType: 'document',
+            recordId: 'r-rare',
+            chunkIndex: 0,
+            recordTitle: null,
+            recordDate: null,
+            distance: 0.2,
+          },
+        ])
+      },
+    })
+
+    const hits = await semanticHits([0.1, 0.2], { limit: 96, minUniqueRecords: 48 })
+    expect(requested).toEqual([384, 768, 1_536, 3_072, 4_096])
+    expect(hits.map((item) => item.chunkId)).toEqual(['rare'])
+
+    requested.length = 0
+    await semanticHits([0.1, 0.2], { limit: 5_000 })
+    expect(requested).toEqual([4_096])
+  })
 })

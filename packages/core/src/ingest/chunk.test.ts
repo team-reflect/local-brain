@@ -42,6 +42,14 @@ describe('chunkText', () => {
     expect(chunks.map((chunk) => chunk.index)).toEqual([0, 1, 2])
   })
 
+  it('moves an emoji that straddles the cap whole into the next chunk, like the Rust twin', () => {
+    const chunks = chunkText(`${'a'.repeat(9)}😀${'b'.repeat(9)}`, { maxChars: 10 })
+    expect(chunks.map((chunk) => chunk.text)).toEqual(['a'.repeat(9), `😀${'b'.repeat(8)}`, 'b'])
+
+    const emoji = chunkText('😀'.repeat(7), { maxChars: 5 })
+    expect(emoji.map((chunk) => chunk.text)).toEqual(['😀😀', '😀'])
+  })
+
   it('keeps only the earliest byte-identical searchable chunk', () => {
     const repeated = 'x'.repeat(10)
     const chunks = chunkText(`${repeated}\n\nunique text\n\n${repeated}`, { maxChars: 10 })

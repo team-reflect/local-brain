@@ -7,6 +7,8 @@
  * when it can avoid it, and only hard-splits a single oversized paragraph.
  */
 
+import { safeSlice } from '../text/safe-slice'
+
 /**
  * Canonicalize raw text: normalize newlines to `\n`, strip trailing whitespace
  * from each line, collapse 3+ blank lines down to one, and trim the ends.
@@ -33,11 +35,21 @@ export interface ChunkOptions {
 
 const DEFAULT_MAX_CHARS = 1000
 
-/** Hard-split a paragraph that is larger than `maxChars` on its own. */
+/**
+ * Hard-split a paragraph that is larger than `maxChars` on its own, moving a
+ * surrogate pair that straddles the cap whole into the next piece. Rust twin:
+ * `split_oversized` in `apps/cli/src/text.rs`; boundaries must stay identical.
+ */
 function splitOversized(paragraph: string, maxChars: number): string[] {
   const pieces: string[] = []
-  for (let start = 0; start < paragraph.length; start += maxChars) {
-    pieces.push(paragraph.slice(start, start + maxChars))
+  let start = 0
+  while (start < paragraph.length) {
+    // A cap smaller than one pair still has to make progress.
+    const piece =
+      safeSlice(paragraph.slice(start, start + maxChars), maxChars) ||
+      paragraph.slice(start, start + 2)
+    pieces.push(piece)
+    start += piece.length
   }
   return pieces
 }

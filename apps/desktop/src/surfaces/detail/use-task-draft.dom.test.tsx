@@ -48,7 +48,7 @@ function setup(
         ? writes(args['params'] as unknown[], args)
         : undefined,
   })
-  const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+  client = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
   function Wrapper({ children }: { children: ReactNode }): ReactNode {
     return <StrictMode><QueryClientProvider client={client}>{children}</QueryClientProvider></StrictMode>
   }
@@ -64,11 +64,13 @@ function columnsSet(call: [unknown[], Record<string, unknown>] | undefined): Rec
   return Object.fromEntries(entries.filter(([column]) => column !== 'updated_at' && column !== 'id'))
 }
 
+let client: QueryClient
+
 // Unmounting flushes a dirty draft asynchronously. Let that write finish against
 // this test's bridge, or it lands in the next test's.
 afterEach(async () => {
   cleanup()
-  await new Promise((resolve) => setTimeout(resolve, 0))
+  await waitFor(() => expect(client.isMutating()).toBe(0))
 })
 
 describe('task draft autosave', () => {

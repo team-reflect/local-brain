@@ -83,13 +83,22 @@ export interface ChatSessionActions {
 
 export interface ChatSurfaceRouterBridge {
   route: Route
+  /** Open a route the user asked for, as a new history entry. */
   navigate: (route: Route) => void
+  /** Correct the current entry in place, so Back never lands on an address that redirects. */
+  replace: (route: Route) => void
 }
 
 export interface ChatSurfaceSyncActions {
   updateRouterBridge: (bridge: ChatSurfaceRouterBridge) => void
   registerSurfaceMount: () => () => void
   syncRouteConversation: (conversationId: string | undefined, initialQuery?: string | undefined) => void
+}
+
+export interface ThreadResetOptions {
+  clearComposer: boolean
+  /** Reuse the current history entry because the thread it names is gone. */
+  replaceRoute?: boolean
 }
 
 export interface PendingAskState {
@@ -99,13 +108,20 @@ export interface PendingAskState {
 
 /** Convert a persisted SQLite chat message row into an AI SDK UIMessage. */
 export function toUiMessage(message: ChatMessage): UIMessage {
-  return (
-    parsePersistedUiMessage(message.uiMessageJson) ?? {
-      id: message.id,
-      role: message.role,
-      parts: [{ type: 'text', text: message.contentText, state: 'done' }],
-    }
-  )
+  const uiMessage: UIMessage = parsePersistedUiMessage(message.uiMessageJson) ?? {
+    id: message.id,
+    role: message.role,
+    parts: [{ type: 'text', text: message.contentText, state: 'done' }],
+  }
+  // A turn that failed before streaming already states its error as the reply.
+  if (
+    message.status !== 'error' ||
+    !message.error ||
+    message.contentText.includes(message.error)
+  ) {
+    return uiMessage
+  }
+  return { ...uiMessage, metadata: { error: message.error } }
 }
 
 /** Read a pending Ask handoff query from `?q=` or sessionStorage. */
@@ -120,18 +136,16 @@ export function readPendingAskQuery(): string | null {
   }
 }
 
-/** Clear `?q=` from the URL and remove any stored Ask handoff query. */
-export function clearPendingAskQuery(): void {
+/**
+ * Drop the Ask handoff query from the current route and session storage. The URL
+ * must change through the router: a direct `history.replaceState` would leave its
+ * entry out of step with the address and make the next Back discard the history.
+ */
+export function clearPendingAskQuery(bridge: ChatSurfaceRouterBridge | null): void {
   if (typeof window === 'undefined') return
-  const params = new URLSearchParams(window.location.search)
-  if (params.has('q')) {
-    params.delete('q')
-    const nextSearch = params.toString()
-    window.history.replaceState(
-      window.history.state,
-      '',
-      `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}`,
-    )
+  if (bridge?.route.kind === 'chat' && bridge.route.initialQuery !== undefined) {
+    const { conversationId } = bridge.route
+    bridge.replace({ kind: 'chat', ...(conversationId ? { conversationId } : {}) })
   }
   try {
     window.sessionStorage.removeItem(ASK_QUERY_STORAGE_KEY)
@@ -275,7 +289,7 @@ export interface ChatSessionAutomationParams {
   routerBridgeRef: { current: ChatSurfaceRouterBridge | null }
   setActiveConversationId: (next: string | undefined) => void
   setHydratedConversationId: (next: string | null) => void
-  resetThreadForNewChat: (options: { clearComposer: boolean }) => void
+  resetThreadForNewChat: (options: ThreadResetOptions) => void
   submitText: (rawText: string) => Promise<void>
 }
 
@@ -314,13 +328,13 @@ export function useChatSessionAutomation(params: ChatSessionAutomationParams): v
       const detail = (event as CustomEvent<unknown>).detail
       const nextQuery = typeof detail === 'string' ? detail.trim() : ''
       if (!nextQuery) return
-      clearPendingAskQuery()
+      clearPendingAskQuery(routerBridgeRef.current)
       autoResumeHandledRef.current = true
       setPendingAsk({ query: nextQuery, freshThreadReady: false })
     }
     window.addEventListener(ASK_QUERY_EVENT, onAskQuery)
     return () => window.removeEventListener(ASK_QUERY_EVENT, onAskQuery)
-  }, [autoResumeHandledRef, setPendingAsk, surfaceMountCount])
+  }, [autoResumeHandledRef, routerBridgeRef, setPendingAsk, surfaceMountCount])
 
   useEffect(() => {
     if (surfaceMountCount === 0 || autoResumeHandledRef.current) return
@@ -348,7 +362,7 @@ export function useChatSessionAutomation(params: ChatSessionAutomationParams): v
       sessionCounterRef.current += 1
       setActiveConversationId(latest.id)
       setHydratedConversationId(null)
-      routerBridgeRef.current?.navigate({ kind: 'chat', conversationId: latest.id })
+      routerBridgeRef.current?.replace({ kind: 'chat', conversationId: latest.id })
     }
   }, [
     activeConversationId,
@@ -372,7 +386,7 @@ export function useChatSessionAutomation(params: ChatSessionAutomationParams): v
   useEffect(() => {
     if (surfaceMountCount === 0 || !pendingAsk) return
     if (providerSetupState === 'missing' || providerSetupState === 'error') {
-      clearPendingAskQuery()
+      clearPendingAskQuery(routerBridgeRef.current)
       setPendingAsk(null)
       return
     }
@@ -380,7 +394,7 @@ export function useChatSessionAutomation(params: ChatSessionAutomationParams): v
 
     if (!pendingAsk.freshThreadReady) {
       if (matchesOpeningTextOnlyQuestion(messagesRef.current, pendingAsk.query)) {
-        clearPendingAskQuery()
+        clearPendingAskQuery(routerBridgeRef.current)
         setPendingAsk(null)
         const bridge = routerBridgeRef.current
         if (
@@ -389,7 +403,7 @@ export function useChatSessionAutomation(params: ChatSessionAutomationParams): v
           bridge.route.kind === 'chat' &&
           bridge.route.conversationId !== activeConversationIdRef.current
         ) {
-          bridge.navigate({ kind: 'chat', conversationId: activeConversationIdRef.current })
+          bridge.replace({ kind: 'chat', conversationId: activeConversationIdRef.current })
         }
         return
       }
@@ -403,7 +417,7 @@ export function useChatSessionAutomation(params: ChatSessionAutomationParams): v
 
     if (composerPending) return
     const queryToSend = pendingAsk.query
-    clearPendingAskQuery()
+    clearPendingAskQuery(routerBridgeRef.current)
     setPendingAsk(null)
     void submitText(queryToSend)
   }, [
@@ -431,6 +445,8 @@ export interface ChatToolApprovalController {
 export function useChatToolApproval(params: {
   chatIdRef: { current: string }
   messagesRef: { current: UIMessage[] }
+  /** True while a turn is submitted or streaming. */
+  turnPendingRef: { current: boolean }
   queryClient: QueryClient
   setChatMessages: (messages: UIMessage[]) => void
   addToolApprovalResponseRef: { current: (response: ToolApprovalResponse) => void | PromiseLike<void> }
@@ -439,6 +455,7 @@ export function useChatToolApproval(params: {
   const {
     chatIdRef,
     messagesRef,
+    turnPendingRef,
     queryClient,
     setChatMessages,
     addToolApprovalResponseRef,
@@ -449,6 +466,8 @@ export function useChatToolApproval(params: {
 
   const handleToolApprovalResponse = useCallback(
     async (response: ToolApprovalResponse): Promise<void> => {
+      // The next stream write would restore the undecided card over this decision.
+      if (turnPendingRef.current) return
       if (response.approved) {
         executingApprovalCountRef.current += 1
         setExecutingApprovalCount(executingApprovalCountRef.current)
@@ -473,7 +492,7 @@ export function useChatToolApproval(params: {
         }
       }
     },
-    [addToolApprovalResponseRef, chatIdRef, expectedDatabasePathRef, messagesRef, queryClient, setChatMessages],
+    [addToolApprovalResponseRef, chatIdRef, expectedDatabasePathRef, messagesRef, queryClient, setChatMessages, turnPendingRef],
   )
 
   return { executingApprovalCount, executingApprovalCountRef, handleToolApprovalResponse }

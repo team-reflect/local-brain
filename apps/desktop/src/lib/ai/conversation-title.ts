@@ -1,6 +1,6 @@
 import { generateText, Output, type LanguageModel } from 'ai'
 import { z } from 'zod'
-import { updateConversationTitle } from '@local-brain/core'
+import { safeSlice, updateConversationTitle } from '@local-brain/core'
 import type { DatabaseIdentity } from '@local-brain/core'
 
 const TITLE_MAX_LENGTH = 48
@@ -13,7 +13,7 @@ const conversationTitleSchema = z.object({
 
 function clipContext(value: string): string {
   const compact = value.replace(/\s+/g, ' ').trim()
-  return compact.length > CONTEXT_MAX_LENGTH ? `${compact.slice(0, CONTEXT_MAX_LENGTH - 3)}...` : compact
+  return compact.length > CONTEXT_MAX_LENGTH ? `${safeSlice(compact, CONTEXT_MAX_LENGTH - 3)}...` : compact
 }
 
 function stripSurroundingQuotes(value: string): string {
@@ -34,7 +34,7 @@ export function sanitizeGeneratedConversationTitle(value: string): string | null
     .replace(/[.!?:;,]+$/g, '')
     .trim()
   if (title.length > TITLE_MAX_LENGTH) {
-    title = title.slice(0, TITLE_MAX_LENGTH).trim().replace(/[.!?:;,]+$/g, '').trim()
+    title = safeSlice(title, TITLE_MAX_LENGTH).trim().replace(/[.!?:;,]+$/g, '').trim()
   }
   if (!title || genericTitles.has(title.toLowerCase())) return null
   return title
@@ -80,9 +80,11 @@ export async function generateConversationTitle({
   return sanitizeGeneratedConversationTitle(output.title)
 }
 
+/** Replace `fallbackTitle` with a generated one, unless the user renames the thread first. */
 export function generateAndPersistConversationTitle({
   assistantText,
   conversationId,
+  fallbackTitle,
   model,
   onUpdated,
   userText,
@@ -90,6 +92,7 @@ export function generateAndPersistConversationTitle({
 }: {
   assistantText: string
   conversationId: string
+  fallbackTitle: string
   model: LanguageModel
   onUpdated?: ((conversationId: string) => void) | undefined
   userText: string
@@ -99,7 +102,12 @@ export function generateAndPersistConversationTitle({
     try {
       const title = await generateConversationTitle({ assistantText, model, userText })
       if (!title) return
-      const count = await updateConversationTitle(conversationId, title, databaseIdentity)
+      const count = await updateConversationTitle(
+        conversationId,
+        title,
+        databaseIdentity,
+        fallbackTitle,
+      )
       if (count > 0) onUpdated?.(conversationId)
     } catch {
       // Sidebar titles are best-effort metadata; chat persistence should never depend on them.

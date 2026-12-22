@@ -112,6 +112,38 @@ f47ac10b-58cc-4372-a567-0e02b2c3d479|## Key Takeaways
     expect(formatInteractionNotes(incident)).toBe(incident)
   })
 
+  it('keeps dates, numbers, and words before a pipe while stripping hex ids', () => {
+    const table = '2026-01-05 | Kickoff call\n1234567 | invoice\nfacade | paint colour'
+    expect(formatInteractionNotes(table)).toBe(table)
+    expect(formatInteractionNotes('abc123def | Kickoff call')).toBe('Kickoff call')
+  })
+
+  it('keeps prose that sits between two horizontal rules', () => {
+    const prose = '---\nAgenda\n- Budget\n- Hiring\n---\nAction items: call Dana'
+    expect(formatInteractionNotes(prose)).toBe(prose)
+    const labelled = '---\nAttendees: Dana, Lee\nNext step: send deck\n---\nNotes'
+    expect(formatInteractionNotes(labelled)).toBe(labelled)
+    expect(formatInteractionNotes('---\ntitle: Sync\ntags:\n  - a\n- b\n---\nBody')).toBe('Body')
+  })
+
+  it('leaves an email with an event id and a human-written start time untouched', () => {
+    const email = [
+      'Your ticket is confirmed',
+      'Event ID: 8841',
+      'Start: 7pm Friday',
+      'Doors open at 6pm, gate code 4412.',
+      'Bring photo ID.',
+    ].join('\n')
+    expect(formatInteractionNotes(email)).toBe(email)
+  })
+
+  it('keeps unlabelled lines found inside a legacy calendar dump', () => {
+    const formatted = formatInteractionNotes(
+      'Event ID: evt-1\nOffsite\nStart: 2026-12-01\nGate code 4412.',
+    )
+    expect(formatted).toBe('- **Start:** Tue, Dec 1, 2026 (all day)\n\nGate code 4412.')
+  })
+
   it('preserves header-like lines inside a legacy calendar dump description', () => {
     const raw = [
       'Source calendar: gws-alex_picardo_health',

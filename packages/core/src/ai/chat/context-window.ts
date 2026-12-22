@@ -1,4 +1,5 @@
 import type { ModelMessage } from 'ai'
+import { safeSlice } from '../../text/safe-slice'
 import {
   CHARS_PER_TOKEN,
   estimateChatMessageTokens,
@@ -78,8 +79,8 @@ function compactEmptyMessages(messages: readonly ModelMessage[]): ModelMessage[]
 function truncateText(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text
   if (maxLength <= 0) return ''
-  if (maxLength <= TRUNCATED_CHAT_TEXT.length) return text.slice(0, maxLength)
-  return `${text.slice(0, maxLength - TRUNCATED_CHAT_TEXT.length)}${TRUNCATED_CHAT_TEXT}`
+  if (maxLength <= TRUNCATED_CHAT_TEXT.length) return safeSlice(text, maxLength)
+  return `${safeSlice(text, maxLength - TRUNCATED_CHAT_TEXT.length)}${TRUNCATED_CHAT_TEXT}`
 }
 
 /** Mutable per-turn compaction state maintaining an incremental token sum. */

@@ -55,6 +55,8 @@ export interface RetrievedChunk {
   navigationRecordId?: string | null
   /** The owning record's event date (ISO 8601), or null when undated. */
   recordDate: string | null
+  /** Kind of an interaction-backed chunk's interaction (e.g. `email`), when known. */
+  interactionKind?: string | null
   chunkIndex: number
   /** Combined rank; higher is better. Scale depends on mode (lexical vs RRF). */
   score: number

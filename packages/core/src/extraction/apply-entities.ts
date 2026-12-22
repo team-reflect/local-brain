@@ -6,12 +6,13 @@ import { nowIso } from '../db/time'
 import { validateNewPersonRelationship } from '../domains/relationships/validators'
 import { ValidationError } from '../validation'
 import type { ApplyContext } from './apply-context'
-import { loadAffiliationPairs, loadRelationshipKeys } from './apply-store'
+import { loadAffiliations, loadRelationshipKeys, type AffiliationRow } from './apply-store'
 import type { ExtractionResult } from './contracts'
 import {
   matchOrganization,
   matchPerson,
   matchProject,
+  normalizeName,
   type OrganizationCandidate,
   type PersonCandidate,
 } from './match'
@@ -118,33 +119,90 @@ export function applyProjects(ctx: ApplyContext, projects: ExtractionResult['pro
   }
 }
 
+/**
+ * Pick which stored row for a person↔organization pair an explicit "current"
+ * should promote: the same title first, then an untitled row, then the most
+ * recently updated. A row with an end date is left alone; the text being
+ * extracted may well predate it.
+ */
+function promotableAffiliation(
+  rows: readonly AffiliationRow[],
+  title: string | null | undefined,
+): AffiliationRow | undefined {
+  const open = rows.filter((row) => !row.endedOn)
+  const wanted = title ? normalizeName(title) : ''
+  return (
+    open.find((row) => normalizeName(row.title ?? '') === wanted) ??
+    open.find((row) => !row.title?.trim()) ??
+    open[0]
+  )
+}
+
 export async function applyAffiliations(
   ctx: ApplyContext,
   affiliations: ExtractionResult['affiliations'],
   databaseIdentity: DatabaseIdentity,
 ): Promise<void> {
-  const existing = await loadAffiliationPairs(
-    [...ctx.resolved.values()].filter((r) => r.type === 'person').map((r) => r.id),
+  const rows = await loadAffiliations(
+    [...new Set([...ctx.resolved.values()].filter((r) => r.type === 'person').map((r) => r.id))],
     databaseIdentity,
   )
+  // The schema allows one current affiliation per person, so the previous one is
+  // demoted first, in statement order, exactly as the CLI's upsert_affiliation does.
+  const demoteCurrent = (personId: string): void => {
+    ctx.inserts.affiliations.push(
+      db
+        .updateTable('affiliations')
+        .set({ isCurrent: 0, updatedAt: nowIso() })
+        .where('personId', '=', personId)
+        .where('isCurrent', '=', 1),
+    )
+    for (const row of rows) if (row.personId === personId) row.isCurrent = 0
+  }
+
   for (const affiliation of affiliations) {
     if (!ctx.accepts(affiliation.confidence)) continue
     const person = ctx.resolved.get(affiliation.personRef)
     const organization = ctx.resolved.get(affiliation.organizationRef)
     if (person?.type !== 'person' || organization?.type !== 'organization') continue
-    const pairKey = `${person.id}:${organization.id}`
-    if (existing.has(pairKey)) continue
-    existing.add(pairKey)
+
+    const personRows = rows.filter((row) => row.personId === person.id)
+    const pairRows = personRows.filter((row) => row.organizationId === organization.id)
+    if (pairRows.length > 0) {
+      if (affiliation.isCurrent !== true || pairRows.some((row) => row.isCurrent === 1)) continue
+      const target = promotableAffiliation(pairRows, affiliation.title)
+      if (!target) continue
+      demoteCurrent(person.id)
+      ctx.inserts.affiliations.push(
+        db
+          .updateTable('affiliations')
+          .set({ isCurrent: 1, updatedAt: nowIso() })
+          .where('id', '=', target.id),
+      )
+      target.isCurrent = 1
+      continue
+    }
+
+    // The model may omit `isCurrent`. A stated job with no end date is current
+    // unless that would displace an affiliation already known to be current.
+    const isCurrent =
+      affiliation.isCurrent ??
+      (!affiliation.endedOn && !personRows.some((row) => row.isCurrent === 1))
+    if (isCurrent) demoteCurrent(person.id)
+    const row: AffiliationRow = {
+      id: newId(),
+      personId: person.id,
+      organizationId: organization.id,
+      title: affiliation.title ?? null,
+      isCurrent: isCurrent ? 1 : 0,
+      endedOn: affiliation.endedOn ?? null,
+    }
+    rows.push(row)
     ctx.inserts.affiliations.push(
       db.insertInto('affiliations').values({
-        id: newId(),
-        personId: person.id,
-        organizationId: organization.id,
-        title: affiliation.title ?? null,
+        ...row,
         role: affiliation.role ?? null,
-        isCurrent: affiliation.isCurrent ? 1 : 0,
         startedOn: affiliation.startedOn ?? null,
-        endedOn: affiliation.endedOn ?? null,
       }),
     )
     ctx.summary.affiliations.created++
