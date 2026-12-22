@@ -1,6 +1,7 @@
 import { sql, type Selectable } from 'kysely'
 import type { Projects } from '@local-brain/db'
 import { db } from '../../db/client'
+import { julianDaySql } from '../../db/julian-day'
 import { nowIso } from '../../db/time'
 import { isOpenTaskStatus } from '../tasks/lifecycle'
 
@@ -53,6 +54,8 @@ export interface ListProjectSummariesOptions extends ListProjectsOptions {
 const DAY_MS = 86_400_000
 const DEFAULT_RECENT_DAYS = 14
 const MAX_TOP_PEOPLE = 4
+
+const occurredDay = julianDaySql(sql.ref('interactions.occurred_at'))
 
 /** Projects, newest first, optionally filtered by status. */
 export function listProjects(options: ListProjectsOptions = {}): Promise<Project[]> {
@@ -145,14 +148,14 @@ export async function listProjectSummaries(
         'interactions.id as interactionId',
         'interactions.occurredAt as occurredAt',
         // Stored timestamps may carry offsets, so compare instants, not text.
-        sql<number>`julianday("interactions"."occurred_at")`.as('occurredDay'),
-        sql<number>`julianday("interactions"."occurred_at") >= julianday(${recentCutoffIso})`.as(
+        occurredDay.as('occurredDay'),
+        sql<number>`${occurredDay} >= julianday(${recentCutoffIso})`.as(
           'isRecent',
         ),
       ])
       .where('projectInteractions.projectId', 'in', projectIds)
       .where('interactions.archivedAt', 'is', null)
-      .where(sql<boolean>`julianday("interactions"."occurred_at") <= julianday(${asOfIso})`)
+      .where(sql<boolean>`${occurredDay} <= julianday(${asOfIso})`)
       .execute(),
     db
       .selectFrom('projectPeople')

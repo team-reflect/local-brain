@@ -8,16 +8,21 @@ import type { NewPerson, PersonPatch } from './validators'
 
 type ReadDb = ReturnType<typeof dbForDatabase>
 
+// A number of five or more digits may carry an extension; a scheme may precede it.
+const PHONE_SHAPE_RE =
+  /^(?:(?:tel|sms|whatsapp):)?(?:['"\s+()\-./0-9]+|(?:[^a-z0-9@]*[0-9]){5,}[^a-z0-9@]*(?:extension|ext|x)[^a-z@]*)$/i
+
 /**
- * Only treat strings containing no letters and only phone punctuation + digits
- * (plus optional surrounding quotes from legacy imports) as phone-shaped so
- * alphanumeric account IDs containing digits never collide with phone numbers.
+ * Only treat strings of phone punctuation + digits (plus optional surrounding
+ * quotes from legacy imports, a `tel:`-style scheme, or an extension) as
+ * phone-shaped so alphanumeric account IDs containing digits never collide with
+ * phone numbers. Twin of `phone_handle` in the CLI's participants/relink.rs.
  */
 export function isPhoneShaped(raw: string | null | undefined): boolean {
   if (!raw) return false
   const trimmed = raw.trim()
   if (trimmed.length === 0) return false
-  return /^['"\s+()\-./0-9]+$/.test(trimmed) && normalizePhone(trimmed) !== null
+  return PHONE_SHAPE_RE.test(trimmed) && normalizePhone(trimmed) !== null
 }
 
 /** Active people holding a normalized email as their primary or any handle row. */
@@ -190,7 +195,8 @@ async function planPrimaryEmailChange(
   }
   return [
     demote,
-    ...(previous
+    // A correction must not leave this person holding someone else's address.
+    ...(previous && (await canHoldEmail(personId, previous, identity))
       ? [insertEmail(personId, previous, 0).onConflict((conflict) => conflict.doNothing())]
       : []),
     ...((await canHoldEmail(personId, next, identity))

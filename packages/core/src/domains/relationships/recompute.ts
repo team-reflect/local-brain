@@ -2,6 +2,7 @@ import { sql } from 'kysely'
 import { db, dbForDatabase } from '../../db/client'
 import { batch, execute } from '../../db/commands'
 import { activeDatabaseIdentity, type DatabaseIdentity } from '../../db/identity'
+import { julianDaySql } from '../../db/julian-day'
 import { nowIso } from '../../db/time'
 import type { PersonPatch } from '../people/validators'
 
@@ -12,7 +13,7 @@ import type { PersonPatch } from '../people/validators'
  * data the user already has.
  *
  * Fields it owns:
- * - `last_interaction_at`: the most recent dated interaction (null if none).
+ * - `last_interaction_at`: the most recent past interaction (null if none).
  *
  * It never touches `important_dates_json` (no field in the current schema
  * supplies birthdays / anniversaries to derive — see the build notes).
@@ -28,10 +29,11 @@ export interface RecomputeOptions {
 }
 
 /**
- * Occurrence as a comparable instant. Stored timestamps may carry offsets, so
- * text order is not time order; `julianday` matches the CLI's recency rule.
+ * When an interaction counts for recency: an undated one by when it was recorded.
+ * Must match the CLI's `compute_last_interaction_at`, which writes the same column.
  */
-const occurredDay = sql<number>`julianday("interactions"."occurred_at")`
+const occurredAt = sql<string>`COALESCE("interactions"."occurred_at", "interactions"."created_at")`
+const occurredDay = julianDaySql(occurredAt)
 
 function occurredBy(asOf: string) {
   return sql<boolean>`${occurredDay} <= julianday(${asOf})`
@@ -47,7 +49,7 @@ export function recomputeRecencyUpdate(asOf: string) {
     .updateTable('people')
     .set({
       lastInteractionAt: sql<string | null>`(
-        SELECT "interactions"."occurred_at"
+        SELECT ${occurredAt}
         FROM interactions
         JOIN interaction_participants ip ON ip.interaction_id = "interactions"."id"
         WHERE ip.person_id = people.id
@@ -84,7 +86,7 @@ export async function recomputeRelationshipIntelligence(
     .where('interactionParticipants.personId', '=', personId)
     .where('interactions.archivedAt', 'is', null)
     .where(occurredBy(asOf))
-    .select('interactions.occurredAt as lastAt')
+    .select(occurredAt.as('lastAt'))
     .orderBy(occurredDay, 'desc')
     .orderBy('interactions.id', 'desc')
     .limit(1)
@@ -128,8 +130,8 @@ export async function recomputeAllRelationships(options: RecomputeOptions = {}):
       .groupBy('interactionParticipants.personId')
       .select([
         'interactionParticipants.personId as personId',
-        // SQLite takes this bare column from the row that supplied MAX().
-        'interactions.occurredAt as lastAt',
+        // SQLite takes these bare columns from the row that supplied MAX().
+        occurredAt.as('lastAt'),
         sql<number>`MAX(${occurredDay})`.as('lastDay'),
       ])
       .execute(),

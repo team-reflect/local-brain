@@ -9,6 +9,7 @@ import type {
   People,
 } from '@local-brain/db'
 import { db } from '../../db/client'
+import { julianDaySql } from '../../db/julian-day'
 import { localDateString, nowIso } from '../../db/time'
 import {
   DAY_MS,
@@ -103,9 +104,11 @@ const MIN_UPCOMING_DAYS = 1
 const MAX_UPCOMING_DAYS = 365
 const UPCOMING_INTERACTION_KINDS = ['event', 'meeting'] as const
 
+const occurredDay = julianDaySql(sql.ref('interactions.occurred_at'))
+
 /** An instant comparison: stored timestamps may carry offsets, so text order is not time order. */
 function occurredRelativeTo(operator: '<=' | '>=', instant: string): RawBuilder<boolean> {
-  return sql<boolean>`julianday(occurred_at) ${sql.raw(operator)} julianday(${instant})`
+  return sql<boolean>`${occurredDay} ${sql.raw(operator)} julianday(${instant})`
 }
 
 /** Interactions ordered by occurrence (newest first, or soonest first for `timeframe: 'upcoming'`). */
@@ -134,7 +137,7 @@ export function listInteractions(options: ListInteractionsOptions = {}): Promise
     query = query.where(occurredRelativeTo('>=', options.after))
   }
 
-  query = query.orderBy(sql`julianday(occurred_at)`, timeframe === 'upcoming' ? 'asc' : 'desc')
+  query = query.orderBy(occurredDay, timeframe === 'upcoming' ? 'asc' : 'desc')
   if (options.limit !== undefined) {
     query = query.limit(options.limit)
   }

@@ -1,6 +1,7 @@
 import { sql, type RawBuilder, type Selectable } from 'kysely'
 import type { Affiliations, People, PersonEmails, PersonPhones } from '@local-brain/db'
 import { db } from '../../db/client'
+import { julianDaySql } from '../../db/julian-day'
 
 export type Person = Selectable<People> & {
   relationshipStrength: number | null
@@ -74,7 +75,7 @@ function cutoffSql(asOf?: string): RawBuilder<string> {
 function effectiveLastInteractionSql(cutoff: RawBuilder<string>): RawBuilder<string | null> {
   return sql<string | null>`CASE
     WHEN "past_interactions"."person_id" IS NOT NULL THEN "past_interactions"."last_past_at"
-    WHEN julianday("people"."last_interaction_at") <= julianday(${cutoff}) THEN "people"."last_interaction_at"
+    WHEN ${julianDaySql(sql.ref('people.last_interaction_at'))} <= julianday(${cutoff}) THEN "people"."last_interaction_at"
     ELSE NULL
   END`
 }
@@ -110,7 +111,7 @@ function buildPersonQuery(options: BuildPersonQueryOptions = {}) {
     .groupBy('interactionParticipants.personId')
     .select((eb) => {
       const occurredAt = eb.ref('interactions.occurredAt')
-      const day = sql`julianday(${occurredAt})`
+      const day = julianDaySql(occurredAt)
       return [
         'interactionParticipants.personId as personId',
         // Stored timestamps may carry offsets, so compare instants, not text. The bare
@@ -153,12 +154,12 @@ export async function listPeople(options: ListPeopleOptions = {}): Promise<Perso
       .orderBy(sql<number>`"relationship_strengths"."relationship_strength" IS NULL`, 'asc')
       .orderBy('relationshipStrengths.relationshipStrength', 'desc')
       .orderBy(sql<number>`(${lastSeenExpr}) IS NULL`, 'asc')
-      .orderBy(sql`julianday(${lastSeenExpr})`, 'desc')
+      .orderBy(julianDaySql(lastSeenExpr), 'desc')
       .orderBy('people.fullName', 'asc')
   } else if (sort === 'recent') {
     query = query
       .orderBy(sql<number>`(${lastSeenExpr}) IS NULL`, 'asc')
-      .orderBy(sql`julianday(${lastSeenExpr})`, 'desc')
+      .orderBy(julianDaySql(lastSeenExpr), 'desc')
       .orderBy(sql<number>`"relationship_strengths"."relationship_strength" IS NULL`, 'asc')
       .orderBy('relationshipStrengths.relationshipStrength', 'desc')
       .orderBy('people.fullName', 'asc')

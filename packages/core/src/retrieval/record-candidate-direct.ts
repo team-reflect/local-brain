@@ -1,7 +1,7 @@
 import { sql, type RawBuilder } from 'kysely'
 import { db } from '../db/client'
 import { recordDateClauses } from './chunk-sources'
-import { foldAccents, foldedGlob, foldedNameEquals } from '../text/accent-fold'
+import { foldAccents, foldedGlob, foldedNameEquals, MAX_GLOB_NEEDLE_CHARS } from '../text/accent-fold'
 import { candidateQueryTerms, foldedTokens, matchingTerms } from './record-candidate-evidence'
 import {
   candidateRecordTime,
@@ -30,6 +30,8 @@ interface DirectSource {
   summaryColumns: readonly string[]
   typedColumns: readonly string[]
   dateExpression: string
+  /** Planning dates, which are calendar days rather than instants. */
+  planColumns?: readonly string[]
   kindColumn?: string
 }
 
@@ -69,6 +71,7 @@ const DIRECT_SOURCES: readonly DirectSource[] = [
     summaryColumns: ['summary', 'notes'],
     typedColumns: ['status', 'kind'],
     dateExpression: 'COALESCE(r.completed_on, r.target_date, r.updated_at)',
+    planColumns: ['completed_on', 'target_date'],
   },
   {
     recordType: 'task',
@@ -77,6 +80,7 @@ const DIRECT_SOURCES: readonly DirectSource[] = [
     summaryColumns: ['description'],
     typedColumns: ['status'],
     dateExpression: 'COALESCE(r.due_at, r.scheduled_for, r.updated_at)',
+    planColumns: ['due_at', 'scheduled_for'],
   },
   {
     recordType: 'document',
@@ -123,6 +127,9 @@ function matchesTerm(value: RawBuilder<unknown>, term: string): RawBuilder<unkno
   // (email @/dots, phone parentheses, slashes, etc.) without an incomplete
   // replacement list. Unicode token sets verify reasons again after selection.
   // The term is class-expanded because lower() leaves accented letters alone.
+  if (term.length > MAX_GLOB_NEEDLE_CHARS) {
+    return sql`instr(lower(COALESCE(${value}, '')), ${term.toLowerCase()}) > 0`
+  }
   return sql`(' ' || lower(COALESCE(${value}, '')) || ' ')
     GLOB ${`*[^0-9a-z]${foldedGlob(term)}[^0-9a-z]*`}`
 }
@@ -192,8 +199,11 @@ async function directSourceHits(
   if (terms.length > 0) {
     conditions.push(matchesAnyTerm(haystack, terms))
   }
-  const plansByDay = source.recordType === 'task' || source.recordType === 'project'
-  conditions.push(...recordDateClauses(date, plansByDay ? sql`1` : sql`0`, options))
+  // An unplanned record falls back to `updated_at`, which is an instant.
+  const plansByDay = source.planColumns
+    ? sql.raw(source.planColumns.map((column) => `r.${column} IS NOT NULL`).join(' OR '))
+    : sql`0`
+  conditions.push(...recordDateClauses(date, plansByDay, options))
   if (options.kinds?.length && source.recordType === 'interaction') {
     conditions.push(sql`${kind} IN (${sql.join(options.kinds.map((value) => sql`${value}`))})`)
   }

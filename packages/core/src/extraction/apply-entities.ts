@@ -6,7 +6,13 @@ import { nowIso } from '../db/time'
 import { validateNewPersonRelationship } from '../domains/relationships/validators'
 import { ValidationError } from '../validation'
 import type { ApplyContext } from './apply-context'
-import { loadAffiliations, loadRelationshipKeys, type AffiliationRow } from './apply-store'
+import {
+  loadAffiliations,
+  loadCurrentRoles,
+  loadRelationshipKeys,
+  type AffiliationRow,
+  type CurrentRole,
+} from './apply-store'
 import type { ExtractionResult } from './contracts'
 import {
   matchOrganization,
@@ -121,9 +127,10 @@ export function applyProjects(ctx: ApplyContext, projects: ExtractionResult['pro
 
 /**
  * Pick which stored row for a person↔organization pair an explicit "current"
- * should promote: the same title first, then an untitled row, then the most
- * recently updated. A row with an end date is left alone; the text being
- * extracted may well predate it.
+ * should promote: the same title, else an untitled row. Without a stated title
+ * the most recently updated row will do; with one, a differently titled row is
+ * another job. A row with an end date is left alone; the text being extracted may
+ * well predate it.
  */
 function promotableAffiliation(
   rows: readonly AffiliationRow[],
@@ -134,8 +141,18 @@ function promotableAffiliation(
   return (
     open.find((row) => normalizeName(row.title ?? '') === wanted) ??
     open.find((row) => !row.title?.trim()) ??
-    open[0]
+    (wanted ? undefined : open[0])
   )
+}
+
+/** Whether a cached role can describe the extracted job: no other employer or title. */
+function describesSameJob(
+  role: CurrentRole,
+  organizationId: string,
+  title: string | null | undefined,
+): boolean {
+  if (role.currentOrganizationId && role.currentOrganizationId !== organizationId) return false
+  return !title || !role.currentTitle || normalizeName(title) === normalizeName(role.currentTitle)
 }
 
 export async function applyAffiliations(
@@ -143,10 +160,13 @@ export async function applyAffiliations(
   affiliations: ExtractionResult['affiliations'],
   databaseIdentity: DatabaseIdentity,
 ): Promise<void> {
-  const rows = await loadAffiliations(
-    [...new Set([...ctx.resolved.values()].filter((r) => r.type === 'person').map((r) => r.id))],
-    databaseIdentity,
-  )
+  const personIds = [
+    ...new Set([...ctx.resolved.values()].filter((r) => r.type === 'person').map((r) => r.id)),
+  ]
+  const [rows, roles] = await Promise.all([
+    loadAffiliations(personIds, databaseIdentity),
+    loadCurrentRoles(personIds, databaseIdentity),
+  ])
   // The schema allows one current affiliation per person, so the previous one is
   // demoted first, in statement order, exactly as the CLI's upsert_affiliation does.
   const demoteCurrent = (personId: string): void => {
@@ -171,29 +191,46 @@ export async function applyAffiliations(
     if (pairRows.length > 0) {
       if (affiliation.isCurrent !== true || pairRows.some((row) => row.isCurrent === 1)) continue
       const target = promotableAffiliation(pairRows, affiliation.title)
-      if (!target) continue
-      demoteCurrent(person.id)
-      ctx.inserts.affiliations.push(
-        db
-          .updateTable('affiliations')
-          .set({ isCurrent: 1, updatedAt: nowIso() })
-          .where('id', '=', target.id),
-      )
-      target.isCurrent = 1
-      continue
+      if (target) {
+        demoteCurrent(person.id)
+        ctx.inserts.affiliations.push(
+          db
+            .updateTable('affiliations')
+            .set({ isCurrent: 1, updatedAt: nowIso() })
+            .where('id', '=', target.id),
+        )
+        target.isCurrent = 1
+        roles.delete(person.id)
+        continue
+      }
+      // A new title at a known employer is its own row, as in the CLI. When every
+      // stint there has ended, the text may simply predate that.
+      const title = normalizeName(affiliation.title ?? '')
+      const isNewTitle =
+        title !== '' && pairRows.every((row) => normalizeName(row.title ?? '') !== title)
+      if (!isNewTitle || pairRows.every((row) => row.endedOn)) continue
     }
 
     // The model may omit `isCurrent`. A stated job with no end date is current
-    // unless that would displace an affiliation already known to be current.
+    // unless that would displace a role already known to be current.
+    const role = roles.get(person.id)
+    const sameJob = role && describesSameJob(role, organization.id, affiliation.title)
     const isCurrent =
       affiliation.isCurrent ??
-      (!affiliation.endedOn && !personRows.some((row) => row.isCurrent === 1))
-    if (isCurrent) demoteCurrent(person.id)
+      (!affiliation.endedOn &&
+        !personRows.some((row) => row.isCurrent === 1) &&
+        (role === undefined || sameJob === true))
+    // A current row defines the person's whole role, so carry over what was known.
+    const known = isCurrent && sameJob ? role : undefined
+    if (isCurrent) {
+      demoteCurrent(person.id)
+      roles.delete(person.id)
+    }
     const row: AffiliationRow = {
       id: newId(),
       personId: person.id,
       organizationId: organization.id,
-      title: affiliation.title ?? null,
+      title: affiliation.title ?? known?.currentTitle ?? null,
       isCurrent: isCurrent ? 1 : 0,
       endedOn: affiliation.endedOn ?? null,
     }
@@ -202,6 +239,9 @@ export async function applyAffiliations(
       db.insertInto('affiliations').values({
         ...row,
         role: affiliation.role ?? null,
+        department: known?.currentDepartment ?? null,
+        roleFamily: known?.roleFamily ?? null,
+        seniority: known?.seniority ?? null,
         startedOn: affiliation.startedOn ?? null,
       }),
     )

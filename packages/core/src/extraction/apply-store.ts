@@ -68,6 +68,40 @@ export async function loadAffiliations(
     .execute()
 }
 
+/** The role cached on a person, which may be known without any affiliation. */
+export interface CurrentRole {
+  currentOrganizationId: string | null
+  currentTitle: string | null
+  currentDepartment: string | null
+  roleFamily: string | null
+  seniority: string | null
+}
+
+/** Cached roles of the given people, leaving out anyone without one. */
+export async function loadCurrentRoles(
+  personIds: readonly string[],
+  databaseIdentity?: DatabaseIdentity,
+): Promise<Map<string, CurrentRole>> {
+  if (personIds.length === 0) return new Map()
+  const rows = await (databaseIdentity ? dbForDatabase(databaseIdentity) : db)
+    .selectFrom('people')
+    .select([
+      'id',
+      'currentOrganizationId',
+      'currentTitle',
+      'currentDepartment',
+      'roleFamily',
+      'seniority',
+    ])
+    .where('id', 'in', personIds)
+    .execute()
+  return new Map(
+    rows
+      .filter(({ id: _id, ...role }) => Object.values(role).some((value) => value?.trim()))
+      .map(({ id, ...role }) => [id, role]),
+  )
+}
+
 /** Existing `from\0to\0kind` relationship keys touching any of the given people. */
 export async function loadRelationshipKeys(
   personIds: readonly string[],

@@ -299,16 +299,18 @@ pub(crate) fn compute_last_interaction_at(
     conn: &Connection,
     person_id: &str,
 ) -> Result<Option<String>, CliError> {
+    let day = julian_day_sql("COALESCE(i.occurred_at, i.created_at)");
     conn.query_row(
-        "SELECT COALESCE(i.occurred_at, i.created_at)
+        &format!(
+            "SELECT COALESCE(i.occurred_at, i.created_at)
          FROM interaction_participants ip
          JOIN interactions i ON i.id = ip.interaction_id
          WHERE ip.person_id = ?1
            AND i.archived_at IS NULL
-           AND COALESCE(i.occurred_at, i.created_at) IS NOT NULL
-           AND julianday(COALESCE(i.occurred_at, i.created_at)) <= julianday('now')
-         ORDER BY julianday(COALESCE(i.occurred_at, i.created_at)) DESC, i.id DESC
-         LIMIT 1",
+           AND {day} <= julianday('now')
+         ORDER BY {day} DESC, i.id DESC
+         LIMIT 1"
+        ),
         params![person_id],
         |row| row.get::<_, String>(0),
     )

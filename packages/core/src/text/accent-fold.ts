@@ -7,7 +7,7 @@
 import { sql, type RawBuilder } from 'kysely'
 
 /** Longer needles are prose, not names; expanding them would exceed SQLite's pattern limit. */
-const MAX_GLOB_NEEDLE_CHARS = 128
+export const MAX_GLOB_NEEDLE_CHARS = 128
 
 /**
  * Lowercase and drop the accents on Latin letters. Marks on other scripts stay:

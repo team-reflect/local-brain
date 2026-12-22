@@ -1,5 +1,6 @@
 import { sql } from 'kysely'
 import { db } from '../../db/client'
+import { julianDaySql } from '../../db/julian-day'
 import type { LinkedRecord, LinkedTask, RecordKind } from './types'
 
 /**
@@ -177,7 +178,7 @@ async function linkedInteractions(
     inner join ${sql.id(joinTable)} on ${sql.id(joinTable, 'interaction_id')} = "interactions"."id"
     where ${sql.id(joinTable, filterColumn)} = ${recordId}
       and "interactions"."archived_at" is null
-    order by julianday("interactions"."occurred_at") desc
+    order by ${julianDaySql(sql.ref('interactions.occurred_at'))} desc
   `.execute(db)
   return asLinks('interaction', rows.rows)
 }

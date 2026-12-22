@@ -313,7 +313,11 @@ export function chunkFilterClauses(filters: ChunkFilters = {}): RawBuilder<unkno
     clauses.push(sql`(i.kind IN (${kinds}) OR transcript_interaction.kind IN (${kinds}))`)
   }
   clauses.push(
-    ...recordDateClauses(chunkRecordDate, sql`cc.record_type IN ('task', 'project')`, filters),
+    ...recordDateClauses(
+      chunkRecordDate,
+      sql`COALESCE(t.due_at, t.scheduled_for, pr.completed_on, pr.target_date) IS NOT NULL`,
+      filters,
+    ),
   )
   if (filters.recordKeys !== undefined) {
     if (filters.recordKeys.length === 0) {

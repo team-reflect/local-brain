@@ -138,6 +138,7 @@ describe('createInteraction participant resolution (real SQLite)', () => {
     const id = await createInteraction(INTERACTION, [
       { handle: 'Maya@X.com', role: 'to' },
       { handle: '+1 (555) 010-0000', role: 'to' },
+      { handle: 'tel:+1 555 0177', role: 'to' },
       { handle: '555 0199', role: 'to' },
       { handle: 'Acct15550100000', role: 'to' },
     ])
@@ -145,6 +146,7 @@ describe('createInteraction participant resolution (real SQLite)', () => {
     expect(await participants(id)).toEqual([
       { personId: omarId, handle: '+1 (555) 010-0000', normalizedHandle: '15550100000', role: 'to' },
       // Two people hold this number, so it is left for the user to resolve.
+      { personId: null, handle: 'tel:+1 555 0177', normalizedHandle: '15550177', role: 'to' },
       { personId: null, handle: '555 0199', normalizedHandle: '5550199', role: 'to' },
       { personId: null, handle: 'Acct15550100000', normalizedHandle: 'acct15550100000', role: 'to' },
       { personId: mayaId, handle: 'Maya@X.com', normalizedHandle: 'maya@x.com', role: 'to' },

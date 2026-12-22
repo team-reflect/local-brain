@@ -255,8 +255,8 @@ describe('core data hooks (interactions, upcoming events, project summaries, peo
     const { result } = renderHook(() => useInteractions(5), { wrapper: Wrapper })
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
     expect(result.current.data).toHaveLength(1)
-    expect(seen[0]?.sql).toContain('julianday(occurred_at) <= julianday(?)')
-    expect(seen[0]?.sql).toContain('order by julianday(occurred_at) desc')
+    expect(seen[0]?.sql).toContain('<= julianday(?)')
+    expect(seen[0]?.sql).toMatch(/order by .*occurred_at.* desc limit \?$/s)
     expect(seen[0]?.params).toContain(5)
   })
 
