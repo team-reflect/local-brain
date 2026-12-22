@@ -15,6 +15,7 @@ import {
   useTask,
   useTasks,
   useUpcomingEvents,
+  useUpsertSelfProfile,
 } from './records'
 
 const TASK: Task = {
@@ -146,6 +147,35 @@ describe('useCreateTask', () => {
   })
 })
 
+describe('useUpsertSelfProfile', () => {
+  it('refreshes the relationship views that are computed from the self record', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    setBridge({
+      invoke: (command, args) =>
+        Promise.resolve(
+          command === 'active_database_identity'
+            ? { databasePath: '/brain.sqlite', generation: 1 }
+            : command === 'db_query'
+              ? []
+              : command === 'db_batch'
+                ? ((args['statements'] as unknown[]) ?? []).map(() => 1)
+                : 1,
+        ),
+    })
+    const { result } = renderHook(() => useUpsertSelfProfile(), {
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(QueryClientProvider, { client: queryClient }, children),
+    })
+
+    await act(async () => {
+      await result.current.mutateAsync({ fullName: 'Ada Lovelace' })
+    })
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['intro-paths'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['person-connections'] })
+  })
+})
 
 describe('useTask database identity', () => {
   function Wrapper({ children }: { children: ReactNode }): ReactNode {

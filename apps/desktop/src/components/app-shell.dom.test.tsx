@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within, type RenderResult } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within, type RenderResult } from '@testing-library/react'
 import type { BrainHealth, Task } from '@local-brain/core'
 import { registerAppCommands } from '../lib/commands/app-commands'
 import { resetCommands } from '../lib/commands/registry'
@@ -303,7 +303,7 @@ describe('AppShell', () => {
   it('resets fresh routes, restores history scroll, and focuses route content', () => {
     const view = renderShell()
     const main = screen.getByRole('main')
-    main.scrollTop = 240
+    fireEvent.scroll(main, { target: { scrollTop: 240 } })
 
     routerMocks.route = { kind: 'tasks' }
     routerMocks.entryKey = 'entry-2'
@@ -317,7 +317,7 @@ describe('AppShell', () => {
     expect(main.scrollTop).toBe(0)
     expect(document.activeElement).toBe(main)
 
-    main.scrollTop = 80
+    fireEvent.scroll(main, { target: { scrollTop: 80 } })
     routerMocks.route = { kind: 'today' }
     routerMocks.entryKey = 'entry-1'
     routerMocks.navigationType = 'pop'
@@ -328,6 +328,71 @@ describe('AppShell', () => {
     )
 
     expect(main.scrollTop).toBe(240)
+  })
+
+  describe('when the browser clamps the scroll offset to shorter content', () => {
+    function renderScrolledShell() {
+      const view = renderShell()
+      const main = screen.getByRole('main')
+      let top = 0
+      let limit = 2_000
+      // jsdom has no geometry. Model the browser: content height caps the offset,
+      // including when a commit swaps in a shorter page.
+      Object.defineProperty(main, 'scrollTop', {
+        configurable: true,
+        get: () => {
+          top = Math.min(top, limit)
+          return top
+        },
+        set: (value: number) => {
+          top = Math.min(value, limit)
+        },
+      })
+      fireEvent.scroll(main, { target: { scrollTop: 1_200 } })
+      return {
+        main,
+        go: (route: Route, entryKey: string, type: 'push' | 'pop', contentLimit: number) => {
+          limit = contentLimit
+          routerMocks.route = route
+          routerMocks.entryKey = entryKey
+          routerMocks.navigationType = type
+          view.rerender(
+            <UpdateProvider autoCheck={false}>
+              <AppShell />
+            </UpdateProvider>,
+          )
+          // The browser reports the clamp or reset after the new page has painted.
+          fireEvent.scroll(main)
+        },
+        loadContent: () => {
+          limit = 2_000
+          screen.getByTestId('route-content').append(document.createElement('div'))
+        },
+      }
+    }
+
+    it('restores a long page after visiting a short one, once its content has loaded', async () => {
+      const { main, go, loadContent } = renderScrolledShell()
+
+      go({ kind: 'person', id: 'p1' }, 'entry-2', 'push', 0)
+      expect(main.scrollTop).toBe(0)
+
+      go({ kind: 'today' }, 'entry-1', 'pop', 300)
+      expect(main.scrollTop).toBe(300)
+      loadContent()
+      await waitFor(() => expect(main.scrollTop).toBe(1_200))
+    })
+
+    it('lets a user scroll supersede a pending restore', async () => {
+      const { main, go, loadContent } = renderScrolledShell()
+      go({ kind: 'person', id: 'p1' }, 'entry-2', 'push', 0)
+      go({ kind: 'today' }, 'entry-1', 'pop', 300)
+
+      fireEvent.scroll(main, { target: { scrollTop: 40 } })
+      loadContent()
+      await Promise.resolve()
+      expect(main.scrollTop).toBe(40)
+    })
   })
 
   it('navigates to Projects separately from expanding and collapsing its children and shows open task counts', () => {

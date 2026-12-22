@@ -51,6 +51,9 @@ const RECORD_TITLES: Partial<Record<Route['kind'], string>> = {
   asset: 'Asset',
 }
 
+/** How long Back/Forward keeps waiting for content tall enough to restore the offset. */
+const SCROLL_RESTORE_WINDOW_MS = 2_000
+
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'layout.sidebarCollapsed'
 
 function readSidebarCollapsed(): boolean {
@@ -93,7 +96,6 @@ function AppShellInner(): ReactNode {
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => readSidebarCollapsed())
   const [projectsOpen, setProjectsOpen] = useState(true)
   const mainRef = useRef<HTMLElement>(null)
-  const previousEntryKeyRef = useRef(entryKey)
   const scrollPositionsRef = useRef(new Map<string, { left: number; top: number }>())
   const routeFocusReadyRef = useRef(false)
   const activeSection = sectionForRoute(route)
@@ -131,29 +133,53 @@ function AppShellInner(): ReactNode {
 
   // The shell owns this route scroll container. Fresh entries start at the top;
   // browser Back/Forward restores the position previously held by that entry.
-  // Focus follows navigation without scrolling again so keyboard and screen-
-  // reader users land in the newly rendered route content.
+  // Offsets are saved as the user scrolls: by the time a new entry commits, the
+  // browser has already clamped the old offset to the new content.
   useLayoutEffect(() => {
     const main = mainRef.current
     if (!main) return
 
-    const previousEntryKey = previousEntryKeyRef.current
-    if (previousEntryKey !== entryKey) {
-      scrollPositionsRef.current.set(previousEntryKey, {
-        left: main.scrollLeft,
-        top: main.scrollTop,
-      })
+    const positions = scrollPositionsRef.current
+    const target = (navigationType === 'pop' ? positions.get(entryKey) : undefined) ?? { left: 0, top: 0 }
+    let clamped: number | null = null
+    let deadline: number | undefined
+    const content = new MutationObserver(() => restore())
+    const stop = (): void => {
+      content.disconnect()
+      window.clearTimeout(deadline)
+      clamped = null
+    }
+    const restore = (): void => {
+      main.scrollLeft = target.left
+      main.scrollTop = target.top
+      if (main.scrollTop >= target.top - 1) stop()
+      else clamped = main.scrollTop
+    }
+    const save = (): void => {
+      // A clamped restore is not where the user left this entry.
+      if (main.scrollTop === clamped) return
+      if (clamped !== null) stop()
+      positions.set(entryKey, { left: main.scrollLeft, top: main.scrollTop })
     }
 
-    const restored = navigationType === 'pop'
-      ? scrollPositionsRef.current.get(entryKey)
-      : undefined
-    main.scrollLeft = restored?.left ?? 0
-    main.scrollTop = restored?.top ?? 0
-    previousEntryKeyRef.current = entryKey
+    restore()
+    if (clamped !== null) {
+      // The route is often still loading, so retry as its content arrives.
+      content.observe(main, { childList: true, subtree: true, characterData: true })
+      deadline = window.setTimeout(stop, SCROLL_RESTORE_WINDOW_MS)
+    }
+    main.addEventListener('scroll', save)
+    return () => {
+      stop()
+      main.removeEventListener('scroll', save)
+    }
+  }, [entryKey, navigationType])
 
+  // Focus follows navigation without scrolling again so keyboard and screen-
+  // reader users land in the newly rendered route content.
+  useLayoutEffect(() => {
     if (routeFocusReadyRef.current) {
-      main.focus({ preventScroll: true })
+      mainRef.current?.focus({ preventScroll: true })
     } else {
       routeFocusReadyRef.current = true
     }

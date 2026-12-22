@@ -36,6 +36,8 @@ export function BrainDialog({
   const [name, setName] = useState('')
   const [error, setError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  // A repeated Enter can arrive before `busy` has re-rendered.
+  const submittingRef = useRef(false)
 
   // Reset whenever the dialog (re)opens for a (new) mode. Radix handles focus
   // trapping and restore; we steer initial focus to the path field below.
@@ -69,12 +71,14 @@ export function BrainDialog({
   }
 
   async function submit(): Promise<void> {
+    if (submittingRef.current) return
     setError(null)
     const target = (rootPath ?? suggestedPath).trim()
     if (!target) {
       setError('Enter a path to the brain folder.')
       return
     }
+    submittingRef.current = true
     try {
       const trimmedName = name.trim()
       const brain = isCreate
@@ -88,11 +92,19 @@ export function BrainDialog({
       setError(
         isAppError(err) ? err.message : `Could not ${isCreate ? 'create' : 'open'} the brain.`,
       )
+    } finally {
+      submittingRef.current = false
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={(next) => (next ? undefined : onClose())}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        // The brain switches as soon as this settles, so it can't be called off.
+        if (!next && !busy) onClose()
+      }}
+    >
       <DialogContent
         className="w-[32rem]"
         aria-label={isCreate ? 'New brain' : 'Open another brain'}
@@ -142,7 +154,7 @@ export function BrainDialog({
           </label>
         </div>
         <div className="flex items-center justify-end gap-2 border-t border-border px-4 py-2.5">
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" disabled={busy} onClick={onClose}>
             Cancel
           </Button>
           <Button variant="primary" disabled={busy} onClick={() => void submit()}>

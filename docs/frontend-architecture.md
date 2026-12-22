@@ -20,6 +20,8 @@ main.tsx → App.tsx
   on `active.data.rootPath` so switching brains starts a fresh router history and
   clean query state, and it gates on the *data* (not `isError`) so a transient IPC
   failure during a background refetch never drops the user back to the chooser.
+  A switch from a record page starts the new brain at Today, because that record
+  belongs to the previous brain; other pages such as Settings stay open.
 - **Routing (`routing/`)** is an in-memory history stack mirrored to the URL
   (Reflect Open's pattern). `route.ts` owns the typed `Route` discriminated union
   and all serialization; `router.tsx` owns the stack/cursor and `popstate` sync.

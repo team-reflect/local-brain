@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ReactElement, ReactNode } from 'react'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { renderHook } from '@testing-library/react'
 import { newDraft, readDraft, saveDraft } from '../setup-draft'
@@ -133,5 +133,54 @@ describe('brain switch cache seeding', () => {
     expect(list).toEqual([{ ...ACTIVE, isActive: false }, WORK])
     // Exactly one active brain, and it is the one we switched to.
     expect(list?.filter((brain) => brain.isActive)).toEqual([WORK])
+  })
+})
+
+describe('brain switch route', () => {
+  beforeEach(() => window.history.replaceState(null, '', '/today'))
+
+  async function switchFrom(path: string, target = WORK, previous: typeof ACTIVE | null = ACTIVE) {
+    installFakeBridge({ respond: (command) => (command === 'open_brain' ? target : undefined) })
+    window.history.replaceState({ keep: 'me' }, '', path)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData(ACTIVE_BRAIN_KEY, previous)
+    let pathAtSwitch: string | null = null
+    const unsubscribe = client.getQueryCache().subscribe((event) => {
+      if (event.type === 'updated' && event.query.queryKey[0] === ACTIVE_BRAIN_KEY[0]) {
+        pathAtSwitch ??= window.location.pathname + window.location.search
+      }
+    })
+    const { result } = renderHook(() => useOpenBrain(), { wrapper: withClient(client) })
+    await result.current.mutateAsync(target.rootPath)
+    unsubscribe()
+    return pathAtSwitch
+  }
+
+  it.each([
+    '/people/p1',
+    '/organizations/o1',
+    '/projects/p1',
+    '/tasks/t1',
+    '/documents/d1',
+    '/interactions/i1',
+    '/assets/a1',
+    '/chat?conversation=c1',
+  ])('leaves %s for home before the new workspace reads the URL', async (path) => {
+    expect(await switchFrom(path)).toBe('/today')
+  })
+
+  it.each(['/settings?section=brain', '/tasks?view=waiting', '/network?tab=people', '/chat'])(
+    'keeps %s, which names no record',
+    async (path) => {
+      expect(await switchFrom(path)).toBe(path)
+    },
+  )
+
+  it('also applies when the previous brain is unknown', async () => {
+    expect(await switchFrom('/people/p1', WORK, null)).toBe('/today')
+  })
+
+  it('leaves the route alone when the active brain is reopened, since nothing remounts', async () => {
+    expect(await switchFrom('/people/p1', ACTIVE)).toBe('/people/p1')
   })
 })

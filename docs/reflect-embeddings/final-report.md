@@ -57,6 +57,8 @@ app and contrary to `docs/plans/libraries.md` (which commits to `fastembed` + `s
   mutations, and drains pending chunks. A cheap 60-second background status poll catches
   CLI/external writes; successful passes use a one-second cooldown, and all automatic/
   manual passes share one exclusive coordinator.
+  A failed pass stops automatic indexing until the user acts, except when another writer
+  held the database lock: that pass is retried after 60 seconds.
 - Settings → **Semantic search**: enable/disable, model download progress bar, runtime +
   index status (indexed/total, pending), "Backfill now", and "Rebuild index".
 - Diagnostics now reports the real semantic state instead of a hardcoded "off".
