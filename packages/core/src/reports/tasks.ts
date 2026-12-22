@@ -1,5 +1,5 @@
 import { db } from '../db/client'
-import { localDateString } from '../db/time'
+import { DAY_MS, localDateString } from '../db/time'
 import type { Task } from '../domains/tasks/getters'
 import { OPEN_TASK_STATUSES, TERMINAL_TASK_STATUSES } from '../domains/tasks/lifecycle'
 
@@ -53,7 +53,7 @@ function bucketFor(
     const due = task.dueAt.slice(0, 10)
     if (due < today) return 'overdue'
     if (due === today) return 'today'
-    const soonCutoff = dayKey(new Date(now.getTime() + soonDays * 86_400_000))
+    const soonCutoff = dayKey(new Date(now.getTime() + soonDays * DAY_MS))
     if (due <= soonCutoff) return 'soon'
   }
   if (task.scheduledFor) {
