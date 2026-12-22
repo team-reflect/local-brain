@@ -25,6 +25,7 @@ pub struct SetSelfArgs<'a> {
     pub location: Option<&'a str>,
 }
 
+/// The active self person's id, if one is set.
 pub(crate) fn find_self_person_id(conn: &Connection) -> Result<Option<String>, CliError> {
     Ok(conn
         .query_row(
@@ -33,6 +34,13 @@ pub(crate) fn find_self_person_id(conn: &Connection) -> Result<Option<String>, C
             |row| row.get::<_, String>(0),
         )
         .optional()?)
+}
+
+/// The active self person's id, erroring when none is set.
+pub(crate) fn require_self_person_id(conn: &Connection) -> Result<String, CliError> {
+    find_self_person_id(conn)?.ok_or_else(|| {
+        CliError::NotFound("self person not found (run `brain self set ...`)".into())
+    })
 }
 
 /// Create or update the single self person and its known handles, in one

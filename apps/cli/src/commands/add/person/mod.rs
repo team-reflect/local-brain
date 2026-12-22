@@ -25,7 +25,7 @@ use crate::id::new_id;
 use crate::output::print_json;
 
 pub(crate) use dedupe::{find_person_by_normalized_email, find_person_by_normalized_phone};
-pub(crate) use self_person::find_self_person_id;
+pub(crate) use self_person::{find_self_person_id, require_self_person_id};
 pub use self_person::{set_self, show_self, SetSelfArgs};
 
 use dedupe::{find_duplicate_person, guard_external_person_match};

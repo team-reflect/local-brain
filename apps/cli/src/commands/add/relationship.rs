@@ -5,9 +5,11 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
 
 use super::identity::source_id;
+use super::links::resolve_evidence_chunk_id;
+use super::person::require_self_person_id;
 use super::text::normalize_optional;
+use crate::commands::parse_evidence_ref;
 use crate::commands::record_ref::parse_record_ref;
-use crate::commands::{parse_evidence_ref, to_like_pattern_lower, EvidenceLocator};
 use crate::error::CliError;
 use crate::id::new_id;
 use crate::output::print_json;
@@ -134,6 +136,25 @@ fn normalize_direction(raw: Option<&str>, kind: &str) -> Result<&'static str, Cl
     }
 }
 
+/// The id of the only `(id, name)` match, `None` when there is none, or an error
+/// listing the candidates when `raw` is ambiguous.
+fn unambiguous_match(
+    raw: &str,
+    mut matches: Vec<(String, String)>,
+) -> Result<Option<String>, CliError> {
+    if matches.len() > 1 {
+        let choices = matches
+            .iter()
+            .map(|(id, name)| format!("{name} ({id})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(CliError::Runtime(format!(
+            "ambiguous person reference '{raw}' matched multiple people: {choices}; specify by person:<id> or email"
+        )));
+    }
+    Ok(matches.pop().map(|(id, _)| id))
+}
+
 /// Resolve an active (non-archived) person by `"self"`, `person:<id>`, exact ID,
 /// email (primary or `person_emails`), or name/prefix/substring.
 pub(crate) fn resolve_active_person_id(conn: &Connection, raw: &str) -> Result<String, CliError> {
@@ -152,16 +173,7 @@ pub(crate) fn resolve_active_person_id(conn: &Connection, raw: &str) -> Result<S
         )));
     }
     if !explicit_prefix && key.eq_ignore_ascii_case("self") {
-        return conn
-            .query_row(
-                "SELECT id FROM people WHERE is_self = 1 AND archived_at IS NULL LIMIT 1",
-                [],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
-            .ok_or_else(|| {
-                CliError::NotFound("self person not found (run `brain self set ...`)".into())
-            });
+        return require_self_person_id(conn);
     }
     if let Some(id) = conn
         .query_row(
@@ -201,23 +213,11 @@ pub(crate) fn resolve_active_person_id(conn: &Connection, raw: &str) -> Result<S
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    if exact_matches.len() == 1 {
-        return Ok(exact_matches[0].0.clone());
+    if let Some(id) = unambiguous_match(raw, exact_matches)? {
+        return Ok(id);
     }
-    if exact_matches.len() > 1 {
-        let choices = exact_matches
-            .iter()
-            .map(|(id, name)| format!("{name} ({id})"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(CliError::Runtime(format!(
-            "ambiguous person reference '{raw}' matched multiple people: {choices}; specify by person:<id> or email"
-        )));
-    }
-    // Check prefix and substring matches across active people, rejecting
-    // ambiguity before falling back to single-row lookup.
-    let prefix_pat = format!("{lower}%");
-    let mut prefix_stmt = conn.prepare(
+    // Then a name prefix, then a substring, rejecting ambiguity at each step.
+    let mut like_stmt = conn.prepare(
         "SELECT id, full_name
          FROM people
          WHERE archived_at IS NULL
@@ -225,50 +225,13 @@ pub(crate) fn resolve_active_person_id(conn: &Connection, raw: &str) -> Result<S
          ORDER BY full_name ASC, id ASC
          LIMIT 5",
     )?;
-    let prefix_matches: Vec<(String, String)> = prefix_stmt
-        .query_map(params![&prefix_pat], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    if prefix_matches.len() == 1 {
-        return Ok(prefix_matches[0].0.clone());
-    }
-    if prefix_matches.len() > 1 {
-        let choices = prefix_matches
-            .iter()
-            .map(|(id, name)| format!("{name} ({id})"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(CliError::Runtime(format!(
-            "ambiguous person reference '{raw}' matched multiple people: {choices}; specify by person:<id> or email"
-        )));
-    }
-    let contains_pat = format!("%{lower}%");
-    let mut contains_stmt = conn.prepare(
-        "SELECT id, full_name
-         FROM people
-         WHERE archived_at IS NULL
-           AND (lower(full_name) LIKE ?1 OR lower(COALESCE(preferred_name, '')) LIKE ?1)
-         ORDER BY full_name ASC, id ASC
-         LIMIT 5",
-    )?;
-    let contains_matches: Vec<(String, String)> = contains_stmt
-        .query_map(params![&contains_pat], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    if contains_matches.len() == 1 {
-        return Ok(contains_matches[0].0.clone());
-    }
-    if contains_matches.len() > 1 {
-        let choices = contains_matches
-            .iter()
-            .map(|(id, name)| format!("{name} ({id})"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(CliError::Runtime(format!(
-            "ambiguous person reference '{raw}' matched multiple people: {choices}; specify by person:<id> or email"
-        )));
+    for pattern in [format!("{lower}%"), format!("%{lower}%")] {
+        let matches: Vec<(String, String)> = like_stmt
+            .query_map(params![pattern], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        if let Some(id) = unambiguous_match(raw, matches)? {
+            return Ok(id);
+        }
     }
     Err(CliError::NotFound(format!("person '{raw}' not found")))
 }
@@ -311,46 +274,7 @@ fn resolve_evidence_ref_id(
         .optional()?
         .ok_or_else(|| CliError::NotFound(format!("chunk '{cid}' not found")))?
     } else if raw.contains('#') || raw.contains('~') {
-        let parsed = parse_evidence_ref(&raw)?;
-        match &parsed.locator {
-            EvidenceLocator::Chunk(chunk_index) => conn
-                .query_row(
-                    "SELECT id FROM content_chunks
-                     WHERE record_type = ?1 AND record_id = ?2 AND chunk_index = ?3
-                     LIMIT 1",
-                    params![parsed.record_type, parsed.id, chunk_index],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()?
-                .ok_or_else(|| {
-                    CliError::Runtime(format!(
-                        "could not find evidence chunk {}:{}#{chunk_index}",
-                        parsed.record_type, parsed.id
-                    ))
-                })?,
-            EvidenceLocator::Quote(quote) => {
-                let chunk = match to_like_pattern_lower(quote) {
-                    Some(pattern) => conn
-                        .query_row(
-                            "SELECT id FROM content_chunks
-                             WHERE record_type = ?1 AND record_id = ?2
-                               AND lower(text) LIKE ?3 ESCAPE '\\'
-                             ORDER BY chunk_index ASC
-                             LIMIT 1",
-                            params![parsed.record_type, parsed.id, pattern],
-                            |row| row.get::<_, String>(0),
-                        )
-                        .optional()?,
-                    None => None,
-                };
-                chunk.ok_or_else(|| {
-                    CliError::Runtime(format!(
-                        "could not find a {}:{} chunk containing quote {quote:?}",
-                        parsed.record_type, parsed.id
-                    ))
-                })?
-            }
-        }
+        resolve_evidence_chunk_id(conn, &parse_evidence_ref(&raw)?)?
     } else if raw.contains(':') {
         let (record_type, record_id) = parse_record_ref(&raw, "evidence")?;
         conn.query_row(

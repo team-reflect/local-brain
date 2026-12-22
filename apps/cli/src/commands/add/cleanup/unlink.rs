@@ -1,7 +1,8 @@
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 use serde_json::json;
 
 use super::super::identity::{insert_record_provenance, RecordProvenanceWrite};
+use super::super::person::require_self_person_id;
 use super::super::relationship::{
     cleanup_orphan_relationship_evidence, normalize_relationship_kind,
 };
@@ -357,16 +358,7 @@ fn unlink_person_relationship(
 
 fn resolve_person_self_ref(conn: &Connection, kind: &str, id: String) -> Result<String, CliError> {
     if kind == "person" && id.eq_ignore_ascii_case("self") {
-        return conn
-            .query_row(
-                "SELECT id FROM people WHERE is_self = 1 AND archived_at IS NULL LIMIT 1",
-                [],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
-            .ok_or_else(|| {
-                CliError::NotFound("self person not found (run `brain self set ...`)".into())
-            });
+        return require_self_person_id(conn);
     }
     Ok(id)
 }
