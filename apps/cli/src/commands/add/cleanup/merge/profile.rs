@@ -6,6 +6,7 @@ use serde_json::json;
 
 use super::super::contacts::{active_contact_owner_excluding, EMAIL, PHONE};
 use super::relations::{count, MoveStats};
+use crate::commands::add::affiliation::{fill_affiliation, AffiliationFill};
 use crate::commands::add::identity::{insert_record_provenance, RecordProvenanceWrite};
 use crate::commands::add::text::{normalize_email, normalize_optional, normalize_phone};
 use crate::error::CliError;
@@ -221,32 +222,18 @@ pub(super) fn move_affiliations(
         if let Some(existing_target_id) = existing_target_id {
             let promote_current = row.is_current == 1 && !current_taken;
             let promote_primary = row.is_primary == 1 && !primary_taken;
-            conn.execute(
-                "UPDATE affiliations
-                 SET title = CASE
-                       WHEN (title IS NULL OR trim(title) = '') AND ?2 IS NOT NULL THEN ?2 ELSE title END,
-                     department = CASE
-                       WHEN (department IS NULL OR trim(department) = '') AND ?3 IS NOT NULL THEN ?3 ELSE department END,
-                     role = CASE
-                       WHEN (role IS NULL OR trim(role) = '') AND ?4 IS NOT NULL THEN ?4 ELSE role END,
-                     role_family = CASE
-                       WHEN (role_family IS NULL OR trim(role_family) = '') AND ?5 IS NOT NULL THEN ?5 ELSE role_family END,
-                     seniority = CASE
-                       WHEN (seniority IS NULL OR trim(seniority) = '') AND ?6 IS NOT NULL THEN ?6 ELSE seniority END,
-                     is_current = CASE WHEN ?7 = 1 THEN 1 ELSE is_current END,
-                     is_primary = CASE WHEN ?8 = 1 THEN 1 ELSE is_primary END,
-                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                 WHERE id = ?1",
-                params![
-                    existing_target_id,
-                    row.title.as_deref(),
-                    row.department.as_deref(),
-                    row.role.as_deref(),
-                    row.role_family.as_deref(),
-                    row.seniority.as_deref(),
-                    i64::from(promote_current),
-                    i64::from(promote_primary),
-                ],
+            fill_affiliation(
+                conn,
+                &existing_target_id,
+                AffiliationFill {
+                    title: row.title.as_deref(),
+                    department: row.department.as_deref(),
+                    role: row.role.as_deref(),
+                    role_family: row.role_family.as_deref(),
+                    seniority: row.seniority.as_deref(),
+                    make_current: promote_current,
+                    make_primary: promote_primary,
+                },
             )?;
             current_taken |= promote_current;
             primary_taken |= promote_primary;

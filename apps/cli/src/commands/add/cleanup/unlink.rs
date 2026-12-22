@@ -7,7 +7,7 @@ use super::super::relationship::{
     cleanup_orphan_relationship_evidence, normalize_relationship_kind,
 };
 use super::super::text::normalize_optional;
-use super::{sync_person_current_affiliation, UnlinkArgs};
+use super::UnlinkArgs;
 use crate::commands::compute_last_interaction_at;
 use crate::commands::record_ref::{parse_record_ref, require_record};
 use crate::error::CliError;
@@ -24,9 +24,6 @@ enum LinkSpec {
         table: &'static str,
         a: (&'static str, &'static str),
         b: (&'static str, &'static str),
-        /// After a successful delete, resync this kind's denormalized current
-        /// affiliation (only the person↔organization affiliation needs it).
-        resync_current_affiliation: Option<&'static str>,
     },
     /// The link is a nullable foreign-key column on one entity's own row (no join
     /// table); clearing the column removes the link.
@@ -47,23 +44,12 @@ impl LinkSpec {
         right: (&str, &str),
     ) -> Result<usize, CliError> {
         let changed = match self {
-            LinkSpec::DeleteJoin {
-                table,
-                a,
-                b,
-                resync_current_affiliation,
-            } => {
+            LinkSpec::DeleteJoin { table, a, b } => {
                 let sql = format!("DELETE FROM {table} WHERE {} = ?1 AND {} = ?2", a.1, b.1);
-                let changed = conn.execute(
+                conn.execute(
                     &sql,
                     params![id_for(a.0, left, right), id_for(b.0, left, right)],
-                )?;
-                if changed > 0 {
-                    if let Some(kind) = resync_current_affiliation {
-                        sync_person_current_affiliation(conn, id_for(kind, left, right))?;
-                    }
-                }
-                changed
+                )?
             }
             LinkSpec::NullColumn { table, id, fk } => {
                 let sql = format!(
@@ -88,13 +74,13 @@ impl LinkSpec {
 /// linkable pair is a single row here. Asset links are polymorphic
 /// (`record_type` / `record_id`) and handled separately in [`unlink_records`].
 const LINK_SPECS: &[(&str, LinkSpec)] = &[
+    // Triggers on `affiliations` resync the person's current employment columns.
     (
         "organization|person",
         LinkSpec::DeleteJoin {
             table: "affiliations",
             a: ("person", "person_id"),
             b: ("organization", "organization_id"),
-            resync_current_affiliation: Some("person"),
         },
     ),
     (
@@ -103,7 +89,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "project_people",
             a: ("person", "person_id"),
             b: ("project", "project_id"),
-            resync_current_affiliation: None,
         },
     ),
     (
@@ -112,7 +97,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "task_people",
             a: ("person", "person_id"),
             b: ("task", "task_id"),
-            resync_current_affiliation: None,
         },
     ),
     (
@@ -121,7 +105,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "interaction_participants",
             a: ("interaction", "interaction_id"),
             b: ("person", "person_id"),
-            resync_current_affiliation: None,
         },
     ),
     (
@@ -130,7 +113,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "document_people",
             a: ("document", "document_id"),
             b: ("person", "person_id"),
-            resync_current_affiliation: None,
         },
     ),
     (
@@ -139,7 +121,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "project_organizations",
             a: ("organization", "organization_id"),
             b: ("project", "project_id"),
-            resync_current_affiliation: None,
         },
     ),
     (
@@ -148,7 +129,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "document_organizations",
             a: ("document", "document_id"),
             b: ("organization", "organization_id"),
-            resync_current_affiliation: None,
         },
     ),
     (
@@ -157,7 +137,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "interaction_organizations",
             a: ("interaction", "interaction_id"),
             b: ("organization", "organization_id"),
-            resync_current_affiliation: None,
         },
     ),
     (
@@ -166,7 +145,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "task_organizations",
             a: ("organization", "organization_id"),
             b: ("task", "task_id"),
-            resync_current_affiliation: None,
         },
     ),
     (
@@ -183,7 +161,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "project_documents",
             a: ("document", "document_id"),
             b: ("project", "project_id"),
-            resync_current_affiliation: None,
         },
     ),
     (
@@ -192,7 +169,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "project_interactions",
             a: ("interaction", "interaction_id"),
             b: ("project", "project_id"),
-            resync_current_affiliation: None,
         },
     ),
     (
@@ -201,7 +177,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "task_documents",
             a: ("document", "document_id"),
             b: ("task", "task_id"),
-            resync_current_affiliation: None,
         },
     ),
     (
@@ -210,7 +185,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "task_interactions",
             a: ("interaction", "interaction_id"),
             b: ("task", "task_id"),
-            resync_current_affiliation: None,
         },
     ),
     (
@@ -219,7 +193,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "document_interactions",
             a: ("document", "document_id"),
             b: ("interaction", "interaction_id"),
-            resync_current_affiliation: None,
         },
     ),
 ];
