@@ -1,4 +1,5 @@
 use brain_schema::open_in_memory;
+use rusqlite::Connection;
 
 #[test]
 fn affiliations_enforce_a_single_current_employer() {
@@ -606,4 +607,153 @@ fn relationship_strengths_view_uses_explicit_self_relationships_and_filters_canc
     assert_eq!(last_at, None);
     assert_eq!(recent, 0);
     assert_eq!(days, None);
+}
+
+type CurrentProfile = [Option<String>; 5];
+
+fn current_profile(conn: &Connection, person_id: &str) -> CurrentProfile {
+    conn.query_row(
+        "SELECT current_organization_id, current_title, current_department, role_family, seniority
+         FROM people WHERE id = ?1",
+        [person_id],
+        |row| {
+            Ok([
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ])
+        },
+    )
+    .unwrap()
+}
+
+fn profile(values: [Option<&str>; 5]) -> CurrentProfile {
+    values.map(|value| value.map(str::to_string))
+}
+
+fn seed_enriched_person(conn: &Connection) {
+    conn.execute_batch(
+        "INSERT INTO organizations (id, name) VALUES ('o1', 'Old Co'), ('o2', 'New Co');
+         INSERT INTO people (id, full_name, current_title, current_department, seniority)
+         VALUES ('p1', 'Dana', 'CTO', 'Engineering', 'exec'), ('p2', 'Sam', 'Editor', NULL, NULL);",
+    )
+    .unwrap();
+}
+
+#[test]
+fn historical_affiliation_writes_keep_enriched_current_details() {
+    let conn = open_in_memory().unwrap();
+    seed_enriched_person(&conn);
+    let enriched = profile([None, Some("CTO"), Some("Engineering"), None, Some("exec")]);
+
+    for sql in [
+        "INSERT INTO affiliations (id, person_id, organization_id, title) VALUES ('a1', 'p1', 'o1', 'Intern')",
+        "UPDATE affiliations SET ended_on = '2020-01-01' WHERE id = 'a1'",
+        "UPDATE affiliations SET person_id = 'p2' WHERE id = 'a1'",
+        "UPDATE affiliations SET person_id = 'p1' WHERE id = 'a1'",
+        "DELETE FROM affiliations WHERE id = 'a1'",
+    ] {
+        conn.execute(sql, []).unwrap();
+        assert_eq!(current_profile(&conn, "p1"), enriched, "after: {sql}");
+        assert_eq!(
+            current_profile(&conn, "p2"),
+            profile([None, Some("Editor"), None, None, None]),
+            "after: {sql}"
+        );
+    }
+}
+
+#[test]
+fn historical_affiliation_writes_still_mark_the_person_updated() {
+    let conn = open_in_memory().unwrap();
+    seed_enriched_person(&conn);
+    for sql in [
+        "INSERT INTO affiliations (id, person_id, organization_id) VALUES ('a1', 'p1', 'o1')",
+        "UPDATE affiliations SET title = 'Intern' WHERE id = 'a1'",
+        "DELETE FROM affiliations WHERE id = 'a1'",
+    ] {
+        conn.execute("UPDATE people SET updated_at = 'before'", [])
+            .unwrap();
+        conn.execute(sql, []).unwrap();
+        let untouched: Vec<String> = conn
+            .prepare("SELECT id FROM people WHERE updated_at = 'before'")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(untouched, ["p2"], "after: {sql}");
+    }
+}
+
+#[test]
+fn current_affiliation_writes_sync_and_clear_the_person() {
+    let conn = open_in_memory().unwrap();
+    seed_enriched_person(&conn);
+    let empty = profile([None; 5]);
+    let run = |sql: &str| {
+        conn.execute(sql, []).unwrap();
+        current_profile(&conn, "p1")
+    };
+
+    assert_eq!(
+        run(
+            "INSERT INTO affiliations (id, person_id, organization_id, title, is_current)
+             VALUES ('a1', 'p1', 'o1', 'Engineer', 1)"
+        ),
+        profile([Some("o1"), Some("Engineer"), None, None, None])
+    );
+    assert_eq!(
+        run("UPDATE affiliations SET title = 'Manager', seniority = 'lead' WHERE id = 'a1'"),
+        profile([Some("o1"), Some("Manager"), None, None, Some("lead")])
+    );
+
+    // A write that changes none of the cached columns has nothing to sync.
+    conn.execute(
+        "UPDATE people SET current_department = 'Platform' WHERE id = 'p1'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        run("UPDATE affiliations SET notes = 'met at a conference' WHERE id = 'a1'"),
+        profile([
+            Some("o1"),
+            Some("Manager"),
+            Some("Platform"),
+            None,
+            Some("lead")
+        ])
+    );
+
+    // Ending the current affiliation clears it; a successor replaces it.
+    assert_eq!(
+        run("UPDATE affiliations SET is_current = 0 WHERE id = 'a1'"),
+        empty
+    );
+    let successor = profile([Some("o2"), Some("VP"), None, None, None]);
+    assert_eq!(
+        run(
+            "INSERT INTO affiliations (id, person_id, organization_id, title, is_current)
+             VALUES ('a2', 'p1', 'o2', 'VP', 1)"
+        ),
+        successor
+    );
+    assert_eq!(
+        run("DELETE FROM affiliations WHERE id = 'a1'"),
+        successor,
+        "removing a former role must not disturb the current one"
+    );
+
+    // Moving it to someone else clears the old owner and fills the new one.
+    assert_eq!(
+        run("UPDATE affiliations SET person_id = 'p2' WHERE id = 'a2'"),
+        empty
+    );
+    assert_eq!(current_profile(&conn, "p2"), successor);
+
+    conn.execute("DELETE FROM affiliations WHERE id = 'a2'", [])
+        .unwrap();
+    assert_eq!(current_profile(&conn, "p2"), empty);
 }

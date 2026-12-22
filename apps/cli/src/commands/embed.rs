@@ -71,6 +71,46 @@ pub fn run(conn: &mut Connection, json: bool, args: EmbedRunArgs) -> Result<(), 
     }
 }
 
+fn load_embedder() -> Result<LocalEmbedder, CliError> {
+    if !supported() {
+        return Err(CliError::Runtime(
+            "local embeddings are not supported on this platform or CPU (requires Apple Silicon, or x86_64 with AVX2/FMA/F16C)"
+                .into(),
+        ));
+    }
+    let cache_dir = resolve_default_cache_dir();
+    if !has_complete_model_cache(&cache_dir) {
+        diag(&format!(
+            "downloading embedding model {MODEL_ID} ({:.1} MB) into {}...",
+            MODEL_SIZE as f64 / (1024.0 * 1024.0),
+            cache_dir.display()
+        ));
+    } else {
+        diag(&format!("loading embedding model {MODEL_ID}..."));
+    }
+    let mut last_logged: Option<u64> = None;
+    let embedder = LocalEmbedder::load_default_with_progress(|downloaded| {
+        let due = last_logged.is_none_or(|prev| {
+            downloaded.abs_diff(prev) >= DOWNLOAD_PROGRESS_STEP || downloaded == MODEL_SIZE
+        });
+        if due {
+            last_logged = Some(downloaded);
+            let pct = (downloaded as f64 / MODEL_SIZE as f64) * 100.0;
+            diag(&format!(
+                "downloaded {:.1}/{:.1} MB ({pct:.0}%)",
+                downloaded as f64 / (1024.0 * 1024.0),
+                MODEL_SIZE as f64 / (1024.0 * 1024.0),
+            ));
+        }
+    })
+    .map_err(|err| CliError::Runtime(format!("failed to load embedding model: {err}")))?;
+    diag(&format!(
+        "loaded {MODEL_ID} from {}",
+        embedder.cache_dir().display()
+    ));
+    Ok(embedder)
+}
+
 fn run_inner<E: TextEmbedder>(
     conn: &mut Connection,
     args: EmbedRunArgs,
@@ -82,7 +122,16 @@ fn run_inner<E: TextEmbedder>(
 
     let started = Instant::now();
     let mut cleared = 0usize;
+    let mut loaded = None;
     if args.rebuild {
+        // Load the model first: if that fails, the existing vectors must survive.
+        let has_chunks = embedding_status(conn)
+            .map_err(|err| CliError::Runtime(err.to_string()))?
+            .total_chunks
+            > 0;
+        if injected_embedder.is_none() && has_chunks && args.limit != Some(0) {
+            loaded = Some(load_embedder()?);
+        }
         diag("clearing existing embeddings for rebuild...");
         let tx = conn.transaction()?;
         cleared = clear_embeddings(&tx).map_err(|err| CliError::Runtime(err.to_string()))?;
@@ -133,42 +182,10 @@ fn run_inner<E: TextEmbedder>(
         )
         .map_err(|err| CliError::Runtime(err.to_string()))?
     } else {
-        if !supported() {
-            return Err(CliError::Runtime(
-                "local embeddings are not supported on this platform or CPU (requires Apple Silicon, or x86_64 with AVX2/FMA/F16C)"
-                    .into(),
-            ));
-        }
-        let cache_dir = resolve_default_cache_dir();
-        if !has_complete_model_cache(&cache_dir) {
-            diag(&format!(
-                "downloading embedding model {MODEL_ID} ({:.1} MB) into {}...",
-                MODEL_SIZE as f64 / (1024.0 * 1024.0),
-                cache_dir.display()
-            ));
-        } else {
-            diag(&format!("loading embedding model {MODEL_ID}..."));
-        }
-        let mut last_logged: Option<u64> = None;
-        let mut embedder = LocalEmbedder::load_default_with_progress(|downloaded| {
-            let due = last_logged.is_none_or(|prev| {
-                downloaded.abs_diff(prev) >= DOWNLOAD_PROGRESS_STEP || downloaded == MODEL_SIZE
-            });
-            if due {
-                last_logged = Some(downloaded);
-                let pct = (downloaded as f64 / MODEL_SIZE as f64) * 100.0;
-                diag(&format!(
-                    "downloaded {:.1}/{:.1} MB ({pct:.0}%)",
-                    downloaded as f64 / (1024.0 * 1024.0),
-                    MODEL_SIZE as f64 / (1024.0 * 1024.0),
-                ));
-            }
-        })
-        .map_err(|err| CliError::Runtime(format!("failed to load embedding model: {err}")))?;
-        diag(&format!(
-            "loaded {MODEL_ID} from {}",
-            embedder.cache_dir().display()
-        ));
+        let mut embedder = match loaded {
+            Some(embedder) => embedder,
+            None => load_embedder()?,
+        };
         embed_pending_chunks_with_progress(
             conn,
             &mut embedder,

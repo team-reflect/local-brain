@@ -12,10 +12,11 @@ pub enum CalendarCommand {
 pub struct CalendarArgs {
     #[command(subcommand)]
     pub action: Option<CalendarCommand>,
-    /// Start date or ISO timestamp (defaults to today).
+    /// Start date (local day) or ISO timestamp. Defaults to today, or to 14 days before a
+    /// past `--before`.
     #[arg(long)]
     pub after: Option<String>,
-    /// End date or ISO timestamp (defaults to +14 days).
+    /// End date (local day, inclusive) or ISO timestamp. Defaults to 14 days after `--after`.
     #[arg(long)]
     pub before: Option<String>,
     /// Maximum number of events to return.

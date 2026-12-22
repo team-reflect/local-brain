@@ -10,7 +10,7 @@ use brain_schema::{
 use super::catalog::{
     brain_manifest_target, managed_hash, read_installed_skill, SkillPaths, MANAGED_SKILLS,
 };
-use super::lock_skill_io;
+use super::{lock_manifest, lock_skill_io};
 use crate::brains::{self, BrainInfo, BrainState};
 use crate::db::DbState;
 use crate::error::{AppError, AppResult};
@@ -38,15 +38,26 @@ fn unix_ms() -> u64 {
 
 /// Sync `brains.json` next to the managed `brain` skill by querying the current
 /// brain list first (outside the skill mutex) and then writing atomically under
-/// the skill mutex.
+/// the skill mutex. Callers must not hold `DbState` or `BrainState` locks.
 pub(crate) fn sync_brain_manifest(db: &DbState, brains: &BrainState) -> AppResult<bool> {
-    let infos = brains::list_brain_infos(db, brains)?;
-    sync_brain_manifest_from_infos(brains.skill_paths(), &infos)
+    sync_listed_brain_manifest(brains.skill_paths(), || {
+        brains::list_brain_infos(db, brains)
+    })
+}
+
+/// Read the brain list with `list` and write it, as one step relative to other
+/// syncs.
+pub(super) fn sync_listed_brain_manifest(
+    paths: &SkillPaths,
+    list: impl FnOnce() -> AppResult<Vec<BrainInfo>>,
+) -> AppResult<bool> {
+    let _manifest = lock_manifest()?;
+    sync_brain_manifest_from_infos(paths, &list()?)
 }
 
 /// Sync `brains.json` under an explicit [`SkillPaths`] using a precomputed
 /// brain list, serialized by the process-wide skill IO mutex.
-pub(crate) fn sync_brain_manifest_from_infos(
+pub(super) fn sync_brain_manifest_from_infos(
     paths: &SkillPaths,
     infos: &[BrainInfo],
 ) -> AppResult<bool> {

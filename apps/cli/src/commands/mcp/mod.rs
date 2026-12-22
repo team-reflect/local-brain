@@ -62,9 +62,21 @@ impl WarmEmbedder {
     }
 }
 
-const DEFAULT_PROTOCOL_VERSION: &str = "2024-11-05";
+/// Protocol versions this server implements, oldest first. 2025-03-26 is left out
+/// because it requires JSON-RPC batches.
+const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2024-11-05", "2025-06-18", "2025-11-25"];
 const SERVER_NAME: &str = "local-brain";
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The newest supported version that is not newer than the client's request, or the
+/// oldest one. Versions are dates, so they compare as text.
+fn negotiate_protocol_version(requested: Option<&str>) -> &'static str {
+    SUPPORTED_PROTOCOL_VERSIONS
+        .iter()
+        .rev()
+        .find(|version| requested.is_some_and(|requested| **version <= requested))
+        .unwrap_or(&SUPPORTED_PROTOCOL_VERSIONS[0])
+}
 
 /// Run the stdio MCP JSON-RPC 2.0 loop until stdin reaches EOF.
 pub fn serve(conn: &mut Connection, db_path: &Path) -> Result<(), CliError> {
@@ -77,17 +89,19 @@ pub fn serve(conn: &mut Connection, db_path: &Path) -> Result<(), CliError> {
     let mut reader = io::BufReader::new(stdin.lock());
     let mut writer = BufWriter::new(stdout.lock());
     let mut embedder = WarmEmbedder::Uninitialized;
-    let mut line = String::new();
+    let mut line = Vec::new();
 
     loop {
         line.clear();
         let bytes = reader
-            .read_line(&mut line)
+            .read_until(b'\n', &mut line)
             .map_err(|e| CliError::Runtime(format!("stdin read failed: {e}")))?;
         if bytes == 0 {
             break;
         }
-        let trimmed = line.trim();
+        // Bytes, not a String: a line that is not UTF-8 is one bad message, answered
+        // with a parse error, not a reason to stop serving.
+        let trimmed = line.trim_ascii();
         if trimmed.is_empty() {
             continue;
         }
@@ -126,9 +140,9 @@ fn handle_raw_line(
     conn: &mut Connection,
     db_path: &Path,
     embedder: &mut WarmEmbedder,
-    raw: &str,
+    raw: &[u8],
 ) -> Option<Value> {
-    let request: Value = match serde_json::from_str(raw) {
+    let request: Value = match serde_json::from_slice(raw) {
         Ok(value) => value,
         Err(err) => {
             eprintln!("brain mcp: parse error: {err}");
@@ -161,11 +175,8 @@ fn handle_raw_line(
 
     let response = match method {
         "initialize" => {
-            let protocol_version = params
-                .get("protocolVersion")
-                .and_then(Value::as_str)
-                .filter(|v| !v.trim().is_empty())
-                .unwrap_or(DEFAULT_PROTOCOL_VERSION);
+            let requested = params.get("protocolVersion").and_then(Value::as_str);
+            let protocol_version = negotiate_protocol_version(requested);
             jsonrpc_ok(
                 id,
                 json!({

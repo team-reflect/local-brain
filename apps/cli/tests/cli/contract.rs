@@ -271,3 +271,81 @@ fn read_commands_fail_clearly_with_no_database() {
     assert_eq!(out.status.code(), Some(4)); // NoDatabase exit code
     assert!(String::from_utf8_lossy(&out.stderr).contains("no brain database"));
 }
+
+#[test]
+fn a_file_that_is_not_a_database_reports_no_database() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    std::fs::write(
+        &db,
+        "just some text, long enough to not look empty\n".repeat(100),
+    )
+    .unwrap();
+    let out = run(&db, &["--json", "search", "anything"]);
+    assert_eq!(out.status.code(), Some(4));
+    let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["error"]["kind"], "no_database");
+}
+
+#[test]
+fn a_reader_that_closes_the_pipe_early_is_not_an_error() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    for args in [&["--json", "contract"][..], &["status"][..]] {
+        let mut child = Command::new(BIN)
+            .arg("--db")
+            .arg(&db)
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Closed before the command can have written anything it needs to flush.
+        drop(child.stdout.take());
+        let out = child.wait_with_output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{args:?}: {stderr}");
+        assert!(!stderr.contains("panicked"), "{stderr}");
+    }
+}
+
+#[test]
+fn embed_rebuild_keeps_existing_vectors_when_the_model_cannot_load() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    let conn = brain_schema::open_and_migrate(&db).unwrap();
+    conn.execute_batch(
+        "INSERT INTO content_chunks (id, record_type, record_id, chunk_index, text, content_hash)
+         VALUES ('c1', 'document', 'd1', 0, 'budget', 'h1');",
+    )
+    .unwrap();
+    brain_embed::apply_chunks(
+        &conn,
+        &[brain_embed::EmbeddedChunk {
+            chunk_id: "c1".into(),
+            content_hash: "h1".into(),
+            model_id: brain_embed::MODEL_ID.into(),
+            vector: vec![0.5; brain_embed::VECTOR_DIM],
+        }],
+    )
+    .unwrap();
+    // A models directory below a regular file cannot be created, so loading fails
+    // before any download starts.
+    let blocker = dir.path().join("file");
+    std::fs::write(&blocker, "").unwrap();
+    let out = Command::new(BIN)
+        .arg("--db")
+        .arg(&db)
+        .args(["embed", "--rebuild"])
+        .env("HF_HOME", blocker.join("models"))
+        .env("HF_ENDPOINT", "http://127.0.0.1:9")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let rows: i64 = conn
+        .query_row("SELECT COUNT(*) FROM chunk_embeddings", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(rows, 1);
+}

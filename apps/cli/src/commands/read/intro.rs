@@ -865,7 +865,9 @@ fn load_tie_graph(
     // Count ALL distinct participant rows (including unlinked and archived
     // attendees) before applying the >20 broadcast cutoff, size weighting, and
     // single-participant implicit-self rule.
-    let mut total_participants_by_interaction: HashMap<String, HashSet<String>> = HashMap::new();
+    // Ordered by interaction id: the float weights below are summed and rounded, so
+    // a varying order would change scores between runs.
+    let mut total_participants_by_interaction: BTreeMap<String, HashSet<String>> = BTreeMap::new();
     let mut active_participants_by_interaction: HashMap<String, HashSet<String>> = HashMap::new();
     {
         let mut stmt = conn.prepare(
@@ -1816,6 +1818,35 @@ mod tests {
         assert_eq!(maya_sarah.shared_organizations, vec!["Acme"]);
         assert_eq!(maya_sarah.shared_projects, vec!["Apollo"]);
         assert_eq!(maya_sarah.latest_interaction_id.as_deref(), Some("int-1"));
+    }
+
+    #[test]
+    fn interaction_points_do_not_depend_on_map_order() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        seed_basic_people(&conn);
+        // Weights 0.6 + 0.075 + 0.075 sum to either side of 0.75 depending on the
+        // order, and 0.75 * 18 = 13.5 then rounds to 13 or 14.
+        conn.execute_batch(
+            "INSERT INTO interactions (id, kind, occurred_at) VALUES
+               ('int-1', 'meeting', '2026-02-01T10:00:00Z'),
+               ('int-2', 'meeting', '2024-02-01T10:00:00Z'),
+               ('int-3', 'meeting', '2024-02-02T10:00:00Z');
+             INSERT INTO interaction_participants (id, interaction_id, person_id)
+               SELECT i.id || p.id, i.id, p.id FROM interactions i, people p
+               WHERE p.id IN ('p-maya', 'p-sarah');
+             INSERT INTO interaction_participants (id, interaction_id, display_name)
+               SELECT i.id || g.value, i.id, g.value FROM interactions i, json_each('[1,2,3]') g
+               WHERE i.id <> 'int-1';",
+        )
+        .unwrap();
+        let scores: HashSet<i64> = (0..60)
+            .map(|_| {
+                let TieGraph { edges, .. } =
+                    load_tie_graph(&conn, "2026-06-20T00:00:00Z", None).unwrap();
+                edges[&ordered_pair("p-maya", "p-sarah")].score
+            })
+            .collect();
+        assert_eq!(scores.len(), 1, "{scores:?}");
     }
 
     #[test]

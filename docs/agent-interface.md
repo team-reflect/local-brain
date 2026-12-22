@@ -124,7 +124,10 @@ stale tasks, duplicate AI notes, unresolved participants), counts, and recent
 interactions (up to `now`) with source, participant, summary, and readable
 excerpt fields when imported source text is available. Use `brain calendar` to
 list upcoming events and meetings chronologically with structured booking,
-lodging, and flight metadata. External agents can use `brain --json report
+lodging, and flight metadata. Its date-only bounds are local days and include
+events already in progress. With one bound given, the other defaults to 14 days
+from it, or to today for a future `--before`. All-day events report `YYYY-MM-DD`
+dates instead of timestamps. External agents can use `brain --json report
 daily` as the complete context payload for generating a narrative daily brief
 outside Tauri, and persist it via `brain --json brief set --text-file brief.md`
 (keyed by `YYYY-MM-DD`, matching Desktop Today).
@@ -160,7 +163,8 @@ calls and do not enforce permissions.
   `brain_retrieve` has no read-only hint even when called with `lexicalOnly`.
 - **Writes** include `brain_tasks_add`, `brain_tasks_update`,
   `brain_tasks_complete`, `brain_remember` and `brain_add_relationship`.
-  These tools have no read-only hint.
+  These tools have no read-only hint. They reject unknown argument names.
+- An argument of the wrong type is an `isError` result that names it.
 - **Resources** include `brain://today`, `brain://projects` and `brain://health`.
 
 ## Maintenance Commands
@@ -215,6 +219,8 @@ date, snippet, and score. Then call `brain get-records <recordRef> --chunk
 <chunkId>` to load the title, date, and bounded chunk text. To browse recent
 records, omit the query and pass structural filters such as
 `--record-type interaction --kind email --sort recency --after 2026-06-01`.
+Date arguments must be `YYYY-MM-DD` or an ISO-8601 timestamp. Except for
+`brain calendar`, a date without a time is a UTC day.
 
 ## Write Phases
 

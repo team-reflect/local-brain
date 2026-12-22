@@ -1,6 +1,7 @@
 //! Interactive login shell `PATH` detection for checking whether `~/.local/bin`
-//! is reachable from the user's shell even when the packaged macOS app was
-//! launched from Finder/Dock with a minimal process `PATH`.
+//! is reachable from the user's shell, and for finding the `claude`/`codex`
+//! CLIs, even when the packaged macOS app was launched from Finder/Dock with a
+//! minimal process `PATH`.
 
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -18,6 +19,8 @@ use std::time::Duration;
 use std::time::Instant;
 
 use super::install::same_path;
+#[cfg(unix)]
+use crate::process_group::kill_process_group;
 
 const PATH_SENTINEL: &str = "__LOCAL_BRAIN_PATH__";
 const SHELL_PROBE_TIMEOUT: Duration = Duration::from_millis(2500);
@@ -75,8 +78,13 @@ fn process_path_contains_dir(dir: &Path) -> bool {
 }
 
 fn shell_path_contains_dir(dir: &Path) -> bool {
-    let shell = default_user_shell();
-    shell_path_contains_dir_for_shell(dir, &shell, SHELL_PROBE_TIMEOUT, None)
+    user_shell_path().is_some_and(|path| path_list_contains_dir(dir, &path))
+}
+
+/// The `PATH` the user's own terminal would have, or `None` if their shell could
+/// not report one. Runs shell startup files, so call it off the UI thread.
+pub(crate) fn user_shell_path() -> Option<OsString> {
+    user_shell_path_for_shell(&default_user_shell(), SHELL_PROBE_TIMEOUT, None)
 }
 
 fn default_user_shell() -> OsString {
@@ -85,39 +93,31 @@ fn default_user_shell() -> OsString {
         .unwrap_or_else(|| OsString::from("/bin/zsh"))
 }
 
-fn shell_path_contains_dir_for_shell(
-    dir: &Path,
+fn user_shell_path_for_shell(
     shell: &OsStr,
     timeout: Duration,
     probe_env: Option<&ShellProbeEnv<'_>>,
-) -> bool {
+) -> Option<OsString> {
     // Packaged macOS apps launched from Finder/Dock inherit a minimal PATH.
     // Probe an interactive login shell first so both login profiles (~/.zprofile)
     // and interactive rc files (~/.zshrc, where PATH exports commonly live) load.
-    let interactive_login =
-        probe_shell_path(shell, ShellProbeMode::InteractiveLogin, timeout, probe_env);
-    if let Some(ref path) = interactive_login {
-        if path_list_contains_dir(dir, path) {
-            return true;
-        }
-    } else if let Some(path) = probe_shell_path(shell, ShellProbeMode::Login, timeout, probe_env) {
-        // Fall back to a non-interactive login shell if interactive startup fails
-        // or times out.
-        if path_list_contains_dir(dir, &path) {
-            return true;
-        }
+    // Fall back to a non-interactive login shell if interactive startup fails or
+    // times out.
+    let login = probe_shell_path(shell, ShellProbeMode::InteractiveLogin, timeout, probe_env)
+        .or_else(|| probe_shell_path(shell, ShellProbeMode::Login, timeout, probe_env));
+    if !is_bash_shell(shell) {
+        return login;
     }
 
     // Unlike zsh, bash skips ~/.bashrc in login shells unless ~/.bash_profile
     // explicitly sources it, so also check a non-login interactive bash shell.
-    if is_bash_shell(shell) {
-        if let Some(path) = probe_shell_path(shell, ShellProbeMode::Interactive, timeout, probe_env)
-        {
-            return path_list_contains_dir(dir, &path);
+    let interactive = probe_shell_path(shell, ShellProbeMode::Interactive, timeout, probe_env);
+    match (login, interactive) {
+        (Some(login), Some(interactive)) => {
+            env::join_paths(env::split_paths(&login).chain(env::split_paths(&interactive))).ok()
         }
+        (login, interactive) => login.or(interactive),
     }
-
-    false
 }
 
 fn shell_name(shell: &OsStr) -> Option<String> {
@@ -211,7 +211,7 @@ fn probe_shell_path(
         match child.try_wait() {
             Ok(Some(status)) => {
                 if !status.success() {
-                    terminate_process_group(pid);
+                    kill_process_group(pid);
                     return None;
                 }
                 let drain_deadline = Instant::now() + PROBE_STDOUT_DRAIN_MIN;
@@ -243,7 +243,7 @@ fn probe_shell_path(
                 if remaining.is_zero() {
                     // Leader is still unreaped here, so its PID/PGID remains
                     // reserved and signaling `-pgid` cleans up any rc helpers.
-                    terminate_process_group(pid);
+                    kill_process_group(pid);
                     let _ = child.kill();
                     let _ = child.wait();
                     return None;
@@ -256,7 +256,7 @@ fn probe_shell_path(
                 }
             }
             Err(_) => {
-                terminate_process_group(pid);
+                kill_process_group(pid);
                 let _ = child.kill();
                 let _ = child.wait();
                 return None;
@@ -362,20 +362,6 @@ fn extract_sentinel_path(stdout: &str) -> Option<String> {
     }
 }
 
-#[cfg(unix)]
-fn terminate_process_group(pid: u32) {
-    if pid == 0 {
-        return;
-    }
-    let pgid = format!("-{pid}");
-    let _ = Command::new("/bin/kill")
-        .args(["-KILL", "--", &pgid])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -410,6 +396,49 @@ mod tests {
         assert!(shell_probe_script(OsStr::new("/bin/bash")).contains(r#""$PATH""#));
         assert!(shell_probe_script(OsStr::new("/opt/homebrew/bin/fish"))
             .contains("(string join : $PATH)"));
+    }
+
+    fn shell_path_contains_dir_for_shell(
+        dir: &Path,
+        shell: &OsStr,
+        timeout: Duration,
+        probe_env: Option<&ShellProbeEnv<'_>>,
+    ) -> bool {
+        user_shell_path_for_shell(shell, timeout, probe_env)
+            .is_some_and(|path| path_list_contains_dir(dir, &path))
+    }
+
+    /// nvm, pnpm, fnm, and mise add their bin directory in `~/.zshrc`.
+    #[test]
+    #[cfg(unix)]
+    fn user_shell_path_starts_with_zshrc_entries_despite_noisy_startup() {
+        let zsh = Path::new("/bin/zsh");
+        if !zsh.is_file() {
+            return;
+        }
+
+        let temp = TempDir::new().unwrap();
+        let home = temp.path().join("home");
+        let nvm_bin = home.join(".nvm/versions/node/v24.0.0/bin");
+        fs::create_dir_all(&nvm_bin).unwrap();
+        // The background job keeps the probe's stdout open after the shell exits.
+        fs::write(home.join(".zprofile"), "echo 'welcome back'\nsleep 5 &!\n").unwrap();
+        fs::write(
+            home.join(".zshrc"),
+            format!("export PATH=\"{}:$PATH\"\n", nvm_bin.display()),
+        )
+        .unwrap();
+        let probe_env = ShellProbeEnv {
+            home: &home,
+            path: OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin"),
+        };
+
+        let path =
+            user_shell_path_for_shell(zsh.as_os_str(), SHELL_PROBE_TIMEOUT, Some(&probe_env))
+                .unwrap();
+
+        assert_eq!(env::split_paths(&path).next(), Some(nvm_bin));
+        assert!(path_list_contains_dir(Path::new("/usr/bin"), &path));
     }
 
     #[test]

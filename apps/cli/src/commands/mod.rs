@@ -245,6 +245,46 @@ pub(crate) fn inclusive_upper_bound(value: &str) -> String {
     }
 }
 
+/// Parse a date (`YYYY-MM-DD`, UTC midnight) or ISO-8601 timestamp argument into
+/// the app's UTC timestamp format. Rejects anything else: SQLite alone would
+/// read `now`, bare times, and plain numbers as dates and roll `02-31` over.
+pub(crate) fn utc_timestamp_arg(
+    conn: &Connection,
+    name: &str,
+    raw: &str,
+) -> Result<String, CliError> {
+    let mut value = raw.trim().to_string();
+    // SQLite needs the colon in `+09:00`; ISO-8601 allows `+0900`.
+    let bytes = value.as_bytes();
+    if bytes.len() > 15
+        && matches!(bytes[bytes.len() - 5], b'+' | b'-')
+        && bytes[bytes.len() - 4..].iter().all(u8::is_ascii_digit)
+    {
+        value.insert(value.len() - 2, ':');
+    }
+    conn.query_row(
+        "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?1)
+         WHERE date(substr(?1, 1, 10)) = substr(?1, 1, 10)",
+        params![value],
+        |row| row.get::<_, Option<String>>(0),
+    )
+    .optional()?
+    .flatten()
+    .ok_or_else(|| {
+        CliError::Runtime(format!(
+            "invalid '{name}' value '{}' (expected YYYY-MM-DD or an ISO-8601 timestamp)",
+            raw.trim()
+        ))
+    })
+}
+
+/// SQL for the Julian day of a stored date expression, so values with different
+/// UTC offsets compare chronologically. Dates are stored as given, so one that
+/// SQLite cannot parse in full falls back to its day rather than to NULL.
+pub(crate) fn julian_day_sql(expr: &str) -> String {
+    format!("COALESCE(julianday({expr}), julianday(substr({expr} || '-01', 1, 10)))")
+}
+
 /// Compute a person's most recent non-archived past interaction timestamp
 /// (`julianday <= julianday('now')`), using Julian-day ordering so mixed
 /// timezone offsets sort chronologically and future calendar events never
@@ -337,19 +377,10 @@ fn like_escaped(needle: &str) -> String {
     format!("%{}%", escape_like_chars(needle))
 }
 
-/// Build a `%term%` `LIKE` pattern from arbitrary text — the Rust twin of core's
-/// `toLikePattern`. Escapes the LIKE wildcards so a wildcard-only query never
-/// degrades into a `%%` that matches every record. Returns `None` for blank input.
-pub fn to_like_pattern(raw: &str) -> Option<String> {
-    let needle = raw.trim();
-    if needle.is_empty() {
-        return None;
-    }
-    Some(like_escaped(needle))
-}
-
-/// Like [`to_like_pattern`] but lowercased, for case-insensitive matching against
-/// a `lower(column)` comparison. Returns `None` for blank input.
+/// Build a lowercase `%term%` `LIKE` pattern from arbitrary text, for matching
+/// against `lower(column)`: the Rust twin of core's `toLikePattern`. Escapes the
+/// LIKE wildcards so a wildcard-only query never degrades into a `%%` that matches
+/// every record. Returns `None` for blank input.
 pub fn to_like_pattern_lower(raw: &str) -> Option<String> {
     let needle = raw.trim();
     if needle.is_empty() {

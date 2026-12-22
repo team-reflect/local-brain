@@ -37,6 +37,17 @@ pub(super) fn soon_cutoff(conn: &Connection, days: i64) -> Result<String, CliErr
     )?)
 }
 
+/// SQL for the instant (Julian day) a stored event date refers to. A date without
+/// a time means local midnight; one SQLite cannot parse counts as its date.
+pub(super) fn event_instant_sql(expr: &str) -> String {
+    format!(
+        "CASE WHEN length({expr}) = 10 OR julianday({expr}) IS NULL
+              THEN julianday(substr({expr}, 1, 10), 'utc')
+              ELSE julianday({expr})
+         END"
+    )
+}
+
 pub(super) fn clip_text(value: Option<String>, limit: usize) -> Option<String> {
     let compact = compact_text(value.as_deref()?);
     if compact.is_empty() {

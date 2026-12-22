@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 use serde::Serialize;
 
 use crate::error::{AppError, AppResult};
@@ -245,7 +245,9 @@ impl DbState {
         self.with_connection_mut(
             Some((expected_database_path, expected_generation)),
             |conn| {
-                let tx = conn.transaction()?;
+                // Callers read before they write: a deferred transaction would
+                // fail at once, ignoring the busy timeout, if the CLI is writing.
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 let result = f(&tx)?;
                 tx.commit()?;
                 Ok(result)

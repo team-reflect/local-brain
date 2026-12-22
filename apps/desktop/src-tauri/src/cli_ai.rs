@@ -4,7 +4,7 @@
 //! Local Brain delegates model execution to the user's existing local CLI
 //! subscriptions rather than storing provider API keys in the OS keychain.
 //! Detection and streaming runs execute off the main thread with an enriched
-//! `PATH` (process `PATH` + login shell `PATH` + common macOS/Unix install
+//! `PATH` (process `PATH` + the user's shell `PATH` + common macOS/Unix install
 //! directories) so `#!/usr/bin/env node` shims continue working when the app
 //! is launched from Finder or the Dock.
 
@@ -13,8 +13,12 @@ use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::process::{
+    Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio,
+};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::thread;
@@ -25,9 +29,11 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, State};
 use tempfile::TempDir;
 
+use crate::cli::user_shell_path;
 use crate::error::{AppError, AppResult};
+#[cfg(unix)]
+use crate::process_group::kill_process_group;
 
-const LOGIN_SHELL_TIMEOUT: Duration = Duration::from_secs(3);
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
 const AUTH_STATUS_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
@@ -140,16 +146,63 @@ impl ActiveRun {
             .child
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // `wait_for_active_child` clears the slot when it reaps the child, so a
+        // child found here is unreaped.
         if let Some(child) = guard.as_mut() {
-            let _ = child.kill();
+            kill_tree(child);
         }
     }
+
+    /// Spawn the run's process, or return `None` if the run was cancelled first.
+    /// Holding the child slot across the spawn means `cancel` never misses it.
+    fn spawn(&self, cmd: &mut Command) -> std::io::Result<Option<ChildPipes>> {
+        let mut guard = self
+            .child
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.is_cancelled() {
+            return Ok(None);
+        }
+        let mut child = spawn_group_leader(cmd)?;
+        let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+        *guard = Some(child);
+        Ok(Some(pipes))
+    }
+}
+
+type ChildPipes = (Option<ChildStdin>, Option<ChildStdout>, Option<ChildStderr>);
+
+/// Spawn `cmd` in its own process group so [`kill_tree`] reaches the programs
+/// it starts: npm's `codex` is a script that runs the real binary as a child.
+fn spawn_group_leader(cmd: &mut Command) -> std::io::Result<Child> {
+    #[cfg(unix)]
+    cmd.process_group(0);
+    cmd.spawn()
+}
+
+/// Kill a child from [`spawn_group_leader`] and everything it started. The
+/// child must not have been reaped yet.
+fn kill_tree(child: &mut Child) {
+    #[cfg(unix)]
+    kill_process_group(child.id());
+    let _ = child.kill();
 }
 
 /// Process-wide registry of in-flight CLI AI runs, keyed by `run_id`.
 #[derive(Default)]
 pub struct CliAiState {
     runs: Arc<Mutex<HashMap<String, Arc<ActiveRun>>>>,
+}
+
+impl CliAiState {
+    /// Cancel every in-flight run. The CLIs outlive the app otherwise, still
+    /// spending the user's subscription.
+    pub fn cancel_all(&self) {
+        let runs: Vec<_> = lock_runs(&self.runs).values().cloned().collect();
+        for run in runs {
+            run.cancel();
+        }
+    }
 }
 
 fn lock_runs(
@@ -225,14 +278,7 @@ pub async fn cli_ai_start(
     let provider = request.provider;
     let custom_path = request.binary_path.clone();
     let resolve_result = tauri::async_runtime::spawn_blocking(move || {
-        let base_path = build_enriched_path(
-            env::var_os("PATH").as_deref(),
-            login_shell_path().as_deref(),
-            home_dir().as_deref(),
-        );
-        let resolved = resolve_binary(provider.binary_name(), custom_path.as_deref(), &base_path)?;
-        let run_path = prepend_parent_dir(&base_path, &resolved);
-        Ok::<_, AppError>((resolved, run_path))
+        resolve_run_binary(provider, custom_path.as_deref())
     })
     .await
     .map_err(|err| AppError::io(format!("Failed to resolve CLI binary: {err}")))
@@ -307,11 +353,7 @@ pub fn cli_ai_cancel(state: State<'_, CliAiState>, run_id: String) -> AppResult<
 }
 
 fn detect_all(claude_path: Option<String>, codex_path: Option<String>) -> CliAiDetection {
-    let enriched_path = build_enriched_path(
-        env::var_os("PATH").as_deref(),
-        login_shell_path().as_deref(),
-        home_dir().as_deref(),
-    );
+    let enriched_path = enriched_path_with_shell(refresh_shell_path().as_deref());
 
     thread::scope(|scope| {
         let claude_handle =
@@ -647,23 +689,51 @@ fn common_bin_dirs(home: Option<&Path>) -> Vec<PathBuf> {
     dirs
 }
 
-fn login_shell_path() -> Option<OsString> {
-    let shell = env::var_os("SHELL")
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| OsString::from("/bin/zsh"));
-    let mut cmd = Command::new(shell);
-    cmd.args(["-lc", "printf %s \"$PATH\""]);
-    let output = run_command_with_timeout(&mut cmd, LOGIN_SHELL_TIMEOUT).ok()?;
-    if !output.status.success() {
-        return None;
+/// The last shell `PATH` probe that succeeded. Interactive shell startup can
+/// take seconds, too long to repeat before every chat message.
+static SHELL_PATH: Mutex<Option<OsString>> = Mutex::new(None);
+
+fn lock_shell_path() -> MutexGuard<'static, Option<OsString>> {
+    SHELL_PATH
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn refresh_shell_path() -> Option<OsString> {
+    let path = user_shell_path();
+    if path.is_some() {
+        lock_shell_path().clone_from(&path);
     }
-    let path = String::from_utf8(output.stdout).ok()?;
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(OsString::from(trimmed))
+    path
+}
+
+fn enriched_path_with_shell(shell_path: Option<&OsStr>) -> OsString {
+    build_enriched_path(
+        env::var_os("PATH").as_deref(),
+        shell_path,
+        home_dir().as_deref(),
+    )
+}
+
+/// Resolve the CLI to run and the `PATH` to run it with, probing the user's
+/// shell again only when the remembered `PATH` does not have the CLI.
+fn resolve_run_binary(
+    provider: CliAiProvider,
+    custom_path: Option<&str>,
+) -> AppResult<(PathBuf, OsString)> {
+    let resolve = |shell_path: Option<&OsStr>| {
+        let base_path = enriched_path_with_shell(shell_path);
+        let resolved = resolve_binary(provider.binary_name(), custom_path, &base_path)?;
+        let run_path = prepend_parent_dir(&base_path, &resolved);
+        Ok((resolved, run_path))
+    };
+    let remembered = lock_shell_path().clone();
+    if let Some(shell_path) = remembered {
+        if let Ok(found) = resolve(Some(&shell_path)) {
+            return Ok(found);
+        }
     }
+    resolve(refresh_shell_path().as_deref())
 }
 
 fn build_enriched_path(
@@ -812,12 +882,10 @@ fn run_command_with_timeout(
     cmd: &mut Command,
     timeout: Duration,
 ) -> Result<Output, CommandRunError> {
-    let mut child = cmd
-        .stdin(Stdio::null())
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(CommandRunError::Io)?;
+        .stderr(Stdio::piped());
+    let mut child = spawn_group_leader(cmd).map_err(CommandRunError::Io)?;
 
     let mut stdout = child.stdout.take();
     let mut stderr = child.stderr.take();
@@ -846,14 +914,14 @@ fn run_command_with_timeout(
             Ok(Some(status)) => break status,
             Ok(None) => {
                 if Instant::now() >= deadline {
-                    let _ = child.kill();
+                    kill_tree(&mut child);
                     let _ = child.wait();
                     return Err(CommandRunError::TimedOut);
                 }
                 thread::sleep(POLL_INTERVAL);
             }
             Err(err) => {
-                let _ = child.kill();
+                kill_tree(&mut child);
                 let _ = child.wait();
                 return Err(CommandRunError::Io(err));
             }
@@ -973,7 +1041,7 @@ fn wait_for_active_child(active_run: &ActiveRun) -> Option<ExitStatus> {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             let child = guard.as_mut()?;
             if active_run.is_cancelled() {
-                let _ = child.kill();
+                kill_tree(child);
             }
             match child.try_wait() {
                 Ok(Some(status)) => {
@@ -1059,8 +1127,14 @@ fn run_cli_worker(
         cmd.env_remove("CLAUDECODE");
     }
 
-    let mut child = match cmd.spawn() {
-        Ok(child) => child,
+    let (stdin, stdout, stderr) = match active_run.spawn(&mut cmd) {
+        Ok(Some(pipes)) => pipes,
+        Ok(None) => {
+            emit(CliAiEvent::Error {
+                message: "Cancelled.".to_string(),
+            });
+            return;
+        }
         Err(err) => {
             emit(CliAiEvent::Error {
                 message: format!("Could not start `{}`: {err}", binary_path.display()),
@@ -1068,26 +1142,6 @@ fn run_cli_worker(
             return;
         }
     };
-
-    let stdin = child.stdin.take();
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-
-    {
-        let mut guard = active_run
-            .child
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if active_run.is_cancelled() {
-            let _ = child.kill();
-            let _ = child.wait();
-            emit(CliAiEvent::Error {
-                message: "Cancelled.".to_string(),
-            });
-            return;
-        }
-        *guard = Some(child);
-    }
 
     let _stdin_thread = thread::spawn(move || {
         if let Some(mut pipe) = stdin {
@@ -2372,5 +2426,113 @@ mod tests {
                 "detail": CLAUDE_INSTALL_HINT,
             })
         );
+    }
+
+    #[cfg(unix)]
+    fn shell(script: &str) -> Command {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        cmd
+    }
+
+    /// npm's `codex` is a script that runs the real binary as a child sharing
+    /// its stdout.
+    #[test]
+    #[cfg(unix)]
+    fn cancel_kills_the_program_behind_a_launcher() {
+        let run = ActiveRun::new();
+        let (_, stdout, _) = run
+            .spawn(&mut shell(
+                "(echo started; sleep 30 && echo ran to completion) & wait",
+            ))
+            .unwrap()
+            .expect("not cancelled yet");
+        let mut lines = BufReader::new(stdout.unwrap()).lines();
+        assert_eq!(lines.next().unwrap().unwrap(), "started");
+
+        let cancelled_at = Instant::now();
+        run.cancel();
+
+        assert!(lines.next().is_none(), "the real program kept running");
+        assert!(cancelled_at.elapsed() < Duration::from_secs(15));
+        assert!(wait_for_active_child(&run).is_some());
+        assert!(run.child.lock().unwrap().is_none());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn cancel_reaches_the_program_after_its_launcher_exited() {
+        let run = ActiveRun::new();
+        let (_, stdout, _) = run
+            .spawn(&mut shell(
+                "(echo started; sleep 30 && echo ran to completion) & exit 0",
+            ))
+            .unwrap()
+            .expect("not cancelled yet");
+        let mut lines = BufReader::new(stdout.unwrap()).lines();
+        assert_eq!(lines.next().unwrap().unwrap(), "started");
+
+        let cancelled_at = Instant::now();
+        run.cancel();
+
+        assert!(lines.next().is_none(), "the real program kept running");
+        assert!(cancelled_at.elapsed() < Duration::from_secs(15));
+        let _ = wait_for_active_child(&run);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_run_cancelled_before_it_starts_never_spawns() {
+        let run = ActiveRun::new();
+        run.cancel();
+        assert!(run.spawn(&mut shell("exit 0")).unwrap().is_none());
+    }
+
+    #[test]
+    fn cancel_all_cancels_every_run() {
+        let state = CliAiState::default();
+        let runs = ["a", "b"].map(|id| {
+            let run = Arc::new(ActiveRun::new());
+            lock_runs(&state.runs).insert(id.to_string(), Arc::clone(&run));
+            run
+        });
+        state.cancel_all();
+        assert!(runs.iter().all(|run| run.is_cancelled()));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn command_timeout_kills_the_whole_process_group() {
+        let dir = TempDir::new().unwrap();
+        // The helper holds the FIFO's write end open for as long as it lives.
+        let fifo = dir.path().join("alive");
+        assert!(Command::new("/usr/bin/mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success());
+        let reader_path = fifo.clone();
+        let reader = thread::spawn(move || {
+            let mut text = String::new();
+            fs::File::open(reader_path)
+                .unwrap()
+                .read_to_string(&mut text)
+                .unwrap();
+            text
+        });
+        let mut cmd = shell(&format!(
+            "(exec 3>'{}'; echo started >&3; sleep 30 && echo ran to completion >&3) & wait",
+            fifo.display()
+        ));
+
+        let started_at = Instant::now();
+        let result = run_command_with_timeout(&mut cmd, Duration::from_secs(1));
+
+        assert!(matches!(result, Err(CommandRunError::TimedOut)));
+        assert_eq!(reader.join().unwrap(), "started\n");
+        assert!(started_at.elapsed() < Duration::from_secs(15));
     }
 }

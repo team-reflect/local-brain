@@ -6,7 +6,7 @@ use std::path::Path;
 use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 
-use super::{jsonrpc_error, jsonrpc_ok, WarmEmbedder};
+use super::{jsonrpc_error, jsonrpc_ok, schema, WarmEmbedder};
 use crate::commands::add::{
     add_relationship_value, add_task_value, complete_task_value, get_daily_brief_value,
     normalize_task_status, remember_value, update_task_value, AddRelationshipArgs, AddTaskArgs,
@@ -22,6 +22,15 @@ use crate::commands::report::{calendar_value, daily_brief_value, CalendarArgs, C
 use crate::commands::{parse_evidence_refs, parse_links};
 use crate::error::CliError;
 
+/// Tools that change the brain.
+const WRITE_TOOLS: &[&str] = &[
+    "brain_tasks_add",
+    "brain_tasks_update",
+    "brain_tasks_complete",
+    "brain_remember",
+    "brain_add_relationship",
+];
+
 pub(super) fn handle_tool_call(
     conn: &mut Connection,
     db_path: &Path,
@@ -32,29 +41,26 @@ pub(super) fn handle_tool_call(
     let Some(name) = params.get("name").and_then(Value::as_str) else {
         return jsonrpc_error(id, -32602, "missing tool name");
     };
-    let empty_args = Map::new();
-    let args = params
-        .get("arguments")
-        .and_then(Value::as_object)
-        .unwrap_or(&empty_args);
-
-    let outcome = match name {
-        "brain_retrieve" => tool_retrieve(conn, embedder, args),
-        "brain_get_records" => tool_get_records(conn, args),
-        "brain_search" => tool_search(conn, args),
-        "brain_show" => tool_show(conn, args),
-        "brain_today" => daily_brief_value(conn, Some(db_path)),
-        "brain_calendar" => tool_calendar(conn, args),
-        "brain_brief_get" => tool_brief_get(conn, args),
-        "brain_health" => health_value(conn, Some(db_path)),
-        "brain_tasks_list" => tool_tasks_list(conn, args),
-        "brain_tasks_add" => tool_tasks_add(conn, args),
-        "brain_tasks_update" => tool_tasks_update(conn, args),
-        "brain_tasks_complete" => tool_tasks_complete(conn, args),
-        "brain_remember" => tool_remember(conn, args),
-        "brain_intro_paths" => tool_intro_paths(conn, args),
-        "brain_add_relationship" => tool_add_relationship(conn, args),
-        other => return jsonrpc_error(id, -32602, format!("unknown tool: {other}")),
+    let outcome = match tool_arguments(name, params) {
+        Err(err) => Err(err),
+        Ok(args) => match name {
+            "brain_retrieve" => tool_retrieve(conn, embedder, &args),
+            "brain_get_records" => tool_get_records(conn, &args),
+            "brain_search" => tool_search(conn, &args),
+            "brain_show" => tool_show(conn, &args),
+            "brain_today" => daily_brief_value(conn, Some(db_path)),
+            "brain_calendar" => tool_calendar(conn, &args),
+            "brain_brief_get" => tool_brief_get(conn, &args),
+            "brain_health" => health_value(conn, Some(db_path)),
+            "brain_tasks_list" => tool_tasks_list(conn, &args),
+            "brain_tasks_add" => tool_tasks_add(conn, &args),
+            "brain_tasks_update" => tool_tasks_update(conn, &args),
+            "brain_tasks_complete" => tool_tasks_complete(conn, &args),
+            "brain_remember" => tool_remember(conn, &args),
+            "brain_intro_paths" => tool_intro_paths(conn, &args),
+            "brain_add_relationship" => tool_add_relationship(conn, &args),
+            other => return jsonrpc_error(id, -32602, format!("unknown tool: {other}")),
+        },
     };
 
     match outcome {
@@ -78,16 +84,95 @@ pub(super) fn handle_tool_call(
     }
 }
 
-fn opt_str<'a>(args: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
-    args.get(key)
-        .and_then(Value::as_str)
+/// The call's `arguments` object (absent or null means empty). Write tools reject
+/// unknown names, because a misspelled field would otherwise be silently lost.
+fn tool_arguments(tool: &str, params: &Value) -> Result<Map<String, Value>, CliError> {
+    let args = match params.get("arguments") {
+        None | Some(Value::Null) => Map::new(),
+        Some(Value::Object(args)) => args.clone(),
+        Some(_) => {
+            return Err(CliError::Runtime(
+                "'arguments' must be a JSON object".into(),
+            ))
+        }
+    };
+    if WRITE_TOOLS.contains(&tool) {
+        let known = schema::argument_names(tool);
+        let unknown = args
+            .iter()
+            .find(|(name, value)| !value.is_null() && !known.contains(name));
+        if let Some((name, _)) = unknown {
+            return Err(CliError::Runtime(format!(
+                "unknown argument '{name}' for {tool} (expected one of: {})",
+                known.join(", ")
+            )));
+        }
+    }
+    Ok(args)
+}
+
+/// Read an optional argument. Absent and null mean "not given"; a value `parse`
+/// rejects is an error, since dropping it would hide the caller's mistake.
+fn opt_arg<'a, T>(
+    args: &'a Map<String, Value>,
+    key: &str,
+    expected: &str,
+    parse: impl Fn(&'a Value) -> Option<T>,
+) -> Result<Option<T>, CliError> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => parse(value)
+            .map(Some)
+            .ok_or_else(|| CliError::Runtime(format!("'{key}' must be {expected}"))),
+    }
+}
+
+/// A string exactly as given, so an empty one can clear a field.
+fn opt_raw_str<'a>(args: &'a Map<String, Value>, key: &str) -> Result<Option<&'a str>, CliError> {
+    opt_arg(args, key, "a string", Value::as_str)
+}
+
+fn opt_str<'a>(args: &'a Map<String, Value>, key: &str) -> Result<Option<&'a str>, CliError> {
+    Ok(opt_raw_str(args, key)?
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.is_empty()))
 }
 
 fn req_str<'a>(args: &'a Map<String, Value>, key: &str) -> Result<&'a str, CliError> {
-    opt_str(args, key)
+    opt_str(args, key)?
         .ok_or_else(|| CliError::Runtime(format!("missing required argument '{key}'")))
+}
+
+fn opt_bool(args: &Map<String, Value>, key: &str) -> Result<Option<bool>, CliError> {
+    opt_arg(args, key, "a boolean", Value::as_bool)
+}
+
+fn opt_f64(args: &Map<String, Value>, key: &str) -> Result<Option<f64>, CliError> {
+    opt_arg(args, key, "a number", Value::as_f64)
+}
+
+/// An integer. Some clients send whole numbers as `2.0`.
+fn opt_i64(args: &Map<String, Value>, key: &str) -> Result<Option<i64>, CliError> {
+    // Every integer up to this size is exact as a float.
+    const MAX_EXACT: f64 = 9_007_199_254_740_992.0;
+    opt_arg(args, key, "an integer", |value| {
+        value.as_i64().or_else(|| {
+            value
+                .as_f64()
+                .filter(|number| number.fract() == 0.0 && number.abs() <= MAX_EXACT)
+                .map(|number| number as i64)
+        })
+    })
+}
+
+/// A count. Callers clamp it to the tool's range.
+fn opt_usize(args: &Map<String, Value>, key: &str) -> Result<Option<usize>, CliError> {
+    opt_i64(args, key)?
+        .map(|number| {
+            usize::try_from(number)
+                .map_err(|_| CliError::Runtime(format!("'{key}' must not be negative")))
+        })
+        .transpose()
 }
 
 fn str_array(args: &Map<String, Value>, key: &str) -> Result<Vec<String>, CliError> {
@@ -114,39 +199,22 @@ fn str_array(args: &Map<String, Value>, key: &str) -> Result<Vec<String>, CliErr
     Ok(out)
 }
 
-fn opt_usize(args: &Map<String, Value>, key: &str, default: usize) -> usize {
-    args.get(key)
-        .and_then(Value::as_u64)
-        .map(|n| n as usize)
-        .unwrap_or(default)
-}
-
-fn opt_i64(args: &Map<String, Value>, key: &str) -> Option<i64> {
-    args.get(key).and_then(Value::as_i64)
-}
-
 fn tool_retrieve(
     conn: &Connection,
     embedder: &mut WarmEmbedder,
     args: &Map<String, Value>,
 ) -> Result<Value, CliError> {
-    let query = opt_str(args, "query");
+    let query = opt_str(args, "query")?;
     let record_types = str_array(args, "recordTypes")?;
     let kinds = str_array(args, "kinds")?;
-    let person = opt_str(args, "person");
-    let project = opt_str(args, "project");
-    let after = opt_str(args, "after");
-    let before = opt_str(args, "before");
-    let sort = opt_str(args, "sort").unwrap_or("relevance");
-    let limit = opt_usize(args, "limit", 20).clamp(1, 100);
-    let max_per_record = args
-        .get("maxPerRecord")
-        .and_then(Value::as_u64)
-        .map(|n| (n as usize).clamp(1, 50));
-    let lexical_only = args
-        .get("lexicalOnly")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let person = opt_str(args, "person")?;
+    let project = opt_str(args, "project")?;
+    let after = opt_str(args, "after")?;
+    let before = opt_str(args, "before")?;
+    let sort = opt_str(args, "sort")?.unwrap_or("relevance");
+    let limit = opt_usize(args, "limit")?.unwrap_or(20).clamp(1, 100);
+    let max_per_record = opt_usize(args, "maxPerRecord")?.map(|n| n.clamp(1, 50));
+    let lexical_only = opt_bool(args, "lexicalOnly")?.unwrap_or(false);
 
     let record_type_refs: Vec<&str> = record_types.iter().map(String::as_str).collect();
     let kind_refs: Vec<&str> = kinds.iter().map(String::as_str).collect();
@@ -173,15 +241,18 @@ fn tool_retrieve(
             lexical_only,
         },
         warm,
+        // A failed load is not retried: it would go back to the model download,
+        // stalling every later search.
+        false,
     )
 }
 
 fn tool_calendar(conn: &Connection, args: &Map<String, Value>) -> Result<Value, CliError> {
-    let after = opt_str(args, "after");
-    let before = opt_str(args, "before");
-    let limit = opt_usize(args, "limit", 30).clamp(1, 200);
-    let query = opt_str(args, "query");
-    let source = match opt_str(args, "source") {
+    let after = opt_str(args, "after")?;
+    let before = opt_str(args, "before")?;
+    let limit = opt_usize(args, "limit")?.unwrap_or(30).clamp(1, 200);
+    let query = opt_str(args, "query")?;
+    let source = match opt_str(args, "source")? {
         Some(raw) => CalendarSource::parse(raw)?,
         None => CalendarSource::Auto,
     };
@@ -200,7 +271,8 @@ fn tool_calendar(conn: &Connection, args: &Map<String, Value>) -> Result<Value, 
 fn tool_get_records(conn: &Connection, args: &Map<String, Value>) -> Result<Value, CliError> {
     let record_refs = str_array(args, "records")?;
     let chunk_ids = str_array(args, "chunkIds")?;
-    let max_chars = opt_usize(args, "maxCharsPerRecord", DEFAULT_RECORD_DETAIL_CHARS)
+    let max_chars = opt_usize(args, "maxCharsPerRecord")?
+        .unwrap_or(DEFAULT_RECORD_DETAIL_CHARS)
         .clamp(1, MAX_RECORD_DETAIL_CHARS);
     let record_ref_slices: Vec<&str> = record_refs.iter().map(String::as_str).collect();
     let chunk_id_slices: Vec<&str> = chunk_ids.iter().map(String::as_str).collect();
@@ -216,7 +288,7 @@ fn tool_get_records(conn: &Connection, args: &Map<String, Value>) -> Result<Valu
 
 fn tool_search(conn: &Connection, args: &Map<String, Value>) -> Result<Value, CliError> {
     let query = req_str(args, "query")?;
-    let limit = opt_usize(args, "limit", 20).clamp(1, 100);
+    let limit = opt_usize(args, "limit")?.unwrap_or(20).clamp(1, 100);
     search_value(conn, query, limit)
 }
 
@@ -227,7 +299,7 @@ fn tool_show(conn: &Connection, args: &Map<String, Value>) -> Result<Value, CliE
 }
 
 fn tool_brief_get(conn: &Connection, args: &Map<String, Value>) -> Result<Value, CliError> {
-    let date = opt_str(args, "date");
+    let date = opt_str(args, "date")?;
     match get_daily_brief_value(conn, date)? {
         Some(mut val) => {
             if let Some(obj) = val.as_object_mut() {
@@ -292,10 +364,10 @@ fn fetch_task_people_batch(
 }
 
 fn tool_tasks_list(conn: &Connection, args: &Map<String, Value>) -> Result<Value, CliError> {
-    let status_filter = opt_str(args, "status").unwrap_or("active").to_lowercase();
-    let project = opt_str(args, "project");
-    let stale_days = args.get("staleDays").and_then(Value::as_u64);
-    let limit = opt_usize(args, "limit", 50).clamp(1, 200);
+    let status_filter = opt_str(args, "status")?.unwrap_or("active").to_lowercase();
+    let project = opt_str(args, "project")?;
+    let stale_days = opt_usize(args, "staleDays")?;
+    let limit = opt_usize(args, "limit")?.unwrap_or(50).clamp(1, 200);
 
     let mut sql = String::from(
         "SELECT t.id, t.title, t.description, t.status, t.priority, t.due_at,
@@ -323,8 +395,10 @@ fn tool_tasks_list(conn: &Connection, args: &Map<String, Value>) -> Result<Value
         qparams.push(SqlValue::from(proj.to_string()));
     }
     if let Some(days) = stale_days {
+        // "Stale" only applies to active tasks, also with `status: "all"`.
         sql.push_str(
-            " AND t.due_at IS NULL AND t.updated_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?)",
+            " AND t.status IN ('open', 'in_progress', 'waiting', 'blocked')
+              AND t.due_at IS NULL AND t.updated_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?)",
         );
         qparams.push(SqlValue::from(format!("-{days} days")));
     }
@@ -376,12 +450,12 @@ fn tool_tasks_list(conn: &Connection, args: &Map<String, Value>) -> Result<Value
 
 fn tool_tasks_add(conn: &mut Connection, args: &Map<String, Value>) -> Result<Value, CliError> {
     let title = req_str(args, "title")?;
-    let description = opt_str(args, "description");
-    let status = opt_str(args, "status").unwrap_or("open");
-    let priority = opt_i64(args, "priority");
-    let due_at = opt_str(args, "dueAt");
-    let scheduled_for = opt_str(args, "scheduledFor");
-    let project_id = match opt_str(args, "project") {
+    let description = opt_str(args, "description")?;
+    let status = opt_str(args, "status")?.unwrap_or("open");
+    let priority = opt_i64(args, "priority")?;
+    let due_at = opt_str(args, "dueAt")?;
+    let scheduled_for = opt_str(args, "scheduledFor")?;
+    let project_id = match opt_str(args, "project")? {
         Some(raw) => Some(resolve_project_id(conn, raw)?),
         None => None,
     };
@@ -411,13 +485,13 @@ fn tool_tasks_add(conn: &mut Connection, args: &Map<String, Value>) -> Result<Va
 
 fn tool_tasks_update(conn: &mut Connection, args: &Map<String, Value>) -> Result<Value, CliError> {
     let id = req_str(args, "id")?;
-    let title = opt_str(args, "title");
-    let description = args.get("description").and_then(Value::as_str);
-    let status = opt_str(args, "status");
-    let priority = opt_i64(args, "priority");
-    let due_at = args.get("dueAt").and_then(Value::as_str);
-    let scheduled_for = args.get("scheduledFor").and_then(Value::as_str);
-    let project_id = match opt_str(args, "project") {
+    let title = opt_str(args, "title")?;
+    let description = opt_raw_str(args, "description")?;
+    let status = opt_str(args, "status")?;
+    let priority = opt_i64(args, "priority")?;
+    let due_at = opt_raw_str(args, "dueAt")?;
+    let scheduled_for = opt_raw_str(args, "scheduledFor")?;
+    let project_id = match opt_str(args, "project")? {
         Some(raw) => Some(resolve_project_id(conn, raw)?),
         None => None,
     };
@@ -460,14 +534,14 @@ fn tool_tasks_complete(
 
 fn tool_remember(conn: &mut Connection, args: &Map<String, Value>) -> Result<Value, CliError> {
     let claim = req_str(args, "claim")?;
-    let kind = opt_str(args, "kind").unwrap_or("fact");
+    let kind = opt_str(args, "kind")?.unwrap_or("fact");
     if !VALID_MEMORY_KINDS.contains(&kind) {
         return Err(CliError::Runtime(format!(
             "invalid memory kind '{kind}' (expected one of: {})",
             VALID_MEMORY_KINDS.join(", ")
         )));
     }
-    let confidence = args.get("confidence").and_then(Value::as_f64);
+    let confidence = opt_f64(args, "confidence")?;
     let links = parse_links(&str_array(args, "links")?)?;
     let evidence = parse_evidence_refs(&str_array(args, "evidence")?)?;
 
@@ -485,9 +559,11 @@ fn tool_remember(conn: &mut Connection, args: &Map<String, Value>) -> Result<Val
 
 fn tool_intro_paths(conn: &Connection, args: &Map<String, Value>) -> Result<Value, CliError> {
     let target = req_str(args, "target")?;
-    let kind = opt_str(args, "kind");
-    let max_hops = opt_usize(args, "maxHops", INTRO_DEFAULT_MAX_HOPS);
-    let limit = opt_usize(args, "limit", INTRO_DEFAULT_LIMIT).clamp(1, 100);
+    let kind = opt_str(args, "kind")?;
+    let max_hops = opt_usize(args, "maxHops")?.unwrap_or(INTRO_DEFAULT_MAX_HOPS);
+    let limit = opt_usize(args, "limit")?
+        .unwrap_or(INTRO_DEFAULT_LIMIT)
+        .clamp(1, 100);
     intro_paths_value(
         conn,
         IntroArgs {
@@ -506,14 +582,14 @@ fn tool_add_relationship(
     let from = req_str(args, "from")?;
     let to = req_str(args, "to")?;
     let kind = req_str(args, "kind")?;
-    let direction = opt_str(args, "direction");
-    let strength = opt_i64(args, "strength");
-    let confidence = args.get("confidence").and_then(Value::as_f64);
-    let started_on = opt_str(args, "startedOn");
-    let ended_on = opt_str(args, "endedOn");
-    let notes = opt_str(args, "notes");
-    let source_slug = opt_str(args, "source");
-    let evidence = opt_str(args, "evidence");
+    let direction = opt_str(args, "direction")?;
+    let strength = opt_i64(args, "strength")?;
+    let confidence = opt_f64(args, "confidence")?;
+    let started_on = opt_str(args, "startedOn")?;
+    let ended_on = opt_str(args, "endedOn")?;
+    let notes = opt_str(args, "notes")?;
+    let source_slug = opt_str(args, "source")?;
+    let evidence = opt_str(args, "evidence")?;
 
     add_relationship_value(
         conn,

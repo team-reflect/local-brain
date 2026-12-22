@@ -24,7 +24,7 @@ use state::{create_brain_impl, edit_metadata, forget_brain_impl, open_brain_impl
 use types::{require_color, BrainMetadataEdit};
 
 pub use state::BrainState;
-pub(crate) use state::{list_brain_infos, open_root_for_brain};
+pub(crate) use state::{list_brain_infos, open_startup_brain};
 pub use types::BrainInfo;
 
 /// List every known brain, newest-opened first.
@@ -53,8 +53,8 @@ pub async fn active_brain(
         .map_err(|err| AppError::io(format!("active brain task panicked: {err}")))?
 }
 
-/// Open or bootstrap a brain root directory and make it active. Errors leave
-/// the current brain untouched.
+/// Open an existing folder as a brain and make it active; an empty folder starts
+/// a new brain. Errors leave the current brain untouched.
 #[tauri::command]
 pub async fn open_brain(
     db: State<'_, DbState>,

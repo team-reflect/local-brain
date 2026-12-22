@@ -23,9 +23,16 @@ pub use exec::DbStatement;
 pub use state::{ActiveDatabaseIdentity, DbState};
 
 /// Capture the exact active connection for an asynchronous guarded operation.
+/// Waits for the database lock off the UI thread, since a contended write can
+/// hold it for seconds.
 #[tauri::command]
-pub fn active_database_identity(state: State<'_, DbState>) -> AppResult<ActiveDatabaseIdentity> {
-    state.active_database_identity()
+pub async fn active_database_identity(
+    state: State<'_, DbState>,
+) -> AppResult<ActiveDatabaseIdentity> {
+    let db = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || db.active_database_identity())
+        .await
+        .map_err(|err| AppError::io(format!("database identity task panicked: {err}")))?
 }
 
 /// Run a read-only Kysely query. When the expected path and generation are
@@ -272,6 +279,33 @@ mod tests {
             .with_connection(None, |conn| run_query(conn, "SELECT id FROM people", &[]))
             .unwrap();
         assert!(rows.is_empty());
+    }
+
+    /// Embedding writes check chunk hashes before storing vectors.
+    #[test]
+    fn read_then_write_transactions_wait_for_a_concurrent_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let (paths, conn) = brain_schema::open_brain_root(dir.path()).unwrap();
+        let state = DbState::new(conn, paths.clone());
+        let identity = state.active_database_identity().unwrap();
+
+        let other = Connection::open(&paths.database_path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            other.execute_batch("COMMIT").unwrap();
+        });
+
+        let result = state.with_expected_connection_mut(
+            &identity.database_path,
+            identity.generation,
+            |conn| {
+                run_query(conn, "SELECT count(*) AS n FROM people", &[])?;
+                insert_person(conn, "p1", "Ada")
+            },
+        );
+        writer.join().unwrap();
+        assert_eq!(result.unwrap(), 1);
     }
 
     fn insert_person(conn: &Connection, id: &str, name: &str) -> AppResult<usize> {

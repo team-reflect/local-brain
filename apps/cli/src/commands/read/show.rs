@@ -11,7 +11,7 @@ use crate::error::CliError;
 use crate::output::print_json;
 
 /// Resolve a person by exact ID, then case-insensitive exact full_name /
-/// preferred_name / email, then prefix/substring match (preferring active
+/// preferred_name / any email, then prefix/substring match (preferring active
 /// records with most recent activity).
 pub(crate) fn resolve_person_id_for_show(
     conn: &Connection,
@@ -50,8 +50,13 @@ pub(crate) fn resolve_person_id_for_show(
                  lower(p.full_name) = ?1
                  OR lower(COALESCE(p.preferred_name, '')) = ?1
                  OR lower(COALESCE(p.primary_email, '')) = ?1
+                 OR EXISTS (
+                   SELECT 1 FROM person_emails pe
+                   WHERE pe.person_id = p.id AND pe.normalized_email = ?1
+                 )
                )
              ORDER BY (lower(p.full_name) = ?1) DESC,
+                      (lower(COALESCE(p.primary_email, '')) = ?1) DESC,
                       COALESCE(p.last_interaction_at, p.updated_at) DESC,
                       p.updated_at DESC,
                       p.id ASC

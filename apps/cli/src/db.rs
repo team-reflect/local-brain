@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use rusqlite::functions::FunctionFlags;
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::Connection;
 
 use crate::commands::add::text::normalize_phone;
 use crate::error::CliError;
@@ -99,13 +99,8 @@ fn resolve_active_brain_from_manifest() -> Option<PathBuf> {
 
 /// Open + migrate the database at `path`. Creates the file/parent dir if needed.
 pub fn open(path: &Path) -> Result<Connection, CliError> {
-    let mut conn = brain_schema::open_and_migrate(path)?;
+    let conn = brain_schema::open_and_migrate(path)?;
     register_sql_functions(&conn)?;
-    // Most writes look a record up before changing it. A deferred transaction
-    // would take a read snapshot first, and SQLite refuses to upgrade that to a
-    // write without consulting the busy timeout, so one brief desktop write
-    // failed the command with "database is locked".
-    conn.set_transaction_behavior(TransactionBehavior::Immediate);
     Ok(conn)
 }
 
