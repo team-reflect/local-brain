@@ -1432,6 +1432,94 @@ mod tests {
     }
 
     #[test]
+    fn compact_live_events_keep_their_smaller_shape_and_organizer_rules() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        let person = |email: &str, is_current_user: bool| CalendarAttendee {
+            name: email.into(),
+            email: Some(email.into()),
+            is_current_user,
+            is_person: true,
+            status: CalendarAttendeeStatus::Pending,
+        };
+        let event = |id: &str, organizer, attendees| CalendarEvent {
+            id: id.into(),
+            calendar_id: "cal".into(),
+            calendar_title: "Work".into(),
+            calendar_source: "iCloud".into(),
+            calendar_color: None,
+            title: id.into(),
+            starts_at: 0.0,
+            ends_at: 60_000.0,
+            all_day: false,
+            recurring: false,
+            availability: CalendarAvailability::Busy,
+            canceled: false,
+            location: None,
+            url: Some("https://example.com".into()),
+            notes: Some("Notes".into()),
+            organizer,
+            attendees,
+        };
+        let events = vec![
+            event("solo", None, vec![person("me@example.com", true)]),
+            // The organizer is matched to an attendee by trimmed, case-folded email.
+            event(
+                "hosted",
+                Some(person(" Host@Example.com ", false)),
+                vec![
+                    person("me@example.com", true),
+                    person("host@example.com", false),
+                ],
+            ),
+            // Only ASCII case is folded, so these stay two people.
+            event(
+                "accented",
+                Some(person("\u{c9}lodie@example.com", false)),
+                vec![person("\u{e9}lodie@example.com", false)],
+            ),
+        ];
+
+        let compact = format_live_calendar_events(&conn, &events, None, 10, true).unwrap();
+        let keys: Vec<&String> = compact[0].as_object().unwrap().keys().collect();
+        assert_eq!(
+            keys,
+            [
+                "allDay",
+                "calendarColor",
+                "calendarId",
+                "calendarSource",
+                "calendarTitle",
+                "confirmationCode",
+                "endedAt",
+                "eventSubtype",
+                "id",
+                "kind",
+                "location",
+                "occurredAt",
+                "participants",
+                "recurring",
+                "title",
+            ]
+        );
+        let kinds: Vec<_> = compact.iter().map(|event| &event["kind"]).collect();
+        assert_eq!(kinds, ["event", "meeting", "meeting"]);
+        let roles = |index: usize| -> Vec<&str> {
+            compact[index]["participants"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|person| person["role"].as_str().unwrap())
+                .collect()
+        };
+        assert_eq!(roles(0), ["attendee"]);
+        assert_eq!(roles(1), ["attendee", "organizer"]);
+        assert_eq!(roles(2), ["organizer", "attendee"]);
+
+        let limited = format_live_calendar_events(&conn, &events, None, 2, true).unwrap();
+        assert_eq!(limited.len(), 2);
+    }
+
+    #[test]
     fn calendar_source_parse_and_list_calendars_value() {
         assert_eq!(CalendarSource::parse("auto").unwrap(), CalendarSource::Auto);
         assert_eq!(CalendarSource::parse("LIVE").unwrap(), CalendarSource::Live);
