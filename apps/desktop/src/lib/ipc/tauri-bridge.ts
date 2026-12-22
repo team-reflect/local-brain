@@ -3,9 +3,10 @@ import { listen } from '@tauri-apps/api/event'
 import { setBridge } from '@local-brain/core'
 
 /**
- * Wire the Tauri `invoke` and `listen` channels into the core IPC bridge. This
- * is the only place in the app that imports `@tauri-apps/api`; everything else
- * goes through the typed `call()` / event boundary in `@local-brain/core`.
+ * Wire the Tauri `invoke` and `listen` channels into the core IPC bridge. All
+ * Local Brain commands go through it, via the typed `call()` / event boundary in
+ * `@local-brain/core`. Only the native window, menu, dialog, and updater wrappers
+ * in `lib/` import other Tauri APIs directly.
  */
 export function installTauriBridge(): void {
   if (isTauri()) {

@@ -31,11 +31,12 @@ main.tsx → App.tsx
 
 ## Data: the bridge → queries → surfaces pipeline
 
-1. **Bridge (`lib/ipc/tauri-bridge.ts`).** All native IPC goes through
-   Tauri's `invoke`. snake_case from SQLite/Rust is normalized to camelCase here so
-   the rest of the app speaks one casing. Zod validates at this boundary.
+1. **Bridge (`lib/ipc/tauri-bridge.ts`).** Wires Tauri's `invoke` and `listen`
+   into core's IPC boundary and passes calls through unchanged. Core's `call()`
+   validates responses with Zod, and Kysely's `CamelCasePlugin` maps snake_case
+   database columns to camelCase.
 2. **Domain logic (`@local-brain/core`).** Surfaces call core
-   functions (`listTasks`, `searchRecords`, `getModelStatus`, …) rather than issuing
+   functions (`listTasks`, `paletteSearch`, `getModelStatus`, …) rather than issuing
    raw SQL. The Rust CLI implements its own typed operations over the shared
    schema; it does not call the TypeScript package.
 3. **Query hooks (`lib/queries/*`).** TanStack Query wrappers — one module per
