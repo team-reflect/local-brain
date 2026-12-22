@@ -81,21 +81,94 @@ const PHONE: ContactKind = ContactKind {
     validate_error: "",
 };
 
+fn primary_column(
+    conn: &Connection,
+    person_id: &str,
+    kind: &ContactKind,
+) -> Result<Option<String>, CliError> {
+    Ok(conn.query_row(
+        &format!("SELECT {} FROM people WHERE id = ?1", kind.primary_col),
+        params![person_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// Give the denormalized `people.<primary_col>` value a handle row when it has
+/// none. The app stores ordinary people's email/phone in that column only, so the
+/// handle table alone is not the full set of what a person owns.
+fn materialize_primary_handle(
+    conn: &Connection,
+    person_id: &str,
+    kind: &ContactKind,
+) -> Result<(), CliError> {
+    let Some(value) = normalize_optional(primary_column(conn, person_id, kind)?.as_deref()) else {
+        return Ok(());
+    };
+    let Some(normalized) = (kind.normalize)(Some(&value)) else {
+        return Ok(());
+    };
+    conn.execute(
+        &format!(
+            "INSERT INTO {table} (id, person_id, {value_col}, {normalized_col}, is_primary)
+             VALUES (?1,?2,?3,?4,0)
+             ON CONFLICT (person_id, {normalized_col}) DO NOTHING",
+            table = kind.table,
+            value_col = kind.value_col,
+            normalized_col = kind.normalized_col,
+        ),
+        params![new_id(), person_id, value, normalized],
+    )?;
+    Ok(())
+}
+
+/// Ensure both primary columns of a person are represented in the handle tables.
+pub(super) fn materialize_primary_handles(
+    conn: &Connection,
+    person_id: &str,
+) -> Result<(), CliError> {
+    materialize_primary_handle(conn, person_id, &EMAIL)?;
+    materialize_primary_handle(conn, person_id, &PHONE)
+}
+
+/// Blank `people.<primary_col>` when it holds `normalized`, so a handle being
+/// removed is not brought back from the column. Returns whether it did.
+fn clear_primary_column(
+    conn: &Connection,
+    person_id: &str,
+    normalized: &str,
+    kind: &ContactKind,
+) -> Result<bool, CliError> {
+    let primary = primary_column(conn, person_id, kind)?;
+    if (kind.normalize)(primary.as_deref()).as_deref() != Some(normalized) {
+        return Ok(false);
+    }
+    conn.execute(
+        &format!(
+            "UPDATE people SET {} = NULL WHERE id = ?1",
+            kind.primary_col
+        ),
+        params![person_id],
+    )?;
+    Ok(true)
+}
+
 /// Pick exactly one handle row to be `is_primary` for the person and sync the
-/// denormalized `people.<primary_col>` to its value. Prefers a row matching the
-/// existing primary value, else the oldest/primary-flagged row; clears the column
-/// when the person has no handles left.
+/// denormalized `people.<primary_col>` to its value. The existing primary value
+/// wins (gaining a handle row if it had none), else the oldest/primary-flagged
+/// row; the column is cleared when the person has no handles left. A primary that
+/// cannot be normalized (a phone note without digits) has no handle-table form,
+/// so it is left alone rather than overwritten.
 fn normalize_primary_handle(
     conn: &Connection,
     person_id: &str,
     kind: &ContactKind,
 ) -> Result<(), CliError> {
-    let primary: Option<String> = conn.query_row(
-        &format!("SELECT {} FROM people WHERE id = ?1", kind.primary_col),
-        params![person_id],
-        |row| row.get(0),
-    )?;
+    materialize_primary_handle(conn, person_id, kind)?;
+    let primary = normalize_optional(primary_column(conn, person_id, kind)?.as_deref());
     let normalized_primary = (kind.normalize)(primary.as_deref());
+    if primary.is_some() && normalized_primary.is_none() {
+        return Ok(());
+    }
     let preferred_id: Option<String> = match normalized_primary.as_deref() {
         Some(primary) => conn
             .query_row(
@@ -444,20 +517,8 @@ fn person_handle_remove(
         ),
         params![args.person_id, normalized],
     )?;
-    let primary: Option<String> = tx.query_row(
-        &format!("SELECT {} FROM people WHERE id = ?1", kind.primary_col),
-        params![args.person_id],
-        |row| row.get(0),
-    )?;
-    if (kind.normalize)(primary.as_deref()).as_deref() == Some(normalized.as_str()) {
-        tx.execute(
-            &format!(
-                "UPDATE people SET {} = NULL WHERE id = ?1",
-                kind.primary_col
-            ),
-            params![args.person_id],
-        )?;
-    }
+    let cleared = clear_primary_column(&tx, args.person_id, &normalized, kind)?;
+    let changed = changed.max(usize::from(cleared));
     normalize_primary_handle(&tx, args.person_id, kind)?;
     tx.commit()?;
     if json_output {
@@ -606,6 +667,7 @@ fn repair_person_handle_move(
         ),
         params![req.from_person_id, normalized],
     )?;
+    clear_primary_column(&tx, req.from_person_id, &normalized, kind)?;
     normalize_primary_handle(&tx, req.from_person_id, kind)?;
 
     let existed_on_target: bool = tx.query_row(

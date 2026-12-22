@@ -103,6 +103,9 @@ fn validate_task_links(
 }
 
 fn insert_task_link(conn: &Connection, task_id: &str, link: &LinkRef) -> Result<(), CliError> {
+    if link.kind != LinkKind::Task {
+        require_record(conn, link.kind.as_str(), &link.id)?;
+    }
     match link.kind {
         LinkKind::Person => {
             conn.execute(
@@ -157,6 +160,11 @@ pub(crate) fn add_task_value(
     conn: &mut Connection,
     args: &AddTaskArgs<'_>,
 ) -> Result<Value, CliError> {
+    let title = normalize_title(Some(args.title))
+        .ok_or_else(|| CliError::Runtime("a task title cannot be blank".into()))?;
+    let description = normalize_optional(args.description);
+    let due_at = normalize_optional(args.due_at);
+    let scheduled_for = normalize_optional(args.scheduled_for);
     let status = normalize_task_status(args.status)?;
     let effective_project_id = validate_task_links(&args.links, args.project_id.as_deref())?;
     let assignee_set: HashSet<&str> = args.assignee_ids.iter().map(String::as_str).collect();
@@ -173,18 +181,19 @@ pub(crate) fn add_task_value(
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
         params![
             &id,
-            args.title,
-            args.description,
+            &title,
+            description.as_deref(),
             &status,
             args.priority,
             effective_project_id.as_deref(),
-            args.due_at,
-            args.scheduled_for,
+            due_at.as_deref(),
+            scheduled_for.as_deref(),
             completed_at.as_deref(),
         ],
     )?;
     // Insert assignees first so idempotent generic links preserve their role.
     for assignee_id in &assignee_set {
+        require_record(&tx, "person", assignee_id)?;
         tx.execute(
             "INSERT INTO task_people (id, task_id, person_id, role) VALUES (?1,?2,?3,'assignee')",
             params![new_id(), &id, assignee_id],
@@ -193,7 +202,7 @@ pub(crate) fn add_task_value(
     for link in &args.links {
         insert_task_link(&tx, &id, link)?;
     }
-    let chunk_body = task_chunk_body(args.title, args.description);
+    let chunk_body = task_chunk_body(&title, description.as_deref());
     if !chunk_body.is_empty() {
         insert_chunks(&tx, "task", &id, &chunk_body)?;
     }
@@ -203,7 +212,7 @@ pub(crate) fn add_task_value(
     Ok(json!({
         "kind": "task",
         "id": id,
-        "title": args.title,
+        "title": title,
         "status": status,
         "projectId": effective_project_id,
         "links": args.links.len(),

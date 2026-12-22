@@ -175,8 +175,16 @@ brain --json maintenance stale-tasks [--older-than-days 30] [--include-with-due]
 brain --json maintenance vacuum
 ```
 
-`brain maintenance clean-quotes` removes deeply quoted email reply noise chunks
-(and their embeddings/vectors) while preserving any chunk referenced by
+`brain maintenance dedupe-notes` keeps the newest copy and moves citations, tags,
+and links to it. An older note stays when another record cites text the kept note
+does not have (`notesKeptForCitations`). `--all-matching-titles` ignores content
+only for notes that have a title.
+
+`brain maintenance stale-tasks` skips tasks with a due date and tasks scheduled
+after the staleness cutoff unless `--include-with-due` is passed.
+
+`brain maintenance clean-quotes` removes chunks that are only quoted email reply
+noise (and their embeddings/vectors) while preserving any chunk referenced by
 `evidence_refs`. `brain maintenance index-tasks` backfills `content_chunks` for
 active tasks that do not have chunks yet (new and updated tasks are automatically
 chunked on write). `brain maintenance refresh-recency` recalculates
@@ -196,7 +204,9 @@ lookup/navigation. Ordinary text searches record names/titles, document and
 interaction FTS, assets, chunked content, and matching tag names or slugs. A
 `#tag-slug` token is an exact tag filter; multiple `#tag` tokens are ANDed. Tags
 with spaces remain searchable by plain text, while precise filters should use the
-tag slug.
+tag slug. `brain tag ensure --name` reuses a tag spelled the same way apart from
+case and separators; a different name whose slug is taken gets a numbered slug.
+Pass `--slug` to rename the tag that has it.
 
 For grounded agent answers, use the two-step `retrieve` / `get-records` path.
 `brain retrieve` searches universal `content_chunks` and returns chunk-oriented
@@ -503,8 +513,10 @@ brain --json person phone add <person-id> --phone "+1 555 0100"
 ```
 
 `merge person` moves contact handles, affiliations, participant rows, typed links,
-tags, source identities, and fact/memory references onto the target, then archives
-the source. Source provenance stays attached to the archived source, and the
+suggestion links, tags, source identities, and fact/memory references onto the
+target, then archives the source. When both people have the same link, the target's
+row stays and takes any details it lacks. `--dry-run` runs the merge and rolls it
+back, so its report matches the applied one. Source provenance stays attached to the archived source, and the
 target gets an explicit merge provenance event. It refuses to merge away the self
 person; merge duplicate shells into self instead. Always dry-run large cleanup
 merges first.

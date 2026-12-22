@@ -29,6 +29,13 @@ fn is_non_recurring_source_slug(slug: &str) -> bool {
     NON_RECURRING_SOURCE_SLUGS.contains(&slug)
 }
 
+/// A recurring source quieter than this is stale.
+const STALE_SOURCE_DAYS: f64 = 2.0;
+
+/// A source silent for longer than this is abandoned rather than behind. Keep in
+/// step with `ACTIVE_SOURCE_WINDOW_DAYS` in core's `domains/maintenance/health.ts`.
+const ACTIVE_SOURCE_WINDOW_DAYS: f64 = 90.0;
+
 struct RawSourceRow {
     slug: String,
     count: i64,
@@ -36,6 +43,9 @@ struct RawSourceRow {
     days_stale: Option<f64>,
 }
 
+/// Per-source volume and freshness. A record dated in the future (an upcoming
+/// event) says nothing about how fresh the source is, so its last import counts
+/// instead, as in core.
 fn load_source_health(conn: &Connection) -> Result<Vec<Value>, CliError> {
     let raw_sources: Vec<RawSourceRow> = {
         let mut stmt = conn.prepare(
@@ -43,8 +53,16 @@ fn load_source_health(conn: &Connection) -> Result<Vec<Value>, CliError> {
                SELECT s.slug,
                       COUNT(*) AS cnt,
                       MAX(COALESCE(
-                        CASE WHEN ei.entity_type = 'interaction' THEN COALESCE(i.occurred_at, i.created_at) END,
-                        CASE WHEN ei.entity_type = 'document' THEN COALESCE(d.occurred_at, d.authored_at, d.created_at) END,
+                        CASE WHEN ei.entity_type = 'interaction' THEN
+                          CASE WHEN julianday(i.occurred_at) > julianday('now')
+                               THEN i.updated_at
+                               ELSE COALESCE(i.occurred_at, i.created_at) END
+                        END,
+                        CASE WHEN ei.entity_type = 'document' THEN
+                          CASE WHEN julianday(COALESCE(d.occurred_at, d.authored_at)) > julianday('now')
+                               THEN d.updated_at
+                               ELSE COALESCE(d.occurred_at, d.authored_at, d.created_at) END
+                        END,
                         ei.created_at
                       )) AS latest_at
                FROM external_identities ei
@@ -89,14 +107,15 @@ fn load_source_health(conn: &Connection) -> Result<Vec<Value>, CliError> {
         .collect())
 }
 
-/// Filter active sources whose freshness lag exceeds two days.
+/// Filter recurring sources that are behind: quiet for more than two days, but seen
+/// within the active window.
 fn stale_sources_summary(sources: &[Value]) -> Vec<Value> {
     sources
         .iter()
         .filter(|src| {
             let is_active = src["active"].as_bool().unwrap_or(false);
             let days_stale = src["daysStale"].as_f64().unwrap_or(0.0);
-            is_active && days_stale > 2.0
+            is_active && days_stale > STALE_SOURCE_DAYS && days_stale <= ACTIVE_SOURCE_WINDOW_DAYS
         })
         .cloned()
         .collect()
@@ -168,6 +187,8 @@ pub fn health_value(conn: &Connection, db_path: Option<&Path>) -> Result<Value, 
          WHERE archived_at IS NULL
            AND status IN ('open', 'in_progress', 'waiting', 'blocked')
            AND due_at IS NULL
+           AND (scheduled_for IS NULL
+                OR substr(scheduled_for, 1, 10) < date('now', 'localtime', '-30 days'))
            AND updated_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 days')",
     )?;
 
@@ -255,5 +276,39 @@ mod tests {
         assert_eq!(h["staleTasks30d"], 0);
         assert_eq!(h["unresolvedParticipants"], 0);
         assert!(h["latestDailyBriefAt"].is_null());
+    }
+
+    #[test]
+    fn stale_sources_ignore_future_dates_and_abandoned_sources() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        // Days since each source was last heard from: the calendar and drive hold a
+        // record dated ahead, so only their last import counts.
+        conn.execute_batch(
+            "INSERT INTO interactions (id, title, occurred_at, updated_at) VALUES
+               ('cal', 'Summit', '2099-03-01T00:00:00Z',
+                strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-82 days')),
+               ('zoom', 'Old call', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-400 days'), '2020-01-01');
+             INSERT INTO documents (id, title, occurred_at, updated_at) VALUES
+               ('doc', 'Plan', '2099-03-01T00:00:00Z',
+                strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-10 days'));
+             INSERT INTO external_identities (id, entity_type, entity_id, source_id, external_id)
+             VALUES ('e1', 'interaction', 'cal', 'source_google_calendar', '1'),
+                    ('e2', 'interaction', 'zoom', 'source_zoom', '1'),
+                    ('e3', 'document', 'doc', 'source_granola', '1');",
+        )
+        .unwrap();
+        let today = health_summary_for_today(&conn, None).unwrap();
+        let stale: Vec<(&str, f64)> = today["staleSources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|source| {
+                (
+                    source["slug"].as_str().unwrap(),
+                    source["daysStale"].as_f64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(stale, [("granola", 10.0), ("google_calendar", 82.0)]);
     }
 }

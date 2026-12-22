@@ -2,6 +2,7 @@
 //! person into a canonical target, moving all handles, relations, profile
 //! fields, and references while preserving provenance on the archived source.
 
+mod notes;
 mod profile;
 mod relations;
 #[cfg(test)]
@@ -11,8 +12,8 @@ use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
 use super::{
-    insert_cleanup_provenance, refresh_person_chunks, sync_person_current_affiliation,
-    MergePersonArgs,
+    has_current_affiliation, insert_cleanup_provenance, refresh_person_chunks,
+    sync_person_current_affiliation, CurrentRole, MergePersonArgs,
 };
 use crate::commands::add::participants::recompute_relationship_intelligence;
 use crate::commands::now_iso;
@@ -20,17 +21,17 @@ use crate::commands::record_ref::require_record;
 use crate::error::CliError;
 use crate::output::print_json;
 
+pub(crate) use notes::merge_ai_note_references;
+
 use profile::{
     ensure_external_identities_mergeable, fill_person_profile_from_source, insert_merge_provenance,
     move_affiliations, move_external_identities, move_person_relationships, notes_would_change,
-    plan_person_relationships, profile_fields_filled, source_provenance_rows,
-    PersonRelationshipMergeStats,
+    profile_fields_filled, source_provenance_rows, PersonRelationshipMergeStats,
 };
 use relations::{
-    apply_contact_decisions, classify_contact_moves, contact_stats, count, count_relation,
-    move_relation, MoveStats, AFFILIATIONS, ASSET_LINKS, DOCUMENT_LINKS, EMAIL_CHANNEL,
-    EVIDENCE_REFS, EXTERNAL_IDENTITIES, MEMORY_LINKS, PARTICIPANTS, PHONE_CHANNEL, PROJECT_LINKS,
-    TAGGINGS, TASK_LINKS,
+    apply_contact_decisions, classify_contact_moves, contact_stats, move_relation, MoveStats,
+    ASSET_LINKS, DOCUMENT_LINKS, EMAIL_CHANNEL, EVIDENCE_REFS, MEMORY_LINKS, PARTICIPANTS,
+    PHONE_CHANNEL, PROJECT_LINKS, SUGGESTION_LINKS, TAGGINGS, TASK_LINKS,
 };
 
 #[derive(Debug, Default)]
@@ -45,6 +46,7 @@ struct MergePlan {
     task_links: MoveStats,
     asset_links: MoveStats,
     memory_links: MoveStats,
+    suggestion_links: MoveStats,
     taggings: MoveStats,
     external_identities: MoveStats,
     evidence_refs: MoveStats,
@@ -59,7 +61,7 @@ struct MergePlan {
 
 impl MergePlan {
     fn json(&self, dry_run: bool, from_person_id: &str, to_person_id: &str) -> Value {
-        json!({
+        let mut value = json!({
             "kind": "person_merge",
             "dryRun": dry_run,
             "fromPersonId": from_person_id,
@@ -102,7 +104,11 @@ impl MergePlan {
             "notesAppended": self.notes_appended,
             "sourceArchived": !dry_run,
             "warnings": self.warnings,
-        })
+        });
+        // Set separately: one more pair would exceed the `json!` recursion limit.
+        value["suggestionLinksMoved"] = json!(self.suggestion_links.moved);
+        value["suggestionLinksMerged"] = json!(self.suggestion_links.merged);
+        value
     }
 }
 
@@ -114,67 +120,6 @@ fn is_self_person(conn: &Connection, person_id: &str) -> Result<bool, CliError> 
     )?)
 }
 
-/// Build the dry-run merge plan: per-relation move/merge estimates plus the
-/// profile/notes/provenance fields that describe the pre-merge state. Fails fast
-/// if external identities can't be merged (a third-party owner conflict).
-fn plan_person_merge(
-    conn: &Connection,
-    from_person_id: &str,
-    to_person_id: &str,
-) -> Result<MergePlan, CliError> {
-    ensure_external_identities_mergeable(conn, from_person_id, to_person_id)?;
-    let email_decisions =
-        classify_contact_moves(conn, &EMAIL_CHANNEL, from_person_id, to_person_id)?;
-    let phone_decisions =
-        classify_contact_moves(conn, &PHONE_CHANNEL, from_person_id, to_person_id)?;
-    let (emails, email_warnings) = contact_stats(&email_decisions, EMAIL_CHANNEL.noun);
-    let (phones, phone_warnings) = contact_stats(&phone_decisions, PHONE_CHANNEL.noun);
-    let mut warnings = email_warnings;
-    warnings.extend(phone_warnings);
-    Ok(MergePlan {
-        emails,
-        phones,
-        affiliations: count_relation(conn, &AFFILIATIONS, from_person_id, to_person_id)?,
-        person_relationships: plan_person_relationships(conn, from_person_id, to_person_id)?,
-        participants: count_relation(conn, &PARTICIPANTS, from_person_id, to_person_id)?,
-        document_links: count_relation(conn, &DOCUMENT_LINKS, from_person_id, to_person_id)?,
-        project_links: count_relation(conn, &PROJECT_LINKS, from_person_id, to_person_id)?,
-        task_links: count_relation(conn, &TASK_LINKS, from_person_id, to_person_id)?,
-        asset_links: count_relation(conn, &ASSET_LINKS, from_person_id, to_person_id)?,
-        memory_links: count_relation(conn, &MEMORY_LINKS, from_person_id, to_person_id)?,
-        taggings: count_relation(conn, &TAGGINGS, from_person_id, to_person_id)?,
-        external_identities: count_relation(
-            conn,
-            &EXTERNAL_IDENTITIES,
-            from_person_id,
-            to_person_id,
-        )?,
-        evidence_refs: count_relation(conn, &EVIDENCE_REFS, from_person_id, to_person_id)?,
-        facts: count(
-            conn,
-            "SELECT COUNT(*) FROM extracted_facts WHERE subject_type = 'person' AND subject_id = ?1",
-            &[from_person_id],
-        )?,
-        ai_notes: count(
-            conn,
-            "SELECT COUNT(*) FROM ai_notes WHERE subject_type = 'person' AND subject_id = ?1",
-            &[from_person_id],
-        )?,
-        source_records: count(
-            conn,
-            "SELECT
-               (SELECT COUNT(*) FROM extracted_facts WHERE source_record_type = 'person' AND source_record_id = ?1) +
-               (SELECT COUNT(*) FROM tasks WHERE source_record_type = 'person' AND source_record_id = ?1) +
-               (SELECT COUNT(*) FROM content_chunks WHERE source_record_type = 'person' AND source_record_id = ?1)",
-            &[from_person_id],
-        )?,
-        source_provenance_rows_preserved: source_provenance_rows(conn, from_person_id)?,
-        profile_fields_filled: profile_fields_filled(conn, from_person_id, to_person_id)?,
-        notes_appended: notes_would_change(conn, from_person_id, to_person_id)?,
-        warnings,
-    })
-}
-
 fn apply_person_merge(
     conn: &Connection,
     from_person_id: &str,
@@ -184,10 +129,20 @@ fn apply_person_merge(
     // Fail before mutating anything if an external identity can't be merged.
     ensure_external_identities_mergeable(conn, from_person_id, to_person_id)?;
 
+    super::contacts::materialize_primary_handles(conn, from_person_id)?;
+    super::contacts::materialize_primary_handles(conn, to_person_id)?;
+
+    // When both hold a current job the target's stands, and the source's title or
+    // department would describe a different employer.
+    let fill_current_role = !(has_current_affiliation(conn, from_person_id)?
+        && has_current_affiliation(conn, to_person_id)?);
+    let source_role = CurrentRole::load(conn, from_person_id)?;
+
     // Snapshot the fields that describe the pre-merge source/target before any
     // mutation, since `fill_person_profile_from_source` and the moves below would
     // otherwise change what these report.
-    let profile_fields_filled = profile_fields_filled(conn, from_person_id, to_person_id)?;
+    let profile_fields_filled =
+        profile_fields_filled(conn, from_person_id, to_person_id, fill_current_role)?;
     let notes_appended = notes_would_change(conn, from_person_id, to_person_id)?;
     let source_provenance_rows_preserved = source_provenance_rows(conn, from_person_id)?;
 
@@ -196,7 +151,7 @@ fn apply_person_merge(
     let phone_decisions =
         classify_contact_moves(conn, &PHONE_CHANNEL, from_person_id, to_person_id)?;
 
-    fill_person_profile_from_source(conn, from_person_id, to_person_id)?;
+    fill_person_profile_from_source(conn, from_person_id, to_person_id, fill_current_role)?;
 
     apply_contact_decisions(conn, &EMAIL_CHANNEL, to_person_id, &email_decisions)?;
     apply_contact_decisions(conn, &PHONE_CHANNEL, to_person_id, &phone_decisions)?;
@@ -206,9 +161,14 @@ fn apply_person_merge(
     warnings.extend(phone_warnings);
     super::contacts::normalize_primary_email(conn, to_person_id)?;
     super::contacts::normalize_primary_phone(conn, to_person_id)?;
+    let target_role = CurrentRole::load(conn, to_person_id)?;
     let affiliations = move_affiliations(conn, from_person_id, to_person_id)?;
-    sync_person_current_affiliation(conn, to_person_id)?;
-    sync_person_current_affiliation(conn, from_person_id)?;
+    if has_current_affiliation(conn, to_person_id)? {
+        sync_person_current_affiliation(conn, to_person_id)?;
+    }
+    // Moving rows resyncs both people, which blanks roles no affiliation backs.
+    target_role.restore(conn, to_person_id)?;
+    source_role.restore(conn, from_person_id)?;
     let person_relationships = move_person_relationships(conn, from_person_id, to_person_id)?;
     let participants = move_relation(conn, &PARTICIPANTS, from_person_id, to_person_id)?;
     let document_links = move_relation(conn, &DOCUMENT_LINKS, from_person_id, to_person_id)?;
@@ -216,6 +176,7 @@ fn apply_person_merge(
     let task_links = move_relation(conn, &TASK_LINKS, from_person_id, to_person_id)?;
     let asset_links = move_relation(conn, &ASSET_LINKS, from_person_id, to_person_id)?;
     let memory_links = move_relation(conn, &MEMORY_LINKS, from_person_id, to_person_id)?;
+    let suggestion_links = move_relation(conn, &SUGGESTION_LINKS, from_person_id, to_person_id)?;
     let taggings = move_relation(conn, &TAGGINGS, from_person_id, to_person_id)?;
     let external_identities = move_external_identities(conn, from_person_id, to_person_id)?;
 
@@ -281,6 +242,7 @@ fn apply_person_merge(
         task_links,
         asset_links,
         memory_links,
+        suggestion_links,
         taggings,
         external_identities,
         evidence_refs,
@@ -296,44 +258,43 @@ fn apply_person_merge(
 
 /// Merge a duplicate person into a canonical target: move every handle, link,
 /// and reference onto the target, fill blank profile fields, then soft-archive
-/// the source. `--dry-run` reports the same plan without writing. Refuses to merge
-/// the self person away. Provenance rows stay on the archived source.
+/// the source. `--dry-run` runs the same merge and rolls it back, so its report is
+/// exactly what applying would do. Refuses to merge the self person away.
+/// Provenance rows stay on the archived source.
 pub fn merge_person(
     conn: &mut Connection,
     json_output: bool,
     args: MergePersonArgs,
 ) -> Result<(), CliError> {
-    require_record(conn, "person", args.from_person_id)?;
-    require_record(conn, "person", args.to_person_id)?;
+    let tx = conn.transaction()?;
+    require_record(&tx, "person", args.from_person_id)?;
+    require_record(&tx, "person", args.to_person_id)?;
     if args.from_person_id == args.to_person_id {
         return Err(CliError::Runtime(
             "--from and --to must be different people".into(),
         ));
     }
-    if is_self_person(conn, args.from_person_id)? {
+    if is_self_person(&tx, args.from_person_id)? {
         return Err(CliError::Runtime(
             "cannot merge away the self person; merge duplicates into self instead".into(),
         ));
     }
-    if args.dry_run {
-        let plan = plan_person_merge(conn, args.from_person_id, args.to_person_id)?;
-        if json_output {
-            return print_json(&plan.json(true, args.from_person_id, args.to_person_id));
-        }
-        println!(
-            "would merge person {} -> {}",
-            args.from_person_id, args.to_person_id
-        );
-        return Ok(());
-    }
-    let tx = conn.transaction()?;
     let plan = apply_person_merge(&tx, args.from_person_id, args.to_person_id, args.reason)?;
-    tx.commit()?;
-    if json_output {
-        print_json(&plan.json(false, args.from_person_id, args.to_person_id))
+    if args.dry_run {
+        tx.rollback()?;
     } else {
+        tx.commit()?;
+    }
+    if json_output {
+        print_json(&plan.json(args.dry_run, args.from_person_id, args.to_person_id))
+    } else {
+        let action = if args.dry_run {
+            "would merge"
+        } else {
+            "merged"
+        };
         println!(
-            "merged person {} -> {}",
+            "{action} person {} -> {}",
             args.from_person_id, args.to_person_id
         );
         Ok(())

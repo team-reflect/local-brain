@@ -59,9 +59,10 @@ pub struct AffiliateArgs<'a> {
 
 pub(super) type AffiliationUpsert<'a> = AffiliateArgs<'a>;
 
-/// Upsert one person<->org affiliation. Deduped by (person, org, title): an
-/// existing row has blank enrichment fields filled and is promoted to current
-/// when asked; a new row is inserted otherwise. When `is_current`, every other
+/// Upsert one person<->org affiliation. Deduped by (person, org, title), where a
+/// title completes a still-open row recorded without one: an existing row has blank
+/// enrichment fields filled and is promoted to current when asked (dropping an end
+/// date that has passed); a new row is inserted otherwise. When `is_current`, every other
 /// affiliation for the person is demoted and `people.current_organization_id` is
 /// set so exactly one current employer is recorded.
 pub(super) fn upsert_affiliation(
@@ -93,7 +94,10 @@ pub(super) fn upsert_affiliation(
         Some(title) => conn
             .query_row(
                 "SELECT id FROM affiliations
-                 WHERE person_id = ?1 AND organization_id = ?2 AND title = ?3
+                 WHERE person_id = ?1 AND organization_id = ?2
+                   AND (title = ?3
+                        OR (COALESCE(trim(title), '') = '' AND COALESCE(trim(ended_on), '') = ''))
+                 ORDER BY title = ?3 DESC, created_at, id
                  LIMIT 1",
                 params![args.person_id, args.organization_id, title],
                 |row| row.get(0),
@@ -148,6 +152,9 @@ pub(super) fn upsert_affiliation(
                      seniority = CASE
                        WHEN (seniority IS NULL OR trim(seniority) = '') AND ?6 IS NOT NULL THEN ?6 ELSE seniority END,
                      is_current = CASE WHEN ?7 = 1 THEN 1 ELSE is_current END,
+                     ended_on = CASE
+                       WHEN ?7 = 1 AND ended_on <= date('now', 'localtime') THEN NULL
+                       ELSE ended_on END,
                      is_primary = CASE WHEN ?8 = 1 THEN 1 ELSE is_primary END,
                      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                  WHERE id = ?1",
@@ -419,6 +426,47 @@ mod tests {
         assert!(
             matches!(result, Err(CliError::NotFound(_))),
             "affiliating with an unknown organization must error"
+        );
+    }
+
+    #[test]
+    fn title_completes_an_untitled_affiliation_and_drops_a_past_end_date() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        let (person, org) = seed_person_and_org(&conn);
+        upsert_test_affiliation(&conn, &person, &org, None, None, true, true);
+        upsert_test_affiliation(&conn, &person, &org, Some("CTO"), None, true, true);
+        let rows = || -> Vec<(Option<String>, i64, Option<String>)> {
+            conn.prepare("SELECT title, is_current, ended_on FROM affiliations ORDER BY title")
+                .unwrap()
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        assert_eq!(rows(), [(Some("CTO".to_string()), 1, None)]);
+
+        // Back in the same role: an old end date would hide the current job.
+        conn.execute(
+            "UPDATE affiliations SET is_current = 0, ended_on = '2024-01-01'",
+            [],
+        )
+        .unwrap();
+        upsert_test_affiliation(&conn, &person, &org, Some("CTO"), None, true, true);
+        assert_eq!(rows(), [(Some("CTO".to_string()), 1, None)]);
+
+        // A finished untitled stint is not the row a new title describes.
+        conn.execute(
+            "UPDATE affiliations SET title = NULL, is_current = 0, ended_on = '2024-01-01'",
+            [],
+        )
+        .unwrap();
+        upsert_test_affiliation(&conn, &person, &org, Some("CTO"), None, true, true);
+        assert_eq!(
+            rows(),
+            [
+                (None, 0, Some("2024-01-01".to_string())),
+                (Some("CTO".to_string()), 1, None)
+            ]
         );
     }
 }

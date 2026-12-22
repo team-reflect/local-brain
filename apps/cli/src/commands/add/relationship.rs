@@ -7,7 +7,9 @@ use serde_json::{json, Value};
 use super::identity::source_id;
 use super::text::normalize_optional;
 use crate::commands::record_ref::parse_record_ref;
-use crate::commands::{parse_evidence_ref, to_like_pattern_lower, EvidenceLocator};
+use crate::commands::{
+    escape_like_chars, parse_evidence_ref, to_like_pattern_lower, EvidenceLocator,
+};
 use crate::error::CliError;
 use crate::id::new_id;
 use crate::output::print_json;
@@ -216,12 +218,14 @@ pub(crate) fn resolve_active_person_id(conn: &Connection, raw: &str) -> Result<S
     }
     // Check prefix and substring matches across active people, rejecting
     // ambiguity before falling back to single-row lookup.
-    let prefix_pat = format!("{lower}%");
+    let escaped = escape_like_chars(&lower);
+    let prefix_pat = format!("{escaped}%");
     let mut prefix_stmt = conn.prepare(
         "SELECT id, full_name
          FROM people
          WHERE archived_at IS NULL
-           AND (lower(full_name) LIKE ?1 OR lower(COALESCE(preferred_name, '')) LIKE ?1)
+           AND (lower(full_name) LIKE ?1 ESCAPE '\\'
+                OR lower(COALESCE(preferred_name, '')) LIKE ?1 ESCAPE '\\')
          ORDER BY full_name ASC, id ASC
          LIMIT 5",
     )?;
@@ -243,12 +247,13 @@ pub(crate) fn resolve_active_person_id(conn: &Connection, raw: &str) -> Result<S
             "ambiguous person reference '{raw}' matched multiple people: {choices}; specify by person:<id> or email"
         )));
     }
-    let contains_pat = format!("%{lower}%");
+    let contains_pat = format!("%{escaped}%");
     let mut contains_stmt = conn.prepare(
         "SELECT id, full_name
          FROM people
          WHERE archived_at IS NULL
-           AND (lower(full_name) LIKE ?1 OR lower(COALESCE(preferred_name, '')) LIKE ?1)
+           AND (lower(full_name) LIKE ?1 ESCAPE '\\'
+                OR lower(COALESCE(preferred_name, '')) LIKE ?1 ESCAPE '\\')
          ORDER BY full_name ASC, id ASC
          LIMIT 5",
     )?;

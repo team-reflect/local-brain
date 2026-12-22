@@ -29,6 +29,10 @@ pub struct TagAttachArgs<'a> {
     pub source_slug: Option<&'a str>,
 }
 
+/// Create a tag or refresh the one it names. With a name alone, only a tag spelled
+/// the same way (ignoring case and separators) is that tag; one that merely
+/// shares the derived slug is unrelated, and the new tag gets a numbered slug.
+/// An explicit `--slug` identifies the tag, so it can be used to rename it.
 pub fn ensure_tag(
     conn: &mut Connection,
     json_output: bool,
@@ -36,37 +40,54 @@ pub fn ensure_tag(
 ) -> Result<(), CliError> {
     let name = normalize_optional(Some(args.name))
         .ok_or_else(|| CliError::Runtime("--name cannot be blank".into()))?;
-    let slug = normalize_optional(args.slug).unwrap_or_else(|| slugify(&name));
-    let existing = conn
-        .query_row(
-            "SELECT id FROM tags WHERE slug = ?1 OR name = ?2 LIMIT 1",
-            params![slug, name],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?;
+    let explicit_slug = normalize_optional(args.slug);
+    let tx = conn.transaction()?;
+    let tags = load_tags(&tx)?;
+    let by_name = tags.iter().find(|tag| tag.name == name);
+    let by_slug = explicit_slug
+        .as_deref()
+        .and_then(|slug| tags.iter().find(|tag| tag.slug.as_deref() == Some(slug)));
+    let existing = match (by_name, by_slug) {
+        (Some(named), Some(slugged)) if named.id != slugged.id => {
+            return Err(CliError::Runtime(format!(
+                "tag slug '{}' already belongs to tag '{}', and tag '{name}' also exists",
+                explicit_slug.as_deref().unwrap_or_default(),
+                slugged.name
+            )));
+        }
+        (Some(tag), _) | (None, Some(tag)) => Some(tag),
+        (None, None) if explicit_slug.is_none() => {
+            let key = spelling_key(&name);
+            tags.iter().find(|tag| spelling_key(&tag.name) == key)
+        }
+        (None, None) => None,
+    };
+    let slug = explicit_slug
+        .or_else(|| existing.and_then(|tag| normalize_optional(tag.slug.as_deref())))
+        .unwrap_or_else(|| unused_slug(&tags, &name));
     let id = match existing {
-        Some(id) => {
-            conn.execute(
+        Some(tag) => {
+            tx.execute(
                 "UPDATE tags
                  SET name = ?2,
-                     slug = COALESCE(?3, slug),
+                     slug = ?3,
                      color = COALESCE(?4, color),
                      description = COALESCE(?5, description),
                      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                  WHERE id = ?1",
                 params![
-                    id,
+                    tag.id,
                     name,
                     slug,
                     normalize_optional(args.color),
                     normalize_optional(args.description),
                 ],
             )?;
-            id
+            tag.id.clone()
         }
         None => {
             let id = new_id();
-            conn.execute(
+            tx.execute(
                 "INSERT INTO tags (id, name, slug, color, description)
                  VALUES (?1,?2,?3,?4,?5)",
                 params![
@@ -80,6 +101,7 @@ pub fn ensure_tag(
             id
         }
     };
+    tx.commit()?;
     if json_output {
         print_json(&json!({ "kind": "tag", "id": id, "slug": slug }))
     } else {
@@ -121,26 +143,76 @@ pub fn attach_tag(
     }
 }
 
-fn slugify(name: &str) -> String {
-    let mut slug = String::new();
-    let mut last_dash = false;
-    for ch in name.to_lowercase().chars() {
-        if ch.is_ascii_alphanumeric() {
-            slug.push(ch);
-            last_dash = false;
-        } else if !last_dash {
-            slug.push('-');
-            last_dash = true;
-        }
+struct TagRow {
+    id: String,
+    name: String,
+    slug: Option<String>,
+}
+
+fn load_tags(conn: &Connection) -> Result<Vec<TagRow>, CliError> {
+    let mut stmt = conn.prepare("SELECT id, name, slug FROM tags ORDER BY created_at, id")?;
+    let rows = stmt.query_map([], |row| {
+        Ok(TagRow {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            slug: row.get(2)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// Fold a tag name so "Friend CRM", "friend-crm", and "friend_crm" compare equal.
+/// Only word separators and punctuation fold away; symbols carry meaning ("C++" is
+/// not "C#").
+fn spelling_key(name: &str) -> String {
+    let lower = name.to_lowercase();
+    let key = lower
+        .split(|ch: char| ch.is_whitespace() || "-_.,;:!?'\"()[]{}/\\|&@".contains(ch))
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    // A name of punctuation alone matches only itself.
+    if key.is_empty() {
+        lower
+    } else {
+        key
     }
-    slug.trim_matches('-').to_string()
+}
+
+/// Letters and digits of any script, lowercased and joined by single dashes. Empty
+/// when the name has none.
+fn slugify(name: &str) -> String {
+    name.to_lowercase()
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+/// The slug derived from `name`, numbered when another tag already holds it.
+fn unused_slug(tags: &[TagRow], name: &str) -> String {
+    let base = Some(slugify(name))
+        .filter(|slug| !slug.is_empty())
+        .unwrap_or_else(|| "tag".to_string());
+    let mut slug = base.clone();
+    let mut suffix = 2;
+    while tags
+        .iter()
+        .any(|tag| tag.slug.as_deref() == Some(slug.as_str()))
+    {
+        slug = format!("{base}-{suffix}");
+        suffix += 1;
+    }
+    slug
 }
 
 fn resolve_tag_id(conn: &Connection, raw: &str) -> Result<String, CliError> {
     let tag = normalize_optional(Some(raw))
         .ok_or_else(|| CliError::Runtime("--tag cannot be blank".into()))?;
     conn.query_row(
-        "SELECT id FROM tags WHERE id = ?1 OR slug = ?1 OR name = ?1 LIMIT 1",
+        "SELECT id FROM tags WHERE id = ?1 OR slug = ?1 OR name = ?1
+         ORDER BY id = ?1 DESC, name = ?1 DESC
+         LIMIT 1",
         params![tag],
         |row| row.get::<_, String>(0),
     )
