@@ -1,7 +1,3 @@
-import { localDateString } from '@local-brain/core'
-
-export { localDateString }
-
 export const MS_PER_DAY = 86_400_000
 
 const SHORT_MONTHS = [

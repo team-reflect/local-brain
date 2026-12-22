@@ -4,7 +4,6 @@ import {
   cliInstall,
   cliStatus,
   cliUninstall,
-  databasePath,
   getChatSettings,
   getModelSettings,
   normalizeChatSystemPrompt,
@@ -29,10 +28,6 @@ import { queryKeys } from './keys'
 
 export function useAppVersion() {
   return useQuery({ queryKey: queryKeys.appVersion(), queryFn: appVersion })
-}
-
-export function useDatabasePath() {
-  return useQuery({ queryKey: queryKeys.databasePath(), queryFn: databasePath })
 }
 
 export function useCliStatus() {

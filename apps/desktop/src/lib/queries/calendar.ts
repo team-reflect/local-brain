@@ -33,7 +33,6 @@ import { queryKeys } from './keys'
  * calendar selection settings, and live `calendar:changed` invalidation.
  */
 
-export const CALENDAR_QUERY_PREFIX = queryKeys.calendar()
 export const CALENDAR_AUTH_KEY = queryKeys.calendarAuthorization()
 export const CALENDAR_SETTINGS_KEY = queryKeys.calendarSettings()
 export const CALENDARS_KEY = queryKeys.calendars()

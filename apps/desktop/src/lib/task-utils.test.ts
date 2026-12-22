@@ -8,8 +8,8 @@ import {
   groupActiveTasks,
   groupTodayTasks,
   selectNeedsAttentionTasks,
-  timeOfDayGreeting,
 } from './task-utils'
+import { timeOfDayGreeting } from './date-format'
 
 function task(id: string, patch: Partial<Task> = {}): Task {
   return {

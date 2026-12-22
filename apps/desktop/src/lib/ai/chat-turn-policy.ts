@@ -1,5 +1,6 @@
 import type { UIMessage } from 'ai'
 import { isChatWriteToolName, type ChatRecordDetailBudget } from '@local-brain/core'
+import { asToolPart, toolNameFromPart, uiMessageText } from './ui-message-utils'
 
 const READ_ONLY_TOOL_STEPS = 4
 const WRITE_TOOL_STEPS = 12
@@ -19,17 +20,14 @@ const FACTUAL_WRITE_VERB_PHRASE = [
 
 function hasWriteTool(message: UIMessage): boolean {
   return message.parts.some((part) => {
-    const type = String((part as Record<string, unknown>)['type'] ?? '')
-    return type.startsWith('tool-') && isChatWriteToolName(type.slice('tool-'.length))
+    const toolPart = asToolPart(part)
+    return toolPart !== null && isChatWriteToolName(toolNameFromPart(toolPart))
   })
 }
 
 function requestsWrite(message: UIMessage | undefined): boolean {
   if (!message || message.role !== 'user') return false
-  const text = message.parts
-    .filter((part) => part.type === 'text')
-    .map((part) => part.text)
-    .join('')
+  const text = uiMessageText(message)
     .replace(/\s+/g, ' ')
     .trim()
   const intentText = FACTUAL_WRITE_VERB_PHRASE.reduce(

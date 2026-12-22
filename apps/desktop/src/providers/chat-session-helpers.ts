@@ -18,7 +18,11 @@ import type { ToolApprovalResponse } from '../components/chat/chat-tool-chip'
 import { handleChatToolApprovalResponse } from '../lib/ai/chat-approval'
 import type { ChatAttachment } from '../lib/ai/chat-attachments'
 import type { LanguageModelSelection } from '../lib/ai/provider'
-import { parsePersistedUiMessage, streamingMessageHasContent } from '../lib/ai/ui-message-utils'
+import {
+  parsePersistedUiMessage,
+  streamingMessageHasContent,
+  uiMessageText,
+} from '../lib/ai/ui-message-utils'
 import {
   useChatSettings,
   useCliAiDetection,
@@ -159,11 +163,7 @@ export function matchesOpeningTextOnlyQuestion(
 ): boolean {
   const firstUser = messages.find((message) => message.role === 'user')
   if (!firstUser || firstUser.parts.some((part) => part.type === 'file')) return false
-  const text = firstUser.parts
-    .filter((part) => part.type === 'text')
-    .map((part) => part.text)
-    .join('')
-  return text.trim() === query
+  return uiMessageText(firstUser).trim() === query
 }
 
 export interface ChatSessionModelController {

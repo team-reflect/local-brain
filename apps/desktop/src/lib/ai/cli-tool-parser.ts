@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { extractJsonObject } from '@local-brain/core'
+import { isRecord } from './ui-message-utils'
 
 export const TOOL_CALL_OPEN = '<tool_call>'
 export const TOOL_CALL_CLOSE = '</tool_call>'
@@ -15,10 +16,6 @@ export interface ToolCallStreamFlushResult {
 export interface ToolCallStreamParser {
   push(chunk: string): void
   flush(): ToolCallStreamFlushResult
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 const toolCallEnvelopeSchema = z.object({
@@ -54,7 +51,7 @@ function parseToolCallPayload(
       return null
     }
   }
-  if (!isPlainObject(rawArgs)) return null
+  if (!isRecord(rawArgs)) return null
   return { toolName: envelope.data.name, input: JSON.stringify(rawArgs) }
 }
 

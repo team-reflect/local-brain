@@ -6,6 +6,7 @@ import {
   type BrainInfo,
 } from '@local-brain/core'
 import { isDatabaseIdentityActive } from './database-identity'
+import { createExclusiveRunner } from './exclusive-runner'
 import { queryKeys } from './queries/keys'
 
 /** Short settle delay after opening a brain so initial Today rendering stays snappy. */
@@ -30,21 +31,12 @@ const CALENDAR_ARCHIVE_INVALIDATION_KEYS: readonly QueryKey[] = [
   queryKeys.embeddingsStatus(),
 ]
 
-let archiveQueueTail: Promise<unknown> = Promise.resolve()
-
 /**
  * Serialize calendar archival passes process-wide in the renderer so automatic
  * background archival and manual "Archive now" runs never overlap on the same
  * EventKit window and SQLite writes.
  */
-export function runExclusiveCalendarArchive<T>(fn: () => Promise<T>): Promise<T> {
-  const run = archiveQueueTail.then(fn, fn)
-  archiveQueueTail = run.then(
-    () => undefined,
-    () => undefined,
-  )
-  return run
-}
+export const runExclusiveCalendarArchive = createExclusiveRunner()
 
 /**
  * Invalidate every desktop query affected by newly archived calendar events,
