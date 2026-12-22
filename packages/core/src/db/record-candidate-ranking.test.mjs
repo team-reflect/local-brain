@@ -324,6 +324,50 @@ describe('record candidate ranking (real SQLite)', () => {
     expect(exact.candidates[0]?.matchReasons).toContain('exact_title')
   })
 
+  it('ranks title, summary, and typed-field coverage in that order', async () => {
+    const query = 'quarterly budget'
+    const typed = await createPerson({ fullName: 'Typed', currentTitle: 'Quarterly Budget Lead' })
+    const summary = await createPerson({ fullName: 'Summary', summary: 'Owns the quarterly budget.' })
+    const title = await createPerson({ fullName: 'Quarterly Budget Bot' })
+    const partial = await createPerson({ fullName: 'Budget', summary: 'Budget', currentTitle: 'Budget' })
+
+    const result = await searchRecordCandidates(query, { recordType: 'person', mode: 'lexical' })
+
+    expect(result.candidates.map((candidate) => candidate.recordId)).toEqual([title, summary, typed, partial])
+  })
+
+  it('matches accents on either side, including text that mixes scripts', async () => {
+    const accented = await createPerson({ fullName: 'Zoë Müller', headline: '東京 — ops' })
+    const plain = await createPerson({ fullName: 'Zoe Muller' })
+    await createPerson({ fullName: 'Zoetrope Mullers' })
+
+    for (const query of ['zoe muller', 'Zoë Müller']) {
+      const result = await searchRecordCandidates(query, { recordType: 'person', mode: 'lexical' })
+      // Full-text search also stems "Mullers"; only whole tokens count as title matches.
+      const titled = result.candidates.filter((candidate) =>
+        candidate.matchReasons.some((reason) => reason === 'title' || reason === 'exact_title'),
+      )
+      expect(new Set(titled.map((candidate) => candidate.recordId))).toEqual(new Set([accented, plain]))
+    }
+  })
+
+  it('accepts a pasted query with hundreds of distinct terms', async () => {
+    const id = await createPerson({ fullName: 'term7 owner' })
+    const query = Array.from({ length: 700 }, (_, index) => `term${index}`).join(' ')
+
+    const result = await searchRecordCandidates(query, { recordType: 'person', mode: 'lexical' })
+
+    expect(result.candidates[0]?.recordId).toBe(id)
+  })
+
+  it('browses by filter when the query is only punctuation', async () => {
+    const id = await createPerson({ fullName: 'Ada' })
+
+    const result = await searchRecordCandidates('-', { recordType: 'person' })
+
+    expect(result.candidates.map((candidate) => candidate.recordId)).toEqual([id])
+  })
+
   it('matches a local-day window by instant for timestamps and by day for dates', async () => {
     const evening = await createInteraction({
       kind: 'call',

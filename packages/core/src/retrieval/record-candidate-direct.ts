@@ -122,21 +122,25 @@ function hasTokenPhrase(valueTokens: readonly string[], terms: readonly string[]
   )
 }
 
-function matchesTerm(value: RawBuilder<unknown>, term: string): RawBuilder<unknown> {
+/** Lowercase text padded with spaces, so a term at either end still has a boundary. */
+function paddedText(value: RawBuilder<unknown>): RawBuilder<unknown> {
+  return sql`' ' || lower(COALESCE(${value}, '')) || ' '`
+}
+
+/** SQL 0/1: whether a {@link paddedText} column contains `term` as a whole token. */
+function matchesTerm(column: string, term: string): RawBuilder<unknown> {
+  const text = sql.raw(column)
+  if (term.length > MAX_GLOB_NEEDLE_CHARS) {
+    return sql`instr(${text}, ${term.toLowerCase()}) > 0`
+  }
   // GLOB's negated alphanumeric boundary handles every punctuation separator
   // (email @/dots, phone parentheses, slashes, etc.) without an incomplete
   // replacement list. Unicode token sets verify reasons again after selection.
   // The term is class-expanded because lower() leaves accented letters alone.
-  if (term.length > MAX_GLOB_NEEDLE_CHARS) {
-    return sql`instr(lower(COALESCE(${value}, '')), ${term.toLowerCase()}) > 0`
-  }
-  return sql`(' ' || lower(COALESCE(${value}, '')) || ' ')
-    GLOB ${`*[^0-9a-z]${foldedGlob(term)}[^0-9a-z]*`}`
-}
-
-function matchesAnyTerm(value: RawBuilder<unknown>, terms: readonly string[]): RawBuilder<unknown> {
-  if (terms.length === 0) return sql`0`
-  return sql`(${sql.join(terms.map((term) => matchesTerm(value, term)), sql` OR `)})`
+  // That is slow, and ASCII text can only match the plain folded term, so rule
+  // most of it out with instr() first. CASE, unlike AND, skips the GLOB.
+  return sql`CASE WHEN instr(${text}, ${foldAccents(term)}) > 0 OR octet_length(${text}) > length(${text})
+    THEN ${text} GLOB ${`*[^0-9a-z]${foldedGlob(term)}[^0-9a-z]*`} ELSE 0 END`
 }
 
 function concatenatedColumns(columns: readonly string[]): RawBuilder<unknown> {
@@ -162,43 +166,12 @@ async function directSourceHits(
   const typed = concatenatedColumns(source.typedColumns)
   const date = sql.raw(source.dateExpression)
   const kind = source.kindColumn ? sql.raw(`r.${source.kindColumn}`) : sql`NULL`
-  const haystack = sql`COALESCE(${title}, '') || ' ' || ${summary} || ' ' || ${typed}`
   const terms = candidateQueryTerms(query)
   const foldedQuery = fold(query)
   const exactTitle = foldedQuery
     ? sql`CASE WHEN ${foldedNameEquals(title, foldedQuery)} THEN 1 ELSE 0 END`
     : sql`0`
-  const titleMatch = matchesAnyTerm(title, terms)
-  const summaryMatch = matchesAnyTerm(summary, terms)
-  const typedMatch = matchesAnyTerm(typed, terms)
-  const coverage = (value: RawBuilder<unknown>): RawBuilder<unknown> => terms.length > 0
-    ? sql`(${sql.join(
-        terms.map((term) => sql`CASE WHEN ${matchesTerm(value, term)} THEN 1 ELSE 0 END`),
-        sql` + `,
-      )})`
-    : sql`0`
-  const titleCoverage = coverage(title)
-  const summaryCoverage = coverage(summary)
-  const typedCoverage = coverage(typed)
-  const quality = sql`CASE
-    WHEN ${exactTitle} = 1 THEN 0
-    WHEN ${titleMatch} THEN 1
-    WHEN ${summaryMatch} THEN 2
-    WHEN ${typedMatch} THEN 3
-    ELSE 4
-  END`
-  const termMatches = terms.length > 0
-    ? sql`(${sql.join(
-        terms.map(
-          (term) => sql`CASE WHEN ${matchesTerm(haystack, term)} THEN 1 ELSE 0 END`,
-        ),
-        sql` + `,
-      )})`
-    : sql`0`
   const conditions: RawBuilder<unknown>[] = []
-  if (terms.length > 0) {
-    conditions.push(matchesAnyTerm(haystack, terms))
-  }
   // An unplanned record falls back to `updated_at`, which is an instant.
   const plansByDay = source.planColumns
     ? sql.raw(source.planColumns.map((column) => `r.${column} IS NOT NULL`).join(' OR '))
@@ -213,17 +186,58 @@ async function directSourceHits(
     conditions.push(ids.length > 0 ? sql`r.id IN (${sql.join(ids.map((id) => sql`${id}`))})` : sql`0`)
   }
   const where = conditions.length > 0 ? sql`AND ${sql.join(conditions, sql` AND `)}` : sql``
+  const texts = terms.length > 0
+    ? sql`, ${paddedText(title)} AS title_text, ${paddedText(summary)} AS summary_text,
+        ${paddedText(typed)} AS typed_text`
+    : sql``
+  // Matching text is the expensive part, so test each field against each term
+  // once per row. `hits` packs the four counts the ranking needs into 10-bit
+  // fields (SQLite's expression depth limit keeps queries under 1000 terms);
+  // a column per flag would hit its column limit on long queries.
+  const hits = terms.length > 0
+    ? sql`(${sql.join(
+        terms.map((term) => sql`(
+          SELECT t + (s << 10) + (y << 20) + ((t OR s OR y) << 30)
+          FROM (SELECT ${matchesTerm('title_text', term)} AS t,
+            ${matchesTerm('summary_text', term)} AS s, ${matchesTerm('typed_text', term)} AS y)
+        )`),
+        sql` + `,
+      )})`
+    : sql`0`
+  const titleCoverage = sql`(hit.hits & 1023)`
+  const summaryCoverage = sql`((hit.hits >> 10) & 1023)`
+  const typedCoverage = sql`((hit.hits >> 20) & 1023)`
+  const termMatches = sql`(hit.hits >> 30)`
+  const quality = sql`CASE
+    WHEN hit."exactTitle" = 1 THEN 0
+    WHEN ${titleCoverage} > 0 THEN 1
+    WHEN ${summaryCoverage} > 0 THEN 2
+    WHEN ${typedCoverage} > 0 THEN 3
+    ELSE 4
+  END`
   const order = foldedQuery && options.sort !== 'recency'
-    ? sql`${exactTitle} DESC, ${termMatches} DESC, ${titleCoverage} DESC,
-      ${summaryCoverage} DESC, ${typedCoverage} DESC, ${quality}, ${date} DESC, r.id`
-    : sql`${date} DESC, r.id`
+    ? sql`hit."exactTitle" DESC, ${termMatches} DESC, ${titleCoverage} DESC,
+      ${summaryCoverage} DESC, ${typedCoverage} DESC, ${quality}, hit."recordDate" DESC, hit.id`
+    : sql`hit."recordDate" DESC, hit.id`
   const result = await sql<DirectRow>`
+    WITH fields AS MATERIALIZED (
+      SELECT r.id AS id, ${exactTitle} AS "exactTitle", ${date} AS "recordDate"${texts}
+      FROM ${sql.raw(source.table)} r
+      WHERE r.archived_at IS NULL ${where}
+    ), flagged AS MATERIALIZED (
+      SELECT id, "exactTitle", "recordDate", ${hits} AS hits
+      FROM fields
+    ), ranked AS MATERIALIZED (
+      SELECT hit.*
+      FROM flagged AS hit
+      ${terms.length > 0 ? sql`WHERE hit.hits > 0` : sql``}
+      ORDER BY ${order}
+      LIMIT ${limit}
+    )
     SELECT r.id AS "recordId", ${title} AS "title", ${summary} AS "summaryText",
-      ${typed} AS "typedText", ${date} AS "recordDate", ${kind} AS "recordKind"
-    FROM ${sql.raw(source.table)} r
-    WHERE r.archived_at IS NULL ${where}
+      ${typed} AS "typedText", hit."recordDate" AS "recordDate", ${kind} AS "recordKind"
+    FROM ranked AS hit JOIN ${sql.raw(source.table)} r ON r.id = hit.id
     ORDER BY ${order}
-    LIMIT ${limit}
   `.execute(db)
 
   const candidates = result.rows.map((row) => {

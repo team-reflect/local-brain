@@ -13,7 +13,7 @@ const MAX_LOCK_RETRIES: usize = 3;
 
 /// Bumped whenever a migration is appended below. Asserted against the applied
 /// `user_version` in tests so the constant can never drift from the list.
-pub const LATEST_SCHEMA_VERSION: usize = 9;
+pub const LATEST_SCHEMA_VERSION: usize = 10;
 
 /// Vector width of `chunk_vectors(embedding float[...])` in the latest schema.
 /// Kept in sync with `brain_embed::VECTOR_DIM` via compile-time assertions.
@@ -32,6 +32,9 @@ static MIGRATIONS: LazyLock<Migrations<'static>> = LazyLock::new(|| {
         M::up(include_str!("../migrations/0008_person_relationships.sql")),
         M::up(include_str!(
             "../migrations/0009_search_and_affiliation_sync.sql"
+        )),
+        M::up(include_str!(
+            "../migrations/0010_relationship_strength_reads.sql"
         )),
     ])
 });
