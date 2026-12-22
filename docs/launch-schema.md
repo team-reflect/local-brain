@@ -48,7 +48,11 @@ The clean launch baseline is:
 - `0009_search_and_affiliation_sync.sql` - refreshes `asset_search` when a
   linked record is renamed, archived, or restored, repairs rows that already
   went stale, and limits the `affiliations` -> `people` current-role sync to
-  writes that involve a current affiliation (`LATEST_SCHEMA_VERSION = 9`).
+  writes that involve a current affiliation.
+- `0010_relationship_strength_reads.sql` - indexes `interaction_participants` and
+  `task_people` by person and rewrites the `relationship_strengths` view so
+  reading one person scores only that person; scores are unchanged
+  (`LATEST_SCHEMA_VERSION = 10`).
 
 Backwards compatibility with old `brain.sqlite` files is not required before
 launch. Reimport from source instead of carrying old incremental migrations.

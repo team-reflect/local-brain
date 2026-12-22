@@ -609,6 +609,43 @@ fn relationship_strengths_view_uses_explicit_self_relationships_and_filters_canc
     assert_eq!(days, None);
 }
 
+#[test]
+fn reading_one_persons_strength_does_not_scan_or_score_everyone() {
+    let conn = open_in_memory().unwrap();
+    let mut stmt = conn
+        .prepare(
+            "EXPLAIN QUERY PLAN
+             SELECT p.id, rs.* FROM people p
+             LEFT JOIN relationship_strengths rs ON rs.person_id = p.id
+             WHERE p.id = 'p1'",
+        )
+        .unwrap();
+    let plan: Vec<String> = stmt
+        .query_map([], |row| row.get("detail"))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+
+    // Only the one-row `once` subquery may be scanned; every table is a lookup.
+    let scans: Vec<&String> = plan
+        .iter()
+        .filter(|step| {
+            step.starts_with("SCAN ")
+                && !["SCAN once", "SCAN CONSTANT ROW"].contains(&step.as_str())
+        })
+        .collect();
+    assert!(scans.is_empty(), "unexpected scans {scans:?} in {plan:#?}");
+    for index in [
+        "idx_interaction_participants_person_interaction",
+        "idx_task_people_person",
+    ] {
+        assert!(
+            plan.iter().any(|step| step.contains(index)),
+            "{index} is unused in {plan:#?}"
+        );
+    }
+}
+
 type CurrentProfile = [Option<String>; 5];
 
 fn current_profile(conn: &Connection, person_id: &str) -> CurrentProfile {
