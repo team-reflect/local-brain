@@ -4,8 +4,8 @@
 
 use rusqlite::{params, types::Value as SqlValue, Connection, OptionalExtension};
 
-use super::super::escape_like_chars;
 use super::super::record_ref::record_table;
+use super::super::{escape_like_chars, to_like_pattern_lower};
 use crate::error::CliError;
 use crate::text::truncate_to_char_boundary;
 
@@ -183,6 +183,21 @@ pub(crate) fn like_prefix_lower(raw: &str) -> Option<String> {
         return None;
     }
     Some(format!("{}%", escape_like_chars(&needle)))
+}
+
+/// Lowercase `LIKE` patterns for a fuzzy name lookup, in the order to try them:
+/// prefix (`foo%`), then substring (`%foo%`). Empty for blank input.
+pub(crate) fn name_like_patterns(raw: &str) -> impl Iterator<Item = String> {
+    [like_prefix_lower(raw), to_like_pattern_lower(raw)]
+        .into_iter()
+        .flatten()
+}
+
+/// Run `sql` with `key` bound to `?1` and return the first row's id, if any.
+pub(crate) fn find_id(conn: &Connection, sql: &str, key: &str) -> Result<Option<String>, CliError> {
+    Ok(conn
+        .query_row(sql, params![key], |row| row.get::<_, String>(0))
+        .optional()?)
 }
 
 /// Return a compact preview bounded to `max` Unicode scalar values.

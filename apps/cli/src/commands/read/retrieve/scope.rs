@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection, OptionalExtension};
+use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection};
 
 use super::RetrieveArgs;
-use crate::commands::read::query::{is_retrievable_record_type, CHUNK_RECORD_DATE};
+use crate::commands::read::query::{find_id, is_retrievable_record_type, CHUNK_RECORD_DATE};
 use crate::commands::{inclusive_upper_bound, to_like_pattern_lower};
 use crate::error::CliError;
 
@@ -106,14 +106,11 @@ fn resolve_person_ids_for_filter(conn: &Connection, raw: &str) -> Result<Vec<Str
         return Ok(Vec::new());
     }
     // 1. Exact ID match
-    if let Some(id) = conn
-        .query_row(
-            "SELECT id FROM people WHERE id = ?1 AND archived_at IS NULL LIMIT 1",
-            params![key],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?
-    {
+    if let Some(id) = find_id(
+        conn,
+        "SELECT id FROM people WHERE id = ?1 AND archived_at IS NULL LIMIT 1",
+        key,
+    )? {
         return Ok(vec![id]);
     }
     // 2. Case-insensitive exact match on full_name, preferred_name, primary_email, or person_emails
@@ -169,14 +166,11 @@ fn resolve_project_ids_for_filter(conn: &Connection, raw: &str) -> Result<Vec<St
         return Ok(Vec::new());
     }
     // 1. Exact ID match
-    if let Some(id) = conn
-        .query_row(
-            "SELECT id FROM projects WHERE id = ?1 AND archived_at IS NULL LIMIT 1",
-            params![key],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?
-    {
+    if let Some(id) = find_id(
+        conn,
+        "SELECT id FROM projects WHERE id = ?1 AND archived_at IS NULL LIMIT 1",
+        key,
+    )? {
         return Ok(vec![id]);
     }
     // 2. Case-insensitive exact match on name
