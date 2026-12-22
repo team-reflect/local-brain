@@ -4,6 +4,7 @@
 
 mod profile;
 mod relations;
+mod relationships;
 #[cfg(test)]
 mod tests;
 
@@ -23,14 +24,17 @@ use crate::output::print_json;
 
 use profile::{
     ensure_external_identities_mergeable, fill_person_profile_from_source, insert_merge_provenance,
-    move_affiliations, move_external_identities, move_person_relationships, notes_would_change,
-    plan_person_relationships, profile_fields_filled, source_provenance_rows,
-    PersonRelationshipMergeStats,
+    merged_notes, move_affiliations, move_external_identities, profile_fields_filled,
+    source_provenance_rows,
 };
 use relations::{
     apply_contact_decisions, classify_contact_moves, contact_stats, count, count_relation,
     move_relation, MoveStats, AFFILIATIONS, ASSET_LINKS, DOCUMENT_LINKS, EVIDENCE_REFS,
     EXTERNAL_IDENTITIES, MEMORY_LINKS, PARTICIPANTS, PROJECT_LINKS, TAGGINGS, TASK_LINKS,
+};
+
+use relationships::{
+    move_person_relationships, plan_person_relationships, PersonRelationshipMergeStats,
 };
 
 #[derive(Debug, Default)]
@@ -168,7 +172,7 @@ fn plan_person_merge(
         )?,
         source_provenance_rows_preserved: source_provenance_rows(conn, from_person_id)?,
         profile_fields_filled: profile_fields_filled(conn, from_person_id, to_person_id)?,
-        notes_appended: notes_would_change(conn, from_person_id, to_person_id)?,
+        notes_appended: merged_notes(conn, from_person_id, to_person_id)?.is_some(),
         warnings,
     })
 }
@@ -186,7 +190,7 @@ fn apply_person_merge(
     // mutation, since `fill_person_profile_from_source` and the moves below would
     // otherwise change what these report.
     let profile_fields_filled = profile_fields_filled(conn, from_person_id, to_person_id)?;
-    let notes_appended = notes_would_change(conn, from_person_id, to_person_id)?;
+    let notes_appended = merged_notes(conn, from_person_id, to_person_id)?.is_some();
     let source_provenance_rows_preserved = source_provenance_rows(conn, from_person_id)?;
 
     let email_decisions = classify_contact_moves(conn, &EMAIL, from_person_id, to_person_id)?;

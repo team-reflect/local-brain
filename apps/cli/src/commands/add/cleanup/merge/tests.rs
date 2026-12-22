@@ -1,13 +1,12 @@
 use rusqlite::Connection;
 
 use super::super::contacts::EMAIL;
-use super::profile::{
-    ensure_external_identities_mergeable, move_person_relationships, plan_person_relationships,
-};
+use super::profile::ensure_external_identities_mergeable;
 use super::relations::{
     apply_contact_decisions, classify_contact_moves, contact_stats, count_relation, move_relation,
     ContactAction, EVIDENCE_REFS,
 };
+use super::relationships::{move_person_relationships, plan_person_relationships};
 
 #[test]
 fn dry_run_preflight_detects_external_identity_owner_conflict() {

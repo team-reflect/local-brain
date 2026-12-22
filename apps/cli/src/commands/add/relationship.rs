@@ -1,7 +1,7 @@
 //! `brain add relationship` and MCP `brain_add_relationship`: upsert an explicit
 //! durable person-to-person relationship in `person_relationships`.
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
 
 use super::identity::source_id;
@@ -412,6 +412,56 @@ pub struct AddRelationshipArgs<'a> {
     pub evidence: Option<&'a str>,
 }
 
+/// One stored `person_relationships` row.
+pub(super) struct PersonRelationshipRow {
+    pub(super) id: String,
+    pub(super) from_person_id: String,
+    pub(super) to_person_id: String,
+    pub(super) kind: String,
+    pub(super) direction: String,
+    pub(super) strength: Option<i64>,
+    pub(super) confidence: Option<f64>,
+    pub(super) started_on: Option<String>,
+    pub(super) ended_on: Option<String>,
+    pub(super) notes: Option<String>,
+    pub(super) evidence_ref_id: Option<String>,
+    pub(super) source_id: Option<String>,
+}
+
+impl PersonRelationshipRow {
+    /// The select list [`from_row`](Self::from_row) expects.
+    pub(super) const COLUMNS: &'static str =
+        "id, from_person_id, to_person_id, kind, direction, strength, confidence,
+         started_on, ended_on, notes, evidence_ref_id, source_id";
+
+    pub(super) fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            from_person_id: row.get(1)?,
+            to_person_id: row.get(2)?,
+            kind: row.get(3)?,
+            direction: row.get(4)?,
+            strength: row.get(5)?,
+            confidence: row.get(6)?,
+            started_on: row.get(7)?,
+            ended_on: row.get(8)?,
+            notes: row.get(9)?,
+            evidence_ref_id: row.get(10)?,
+            source_id: row.get(11)?,
+        })
+    }
+}
+
+/// The stored endpoint order: undirected pairs keep the smaller id first so each
+/// pair has one canonical row; directed pairs keep their direction.
+pub(super) fn canonical_endpoints(from: String, to: String, direction: &str) -> (String, String) {
+    if direction == "undirected" && from > to {
+        (to, from)
+    } else {
+        (from, to)
+    }
+}
+
 /// Upsert an explicit person-to-person relationship and return the saved record
 /// as camelCase JSON. Shared by `brain add relationship` and MCP
 /// `brain_add_relationship`.
@@ -464,53 +514,20 @@ pub fn add_relationship_value(
     }
 
     let (mut from_person_id, mut to_person_id) =
-        if direction == "undirected" && resolved_from > resolved_to {
-            (resolved_to.clone(), resolved_from.clone())
-        } else {
-            (resolved_from.clone(), resolved_to.clone())
-        };
+        canonical_endpoints(resolved_from.clone(), resolved_to.clone(), direction);
 
     let resolved_source_id = source_id(&tx, args.source_slug)?;
 
-    struct ExistingRelationshipRow {
-        id: String,
-        from_person_id: String,
-        to_person_id: String,
-        direction: String,
-        strength: Option<i64>,
-        confidence: Option<f64>,
-        started_on: Option<String>,
-        ended_on: Option<String>,
-        notes: Option<String>,
-        evidence_ref_id: Option<String>,
-        source_id: Option<String>,
-    }
-
-    let map_existing = |row: &rusqlite::Row<'_>| -> rusqlite::Result<ExistingRelationshipRow> {
-        Ok(ExistingRelationshipRow {
-            id: row.get(0)?,
-            from_person_id: row.get(1)?,
-            to_person_id: row.get(2)?,
-            direction: row.get(3)?,
-            strength: row.get(4)?,
-            confidence: row.get(5)?,
-            started_on: row.get(6)?,
-            ended_on: row.get(7)?,
-            notes: row.get(8)?,
-            evidence_ref_id: row.get(9)?,
-            source_id: row.get(10)?,
-        })
-    };
-
-    let existing: Option<ExistingRelationshipRow> = tx
+    let columns = PersonRelationshipRow::COLUMNS;
+    let existing: Option<PersonRelationshipRow> = tx
         .query_row(
-            "SELECT id, from_person_id, to_person_id, direction, strength, confidence,
-                    started_on, ended_on, notes, evidence_ref_id, source_id
-             FROM person_relationships
-             WHERE from_person_id = ?1 AND to_person_id = ?2 AND kind = ?3
-             LIMIT 1",
+            &format!(
+                "SELECT {columns} FROM person_relationships
+                 WHERE from_person_id = ?1 AND to_person_id = ?2 AND kind = ?3
+                 LIMIT 1"
+            ),
             params![&from_person_id, &to_person_id, &kind],
-            map_existing,
+            PersonRelationshipRow::from_row,
         )
         .optional()?;
 
@@ -522,40 +539,34 @@ pub fn add_relationship_value(
         Some(row) => Some(row),
         None if direction == "undirected" => tx
             .query_row(
-                "SELECT id, from_person_id, to_person_id, direction, strength, confidence,
-                        started_on, ended_on, notes, evidence_ref_id, source_id
-                 FROM person_relationships
-                 WHERE from_person_id = ?1
-                   AND to_person_id = ?2
-                   AND kind = ?3
-                   AND direction = 'undirected'
-                 LIMIT 1",
+                &format!(
+                    "SELECT {columns} FROM person_relationships
+                     WHERE from_person_id = ?1
+                       AND to_person_id = ?2
+                       AND kind = ?3
+                       AND direction = 'undirected'
+                     LIMIT 1"
+                ),
                 params![&to_person_id, &from_person_id, &kind],
-                map_existing,
+                PersonRelationshipRow::from_row,
             )
             .optional()?,
-        None if !explicit_direction => {
-            let (canon_from, canon_to) = if resolved_from <= resolved_to {
-                (&resolved_from, &resolved_to)
-            } else {
-                (&resolved_to, &resolved_from)
-            };
-            tx.query_row(
-                "SELECT id, from_person_id, to_person_id, direction, strength, confidence,
-                        started_on, ended_on, notes, evidence_ref_id, source_id
-                 FROM person_relationships
-                 WHERE kind = ?3
-                   AND direction = 'undirected'
-                   AND (
-                     (from_person_id = ?1 AND to_person_id = ?2)
-                     OR (from_person_id = ?2 AND to_person_id = ?1)
-                   )
-                 LIMIT 1",
-                params![canon_from, canon_to, &kind],
-                map_existing,
+        None if !explicit_direction => tx
+            .query_row(
+                &format!(
+                    "SELECT {columns} FROM person_relationships
+                     WHERE kind = ?3
+                       AND direction = 'undirected'
+                       AND (
+                         (from_person_id = ?1 AND to_person_id = ?2)
+                         OR (from_person_id = ?2 AND to_person_id = ?1)
+                       )
+                     LIMIT 1"
+                ),
+                params![&resolved_from, &resolved_to, &kind],
+                PersonRelationshipRow::from_row,
             )
-            .optional()?
-        }
+            .optional()?,
         None => None,
     };
 
@@ -567,13 +578,8 @@ pub fn add_relationship_value(
                 prev.direction.as_str()
             };
             if effective_direction == "undirected" {
-                if resolved_from <= resolved_to {
-                    from_person_id = resolved_from;
-                    to_person_id = resolved_to;
-                } else {
-                    from_person_id = resolved_to;
-                    to_person_id = resolved_from;
-                }
+                (from_person_id, to_person_id) =
+                    canonical_endpoints(resolved_from, resolved_to, effective_direction);
             } else if !explicit_direction {
                 from_person_id = prev.from_person_id.clone();
                 to_person_id = prev.to_person_id.clone();
