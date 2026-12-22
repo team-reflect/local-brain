@@ -13,8 +13,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{
-    clip_text, interaction_excerpts_batch, interaction_participants_batch, soon_cutoff,
-    INTERACTION_EXCERPT_CHARS,
+    clip_text, excerpt_or_preview, interaction_excerpts_batch, interaction_participants_batch,
+    soon_cutoff, INTERACTION_EXCERPT_CHARS,
 };
 use crate::commands::{inclusive_upper_bound, to_like_pattern_lower, today};
 use crate::error::CliError;
@@ -1079,11 +1079,7 @@ pub fn calendar_value(conn: &Connection, args: CalendarArgs<'_>) -> Result<Value
     let mut candidates = Vec::with_capacity(rows.len());
     for row in rows {
         let participants = participants_by_id.remove(&row.id).unwrap_or_default();
-        let excerpt_text = match chunks_by_id.remove(&row.id) {
-            Some(chunks) if !chunks.is_empty() => Some(chunks.join("\n\n")),
-            _ => row.body_preview,
-        };
-        let excerpt = clip_text(excerpt_text, INTERACTION_EXCERPT_CHARS);
+        let excerpt = excerpt_or_preview(chunks_by_id.remove(&row.id), row.body_preview);
         let lodging_stay = lodging_by_id.remove(&row.id);
         let flight_segments = flights_by_id.remove(&row.id).unwrap_or_default();
         let event_details = row.details_subtype.as_ref().map(|subtype| {

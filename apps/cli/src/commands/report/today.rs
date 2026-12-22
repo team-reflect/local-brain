@@ -11,8 +11,8 @@ use serde_json::{json, Value};
 
 use super::calendar::upcoming_events;
 use super::{
-    clip_text, interaction_excerpt, interaction_participants, soon_cutoff,
-    INTERACTION_EXCERPT_CHARS,
+    clip_text, excerpt_or_preview, interaction_excerpts_batch, interaction_participants_batch,
+    soon_cutoff, INTERACTION_EXCERPT_CHARS,
 };
 use crate::commands::add::get_daily_brief_value;
 use crate::commands::maintenance::health_summary_for_today;
@@ -207,11 +207,14 @@ fn recent_interactions(conn: &Connection, limit: i64) -> Result<Vec<Value>, CliE
         .collect::<rusqlite::Result<Vec<_>>>()?;
     drop(stmt);
 
+    let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+    let mut chunks_by_id = interaction_excerpts_batch(conn, &ids)?;
+    let mut participants_by_id = interaction_participants_batch(conn, &ids)?;
     let mut interactions = Vec::with_capacity(rows.len());
     for row in rows {
-        let excerpt = interaction_excerpt(conn, &row.id, row.body_preview)?;
+        let excerpt = excerpt_or_preview(chunks_by_id.remove(&row.id), row.body_preview);
         let source = interaction_source(conn, &row.id)?;
-        let participants = interaction_participants(conn, &row.id)?;
+        let participants = participants_by_id.remove(&row.id).unwrap_or_default();
         interactions.push(json!({
             "id": row.id,
             "title": row.title,
