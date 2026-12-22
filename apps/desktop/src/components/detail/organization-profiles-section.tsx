@@ -7,6 +7,7 @@ import { cn } from '../../lib/utils'
 import { Badge } from '../badge'
 import { Section } from '../section'
 import { ExternalAnchor } from './detail-link'
+import { MetadataDetails } from './metadata-details'
 
 function JsonList({ value }: { value: string | null }): ReactNode {
   const items = jsonItems(value)
@@ -28,17 +29,6 @@ function LabeledBlock({ label, children }: { label: string; children: ReactNode 
       <p className={sectionLabel}>{label}</p>
       <div className="mt-1">{children}</div>
     </div>
-  )
-}
-
-function MetadataDetails({ summary, content }: { summary: string; content: string }): ReactNode {
-  return (
-    <details className="text-sm">
-      <summary className="cursor-default text-muted-foreground">{summary}</summary>
-      <pre className="mt-2 max-h-40 overflow-auto rounded-md bg-secondary p-2 font-mono text-[11px] leading-4 text-muted-foreground">
-        {content}
-      </pre>
-    </details>
   )
 }
 

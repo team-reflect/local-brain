@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { titleCaseToken } from '../lib/title-case'
 import { cn } from '../lib/utils'
 
 export type BadgeTone = 'neutral' | 'accent' | 'success' | 'warning' | 'danger'
@@ -52,12 +53,8 @@ const STATUS_TONE: Record<string, BadgeTone> = {
   cancelled: 'neutral',
 }
 
-function titleCase(value: string): string {
-  return value.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
-}
-
 /** A status pill that derives its tone from a known status string. */
 export function StatusBadge({ status }: { status: string }): ReactNode {
   const tone = STATUS_TONE[status.toLowerCase()] ?? 'neutral'
-  return <Badge tone={tone}>{titleCase(status)}</Badge>
+  return <Badge tone={tone}>{titleCaseToken(status)}</Badge>
 }

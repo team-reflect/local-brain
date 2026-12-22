@@ -6,6 +6,7 @@ import {
   useRemoveEvidenceRef,
   useUnlinkMemory,
 } from '../lib/queries'
+import { titleCaseToken } from '../lib/title-case'
 import { Badge } from './badge'
 import { CitationList } from './citation-list'
 import { Section } from './section'
@@ -15,8 +16,43 @@ interface CorrectionContext {
   recordId: string
 }
 
-function contextKindLabel(kind: string): string {
-  return kind.replace(/[_-]+/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase())
+/** Unlink the claim from this record, or archive it everywhere. */
+function MemoryCorrectionActions({
+  memoryId,
+  correction,
+  className,
+}: {
+  memoryId: string
+  correction: CorrectionContext
+  className: string
+}): ReactNode {
+  const archive = useArchiveMemory()
+  const unlink = useUnlinkMemory()
+
+  return (
+    <div className={className}>
+      <button
+        type="button"
+        onClick={() =>
+          unlink.mutate({
+            memoryId,
+            recordType: correction.recordType,
+            recordId: correction.recordId,
+          })
+        }
+        className="text-muted-foreground hover:text-destructive"
+      >
+        Unlink
+      </button>
+      <button
+        type="button"
+        onClick={() => archive.mutate(memoryId)}
+        className="text-muted-foreground hover:text-destructive"
+      >
+        Archive
+      </button>
+    </div>
+  )
 }
 
 function MemoryCard({
@@ -27,8 +63,6 @@ function MemoryCard({
   correction?: CorrectionContext | undefined
 }): ReactNode {
   const citations = useCitationsForSubject('memory', memory.id)
-  const archive = useArchiveMemory()
-  const unlink = useUnlinkMemory()
   const removeEvidence = useRemoveEvidenceRef()
 
   return (
@@ -37,35 +71,18 @@ function MemoryCard({
         <div>
           <p className="text-sm text-foreground">{memory.claim}</p>
           <div className="mt-0.5 flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
-            <span>{contextKindLabel(memory.kind)}</span>
+            <span>{titleCaseToken(memory.kind)}</span>
             {memory.confidence !== null ? (
               <span>· {Math.round(memory.confidence * 100)}% confidence</span>
             ) : null}
           </div>
         </div>
         {correction ? (
-          <div className="flex shrink-0 items-center gap-2 text-[11px]">
-            <button
-              type="button"
-              onClick={() =>
-                unlink.mutate({
-                  memoryId: memory.id,
-                  recordType: correction.recordType,
-                  recordId: correction.recordId,
-                })
-              }
-              className="text-muted-foreground hover:text-destructive"
-            >
-              Unlink
-            </button>
-            <button
-              type="button"
-              onClick={() => archive.mutate(memory.id)}
-              className="text-muted-foreground hover:text-destructive"
-            >
-              Archive
-            </button>
-          </div>
+          <MemoryCorrectionActions
+            memoryId={memory.id}
+            correction={correction}
+            className="flex shrink-0 items-center gap-2 text-[11px]"
+          />
         ) : null}
       </div>
       {citations.data ? (
@@ -86,44 +103,24 @@ function CompactMemoryCard({
   memory: Memory
   correction?: CorrectionContext | undefined
 }): ReactNode {
-  const archive = useArchiveMemory()
-  const unlink = useUnlinkMemory()
-
   return (
     <li className="group flex flex-col gap-1.5 py-2.5">
       <p className="text-xs leading-relaxed text-foreground">{memory.claim}</p>
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 font-mono text-[10px] tabular-nums text-muted-foreground">
           <Badge tone={memory.kind === 'decision' ? 'accent' : 'neutral'}>
-            {contextKindLabel(memory.kind)}
+            {titleCaseToken(memory.kind)}
           </Badge>
           {memory.confidence !== null ? (
             <span>{Math.round(memory.confidence * 100)}%</span>
           ) : null}
         </div>
         {correction ? (
-          <div className="flex items-center gap-2 text-[11px] opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-            <button
-              type="button"
-              onClick={() =>
-                unlink.mutate({
-                  memoryId: memory.id,
-                  recordType: correction.recordType,
-                  recordId: correction.recordId,
-                })
-              }
-              className="text-muted-foreground hover:text-destructive"
-            >
-              Unlink
-            </button>
-            <button
-              type="button"
-              onClick={() => archive.mutate(memory.id)}
-              className="text-muted-foreground hover:text-destructive"
-            >
-              Archive
-            </button>
-          </div>
+          <MemoryCorrectionActions
+            memoryId={memory.id}
+            correction={correction}
+            className="flex items-center gap-2 text-[11px] opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100"
+          />
         ) : null}
       </div>
     </li>

@@ -24,6 +24,7 @@ import {
 } from '../../lib/queries'
 import { useOnboardingModal } from '../../providers/onboarding-modal'
 import { useRouter } from '../../routing/router'
+import { selfEmailAddresses } from './self-email-addresses'
 import { SetupIcon } from './setup-icon'
 import { Alert } from '../alert'
 import { Button } from '../button'
@@ -60,19 +61,12 @@ export function StepRunSync({ root }: { root: string }): ReactNode {
   const sourceText = sourceNames.join(sourceNames.length === 2 ? ' and ' : ', ')
   const [clock, timeZone] = scheduleLabel(draft).split(' · ')
   const complete = Boolean(progress.data?.length && progress.data.every((row) => row.count > 0))
-  const selfEmails = [
-    ...new Set(
-      [self.data?.primaryEmail, ...(emails.data ?? []).map((e) => e.email)].filter(
-        (value): value is string => Boolean(value),
-      ),
-    ),
-  ]
   const prompt = buildSyncPrompt({
     ...draft,
     brainRoot: root,
     agent,
     selfName: self.data?.fullName,
-    selfEmails,
+    selfEmails: selfEmailAddresses(self.data, emails.data),
     semanticEnabled: embeddings.data?.enabled === true,
     calendarEnabled: calendar.data?.enabled === true && auth.data === 'fullAccess',
   })

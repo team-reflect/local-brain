@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { ArrowLeft, Check, Copy, RefreshCw, Laptop } from 'lucide-react'
 import { SetupIcon } from './setup-icon'
 import type { OnboardingAgentTarget } from '@local-brain/core'
-import { copyToClipboard, detectDefaultAgentTarget } from '../../lib/onboarding'
+import { detectDefaultAgentTarget } from '../../lib/onboarding'
 import {
   useCliAiDetection,
   useCliStatus,
@@ -20,6 +20,7 @@ import { Alert } from '../alert'
 import { Badge, type BadgeTone } from '../badge'
 import { Button } from '../button'
 import { McpSetupBox } from './mcp-setup-box'
+import { useCopyFeedback } from './use-copy-feedback'
 
 const PATH_EXPORT = 'export PATH="$HOME/.local/bin:$PATH"'
 
@@ -59,15 +60,9 @@ export function StepCliSkills(): ReactNode {
 
   const [installingAll, setInstallingAll] = useState(false)
   const [installError, setInstallError] = useState<unknown>(null)
-  const [pathCopied, setPathCopied] = useState(false)
-  const [pathCopyError, setPathCopyError] = useState<string | null>(null)
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
-    }
-  }, [])
+  const pathCopy = useCopyFeedback(
+    'Could not copy automatically — select and copy the export line above.',
+  )
 
   const cliData = cliStatus.data
   const skillData = skillStatus.data
@@ -120,19 +115,6 @@ export function StepCliSkills(): ReactNode {
       setInstallError(new Error(errors.map((err) => errorMessage(err)).join(' · ')))
     }
     setInstallingAll(false)
-  }
-
-  async function handleCopyPath(): Promise<void> {
-    setPathCopyError(null)
-    const ok = await copyToClipboard(PATH_EXPORT)
-    if (!ok) {
-      setPathCopied(false)
-      setPathCopyError('Could not copy automatically — select and copy the export line above.')
-      return
-    }
-    setPathCopied(true)
-    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
-    copyTimerRef.current = setTimeout(() => setPathCopied(false), 1500)
   }
 
   const cliBadge = installStateBadge(cliData?.installState, cliInstall.isPending)
@@ -287,12 +269,12 @@ export function StepCliSkills(): ReactNode {
                       <Button
                         size="sm"
                         aria-label="Copy PATH command"
-                        onClick={() => void handleCopyPath()}
+                        onClick={() => void pathCopy.copy(PATH_EXPORT)}
                       >
-                        <Copy size={14} /> {pathCopied ? 'Copied' : 'Copy'}
+                        <Copy size={14} /> {pathCopy.copied ? 'Copied' : 'Copy'}
                       </Button>
                     </div>
-                    {pathCopyError && <Alert variant="error">{pathCopyError}</Alert>}
+                    {pathCopy.error && <Alert variant="error">{pathCopy.error}</Alert>}
                   </>
                 )}
                 {agent === 'antigravity' ? (

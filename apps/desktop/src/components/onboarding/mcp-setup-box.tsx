@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { buildMcpSetupSnippet, type OnboardingAgentTarget } from '@local-brain/core'
-import { copyToClipboard, nextOptionIndex } from '../../lib/onboarding'
+import { nextOptionIndex } from '../../lib/onboarding'
 import { cn } from '../../lib/utils'
 import { Button } from '../button'
+import { useCopyFeedback } from './use-copy-feedback'
 
 const MCP_TABS: ReadonlyArray<{ id: OnboardingAgentTarget; label: string }> = [
   { id: 'claude', label: 'Claude Code' },
@@ -24,24 +25,17 @@ export function McpSetupBox({
   compact?: boolean
 }): ReactNode {
   const [selectedAgent, setSelectedAgent] = useState<OnboardingAgentTarget | null>(null)
-  const [copied, setCopied] = useState(false)
-  const [copyError, setCopyError] = useState<string | null>(null)
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const { copied, error, copy, reset } = useCopyFeedback(
+    'Could not copy automatically — select and copy the command above.',
+  )
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
 
   const activeAgent: OnboardingAgentTarget = selectedAgent ?? defaultAgent ?? 'claude'
   const snippet = buildMcpSetupSnippet(activeAgent)
 
-  useEffect(() => {
-    return () => {
-      if (timerRef.current !== null) clearTimeout(timerRef.current)
-    }
-  }, [])
-
   function selectTab(agent: OnboardingAgentTarget): void {
     setSelectedAgent(agent)
-    setCopied(false)
-    setCopyError(null)
+    reset()
   }
 
   function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number): void {
@@ -52,19 +46,6 @@ export function McpSetupBox({
     if (!nextTab) return
     selectTab(nextTab.id)
     tabRefs.current[nextIdx]?.focus()
-  }
-
-  async function handleCopy(): Promise<void> {
-    setCopyError(null)
-    const ok = await copyToClipboard(snippet.command)
-    if (!ok) {
-      setCopied(false)
-      setCopyError('Could not copy automatically — select and copy the command above.')
-      return
-    }
-    setCopied(true)
-    if (timerRef.current !== null) clearTimeout(timerRef.current)
-    timerRef.current = setTimeout(() => setCopied(false), 1500)
   }
 
   return (
@@ -119,7 +100,7 @@ export function McpSetupBox({
         <Button
           variant="outline"
           size="sm"
-          onClick={() => void handleCopy()}
+          onClick={() => void copy(snippet.command)}
           className="h-6 shrink-0 px-2 text-[11px]"
         >
           {copied ? (
@@ -136,9 +117,9 @@ export function McpSetupBox({
         </Button>
       </div>
 
-      {copyError ? (
+      {error ? (
         <p role="alert" className="text-[11px] text-destructive">
-          {copyError}
+          {error}
         </p>
       ) : null}
     </div>
