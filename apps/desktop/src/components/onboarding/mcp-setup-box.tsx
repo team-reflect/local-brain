@@ -19,10 +19,8 @@ const MCP_TABS: ReadonlyArray<{ id: OnboardingAgentTarget; label: string }> = [
  */
 export function McpSetupBox({
   defaultAgent,
-  compact = false,
 }: {
   defaultAgent?: OnboardingAgentTarget
-  compact?: boolean
 }): ReactNode {
   const [selectedAgent, setSelectedAgent] = useState<OnboardingAgentTarget | null>(null)
   const { copied, error, copy, reset } = useCopyFeedback(
@@ -49,12 +47,7 @@ export function McpSetupBox({
   }
 
   return (
-    <div
-      className={cn(
-        'rounded-lg border border-border bg-background/70',
-        compact ? 'space-y-2 p-2.5' : 'space-y-2 p-3',
-      )}
-    >
+    <div className="rounded-lg border border-border bg-background/70 space-y-2 p-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs font-medium text-foreground">
           Connect MCP <span className="font-normal text-muted-foreground">(optional)</span>

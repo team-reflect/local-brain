@@ -282,7 +282,7 @@ export function StepCliSkills(): ReactNode {
                     Use the CLI and skills directly in Antigravity. No MCP registration is needed.
                   </p>
                 ) : (
-                  <McpSetupBox key={agent} defaultAgent={agent} compact />
+                  <McpSetupBox key={agent} defaultAgent={agent} />
                 )}
               </div>
             </details>

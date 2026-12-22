@@ -25,7 +25,7 @@ async function copy(): Promise<void> {
 
 describe('McpSetupBox', () => {
   it('confirms a copy for 1.5 seconds and restarts the window on another copy', async () => {
-    render(<McpSetupBox compact />)
+    render(<McpSetupBox />)
     await copy()
     expect(screen.getByText('Copied')).toBeDefined()
 
@@ -38,7 +38,7 @@ describe('McpSetupBox', () => {
   })
 
   it('explains a failed copy and clears both messages when the client changes', async () => {
-    render(<McpSetupBox compact />)
+    render(<McpSetupBox />)
     await copy()
     fireEvent.click(screen.getByRole('tab', { name: 'Codex' }))
     expect(screen.queryByText('Copied')).toBeNull()

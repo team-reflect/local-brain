@@ -48,7 +48,7 @@ export function CliAgentsSettings(): ReactNode {
       <SkillInstallCard status={skillStatus} install={skillInstall} uninstall={skillUninstall} />
 
       <div className="px-4 py-2.5">
-        <McpSetupBox compact />
+        <McpSetupBox />
       </div>
 
       {error ? (
