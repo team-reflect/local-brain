@@ -232,13 +232,17 @@ pub fn resolve_optional_text(
     resolve_optional_payload(text, text_file, "--text", "--text-file")
 }
 
+/// Whether `value` has the `YYYY-MM-DD` shape; the digits are not checked.
+pub(crate) fn is_date_only(value: &str) -> bool {
+    value.len() == 10
+        && value.as_bytes().get(4) == Some(&b'-')
+        && value.as_bytes().get(7) == Some(&b'-')
+}
+
 /// Expand a `YYYY-MM-DD` date upper bound to an inclusive end-of-day UTC
 /// timestamp (`YYYY-MM-DDT23:59:59.999Z`); pass full timestamps through.
 pub(crate) fn inclusive_upper_bound(value: &str) -> String {
-    if value.len() == 10
-        && value.as_bytes().get(4) == Some(&b'-')
-        && value.as_bytes().get(7) == Some(&b'-')
-    {
+    if is_date_only(value) {
         format!("{value}T23:59:59.999Z")
     } else {
         value.to_string()
