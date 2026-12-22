@@ -1,4 +1,4 @@
-import { db, dbForDatabase } from '../../db/client'
+import { db, dbForDatabase, readDatabase } from '../../db/client'
 import { batch, execute } from '../../db/commands'
 import { activeDatabaseIdentity, type DatabaseIdentity } from '../../db/identity'
 import { nowIso } from '../../db/time'
@@ -32,7 +32,7 @@ export async function recomputeRelationshipIntelligence(
   options: RecomputeOptions = {},
 ): Promise<void> {
   const asOf = options.asOf ?? nowIso()
-  const readDb = options.databaseIdentity ? dbForDatabase(options.databaseIdentity) : db
+  const readDb = readDatabase(options.databaseIdentity)
 
   const person = await readDb
     .selectFrom('people')

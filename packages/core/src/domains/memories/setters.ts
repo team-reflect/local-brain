@@ -63,11 +63,10 @@ function memoryLinkKey(link: MemoryLinkValues): string {
 
 async function findActiveMemoryByClaim(
   claim: string,
-  expectedIdentity?: DatabaseIdentity,
+  identity: DatabaseIdentity,
 ): Promise<string | null> {
   const key = memoryClaimKey(claim)
-  const readDb = expectedIdentity ? dbForDatabase(expectedIdentity) : db
-  const rows = await readDb
+  const rows = await dbForDatabase(identity)
     .selectFrom('memories')
     .select(['id', 'claim'])
     .where('archivedAt', 'is', null)

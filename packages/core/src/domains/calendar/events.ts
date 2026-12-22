@@ -1,5 +1,5 @@
 import { sql } from 'kysely'
-import { db, dbForDatabase } from '../../db/client'
+import { readDatabase } from '../../db/client'
 import type { DatabaseIdentity } from '../../db/identity'
 import { localDateString } from '../../db/time'
 import {
@@ -205,7 +205,7 @@ export async function resolveCalendarPeopleByEmail(
     return resolved
   }
 
-  const readDb = databaseIdentity ? dbForDatabase(databaseIdentity) : db
+  const readDb = readDatabase(databaseIdentity)
 
   for (let offset = 0; offset < uniqueEmails.length; offset += EMAIL_QUERY_BATCH_SIZE) {
     const batch = uniqueEmails.slice(offset, offset + EMAIL_QUERY_BATCH_SIZE)

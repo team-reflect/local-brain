@@ -1,6 +1,6 @@
 import type { Updateable } from 'kysely'
 import type { PersonRelationships } from '@local-brain/db'
-import { db, dbForDatabase } from '../../db/client'
+import { db, readDatabase } from '../../db/client'
 import { execute } from '../../db/commands'
 import { newId } from '../../db/id'
 import type { DatabaseIdentity } from '../../db/identity'
@@ -30,7 +30,7 @@ export async function upsertPersonRelationship(
 ): Promise<PersonRelationship> {
   const validated = validateNewPersonRelationship(input)
   const identity = options.databaseIdentity
-  const readDb = identity ? dbForDatabase(identity) : db
+  const readDb = readDatabase(identity)
 
   const explicitDirection = input.direction !== undefined
   const rawFrom = input.fromPersonId.trim()

@@ -1,5 +1,5 @@
 import type { ZodType } from 'zod'
-import { db, dbForDatabase } from '../../db/client'
+import { db, readDatabase } from '../../db/client'
 import type { DatabaseIdentity } from '../../db/identity'
 
 /**
@@ -13,7 +13,7 @@ export async function getSettingRaw(
   key: string,
   identity?: DatabaseIdentity,
 ): Promise<unknown> {
-  const readDb = identity ? dbForDatabase(identity) : db
+  const readDb = readDatabase(identity)
   const row = await readDb
     .selectFrom('settings')
     .select('valueJson')
