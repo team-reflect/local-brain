@@ -539,10 +539,12 @@ fn today_filters_future_recent_interactions_includes_upcoming_events_and_calenda
         })
         .unwrap();
     let after_day: String = conn
-        .query_row("SELECT date('now')", [], |r| r.get(0))
+        .query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))
         .unwrap();
     let before_day: String = conn
-        .query_row("SELECT date('now', '+10 days')", [], |r| r.get(0))
+        .query_row("SELECT date('now', 'localtime', '+10 days')", [], |r| {
+            r.get(0)
+        })
         .unwrap();
     drop(conn);
 

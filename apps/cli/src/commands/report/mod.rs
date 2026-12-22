@@ -28,10 +28,10 @@ pub use today::{changes, daily_brief_value, import_context, plan_day, report_dai
 
 pub(super) const INTERACTION_EXCERPT_CHARS: usize = 900;
 
-/// Soon cutoff = today + `days`, computed by SQLite to avoid date math here.
+/// Soon cutoff = local today + `days`, computed by SQLite to avoid date math here.
 pub(super) fn soon_cutoff(conn: &Connection, days: i64) -> Result<String, CliError> {
     Ok(conn.query_row(
-        "SELECT date('now', ?1)",
+        "SELECT date('now', 'localtime', ?1)",
         params![format!("+{days} days")],
         |row| row.get(0),
     )?)

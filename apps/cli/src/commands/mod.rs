@@ -280,9 +280,11 @@ pub fn now_iso(conn: &Connection) -> Result<String, CliError> {
     )
 }
 
-/// Today's date (`YYYY-MM-DD`) from SQLite, for task bucketing.
+/// Today's local date (`YYYY-MM-DD`) from SQLite, for task bucketing and daily
+/// briefs. Local, like core's `localDateString`, so the CLI and app agree on
+/// which day it is.
 pub fn today(conn: &Connection) -> Result<String, CliError> {
-    Ok(conn.query_row("SELECT date('now')", [], |row| row.get(0))?)
+    Ok(conn.query_row("SELECT date('now', 'localtime')", [], |row| row.get(0))?)
 }
 
 /// Build a safe FTS5 `MATCH` expression from arbitrary text — the Rust twin of
