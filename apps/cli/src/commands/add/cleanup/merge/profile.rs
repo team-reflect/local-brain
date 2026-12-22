@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::json;
 
-use super::super::contacts::active_contact_owner_excluding;
+use super::super::contacts::{active_contact_owner_excluding, EMAIL, PHONE};
 use super::relations::{count, MoveStats};
 use crate::commands::add::identity::{insert_record_provenance, RecordProvenanceWrite};
 use crate::commands::add::text::{normalize_email, normalize_optional, normalize_phone};
@@ -641,14 +641,14 @@ pub(super) fn fill_person_profile_from_source(
     )?;
     let copy_email = match normalize_email(source_email.as_deref()) {
         Some(norm) => {
-            active_contact_owner_excluding(conn, true, &norm, from_person_id, to_person_id)?
+            active_contact_owner_excluding(conn, &EMAIL, &norm, from_person_id, to_person_id)?
                 .is_none()
         }
         None => false,
     };
     let copy_phone = match normalize_phone(source_phone.as_deref()) {
         Some(norm) => {
-            active_contact_owner_excluding(conn, false, &norm, from_person_id, to_person_id)?
+            active_contact_owner_excluding(conn, &PHONE, &norm, from_person_id, to_person_id)?
                 .is_none()
         }
         None => false,

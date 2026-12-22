@@ -1,11 +1,12 @@
 use rusqlite::Connection;
 
+use super::super::contacts::EMAIL;
 use super::profile::{
     ensure_external_identities_mergeable, move_person_relationships, plan_person_relationships,
 };
 use super::relations::{
     apply_contact_decisions, classify_contact_moves, contact_stats, count_relation, move_relation,
-    ContactAction, EMAIL_CHANNEL, EVIDENCE_REFS,
+    ContactAction, EVIDENCE_REFS,
 };
 
 #[test]
@@ -127,20 +128,20 @@ fn contact_merge_skips_handles_owned_by_a_third_active_person() {
     )
     .unwrap();
 
-    let decisions = classify_contact_moves(&conn, &EMAIL_CHANNEL, "source", "target").unwrap();
+    let decisions = classify_contact_moves(&conn, &EMAIL, "source", "target").unwrap();
     assert_eq!(decisions.len(), 1);
     assert!(
         matches!(decisions[0].action, ContactAction::Skip(ref owner) if owner == "third"),
         "handle owned by a third active person should be skipped"
     );
 
-    let (stats, warnings) = contact_stats(&decisions, EMAIL_CHANNEL.noun);
+    let (stats, warnings) = contact_stats(&decisions, EMAIL.noun);
     assert_eq!((stats.moved, stats.merged), (0, 0));
     assert_eq!(warnings.len(), 1);
     assert!(warnings[0].contains("shared@example.com"));
     assert!(warnings[0].contains("third"));
 
-    apply_contact_decisions(&conn, &EMAIL_CHANNEL, "target", &decisions).unwrap();
+    apply_contact_decisions(&conn, &EMAIL, "target", &decisions).unwrap();
     let owner: String = conn
         .query_row(
             "SELECT person_id FROM person_emails

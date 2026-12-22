@@ -10,6 +10,7 @@ mod tests;
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
+use super::contacts::{EMAIL, PHONE};
 use super::{
     insert_cleanup_provenance, refresh_person_chunks, sync_person_current_affiliation,
     MergePersonArgs,
@@ -28,9 +29,8 @@ use profile::{
 };
 use relations::{
     apply_contact_decisions, classify_contact_moves, contact_stats, count, count_relation,
-    move_relation, MoveStats, AFFILIATIONS, ASSET_LINKS, DOCUMENT_LINKS, EMAIL_CHANNEL,
-    EVIDENCE_REFS, EXTERNAL_IDENTITIES, MEMORY_LINKS, PARTICIPANTS, PHONE_CHANNEL, PROJECT_LINKS,
-    TAGGINGS, TASK_LINKS,
+    move_relation, MoveStats, AFFILIATIONS, ASSET_LINKS, DOCUMENT_LINKS, EVIDENCE_REFS,
+    EXTERNAL_IDENTITIES, MEMORY_LINKS, PARTICIPANTS, PROJECT_LINKS, TAGGINGS, TASK_LINKS,
 };
 
 #[derive(Debug, Default)]
@@ -123,12 +123,10 @@ fn plan_person_merge(
     to_person_id: &str,
 ) -> Result<MergePlan, CliError> {
     ensure_external_identities_mergeable(conn, from_person_id, to_person_id)?;
-    let email_decisions =
-        classify_contact_moves(conn, &EMAIL_CHANNEL, from_person_id, to_person_id)?;
-    let phone_decisions =
-        classify_contact_moves(conn, &PHONE_CHANNEL, from_person_id, to_person_id)?;
-    let (emails, email_warnings) = contact_stats(&email_decisions, EMAIL_CHANNEL.noun);
-    let (phones, phone_warnings) = contact_stats(&phone_decisions, PHONE_CHANNEL.noun);
+    let email_decisions = classify_contact_moves(conn, &EMAIL, from_person_id, to_person_id)?;
+    let phone_decisions = classify_contact_moves(conn, &PHONE, from_person_id, to_person_id)?;
+    let (emails, email_warnings) = contact_stats(&email_decisions, EMAIL.noun);
+    let (phones, phone_warnings) = contact_stats(&phone_decisions, PHONE.noun);
     let mut warnings = email_warnings;
     warnings.extend(phone_warnings);
     Ok(MergePlan {
@@ -191,17 +189,15 @@ fn apply_person_merge(
     let notes_appended = notes_would_change(conn, from_person_id, to_person_id)?;
     let source_provenance_rows_preserved = source_provenance_rows(conn, from_person_id)?;
 
-    let email_decisions =
-        classify_contact_moves(conn, &EMAIL_CHANNEL, from_person_id, to_person_id)?;
-    let phone_decisions =
-        classify_contact_moves(conn, &PHONE_CHANNEL, from_person_id, to_person_id)?;
+    let email_decisions = classify_contact_moves(conn, &EMAIL, from_person_id, to_person_id)?;
+    let phone_decisions = classify_contact_moves(conn, &PHONE, from_person_id, to_person_id)?;
 
     fill_person_profile_from_source(conn, from_person_id, to_person_id)?;
 
-    apply_contact_decisions(conn, &EMAIL_CHANNEL, to_person_id, &email_decisions)?;
-    apply_contact_decisions(conn, &PHONE_CHANNEL, to_person_id, &phone_decisions)?;
-    let (emails, email_warnings) = contact_stats(&email_decisions, EMAIL_CHANNEL.noun);
-    let (phones, phone_warnings) = contact_stats(&phone_decisions, PHONE_CHANNEL.noun);
+    apply_contact_decisions(conn, &EMAIL, to_person_id, &email_decisions)?;
+    apply_contact_decisions(conn, &PHONE, to_person_id, &phone_decisions)?;
+    let (emails, email_warnings) = contact_stats(&email_decisions, EMAIL.noun);
+    let (phones, phone_warnings) = contact_stats(&phone_decisions, PHONE.noun);
     let mut warnings = email_warnings;
     warnings.extend(phone_warnings);
     super::contacts::normalize_primary_email(conn, to_person_id)?;
