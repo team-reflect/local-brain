@@ -55,8 +55,8 @@ pub(crate) fn default_direction_for_kind(kind: &str) -> &'static str {
 }
 
 /// Default 1..=5 closeness strength for a normalized relationship kind.
-/// Kept in lockstep with `relationship_strengths` in `0008_person_relationships.sql`
-/// and TypeScript `defaultStrengthForKind`.
+/// Kept in lockstep with `relationship_strengths` in
+/// `0010_relationship_strength_reads.sql` and TypeScript `defaultStrengthForKind`.
 pub(crate) fn default_strength_for_kind(kind: &str) -> i64 {
     match kind {
         "spouse" | "partner" | "family" | "close_friend" => 5,

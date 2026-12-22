@@ -152,7 +152,6 @@ export async function lexicalChunkCandidates(
         ELSE 0
       END`
     : sql<number>`0`
-  const evidenceScore = sql<number>`((${termMatches}) * 3 + (${answerMatch}) * 2)`
   const normalizedContent = sql<string>`lower(trim(replace(replace(replace(replace(replace(
     cc.text, char(13), ' '), char(10), ' '), char(9), ' '), '  ', ' '), '  ', ' ')))`
   const bestOrder = sort === 'recency'
@@ -165,11 +164,11 @@ export async function lexicalChunkCandidates(
   const result = await sql<ChunkRow>`
     WITH matching AS MATERIALIZED (
       SELECT
+        cc.rowid AS "chunkRowid",
         cc.id AS "chunkId",
         cc.text AS "text",
         cc.content_hash AS "contentHash",
         COALESCE(NULLIF(cc.content_hash, ''), NULLIF(${normalizedContent}, ''), cc.id) AS "evidenceKey",
-        snippet(content_chunks_fts, 0, '[', ']', '…', 12) AS "snippet",
         cc.record_type AS "recordType",
         cc.record_id AS "recordId",
         cc.chunk_index AS "chunkIndex",
@@ -179,7 +178,6 @@ export async function lexicalChunkCandidates(
         ${chunkNavigationRecordId} AS "navigationRecordId",
         ${termMatches} AS "termMatches",
         ${answerMatch} AS "answerStrength",
-        ${evidenceScore} AS "evidenceScore",
         bm25(content_chunks_fts) AS bm25
       FROM content_chunks_fts
       JOIN content_chunks cc ON cc.rowid = content_chunks_fts.rowid
@@ -187,12 +185,15 @@ export async function lexicalChunkCandidates(
       WHERE content_chunks_fts MATCH ${match}
         AND ${chunkVisibilityFilter}
         ${chunkFilterClauses(filters)}
+    ), scored AS (
+      SELECT matching.*, "termMatches" * 3 + "answerStrength" * 2 AS "evidenceScore"
+      FROM matching
     ), deduplicated AS (
-      SELECT matching.*, ROW_NUMBER() OVER (
+      SELECT scored.*, ROW_NUMBER() OVER (
         PARTITION BY "recordType", "recordId", "evidenceKey"
         ORDER BY "evidenceScore" DESC, "answerStrength" DESC, "termMatches" DESC, bm25, "chunkIndex"
       ) AS duplicateRank
-      FROM matching
+      FROM scored
     ), unique_matching AS MATERIALIZED (
       SELECT *
       FROM deduplicated
@@ -216,7 +217,12 @@ export async function lexicalChunkCandidates(
       FROM unique_matching
       JOIN best USING ("recordType", "recordId")
     )
-    SELECT selected.*
+    SELECT selected.*, (
+      -- Built only for returned rows: a snippet re-reads and tokenizes its whole chunk.
+      SELECT snippet(content_chunks_fts, 0, '[', ']', '…', 12)
+      FROM content_chunks_fts
+      WHERE content_chunks_fts MATCH ${match} AND content_chunks_fts.rowid = selected."chunkRowid"
+    ) AS "snippet"
     FROM selected
     WHERE selected.evidenceRank <= ${LEXICAL_EVIDENCE_POOL_SIZE}
     ORDER BY ${outerOrder}
