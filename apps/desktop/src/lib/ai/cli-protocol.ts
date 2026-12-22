@@ -37,8 +37,15 @@ export interface PreparedCliCall {
   prompt: string
   jsonSchema: string | null
   allowedToolNames: ReadonlySet<string>
-  toolsEnabled: boolean
-  hasToolHistory: boolean
+  /** The response is one JSON document to normalize, not prose or tool calls. */
+  isJsonOutput: boolean
+  /**
+   * Scan the response for `<tool_call>` markup: to run declared tools, or to strip
+   * tags the model imitates from earlier tool history.
+   */
+  parsesToolCalls: boolean
+  /** The caller's `toolChoice` makes a response without a tool call an error. */
+  requiresToolCall: boolean
 }
 
 type ToolResultOutput = Extract<
@@ -241,13 +248,28 @@ export function prepareCliCall(options: LanguageModelV3CallOptions): PreparedCli
     options.responseFormat?.type === 'json' && options.responseFormat.schema
       ? JSON.stringify(options.responseFormat.schema)
       : null
+  const isJsonOutput = options.responseFormat?.type === 'json' && !toolsEnabled
 
   return {
     system: systemSections.length > 0 ? systemSections.join('\n\n') : null,
     prompt: serialized.prompt,
     jsonSchema,
     allowedToolNames,
-    toolsEnabled,
-    hasToolHistory: serialized.hasToolHistory,
+    isJsonOutput,
+    parsesToolCalls: toolsEnabled || (serialized.hasToolHistory && !isJsonOutput),
+    requiresToolCall:
+      toolsEnabled &&
+      (options.toolChoice?.type === 'required' || options.toolChoice?.type === 'tool'),
   }
+}
+
+/** The CLI stopped inside an unclosed `<tool_call>` frame. */
+export function incompleteToolCallError(): Error {
+  return new Error('CLI model response ended with an incomplete tool call.')
+}
+
+/** The CLI answered without the tool call that `toolChoice` demanded. */
+export function missingToolCallError(toolChoice: LanguageModelV3ToolChoice | undefined): Error {
+  const target = toolChoice?.type === 'tool' ? `tool "${toolChoice.toolName}"` : 'a declared tool'
+  return new Error(`CLI model did not invoke required ${target}.`)
 }
