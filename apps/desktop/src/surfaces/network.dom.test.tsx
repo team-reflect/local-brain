@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useState, type ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { InspectorSheetProvider } from '../components/inspector-sheet'
@@ -125,7 +126,69 @@ const ORG_ROWS = [
   },
 ]
 
+type NetworkProps = Parameters<typeof NetworkSurface>[0]
+
+/** Swap props on one mounted surface, as RouteContent does between Network routes. */
+function NetworkRoutes({ steps }: { steps: Record<string, NetworkProps> }): ReactNode {
+  const [props, setProps] = useState<NetworkProps>({ tab: 'people' })
+  return (
+    <>
+      {Object.entries(steps).map(([label, next]) => (
+        <button key={label} type="button" onClick={() => setProps(next)}>
+          {label}
+        </button>
+      ))}
+      <NetworkSurface {...props} />
+    </>
+  )
+}
+
 describe('NetworkSurface', () => {
+  it('keeps the filter while a person route is open and clears it on a tab change', async () => {
+    installFakeBridge({
+      query: (sql) =>
+        sql.includes('from "people"')
+          ? PEOPLE_ROWS
+          : sql.includes('from "organizations"')
+            ? ORG_ROWS
+            : [],
+    })
+    renderWithProviders(
+      <NetworkRoutes
+        steps={{
+          'Go to person': { tab: 'people', detail: { kind: 'person', id: 'p-alice' } },
+          'Go to people': { tab: 'people' },
+          'Go to organizations': { tab: 'organizations' },
+        }}
+      />,
+    )
+    const go = (name: string): void => {
+      fireEvent.click(screen.getByText(name))
+    }
+    const filter = (tab: string): HTMLInputElement =>
+      screen.getByLabelText<HTMLInputElement>(`Filter ${tab}`)
+
+    await screen.findByText('Alice Vance')
+    fireEvent.change(screen.getByRole('combobox', { name: 'Sort people' }), {
+      target: { value: 'name' },
+    })
+    fireEvent.change(filter('people'), { target: { value: 'northwind' } })
+
+    go('Go to person')
+    expect(filter('people').value).toBe('northwind')
+    go('Go to people')
+    expect(filter('people').value).toBe('northwind')
+
+    go('Go to organizations')
+    expect(filter('organizations').value).toBe('')
+    expect(await screen.findByText('Quiet Studio')).toBeDefined()
+
+    // The sort order is a surface preference, so it outlives the filter.
+    go('Go to people')
+    expect(filter('people').value).toBe('')
+    expect(screen.getByLabelText<HTMLSelectElement>('Sort people').value).toBe('name')
+  })
+
   it('renders horizontal segmented tabs in the header and gives graph full-bleed width', async () => {
     installFakeBridge({ queryRows: [] })
 
