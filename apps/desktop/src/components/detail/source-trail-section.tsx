@@ -5,17 +5,7 @@ import { compactText } from '../../lib/record-format'
 import { metaText } from '../../lib/ui'
 import { ExternalAnchor } from './detail-link'
 import { DetailRows, type DetailRow } from './detail-rows'
-
-function MetadataDetails({ summary, content }: { summary: string; content: string }): ReactNode {
-  return (
-    <details className="text-sm">
-      <summary className="cursor-default text-muted-foreground">{summary}</summary>
-      <pre className="mt-2 max-h-40 overflow-auto rounded-md bg-secondary p-2 font-mono text-[11px] leading-4 text-muted-foreground">
-        {content}
-      </pre>
-    </details>
-  )
-}
+import { MetadataDetails } from './metadata-details'
 
 /** Provenance and external-identity trail section for detail dossiers. */
 export function SourceTrailSection({

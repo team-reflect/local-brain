@@ -5,7 +5,7 @@ import { act, createEvent, fireEvent, render, screen, waitFor } from '@testing-l
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { UIMessage } from 'ai'
 import type { CliAiDetection } from '@local-brain/core'
-import { ASK_QUERY_EVENT, ASK_QUERY_STORAGE_KEY } from '../components/command-palette'
+import { ASK_QUERY_EVENT, ASK_QUERY_STORAGE_KEY } from '../lib/ask-handoff'
 import { RouterProvider } from '../routing/router'
 import { ChatSurface } from '../surfaces/chat'
 import { installFakeBridge } from '../test/utils'

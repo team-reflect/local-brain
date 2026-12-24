@@ -59,6 +59,60 @@ describe('suggestions curation queue', () => {
     ])
   })
 
+  it('resolves every cited record type per suggestion, in link and suggestion creation order', async () => {
+    database.exec(`
+      INSERT INTO people (id, full_name, archived_at) VALUES ('person-1', 'Archived Ada', '2026-01-01T00:00:00.000Z');
+      INSERT INTO organizations (id, name) VALUES ('org-1', 'Acme');
+      INSERT INTO projects (id, name, status) VALUES ('project-1', 'Apollo', 'active');
+      INSERT INTO tasks (id, title) VALUES ('task-1', 'Book flights');
+      INSERT INTO documents (id, title, body_text) VALUES ('doc-1', 'Itinerary', 'x'), ('doc-2', NULL, 'untitled body');
+      INSERT INTO interactions (id, kind, title, body_text) VALUES ('int-1', 'email', 'Thread', 'x');
+      INSERT INTO suggestions (id, kind, title, status, created_at) VALUES
+        ('s-old', 'create_project', 'Old', 'open', '2026-02-01T00:00:00.000Z'),
+        ('s-new', 'create_project', 'New', 'open', '2026-02-03T00:00:00.000Z'),
+        ('s-bare', 'create_project', 'Bare', 'open', '2026-02-02T00:00:00.000Z'),
+        ('s-done', 'create_project', 'Done', 'dismissed', '2026-02-04T00:00:00.000Z');
+      INSERT INTO suggestion_links (id, suggestion_id, record_type, record_id, created_at) VALUES
+        ('l-09', 's-new', 'interaction', 'int-1', '2026-02-05T00:00:01.000Z'),
+        ('l-08', 's-new', 'document', 'doc-1', '2026-02-05T00:00:02.000Z'),
+        ('l-07', 's-new', 'task', 'task-1', '2026-02-05T00:00:03.000Z'),
+        ('l-06', 's-new', 'project', 'project-1', '2026-02-05T00:00:04.000Z'),
+        ('l-05', 's-new', 'organization', 'org-1', '2026-02-05T00:00:05.000Z'),
+        ('l-04', 's-new', 'person', 'person-1', '2026-02-05T00:00:06.000Z'),
+        ('l-03', 's-old', 'document', 'doc-2', '2026-02-05T00:00:07.000Z'),
+        ('l-02', 's-old', 'document', 'doc-gone', '2026-02-05T00:00:08.000Z'),
+        ('l-01', 's-old', 'memory', 'memory-1', '2026-02-05T00:00:09.000Z'),
+        ('l-00', 's-old', 'document', 'doc-1', '2026-02-05T00:00:10.000Z'),
+        ('l-10', 's-done', 'document', 'doc-1', '2026-02-05T00:00:11.000Z');
+    `)
+
+    const open = await listOpenSuggestions()
+
+    expect(open.map(({ id, links }) => [id, links])).toEqual([
+      [
+        's-new',
+        [
+          { recordType: 'interaction', recordId: 'int-1', title: 'Thread' },
+          { recordType: 'document', recordId: 'doc-1', title: 'Itinerary' },
+          { recordType: 'task', recordId: 'task-1', title: 'Book flights' },
+          { recordType: 'project', recordId: 'project-1', title: 'Apollo' },
+          { recordType: 'organization', recordId: 'org-1', title: 'Acme' },
+          { recordType: 'person', recordId: 'person-1', title: 'Archived Ada' },
+        ],
+      ],
+      ['s-bare', []],
+      [
+        's-old',
+        [
+          { recordType: 'document', recordId: 'doc-2', title: '(untitled)' },
+          { recordType: 'document', recordId: 'doc-gone', title: '(untitled)' },
+          { recordType: 'memory', recordId: 'memory-1', title: '(untitled)' },
+          { recordType: 'document', recordId: 'doc-1', title: 'Itinerary' },
+        ],
+      ],
+    ])
+  })
+
   it('accept creates the project, relinks the interaction, and flips the status', async () => {
     const interaction = await ingestInteraction({ kind: 'email', title: 'SA trip thread', bodyText: 'x' })
     const id = await seedSuggestion({

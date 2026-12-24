@@ -174,8 +174,6 @@ export interface InitialsAvatarProps {
   size?: keyof typeof AVATAR_SIZE
   /** A filled contact monogram for directory and task rows. */
   filled?: boolean
-  /** Optional override for the color classes (defaults to deterministic tinted palette). */
-  colorClassName?: string
   /** Optional extra classes. */
   className?: string
 }
@@ -185,7 +183,6 @@ export function InitialsAvatar({
   name,
   size = 'md',
   filled = false,
-  colorClassName,
   className,
 }: InitialsAvatarProps): ReactNode {
   const initials = extractInitials(name)
@@ -197,7 +194,7 @@ export function InitialsAvatar({
       className={cn(
         'inline-flex shrink-0 items-center justify-center rounded-full font-semibold tracking-tight select-none',
         AVATAR_SIZE[size],
-        filled ? 'lb-monogram' : colorClassName ?? palette.badge,
+        filled ? 'lb-monogram' : palette.badge,
         className,
       )}
       style={filled ? { backgroundColor: palette.hex } : undefined}

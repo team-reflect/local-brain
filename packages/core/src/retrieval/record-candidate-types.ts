@@ -102,12 +102,6 @@ export function candidateKey(
   return `${candidate.recordType}:${candidate.recordId}`
 }
 
-export function candidateRecordTime(date: string | null): number {
-  if (!date) return Number.NEGATIVE_INFINITY
-  const parsed = Date.parse(date)
-  return Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed
-}
-
 export function newInternalCandidate(
   recordType: SourceRecordType,
   recordId: string,

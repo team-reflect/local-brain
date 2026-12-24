@@ -1,4 +1,9 @@
-import type { FriendGraph, GraphPersonRecord, PairwiseEdge } from './friend-graph'
+import {
+  tieEvidence,
+  type FriendGraph,
+  type GraphPersonRecord,
+  type PairwiseEdge,
+} from './friend-graph'
 import type { IntroPath, IntroPathHop, IntroPersonRef, IntroTargetAffiliation } from './intro-types'
 import { tieStrengthTier } from './strength'
 
@@ -42,16 +47,7 @@ function buildHop(
     toPersonId,
     fromName,
     toName,
-    score: edge.score,
-    strength: edge.strength,
-    summary: edge.summary,
-    explicitKinds: [...edge.explicitKinds],
-    sharedInteractionCount: edge.sharedInteractionCount,
-    smallGroupInteractionCount: edge.smallGroupInteractionCount,
-    latestInteractionId: edge.latestInteractionId,
-    latestInteractionTitle: edge.latestInteractionTitle,
-    sharedOrganizations: [...edge.sharedOrganizations],
-    sharedProjects: [...edge.sharedProjects],
+    ...tieEvidence(edge),
   }
 }
 

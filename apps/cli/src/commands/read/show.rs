@@ -4,19 +4,29 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
-use super::super::to_like_pattern_lower;
-use super::query::like_prefix_lower;
+use super::query::{find_id, name_like_patterns};
 use crate::commands::add::default_strength_for_kind;
 use crate::error::CliError;
 use crate::output::print_json;
 
+/// Run a single-id `sql` with a prefix pattern for `key`, then a substring one.
+fn find_id_by_prefix_or_substring(
+    conn: &Connection,
+    sql: &str,
+    key: &str,
+) -> Result<Option<String>, CliError> {
+    for pattern in name_like_patterns(key) {
+        if let Some(id) = find_id(conn, sql, &pattern)? {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
+}
+
 /// Resolve a person by exact ID, then case-insensitive exact full_name /
 /// preferred_name / any email, then prefix/substring match (preferring active
 /// records with most recent activity).
-pub(crate) fn resolve_person_id_for_show(
-    conn: &Connection,
-    id_or_name: &str,
-) -> Result<Option<String>, CliError> {
+fn resolve_person_id(conn: &Connection, id_or_name: &str) -> Result<Option<String>, CliError> {
     let key = id_or_name.trim();
     if key.is_empty() {
         return Ok(None);
@@ -30,94 +40,53 @@ pub(crate) fn resolve_person_id_for_show(
             )
             .optional()?);
     }
-    if let Some(id) = conn
-        .query_row(
-            "SELECT id FROM people WHERE id = ?1 LIMIT 1",
-            params![key],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?
-    {
+    if let Some(id) = find_id(conn, "SELECT id FROM people WHERE id = ?1 LIMIT 1", key)? {
         return Ok(Some(id));
     }
-    let lower = key.to_lowercase();
-    if let Some(id) = conn
-        .query_row(
-            "SELECT p.id
-             FROM people p
-             WHERE p.archived_at IS NULL
-               AND (
-                 lower(p.full_name) = ?1
-                 OR lower(COALESCE(p.preferred_name, '')) = ?1
-                 OR lower(COALESCE(p.primary_email, '')) = ?1
-                 OR EXISTS (
-                   SELECT 1 FROM person_emails pe
-                   WHERE pe.person_id = p.id AND pe.normalized_email = ?1
-                 )
-               )
-             ORDER BY (lower(p.full_name) = ?1) DESC,
-                      (lower(COALESCE(p.primary_email, '')) = ?1) DESC,
-                      COALESCE(p.last_interaction_at, p.updated_at) DESC,
-                      p.updated_at DESC,
-                      p.id ASC
-             LIMIT 1",
-            params![&lower],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?
-    {
+    if let Some(id) = find_id(
+        conn,
+        "SELECT p.id
+         FROM people p
+         WHERE p.archived_at IS NULL
+           AND (
+             lower(p.full_name) = ?1
+             OR lower(COALESCE(p.preferred_name, '')) = ?1
+             OR lower(COALESCE(p.primary_email, '')) = ?1
+             OR EXISTS (
+               SELECT 1 FROM person_emails pe
+               WHERE pe.person_id = p.id AND pe.normalized_email = ?1
+             )
+           )
+         ORDER BY (lower(p.full_name) = ?1) DESC,
+                  (lower(COALESCE(p.primary_email, '')) = ?1) DESC,
+                  COALESCE(p.last_interaction_at, p.updated_at) DESC,
+                  p.updated_at DESC,
+                  p.id ASC
+         LIMIT 1",
+        &key.to_lowercase(),
+    )? {
         return Ok(Some(id));
     }
-    if let Some(prefix) = like_prefix_lower(key) {
-        if let Some(id) = conn
-            .query_row(
-                "SELECT p.id
-                 FROM people p
-                 WHERE p.archived_at IS NULL
-                   AND (
-                     lower(p.full_name) LIKE ?1 ESCAPE '\\'
-                     OR lower(COALESCE(p.preferred_name, '')) LIKE ?1 ESCAPE '\\'
-                   )
-                 ORDER BY COALESCE(p.last_interaction_at, p.updated_at) DESC,
-                          p.updated_at DESC,
-                          p.id ASC
-                 LIMIT 1",
-                params![&prefix],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
-        {
-            return Ok(Some(id));
-        }
-    }
-    if let Some(like) = to_like_pattern_lower(key) {
-        if let Some(id) = conn
-            .query_row(
-                "SELECT p.id
-                 FROM people p
-                 WHERE p.archived_at IS NULL
-                   AND (
-                     lower(p.full_name) LIKE ?1 ESCAPE '\\'
-                     OR lower(COALESCE(p.preferred_name, '')) LIKE ?1 ESCAPE '\\'
-                   )
-                 ORDER BY COALESCE(p.last_interaction_at, p.updated_at) DESC,
-                          p.updated_at DESC,
-                          p.id ASC
-                 LIMIT 1",
-                params![&like],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
-        {
-            return Ok(Some(id));
-        }
-    }
-    Ok(None)
+    find_id_by_prefix_or_substring(
+        conn,
+        "SELECT p.id
+         FROM people p
+         WHERE p.archived_at IS NULL
+           AND (
+             lower(p.full_name) LIKE ?1 ESCAPE '\\'
+             OR lower(COALESCE(p.preferred_name, '')) LIKE ?1 ESCAPE '\\'
+           )
+         ORDER BY COALESCE(p.last_interaction_at, p.updated_at) DESC,
+                  p.updated_at DESC,
+                  p.id ASC
+         LIMIT 1",
+        key,
+    )
 }
 
 /// Resolve an organization by exact ID, then case-insensitive exact name/domain,
 /// then prefix/substring match (preferring active records with most recent activity).
-pub(crate) fn resolve_organization_id_for_show(
+fn resolve_organization_id(
     conn: &Connection,
     id_or_name: &str,
 ) -> Result<Option<String>, CliError> {
@@ -125,135 +94,66 @@ pub(crate) fn resolve_organization_id_for_show(
     if key.is_empty() {
         return Ok(None);
     }
-    if let Some(id) = conn
-        .query_row(
-            "SELECT id FROM organizations WHERE id = ?1 LIMIT 1",
-            params![key],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?
-    {
+    if let Some(id) = find_id(
+        conn,
+        "SELECT id FROM organizations WHERE id = ?1 LIMIT 1",
+        key,
+    )? {
         return Ok(Some(id));
     }
-    let lower = key.to_lowercase();
-    if let Some(id) = conn
-        .query_row(
-            "SELECT id
-             FROM organizations
-             WHERE archived_at IS NULL
-               AND (lower(name) = ?1 OR lower(COALESCE(domain, '')) = ?1)
-             ORDER BY (lower(name) = ?1) DESC, updated_at DESC, id ASC
-             LIMIT 1",
-            params![&lower],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?
-    {
+    if let Some(id) = find_id(
+        conn,
+        "SELECT id
+         FROM organizations
+         WHERE archived_at IS NULL
+           AND (lower(name) = ?1 OR lower(COALESCE(domain, '')) = ?1)
+         ORDER BY (lower(name) = ?1) DESC, updated_at DESC, id ASC
+         LIMIT 1",
+        &key.to_lowercase(),
+    )? {
         return Ok(Some(id));
     }
-    if let Some(prefix) = like_prefix_lower(key) {
-        if let Some(id) = conn
-            .query_row(
-                "SELECT id
-                 FROM organizations
-                 WHERE archived_at IS NULL AND lower(name) LIKE ?1 ESCAPE '\\'
-                 ORDER BY updated_at DESC, id ASC
-                 LIMIT 1",
-                params![&prefix],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
-        {
-            return Ok(Some(id));
-        }
-    }
-    if let Some(like) = to_like_pattern_lower(key) {
-        if let Some(id) = conn
-            .query_row(
-                "SELECT id
-                 FROM organizations
-                 WHERE archived_at IS NULL AND lower(name) LIKE ?1 ESCAPE '\\'
-                 ORDER BY updated_at DESC, id ASC
-                 LIMIT 1",
-                params![&like],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
-        {
-            return Ok(Some(id));
-        }
-    }
-    Ok(None)
+    find_id_by_prefix_or_substring(
+        conn,
+        "SELECT id
+         FROM organizations
+         WHERE archived_at IS NULL AND lower(name) LIKE ?1 ESCAPE '\\'
+         ORDER BY updated_at DESC, id ASC
+         LIMIT 1",
+        key,
+    )
 }
 
 /// Resolve a project by exact ID, then case-insensitive exact name, then
 /// prefix/substring match (preferring active non-archived projects with most recent activity).
-pub(crate) fn resolve_project_id_for_show(
-    conn: &Connection,
-    id_or_name: &str,
-) -> Result<Option<String>, CliError> {
+fn resolve_project_id(conn: &Connection, id_or_name: &str) -> Result<Option<String>, CliError> {
     let key = id_or_name.trim();
     if key.is_empty() {
         return Ok(None);
     }
-    if let Some(id) = conn
-        .query_row(
-            "SELECT id FROM projects WHERE id = ?1 LIMIT 1",
-            params![key],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?
-    {
+    if let Some(id) = find_id(conn, "SELECT id FROM projects WHERE id = ?1 LIMIT 1", key)? {
         return Ok(Some(id));
     }
-    let lower = key.to_lowercase();
-    if let Some(id) = conn
-        .query_row(
-            "SELECT id
-             FROM projects
-             WHERE archived_at IS NULL AND lower(name) = ?1
-             ORDER BY (status = 'active') DESC, updated_at DESC, id ASC
-             LIMIT 1",
-            params![&lower],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?
-    {
+    if let Some(id) = find_id(
+        conn,
+        "SELECT id
+         FROM projects
+         WHERE archived_at IS NULL AND lower(name) = ?1
+         ORDER BY (status = 'active') DESC, updated_at DESC, id ASC
+         LIMIT 1",
+        &key.to_lowercase(),
+    )? {
         return Ok(Some(id));
     }
-    if let Some(prefix) = like_prefix_lower(key) {
-        if let Some(id) = conn
-            .query_row(
-                "SELECT id
-                 FROM projects
-                 WHERE archived_at IS NULL AND lower(name) LIKE ?1 ESCAPE '\\'
-                 ORDER BY (status = 'active') DESC, updated_at DESC, id ASC
-                 LIMIT 1",
-                params![&prefix],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
-        {
-            return Ok(Some(id));
-        }
-    }
-    if let Some(like) = to_like_pattern_lower(key) {
-        if let Some(id) = conn
-            .query_row(
-                "SELECT id
-                 FROM projects
-                 WHERE archived_at IS NULL AND lower(name) LIKE ?1 ESCAPE '\\'
-                 ORDER BY (status = 'active') DESC, updated_at DESC, id ASC
-                 LIMIT 1",
-                params![&like],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
-        {
-            return Ok(Some(id));
-        }
-    }
-    Ok(None)
+    find_id_by_prefix_or_substring(
+        conn,
+        "SELECT id
+         FROM projects
+         WHERE archived_at IS NULL AND lower(name) LIKE ?1 ESCAPE '\\'
+         ORDER BY (status = 'active') DESC, updated_at DESC, id ASC
+         LIMIT 1",
+        key,
+    )
 }
 
 /// Load detailed fields for a single Local Brain record by kind and ID (or name
@@ -261,15 +161,15 @@ pub(crate) fn resolve_project_id_for_show(
 /// MCP `brain_show`.
 pub fn show_value(conn: &Connection, kind: &str, id_or_name: &str) -> Result<Value, CliError> {
     let record = match kind {
-        "person" => match resolve_person_id_for_show(conn, id_or_name)? {
+        "person" => match resolve_person_id(conn, id_or_name)? {
             Some(resolved_id) => fetch_person(conn, &resolved_id)?,
             None => None,
         },
-        "organization" => match resolve_organization_id_for_show(conn, id_or_name)? {
+        "organization" => match resolve_organization_id(conn, id_or_name)? {
             Some(resolved_id) => fetch_organization(conn, &resolved_id)?,
             None => None,
         },
-        "project" => match resolve_project_id_for_show(conn, id_or_name)? {
+        "project" => match resolve_project_id(conn, id_or_name)? {
             Some(resolved_id) => fetch_project(conn, &resolved_id)?,
             None => None,
         },
@@ -284,14 +184,8 @@ pub fn show_value(conn: &Connection, kind: &str, id_or_name: &str) -> Result<Val
 }
 
 /// `brain show <kind> <id-or-name>` — a record's core fields plus its linked neighborhood.
-pub fn show(conn: &Connection, json: bool, kind: &str, id: &str) -> Result<(), CliError> {
-    let record = show_value(conn, kind, id)?;
-    if json {
-        print_json(&record)
-    } else {
-        println!("{}", serde_json::to_string_pretty(&record)?);
-        Ok(())
-    }
+pub fn show(conn: &Connection, kind: &str, id: &str) -> Result<(), CliError> {
+    print_json(&show_value(conn, kind, id)?)
 }
 
 fn fetch_person(conn: &Connection, id: &str) -> Result<Option<Value>, CliError> {
@@ -717,6 +611,56 @@ mod tests {
     use serde_json::Value;
 
     use super::show_value;
+    use crate::error::CliError;
+
+    #[test]
+    fn show_resolves_names_by_id_then_exact_then_prefix_then_substring() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO people (id, full_name, preferred_name, primary_email, is_self, updated_at) VALUES
+               ('p-self', 'Alex', NULL, NULL, 1, '2026-01-01T00:00:00.000Z'),
+               ('p-ann', 'Ann', NULL, 'ann@example.com', 0, '2026-01-01T00:00:00.000Z'),
+               ('p-anna', 'Anna Lee', 'Banana', NULL, 0, '2026-01-02T00:00:00.000Z'),
+               ('p-joanne', 'Joanne', NULL, NULL, 0, '2026-01-09T00:00:00.000Z'),
+               ('p-pct', '50% Off_er', NULL, NULL, 0, '2026-01-01T00:00:00.000Z');
+             INSERT INTO organizations (id, name, domain, updated_at) VALUES
+               ('o-acme', 'Acme', 'acme.com', '2026-01-01T00:00:00.000Z'),
+               ('o-labs', 'Acme Labs', NULL, '2026-01-05T00:00:00.000Z'),
+               ('o-big', 'Big Acme', NULL, '2026-01-09T00:00:00.000Z');
+             INSERT INTO projects (id, name, status, updated_at) VALUES
+               ('j-new', 'Apollo Two', 'paused', '2026-01-09T00:00:00.000Z'),
+               ('j-live', 'Apollo One', 'active', '2026-01-01T00:00:00.000Z');",
+        )
+        .unwrap();
+
+        for (kind, key, expected) in [
+            ("person", "SELF", "p-self"),
+            ("person", "p-anna", "p-anna"),
+            ("person", " ann ", "p-ann"),
+            ("person", "ANN@example.com", "p-ann"),
+            ("person", "ann", "p-ann"),
+            ("person", "anna", "p-anna"),
+            ("person", "ban", "p-anna"),
+            ("person", "oann", "p-joanne"),
+            ("person", "%", "p-pct"),
+            ("person", "f_e", "p-pct"),
+            ("organization", "acme.com", "o-acme"),
+            ("organization", "acm", "o-labs"),
+            ("organization", "ig ac", "o-big"),
+            ("project", "apollo", "j-live"),
+            ("project", "two", "j-new"),
+        ] {
+            let shown = show_value(&conn, kind, key).unwrap();
+            assert_eq!(shown["id"], expected, "{kind} {key:?}");
+        }
+        for (kind, key) in [("person", " "), ("organization", "zz"), ("project", "acme")] {
+            let err = show_value(&conn, kind, key).unwrap_err();
+            assert!(
+                matches!(err, CliError::NotFound(_)),
+                "{kind} {key:?}: {err}"
+            );
+        }
+    }
 
     #[test]
     fn show_person_excludes_future_calendar_events_from_last_interaction_at() {

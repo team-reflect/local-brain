@@ -4,9 +4,10 @@ import {
   archiveCompletedCalendarEvents,
   subscribeCalendarChanged,
   type BrainInfo,
-  type DatabaseIdentity,
 } from '@local-brain/core'
-import { queryKeys } from './queries/keys'
+import { isDatabaseIdentityActive } from './database-identity'
+import { createExclusiveRunner } from './exclusive-runner'
+import { invalidateQueryKeys, queryKeys } from './queries/keys'
 
 /** Short settle delay after opening a brain so initial Today rendering stays snappy. */
 export const CALENDAR_ARCHIVE_INITIAL_DELAY_MS = 2_500
@@ -21,9 +22,9 @@ export const CALENDAR_ARCHIVE_INTERVAL_MS = 30 * 60 * 1_000
 const CALENDAR_ARCHIVE_INVALIDATION_KEYS: readonly QueryKey[] = [
   queryKeys.brainHealth(),
   queryKeys.interactions(),
-  ['interaction'],
+  queryKeys.interactionDetails(),
   queryKeys.people(),
-  ['person'],
+  queryKeys.personDetails(),
   queryKeys.personRelationships(),
   queryKeys.personConnections(),
   queryKeys.introPaths(),
@@ -33,43 +34,19 @@ const CALENDAR_ARCHIVE_INVALIDATION_KEYS: readonly QueryKey[] = [
   queryKeys.embeddingsStatus(),
 ]
 
-let archiveQueueTail: Promise<unknown> = Promise.resolve()
-
 /**
  * Serialize calendar archival passes process-wide in the renderer so automatic
  * background archival and manual "Archive now" runs never overlap on the same
  * EventKit window and SQLite writes.
  */
-export function runExclusiveCalendarArchive<T>(fn: () => Promise<T>): Promise<T> {
-  const run = archiveQueueTail.then(fn, fn)
-  archiveQueueTail = run.then(
-    () => undefined,
-    () => undefined,
-  )
-  return run
-}
+export const runExclusiveCalendarArchive = createExclusiveRunner()
 
 /**
  * Invalidate every desktop query affected by newly archived calendar events,
  * including `embeddings-status` so `EmbeddingsSync` indexes the new chunks.
  */
 export async function invalidateCalendarArchiveQueries(queryClient: QueryClient): Promise<void> {
-  await Promise.all(
-    CALENDAR_ARCHIVE_INVALIDATION_KEYS.map((queryKey) =>
-      queryClient.invalidateQueries({ queryKey }),
-    ),
-  )
-}
-
-async function isSameActiveBrainIdentity(expected: DatabaseIdentity): Promise<boolean> {
-  try {
-    const current = await activeDatabaseIdentity()
-    return (
-      current.databasePath === expected.databasePath && current.generation === expected.generation
-    )
-  } catch {
-    return false
-  }
+  await invalidateQueryKeys(queryClient, CALENDAR_ARCHIVE_INVALIDATION_KEYS)
 }
 
 export interface CalendarArchiveSyncControllerOptions {
@@ -185,7 +162,7 @@ export function createCalendarArchiveSyncController(
         if (
           needsRefresh &&
           !disposed &&
-          (await isSameActiveBrainIdentity(identity))
+          (await isDatabaseIdentityActive(identity))
         ) {
           await invalidateCalendarArchiveQueries(queryClient)
         }

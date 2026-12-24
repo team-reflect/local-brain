@@ -1,5 +1,6 @@
 import { relaunch } from '@tauri-apps/plugin-process'
 import { check, type Update } from '@tauri-apps/plugin-updater'
+import { errorMessage } from './utils'
 
 /**
  * The auto-update lifecycle as plain-language phases the UI renders
@@ -40,10 +41,6 @@ export interface UpdateControllerOptions {
 
 /** Six hours - frequent enough to catch releases, quiet enough to be free. */
 const DEFAULT_AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
 
 /**
  * Drives `@tauri-apps/plugin-updater` as a subscribable state machine. The

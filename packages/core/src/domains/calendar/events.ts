@@ -1,5 +1,5 @@
 import { sql } from 'kysely'
-import { db, dbForDatabase } from '../../db/client'
+import { readDatabase } from '../../db/client'
 import type { DatabaseIdentity } from '../../db/identity'
 import { localDateString } from '../../db/time'
 import {
@@ -8,6 +8,7 @@ import {
   type CalendarEvent,
 } from '../../ipc/calendar'
 import { normalizeEmail, trimToNull } from '../../text/normalize'
+import { uniqueNormalizedEmails } from '../../unique-values'
 import {
   addLocalDays,
   resolveCalendarDateRange,
@@ -80,6 +81,11 @@ const DEFAULT_RANGE_LIMIT = 50
 const MAX_RANGE_LIMIT = 200
 const EMAIL_QUERY_BATCH_SIZE = 200
 
+/** Stable key for one occurrence of a (possibly recurring) event; also its durable external id. */
+export function calendarOccurrenceKey(event: Pick<CalendarEvent, 'id' | 'startsAt'>): string {
+  return `${event.id}:${event.startsAt}`
+}
+
 /** True when the current user explicitly declined this event. */
 export function isDeclinedByCurrentUser(event: CalendarEvent): boolean {
   return event.attendees.some(
@@ -142,7 +148,7 @@ export function filterDisplayableCalendarEvents(events: readonly CalendarEvent[]
       continue
     }
 
-    const occurrenceKey = `${event.id}:${event.startsAt}`
+    const occurrenceKey = calendarOccurrenceKey(event)
     const semanticKey = `${event.title.trim().toLowerCase()}|${event.allDay ? '1' : '0'}|${event.startsAt}|${event.endsAt}`
 
     let existingIndex = byOccurrenceKey.get(occurrenceKey)
@@ -190,22 +196,13 @@ export async function resolveCalendarPeopleByEmail(
   emails: readonly string[],
   databaseIdentity?: DatabaseIdentity,
 ): Promise<Map<string, ResolvedCalendarPerson>> {
-  const uniqueEmails: string[] = []
-  const seen = new Set<string>()
-  for (const rawEmail of emails) {
-    const normalized = normalizeEmail(rawEmail)
-    if (normalized && !seen.has(normalized)) {
-      seen.add(normalized)
-      uniqueEmails.push(normalized)
-    }
-  }
-
+  const uniqueEmails = uniqueNormalizedEmails(emails)
   const resolved = new Map<string, ResolvedCalendarPerson>()
   if (uniqueEmails.length === 0) {
     return resolved
   }
 
-  const readDb = databaseIdentity ? dbForDatabase(databaseIdentity) : db
+  const readDb = readDatabase(databaseIdentity)
 
   for (let offset = 0; offset < uniqueEmails.length; offset += EMAIL_QUERY_BATCH_SIZE) {
     const batch = uniqueEmails.slice(offset, offset + EMAIL_QUERY_BATCH_SIZE)
@@ -318,7 +315,7 @@ async function enrichDisplayableCalendarEvents(
     const meetingUrl = extractMeetingUrl(event)
     return {
       ...event,
-      occurrenceKey: `${event.id}:${event.startsAt}`,
+      occurrenceKey: calendarOccurrenceKey(event),
       meetingUrl,
       displayLocation: resolveDisplayLocation(event.location, meetingUrl),
       cleanNotes: cleanCalendarNotes(event.notes),

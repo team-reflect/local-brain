@@ -1,4 +1,4 @@
-import type { ModelMessage } from 'ai'
+import type { ModelMessage, ToolResultPart } from 'ai'
 import { filterMessageParts, type ContentPart } from './token-estimate'
 
 const DISCOVERY_TOOL_NAMES = new Set(['search_records', 'browse_records'])
@@ -18,11 +18,42 @@ export function isElidedToolResult(part: ContentPart): boolean {
   )
 }
 
+/** A tool result whose raw payload is still present. */
+function isLiveToolResult(part: ContentPart): part is ToolResultPart {
+  return part.type === 'tool-result' && !isElidedToolResult(part)
+}
+
+function elidedResult(part: ToolResultPart, marker = ELIDED_CHAT_TOOL_RESULT): ToolResultPart {
+  return { ...part, output: { type: 'text', value: marker } }
+}
+
+/** Elide the result at `partIndex` without widening the `ModelMessage` union. */
+function withElidedResult(message: ModelMessage, partIndex: number): ModelMessage {
+  switch (message.role) {
+    case 'tool':
+      return {
+        ...message,
+        content: message.content.map((part, index) =>
+          index === partIndex && part.type === 'tool-result' ? elidedResult(part) : part,
+        ),
+      }
+    case 'assistant':
+      if (typeof message.content === 'string') return message
+      return {
+        ...message,
+        content: message.content.map((part, index) =>
+          index === partIndex && part.type === 'tool-result' ? elidedResult(part) : part,
+        ),
+      }
+    case 'user':
+    case 'system':
+      return message
+  }
+}
+
 export function hasToolResult(messages: readonly ModelMessage[]): boolean {
   return messages.some(
-    (message) =>
-      message.role === 'tool' &&
-      message.content.some((part) => part.type === 'tool-result' && !isElidedToolResult(part)),
+    (message) => message.role === 'tool' && message.content.some(isLiveToolResult),
   )
 }
 
@@ -31,9 +62,7 @@ export function elideToolResults(message: ModelMessage): ModelMessage {
   return {
     ...message,
     content: message.content.map((part) =>
-      part.type === 'tool-result'
-        ? { ...part, output: { type: 'text' as const, value: ELIDED_CHAT_TOOL_RESULT } }
-        : part,
+      part.type === 'tool-result' ? elidedResult(part) : part,
     ),
   }
 }
@@ -73,7 +102,7 @@ export function elideOldestToolResults(
     if (message?.role !== 'tool') continue
     for (let partIndex = message.content.length - 1; partIndex >= 0 && remaining > 0; partIndex -= 1) {
       const part = message.content[partIndex]
-      if (part?.type === 'tool-result' && !isElidedToolResult(part)) {
+      if (part && isLiveToolResult(part)) {
         kept.add(part)
         remaining -= 1
       }
@@ -85,9 +114,7 @@ export function elideOldestToolResults(
     return {
       ...message,
       content: message.content.map((part) =>
-        part.type === 'tool-result' && !isElidedToolResult(part) && !kept.has(part)
-          ? { ...part, output: { type: 'text' as const, value: ELIDED_CHAT_TOOL_RESULT } }
-          : part,
+        isLiveToolResult(part) && !kept.has(part) ? elidedResult(part) : part,
       ),
     }
   })
@@ -126,17 +153,10 @@ export function elideDiscoveryResultsBeforeRecordDetails(
     }
     let messageChanged = false
     const content = message.content.map((part) => {
-      if (
-        part.type === 'tool-result' &&
-        DISCOVERY_TOOL_NAMES.has(part.toolName) &&
-        !isElidedToolResult(part)
-      ) {
+      if (isLiveToolResult(part) && DISCOVERY_TOOL_NAMES.has(part.toolName)) {
         changed = true
         messageChanged = true
-        return {
-          ...part,
-          output: { type: 'text' as const, value: ELIDED_CHAT_DISCOVERY_RESULT },
-        }
+        return elidedResult(part, ELIDED_CHAT_DISCOVERY_RESULT)
       }
       return part
     })
@@ -152,39 +172,10 @@ export function findNextToolResultElision(
   for (let messageIndex = 0; messageIndex < messages.length; messageIndex += 1) {
     const message = messages[messageIndex]
     if (!message || typeof message.content === 'string') continue
-    if (message.role === 'tool') {
-      const partIndex = message.content.findIndex(
-        (part) => part.type === 'tool-result' && !isElidedToolResult(part),
-      )
-      if (partIndex < 0) continue
-      return {
-        messageIndex,
-        replacement: {
-          ...message,
-          content: message.content.map((part, index) =>
-            index === partIndex && part.type === 'tool-result'
-              ? { ...part, output: { type: 'text' as const, value: ELIDED_CHAT_TOOL_RESULT } }
-              : part,
-          ),
-        },
-      }
-    }
-    if (message.role === 'assistant') {
-      const partIndex = message.content.findIndex(
-        (part) => part.type === 'tool-result' && !isElidedToolResult(part),
-      )
-      if (partIndex < 0) continue
-      return {
-        messageIndex,
-        replacement: {
-          ...message,
-          content: message.content.map((part, index) =>
-            index === partIndex && part.type === 'tool-result'
-              ? { ...part, output: { type: 'text' as const, value: ELIDED_CHAT_TOOL_RESULT } }
-              : part,
-          ),
-        },
-      }
+    const content: readonly ContentPart[] = message.content
+    const partIndex = content.findIndex(isLiveToolResult)
+    if (partIndex >= 0) {
+      return { messageIndex, replacement: withElidedResult(message, partIndex) }
     }
   }
   return null

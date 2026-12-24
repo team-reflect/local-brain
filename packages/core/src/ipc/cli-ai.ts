@@ -3,6 +3,7 @@ import { aiProviderIdSchema, type AiProviderId } from '../ai/provider-catalog'
 import { type AppError, toAppError } from '../errors'
 import { getBridge } from './bridge'
 import { call } from './invoke'
+import { voidSchema } from './schemas'
 
 /**
  * Typed IPC bindings for the native Claude/Codex CLI runner.
@@ -68,9 +69,6 @@ export interface CliAiStartRequest {
   prompt: string
   jsonSchema?: string | null
 }
-
-// Tauri commands that return `()` serialize as JSON `null`; accept and discard it.
-const voidSchema = z.unknown()
 
 /** Detect installed and signed-in Claude and Codex CLIs on the host machine. */
 export function cliAiDetect(options?: CliAiDetectOptions): Promise<CliAiDetection> {

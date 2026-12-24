@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { InspectorSheetProvider } from '../components/inspector-sheet'
 import { ProjectsSurface } from './projects'
+import { rawProjectRow } from '../test/fixtures'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
 
 const NOW = new Date()
@@ -15,34 +16,24 @@ function installProjectsSummaryBridge(): void {
     query: (sql) => {
       if (sql.includes('from "projects"')) {
         return [
-          {
+          rawProjectRow({
             id: 'pr-house',
             name: 'House',
             summary: 'Renovation, utilities, and property upkeep.',
-            status: 'active',
             kind: 'life-area',
-            started_on: null,
-            target_date: null,
-            completed_on: null,
-            notes: null,
-            archived_at: null,
             created_at: THREE_DAYS_AGO,
             updated_at: TWO_HOURS_AGO,
-          },
-          {
+          }),
+          rawProjectRow({
             id: 'pr-old',
             name: 'Legacy Migration',
             summary: 'Completed one-off migration.',
             status: 'archived',
-            kind: null,
-            started_on: null,
-            target_date: null,
             completed_on: '2026-01-10',
-            notes: null,
             archived_at: '2026-01-11T00:00:00.000Z',
             created_at: '2025-11-01T00:00:00.000Z',
             updated_at: '2026-01-11T00:00:00.000Z',
-          },
+          }),
         ]
       }
       if (sql.includes('from "tasks"')) {

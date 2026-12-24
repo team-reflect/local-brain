@@ -33,17 +33,19 @@ main.tsx → App.tsx
 
 ## Data: the bridge → queries → surfaces pipeline
 
-1. **Bridge (`lib/ipc/tauri-bridge.ts`).** All native IPC goes through
-   Tauri's `invoke`. snake_case from SQLite/Rust is normalized to camelCase here so
-   the rest of the app speaks one casing. Zod validates at this boundary.
+1. **Bridge (`lib/ipc/tauri-bridge.ts`).** Wires Tauri's `invoke` and `listen`
+   into core's IPC boundary and passes calls through unchanged. Core's `call()`
+   validates responses with Zod, and Kysely's `CamelCasePlugin` maps snake_case
+   database columns to camelCase.
 2. **Domain logic (`@local-brain/core`).** Surfaces call core
-   functions (`listTasks`, `searchRecords`, `getModelStatus`, …) rather than issuing
+   functions (`listTasks`, `paletteSearch`, `getModelStatus`, …) rather than issuing
    raw SQL. The Rust CLI implements its own typed operations over the shared
    schema; it does not call the TypeScript package.
 3. **Query hooks (`lib/queries/*`).** TanStack Query wrappers — one module per
-   concern (`brains`, `chat`, `corrections`, `daily-brief`, `embeddings`,
-   `health`, `keys`, `model`, `optimistic-tasks`, `records`, `search`,
-   `settings`, `suggestions`, `task-triage`). Surfaces consume hooks (`useActiveBrain`,
+   concern (`brains`, `calendar`, `chat`, `corrections`, `daily-brief`,
+   `embeddings`, `health`, `keys`, `model`, `onboarding`, `optimistic-tasks`,
+   `records`, `relationships`, `search`, `settings`, `suggestions`,
+   `task-triage`). Surfaces consume hooks (`useActiveBrain`,
    `useEmbeddingsStatus`, …); mutations invalidate the query keys they affect.
    Re-exported through `lib/queries/index.ts`.
 4. **Surfaces (`surfaces/*`)** and **components (`components/*`)** render. Surfaces
@@ -78,7 +80,7 @@ shadcn/ui-style wrappers over `radix-ui` live in `components/ui/`:
 hand-rolling overlays.** Radix gives focus trap, focus restore, scroll lock, and
 Escape / outside-click dismissal for free — a hand-rolled scrim does not.
 
-- **Modal forms / command menus** → `Dialog` (`add-ai-provider-dialog`,
+- **Modal forms / command menus** → `Dialog` (`task-create-dialog`,
   `brain-dialog`, `command-palette`). Controlled via `open` + `onOpenChange`; map
   `onOpenChange(false)` to your `onClose`. Provide a `DialogTitle` (wrap in
   `VisuallyHidden` if it should not show) so the dialog has an accessible name.

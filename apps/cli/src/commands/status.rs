@@ -9,15 +9,10 @@ use crate::output::{diag, print_json};
 
 /// `brain path` — print the resolved database path (or JSON storage paths).
 pub fn path(storage: &StoragePaths, json: bool) -> Result<(), CliError> {
-    let db_path = &storage.database_path;
     if json {
-        print_json(&json!({
-            "brainRoot": storage.root_path.as_ref().map(|path| path.display().to_string()),
-            "dbPath": db_path.display().to_string(),
-            "assetsPath": storage.assets_path.as_ref().map(|path| path.display().to_string()),
-        }))
+        print_json(&storage.to_json())
     } else {
-        println!("{}", db_path.display());
+        println!("{}", storage.database_path.display());
         Ok(())
     }
 }
@@ -29,13 +24,10 @@ pub fn status(storage: &StoragePaths, json: bool) -> Result<(), CliError> {
     let conn = db::open(db_path)?;
     let version = db::schema_version(&conn)?;
     if json {
-        print_json(&json!({
-            "brainRoot": storage.root_path.as_ref().map(|path| path.display().to_string()),
-            "dbPath": db_path.display().to_string(),
-            "assetsPath": storage.assets_path.as_ref().map(|path| path.display().to_string()),
-            "exists": exists,
-            "schemaVersion": version,
-        }))
+        let mut value = storage.to_json();
+        value["exists"] = json!(exists);
+        value["schemaVersion"] = json!(version);
+        print_json(&value)
     } else {
         diag(&format!("database: {}", db_path.display()));
         println!("ok schema v{version}");
@@ -52,15 +44,12 @@ pub fn doctor(storage: &StoragePaths, json: bool) -> Result<(), CliError> {
         Err(_) => (-1, false),
     };
     if json {
-        print_json(&json!({
-            "brainRoot": storage.root_path.as_ref().map(|path| path.display().to_string()),
-            "dbPath": db_path.display().to_string(),
-            "assetsPath": storage.assets_path.as_ref().map(|path| path.display().to_string()),
-            "dbExists": exists,
-            "dbOk": ok,
-            "schemaVersion": schema_version,
-            "expectedSchemaVersion": brain_schema::LATEST_SCHEMA_VERSION,
-        }))
+        let mut value = storage.to_json();
+        value["dbExists"] = json!(exists);
+        value["dbOk"] = json!(ok);
+        value["schemaVersion"] = json!(schema_version);
+        value["expectedSchemaVersion"] = json!(brain_schema::LATEST_SCHEMA_VERSION);
+        print_json(&value)
     } else {
         diag(&format!(
             "database: {} ({})",

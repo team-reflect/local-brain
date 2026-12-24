@@ -35,13 +35,11 @@ export {
   validateNewPersonRelationship,
   validatePersonRelationshipPatch,
   type CanonicalRelationshipKind,
-  type DirectedRelationshipKind,
   type RelationshipDirection,
   type RelationshipRole,
   type NewPersonRelationship,
   type ValidatedPersonRelationship,
   type PersonRelationshipPatch,
-  type ValidatedPersonRelationshipPatch,
 } from './validators'
 export {
   getPersonRelationship,

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { ModelSettings } from '../domains/settings/model'
 import type { CliAgentStatus, CliAiDetection } from '../ipc/cli-ai'
+import { trimToNull } from '../text/normalize'
 
 /** Supported local CLI AI providers. */
 export const aiProviderIdSchema = z.enum(['claude', 'codex'])
@@ -81,12 +82,6 @@ export type ResolvedCliProvider =
       reason: string
     }
 
-function normalizeOptional(value: string | null | undefined): string | null {
-  if (typeof value !== 'string') return null
-  const trimmed = value.trim()
-  return trimmed.length > 0 ? trimmed : null
-}
-
 function formatCliProviderLabel(provider: AiProviderId, model: string | null): string {
   return model ? `${provider}/${model}` : `${provider}/default`
 }
@@ -98,6 +93,22 @@ function fallbackUnavailableReason(status: CliAgentStatus, info: AiProviderInfo)
   return `${info.label} is not available. Install \`${info.command}\` and run \`${info.loginCommand}\`.`
 }
 
+function resolvedCliProvider(
+  provider: AiProviderId,
+  rawModel: string | null | undefined,
+  status: CliAgentStatus,
+  settings: ModelSettings,
+): ResolvedCliProvider {
+  const model = trimToNull(rawModel)
+  return {
+    ok: true,
+    provider,
+    model,
+    binaryPath: trimToNull(status.binaryPath) ?? trimToNull(settings.binaryPaths[provider]),
+    label: formatCliProviderLabel(provider, model),
+  }
+}
+
 /** Look up static metadata for a supported CLI AI provider. */
 export function aiProvider(id: AiProviderId): AiProviderInfo {
   const provider = AI_PROVIDERS.find((candidate) => candidate.id === id)
@@ -107,7 +118,7 @@ export function aiProvider(id: AiProviderId): AiProviderInfo {
 
 /** Human-friendly label for a provider model id, or `'CLI default'` when unset. */
 export function aiModelLabel(provider: AiProviderId, modelId?: string | null): string {
-  const normalized = normalizeOptional(modelId)
+  const normalized = trimToNull(modelId)
   if (!normalized) return 'CLI default'
   return aiProvider(provider).models.find((model) => model.id === normalized)?.label ?? normalized
 }
@@ -115,7 +126,7 @@ export function aiModelLabel(provider: AiProviderId, modelId?: string | null): s
 /** Context window used for token budgeting (`defaultContextWindow` when unset). */
 export function modelContextWindow(provider: AiProviderId, modelId?: string | null): number {
   const info = aiProvider(provider)
-  const normalized = normalizeOptional(modelId)
+  const normalized = trimToNull(modelId)
   if (!normalized) return info.defaultContextWindow
   return info.models.find((model) => model.id === normalized)?.contextWindow ?? DEFAULT_CONTEXT_WINDOW
 }
@@ -135,21 +146,13 @@ export function resolveActiveCliProvider(
     if (!status.available) {
       return {
         ok: false,
-        reason: normalizeOptional(status.detail) ?? fallbackUnavailableReason(status, info),
+        reason: trimToNull(status.detail) ?? fallbackUnavailableReason(status, info),
       }
     }
-    const rawModel =
+    // An explicit `null` forces the CLI default, so only `undefined` reads settings.
+    const model =
       override.model === undefined ? settings.models[override.provider] : override.model
-    const model = normalizeOptional(rawModel)
-    const binaryPath =
-      normalizeOptional(status.binaryPath) ?? normalizeOptional(settings.binaryPaths[override.provider])
-    return {
-      ok: true,
-      provider: override.provider,
-      model,
-      binaryPath,
-      label: formatCliProviderLabel(override.provider, model),
-    }
+    return resolvedCliProvider(override.provider, model, status, settings)
   }
 
   const priorityOrder: readonly AiProviderId[] =
@@ -158,16 +161,7 @@ export function resolveActiveCliProvider(
   for (const id of priorityOrder) {
     const status = detection[id]
     if (!status.available) continue
-    const model = normalizeOptional(settings.models[id])
-    const binaryPath =
-      normalizeOptional(status.binaryPath) ?? normalizeOptional(settings.binaryPaths[id])
-    return {
-      ok: true,
-      provider: id,
-      model,
-      binaryPath,
-      label: formatCliProviderLabel(id, model),
-    }
+    return resolvedCliProvider(id, settings.models[id], status, settings)
   }
 
   const installedUnauthed = priorityOrder.filter(

@@ -43,15 +43,8 @@ interface DeletePlan {
   extractedFactIds: string[]
 }
 
+/** Add record ids to a type's target set; returns only the ids that were new. */
 function addTargets(
-  targets: Map<string, Set<string>>,
-  recordType: string,
-  recordIds: readonly string[],
-): void {
-  addNewTargets(targets, recordType, recordIds)
-}
-
-function addNewTargets(
   targets: Map<string, Set<string>>,
   recordType: string,
   recordIds: readonly string[],
@@ -144,12 +137,12 @@ async function buildDeletePlan(
     )
     const nextTargets = new Map<string, Set<string>>()
     for (const row of subjectRows) {
-      const newNoteIds = addNewTargets(
+      const newNoteIds = addTargets(
         allTargets,
         'ai_note',
         row.notes.map((note) => note.id),
       )
-      const newFactIds = addNewTargets(
+      const newFactIds = addTargets(
         allTargets,
         'extracted_fact',
         row.facts.map((fact) => fact.id),

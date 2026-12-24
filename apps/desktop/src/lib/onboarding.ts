@@ -1,4 +1,5 @@
 import type { BrainHealthSource, CliAiDetection, OnboardingAgentTarget } from '@local-brain/core'
+import { readLocal, writeLocal } from './local-storage'
 
 export type OnboardingStep = 1 | 2 | 3 | 4
 
@@ -147,12 +148,7 @@ export function computeOnboardingReadiness(
 /** Read whether the Today setup strip has been dismissed for `brainRoot`. */
 export function readSetupStripDismissed(brainRoot: string | null | undefined): boolean {
   const key = setupStripKey(brainRoot)
-  if (!key) return false
-  try {
-    return globalThis.localStorage?.getItem(key) === 'true'
-  } catch {
-    return false
-  }
+  return key !== null && readLocal(key) === 'true'
 }
 
 /** Persist or clear Today setup strip dismissal for `brainRoot`. */
@@ -161,16 +157,7 @@ export function writeSetupStripDismissed(
   dismissed: boolean,
 ): void {
   const key = setupStripKey(brainRoot)
-  if (!key) return
-  try {
-    if (dismissed) {
-      globalThis.localStorage?.setItem(key, 'true')
-    } else {
-      globalThis.localStorage?.removeItem(key)
-    }
-  } catch {
-    // Best effort: ignore locked-down storage environments.
-  }
+  if (key) writeLocal(key, dismissed ? 'true' : null)
 }
 
 /** Choose the best default agent tab from local CLI AI detection. */

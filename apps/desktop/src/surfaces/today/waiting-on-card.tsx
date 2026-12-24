@@ -3,6 +3,7 @@ import { ArrowRight, Clock } from 'lucide-react'
 import type { Task, TaskAssignee } from '@local-brain/core'
 import { TaskDate, TaskProjectLabel } from '../../components/tasks'
 import { formatRelativeTimestamp } from '../../lib/date-format'
+import { taskProjectName } from '../../lib/project-names'
 import { TaskAssigneeAvatar } from './task-assignee-avatar'
 
 export interface WaitingOnCardProps {
@@ -13,10 +14,6 @@ export interface WaitingOnCardProps {
   projectNames: ReadonlyMap<string, string>
   onOpenTask: (id: string) => void
   onViewAll: () => void
-}
-
-function resolveProjectName(task: Task, projectNames: ReadonlyMap<string, string>): string | null {
-  return task.projectName ?? (task.projectId ? (projectNames.get(task.projectId) ?? null) : null)
 }
 
 /** Waiting/blocked tasks card on the Today right-hand action rail. */
@@ -50,7 +47,7 @@ export function WaitingOnCard(props: WaitingOnCardProps): ReactNode {
       ) : (
         <ul className="flex flex-col divide-y divide-border/75">
           {props.tasks.map((task) => {
-            const projectName = resolveProjectName(task, props.projectNames)
+            const projectName = taskProjectName(task, props.projectNames)
             const people = props.assigneesByTask.get(task.id)
             return (
               <li key={task.id}>

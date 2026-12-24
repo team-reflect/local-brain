@@ -1,10 +1,12 @@
 use rusqlite::Connection;
 
-use super::profile::{ensure_external_identities_mergeable, move_person_relationships};
+use super::super::contacts::EMAIL;
+use super::profile::ensure_external_identities_mergeable;
 use super::relations::{
     apply_contact_decisions, classify_contact_moves, contact_stats, move_relation, ContactAction,
-    EMAIL_CHANNEL, EVIDENCE_REFS, PARTICIPANTS,
+    EVIDENCE_REFS, PARTICIPANTS,
 };
+use super::relationships::move_person_relationships;
 
 #[test]
 fn dry_run_preflight_detects_external_identity_owner_conflict() {
@@ -177,20 +179,20 @@ fn contact_merge_skips_handles_owned_by_a_third_active_person() {
     )
     .unwrap();
 
-    let decisions = classify_contact_moves(&conn, &EMAIL_CHANNEL, "source", "target").unwrap();
+    let decisions = classify_contact_moves(&conn, &EMAIL, "source", "target").unwrap();
     assert_eq!(decisions.len(), 1);
     assert!(
         matches!(decisions[0].action, ContactAction::Skip(ref owner) if owner == "third"),
         "handle owned by a third active person should be skipped"
     );
 
-    let (stats, warnings) = contact_stats(&decisions, EMAIL_CHANNEL.noun);
+    let (stats, warnings) = contact_stats(&decisions, EMAIL.noun);
     assert_eq!((stats.moved, stats.merged), (0, 0));
     assert_eq!(warnings.len(), 1);
     assert!(warnings[0].contains("shared@example.com"));
     assert!(warnings[0].contains("third"));
 
-    apply_contact_decisions(&conn, &EMAIL_CHANNEL, "target", &decisions).unwrap();
+    apply_contact_decisions(&conn, &EMAIL, "target", &decisions).unwrap();
     let owner: String = conn
         .query_row(
             "SELECT person_id FROM person_emails
@@ -272,4 +274,43 @@ fn person_relationships_merge_drops_self_loops_recanonicalizes_and_dedupes() {
         )
         .unwrap();
     assert_eq!((dir_from.as_str(), dir_to.as_str()), ("p-z", "p-m"));
+}
+
+#[test]
+fn merge_appends_different_notes_and_leaves_equal_or_blank_ones_alone() {
+    for (source, target, expected) in [
+        (
+            Some(" Likes tea "),
+            Some(" Met in Austin "),
+            Some("Met in Austin\n\nMerged from src:\nLikes tea"),
+        ),
+        (Some(" Same "), Some("Same"), Some("Same")),
+        (Some("  "), Some(" Kept "), Some(" Kept ")),
+        (Some(" Likes tea "), Some(" "), Some("Likes tea")),
+        (None, None, None),
+    ] {
+        let mut conn = brain_schema::open_in_memory().unwrap();
+        conn.execute(
+            "INSERT INTO people (id, full_name, notes) VALUES ('src', 'A', ?1), ('dst', 'B', ?2)",
+            [source, target],
+        )
+        .unwrap();
+        crate::commands::add::merge_person(
+            &mut conn,
+            true,
+            crate::commands::add::MergePersonArgs {
+                from_person_id: "src",
+                to_person_id: "dst",
+                dry_run: false,
+                reason: None,
+            },
+        )
+        .unwrap();
+        let notes: Option<String> = conn
+            .query_row("SELECT notes FROM people WHERE id = 'dst'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(notes.as_deref(), expected, "{source:?} into {target:?}");
+    }
 }

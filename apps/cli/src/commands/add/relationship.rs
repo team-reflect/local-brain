@@ -1,15 +1,15 @@
 //! `brain add relationship` and MCP `brain_add_relationship`: upsert an explicit
 //! durable person-to-person relationship in `person_relationships`.
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
 
 use super::identity::source_id;
+use super::links::resolve_evidence_chunk_id;
+use super::person::require_self_person_id;
 use super::text::normalize_optional;
 use crate::commands::record_ref::parse_record_ref;
-use crate::commands::{
-    escape_like_chars, parse_evidence_ref, to_like_pattern_lower, EvidenceLocator,
-};
+use crate::commands::{escape_like_chars, parse_evidence_ref};
 use crate::error::CliError;
 use crate::id::new_id;
 use crate::output::print_json;
@@ -136,6 +136,25 @@ fn normalize_direction(raw: Option<&str>, kind: &str) -> Result<&'static str, Cl
     }
 }
 
+/// The id of the only `(id, name)` match, `None` when there is none, or an error
+/// listing the candidates when `raw` is ambiguous.
+fn unambiguous_match(
+    raw: &str,
+    mut matches: Vec<(String, String)>,
+) -> Result<Option<String>, CliError> {
+    if matches.len() > 1 {
+        let choices = matches
+            .iter()
+            .map(|(id, name)| format!("{name} ({id})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(CliError::Runtime(format!(
+            "ambiguous person reference '{raw}' matched multiple people: {choices}; specify by person:<id> or email"
+        )));
+    }
+    Ok(matches.pop().map(|(id, _)| id))
+}
+
 /// Resolve an active (non-archived) person by `"self"`, `person:<id>`, exact ID,
 /// email (primary or `person_emails`), or name/prefix/substring.
 pub(crate) fn resolve_active_person_id(conn: &Connection, raw: &str) -> Result<String, CliError> {
@@ -154,16 +173,7 @@ pub(crate) fn resolve_active_person_id(conn: &Connection, raw: &str) -> Result<S
         )));
     }
     if !explicit_prefix && key.eq_ignore_ascii_case("self") {
-        return conn
-            .query_row(
-                "SELECT id FROM people WHERE is_self = 1 AND archived_at IS NULL LIMIT 1",
-                [],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
-            .ok_or_else(|| {
-                CliError::NotFound("self person not found (run `brain self set ...`)".into())
-            });
+        return require_self_person_id(conn);
     }
     if let Some(id) = conn
         .query_row(
@@ -203,77 +213,27 @@ pub(crate) fn resolve_active_person_id(conn: &Connection, raw: &str) -> Result<S
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    if exact_matches.len() == 1 {
-        return Ok(exact_matches[0].0.clone());
+    if let Some(id) = unambiguous_match(raw, exact_matches)? {
+        return Ok(id);
     }
-    if exact_matches.len() > 1 {
-        let choices = exact_matches
-            .iter()
-            .map(|(id, name)| format!("{name} ({id})"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(CliError::Runtime(format!(
-            "ambiguous person reference '{raw}' matched multiple people: {choices}; specify by person:<id> or email"
-        )));
-    }
-    // Check prefix and substring matches across active people, rejecting
-    // ambiguity before falling back to single-row lookup.
+    // Then a name prefix, then a substring, rejecting ambiguity at each step.
+    let mut like_stmt = conn.prepare(
+        "SELECT id, full_name
+         FROM people
+         WHERE archived_at IS NULL
+           AND (lower(full_name) LIKE ?1 ESCAPE '\\'
+                OR lower(COALESCE(preferred_name, '')) LIKE ?1 ESCAPE '\\')
+         ORDER BY full_name ASC, id ASC
+         LIMIT 5",
+    )?;
     let escaped = escape_like_chars(&lower);
-    let prefix_pat = format!("{escaped}%");
-    let mut prefix_stmt = conn.prepare(
-        "SELECT id, full_name
-         FROM people
-         WHERE archived_at IS NULL
-           AND (lower(full_name) LIKE ?1 ESCAPE '\\'
-                OR lower(COALESCE(preferred_name, '')) LIKE ?1 ESCAPE '\\')
-         ORDER BY full_name ASC, id ASC
-         LIMIT 5",
-    )?;
-    let prefix_matches: Vec<(String, String)> = prefix_stmt
-        .query_map(params![&prefix_pat], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    if prefix_matches.len() == 1 {
-        return Ok(prefix_matches[0].0.clone());
-    }
-    if prefix_matches.len() > 1 {
-        let choices = prefix_matches
-            .iter()
-            .map(|(id, name)| format!("{name} ({id})"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(CliError::Runtime(format!(
-            "ambiguous person reference '{raw}' matched multiple people: {choices}; specify by person:<id> or email"
-        )));
-    }
-    let contains_pat = format!("%{escaped}%");
-    let mut contains_stmt = conn.prepare(
-        "SELECT id, full_name
-         FROM people
-         WHERE archived_at IS NULL
-           AND (lower(full_name) LIKE ?1 ESCAPE '\\'
-                OR lower(COALESCE(preferred_name, '')) LIKE ?1 ESCAPE '\\')
-         ORDER BY full_name ASC, id ASC
-         LIMIT 5",
-    )?;
-    let contains_matches: Vec<(String, String)> = contains_stmt
-        .query_map(params![&contains_pat], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    if contains_matches.len() == 1 {
-        return Ok(contains_matches[0].0.clone());
-    }
-    if contains_matches.len() > 1 {
-        let choices = contains_matches
-            .iter()
-            .map(|(id, name)| format!("{name} ({id})"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(CliError::Runtime(format!(
-            "ambiguous person reference '{raw}' matched multiple people: {choices}; specify by person:<id> or email"
-        )));
+    for pattern in [format!("{escaped}%"), format!("%{escaped}%")] {
+        let matches: Vec<(String, String)> = like_stmt
+            .query_map(params![pattern], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        if let Some(id) = unambiguous_match(raw, matches)? {
+            return Ok(id);
+        }
     }
     Err(CliError::NotFound(format!("person '{raw}' not found")))
 }
@@ -316,46 +276,7 @@ fn resolve_evidence_ref_id(
         .optional()?
         .ok_or_else(|| CliError::NotFound(format!("chunk '{cid}' not found")))?
     } else if raw.contains('#') || raw.contains('~') {
-        let parsed = parse_evidence_ref(&raw)?;
-        match &parsed.locator {
-            EvidenceLocator::Chunk(chunk_index) => conn
-                .query_row(
-                    "SELECT id FROM content_chunks
-                     WHERE record_type = ?1 AND record_id = ?2 AND chunk_index = ?3
-                     LIMIT 1",
-                    params![parsed.record_type, parsed.id, chunk_index],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()?
-                .ok_or_else(|| {
-                    CliError::Runtime(format!(
-                        "could not find evidence chunk {}:{}#{chunk_index}",
-                        parsed.record_type, parsed.id
-                    ))
-                })?,
-            EvidenceLocator::Quote(quote) => {
-                let chunk = match to_like_pattern_lower(quote) {
-                    Some(pattern) => conn
-                        .query_row(
-                            "SELECT id FROM content_chunks
-                             WHERE record_type = ?1 AND record_id = ?2
-                               AND lower(text) LIKE ?3 ESCAPE '\\'
-                             ORDER BY chunk_index ASC
-                             LIMIT 1",
-                            params![parsed.record_type, parsed.id, pattern],
-                            |row| row.get::<_, String>(0),
-                        )
-                        .optional()?,
-                    None => None,
-                };
-                chunk.ok_or_else(|| {
-                    CliError::Runtime(format!(
-                        "could not find a {}:{} chunk containing quote {quote:?}",
-                        parsed.record_type, parsed.id
-                    ))
-                })?
-            }
-        }
+        resolve_evidence_chunk_id(conn, &parse_evidence_ref(&raw)?)?
     } else if raw.contains(':') {
         let (record_type, record_id) = parse_record_ref(&raw, "evidence")?;
         conn.query_row(
@@ -417,6 +338,56 @@ pub struct AddRelationshipArgs<'a> {
     pub evidence: Option<&'a str>,
 }
 
+/// One stored `person_relationships` row.
+pub(super) struct PersonRelationshipRow {
+    pub(super) id: String,
+    pub(super) from_person_id: String,
+    pub(super) to_person_id: String,
+    pub(super) kind: String,
+    pub(super) direction: String,
+    pub(super) strength: Option<i64>,
+    pub(super) confidence: Option<f64>,
+    pub(super) started_on: Option<String>,
+    pub(super) ended_on: Option<String>,
+    pub(super) notes: Option<String>,
+    pub(super) evidence_ref_id: Option<String>,
+    pub(super) source_id: Option<String>,
+}
+
+impl PersonRelationshipRow {
+    /// The select list [`from_row`](Self::from_row) expects.
+    pub(super) const COLUMNS: &'static str =
+        "id, from_person_id, to_person_id, kind, direction, strength, confidence,
+         started_on, ended_on, notes, evidence_ref_id, source_id";
+
+    pub(super) fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            from_person_id: row.get(1)?,
+            to_person_id: row.get(2)?,
+            kind: row.get(3)?,
+            direction: row.get(4)?,
+            strength: row.get(5)?,
+            confidence: row.get(6)?,
+            started_on: row.get(7)?,
+            ended_on: row.get(8)?,
+            notes: row.get(9)?,
+            evidence_ref_id: row.get(10)?,
+            source_id: row.get(11)?,
+        })
+    }
+}
+
+/// The stored endpoint order: undirected pairs keep the smaller id first so each
+/// pair has one canonical row; directed pairs keep their direction.
+pub(super) fn canonical_endpoints(from: String, to: String, direction: &str) -> (String, String) {
+    if direction == "undirected" && from > to {
+        (to, from)
+    } else {
+        (from, to)
+    }
+}
+
 /// Upsert an explicit person-to-person relationship and return the saved record
 /// as camelCase JSON. Shared by `brain add relationship` and MCP
 /// `brain_add_relationship`.
@@ -469,53 +440,20 @@ pub fn add_relationship_value(
     }
 
     let (mut from_person_id, mut to_person_id) =
-        if direction == "undirected" && resolved_from > resolved_to {
-            (resolved_to.clone(), resolved_from.clone())
-        } else {
-            (resolved_from.clone(), resolved_to.clone())
-        };
+        canonical_endpoints(resolved_from.clone(), resolved_to.clone(), direction);
 
     let resolved_source_id = source_id(&tx, args.source_slug)?;
 
-    struct ExistingRelationshipRow {
-        id: String,
-        from_person_id: String,
-        to_person_id: String,
-        direction: String,
-        strength: Option<i64>,
-        confidence: Option<f64>,
-        started_on: Option<String>,
-        ended_on: Option<String>,
-        notes: Option<String>,
-        evidence_ref_id: Option<String>,
-        source_id: Option<String>,
-    }
-
-    let map_existing = |row: &rusqlite::Row<'_>| -> rusqlite::Result<ExistingRelationshipRow> {
-        Ok(ExistingRelationshipRow {
-            id: row.get(0)?,
-            from_person_id: row.get(1)?,
-            to_person_id: row.get(2)?,
-            direction: row.get(3)?,
-            strength: row.get(4)?,
-            confidence: row.get(5)?,
-            started_on: row.get(6)?,
-            ended_on: row.get(7)?,
-            notes: row.get(8)?,
-            evidence_ref_id: row.get(9)?,
-            source_id: row.get(10)?,
-        })
-    };
-
-    let existing: Option<ExistingRelationshipRow> = tx
+    let columns = PersonRelationshipRow::COLUMNS;
+    let existing: Option<PersonRelationshipRow> = tx
         .query_row(
-            "SELECT id, from_person_id, to_person_id, direction, strength, confidence,
-                    started_on, ended_on, notes, evidence_ref_id, source_id
-             FROM person_relationships
-             WHERE from_person_id = ?1 AND to_person_id = ?2 AND kind = ?3
-             LIMIT 1",
+            &format!(
+                "SELECT {columns} FROM person_relationships
+                 WHERE from_person_id = ?1 AND to_person_id = ?2 AND kind = ?3
+                 LIMIT 1"
+            ),
             params![&from_person_id, &to_person_id, &kind],
-            map_existing,
+            PersonRelationshipRow::from_row,
         )
         .optional()?;
 
@@ -527,40 +465,34 @@ pub fn add_relationship_value(
         Some(row) => Some(row),
         None if direction == "undirected" => tx
             .query_row(
-                "SELECT id, from_person_id, to_person_id, direction, strength, confidence,
-                        started_on, ended_on, notes, evidence_ref_id, source_id
-                 FROM person_relationships
-                 WHERE from_person_id = ?1
-                   AND to_person_id = ?2
-                   AND kind = ?3
-                   AND direction = 'undirected'
-                 LIMIT 1",
+                &format!(
+                    "SELECT {columns} FROM person_relationships
+                     WHERE from_person_id = ?1
+                       AND to_person_id = ?2
+                       AND kind = ?3
+                       AND direction = 'undirected'
+                     LIMIT 1"
+                ),
                 params![&to_person_id, &from_person_id, &kind],
-                map_existing,
+                PersonRelationshipRow::from_row,
             )
             .optional()?,
-        None if !explicit_direction => {
-            let (canon_from, canon_to) = if resolved_from <= resolved_to {
-                (&resolved_from, &resolved_to)
-            } else {
-                (&resolved_to, &resolved_from)
-            };
-            tx.query_row(
-                "SELECT id, from_person_id, to_person_id, direction, strength, confidence,
-                        started_on, ended_on, notes, evidence_ref_id, source_id
-                 FROM person_relationships
-                 WHERE kind = ?3
-                   AND direction = 'undirected'
-                   AND (
-                     (from_person_id = ?1 AND to_person_id = ?2)
-                     OR (from_person_id = ?2 AND to_person_id = ?1)
-                   )
-                 LIMIT 1",
-                params![canon_from, canon_to, &kind],
-                map_existing,
+        None if !explicit_direction => tx
+            .query_row(
+                &format!(
+                    "SELECT {columns} FROM person_relationships
+                     WHERE kind = ?3
+                       AND direction = 'undirected'
+                       AND (
+                         (from_person_id = ?1 AND to_person_id = ?2)
+                         OR (from_person_id = ?2 AND to_person_id = ?1)
+                       )
+                     LIMIT 1"
+                ),
+                params![&resolved_from, &resolved_to, &kind],
+                PersonRelationshipRow::from_row,
             )
-            .optional()?
-        }
+            .optional()?,
         None => None,
     };
 
@@ -572,13 +504,8 @@ pub fn add_relationship_value(
                 prev.direction.as_str()
             };
             if effective_direction == "undirected" {
-                if resolved_from <= resolved_to {
-                    from_person_id = resolved_from;
-                    to_person_id = resolved_to;
-                } else {
-                    from_person_id = resolved_to;
-                    to_person_id = resolved_from;
-                }
+                (from_person_id, to_person_id) =
+                    canonical_endpoints(resolved_from, resolved_to, effective_direction);
             } else if !explicit_direction {
                 from_person_id = prev.from_person_id.clone();
                 to_person_id = prev.to_person_id.clone();
@@ -1178,5 +1105,140 @@ mod tests {
             .unwrap();
         assert_eq!(remaining_rels, 1);
         assert_eq!(remaining_evs, 1);
+    }
+
+    fn relate<'a>(
+        from: &'a str,
+        to: &'a str,
+        kind: &'a str,
+        direction: Option<&'a str>,
+        strength: Option<i64>,
+    ) -> AddRelationshipArgs<'a> {
+        AddRelationshipArgs {
+            from,
+            to,
+            kind,
+            direction,
+            strength,
+            confidence: None,
+            started_on: None,
+            ended_on: None,
+            notes: None,
+            source_slug: None,
+            evidence: None,
+        }
+    }
+
+    #[test]
+    fn omitted_direction_reuses_an_undirected_override_but_explicit_does_not() {
+        let mut conn = brain_schema::open_in_memory().unwrap();
+        let (_, alice, bob) = seed_people(&conn);
+        let stored = add_relationship_value(
+            &mut conn,
+            relate(&bob, &alice, "mentor", Some("undirected"), None),
+        )
+        .unwrap();
+        assert_eq!(stored["fromPersonId"], alice);
+
+        let again =
+            add_relationship_value(&mut conn, relate(&bob, &alice, "mentor", None, Some(4)))
+                .unwrap();
+        assert_eq!(again["id"], stored["id"]);
+        assert_eq!(again["updated"], true);
+        assert_eq!(again["direction"], "undirected");
+        assert_eq!(again["fromPersonId"], alice);
+        assert_eq!(again["toPersonId"], bob);
+
+        let directed = add_relationship_value(
+            &mut conn,
+            relate(&bob, &alice, "mentor", Some("directed"), None),
+        )
+        .unwrap();
+        assert_eq!(directed["created"], true);
+        assert_eq!(directed["fromPersonId"], bob);
+    }
+
+    #[test]
+    fn upsert_canonicalizes_a_legacy_reverse_ordered_undirected_row() {
+        let mut conn = brain_schema::open_in_memory().unwrap();
+        let (_, alice, bob) = seed_people(&conn);
+        conn.execute(
+            "INSERT INTO person_relationships (id, from_person_id, to_person_id, kind, direction)
+             VALUES ('legacy', ?1, ?2, 'friend', 'undirected')",
+            params![&bob, &alice],
+        )
+        .unwrap();
+        let updated =
+            add_relationship_value(&mut conn, relate(&alice, &bob, "friend", None, None)).unwrap();
+        assert_eq!(updated["id"], "legacy");
+        assert_eq!(updated["created"], false);
+        assert_eq!(updated["updated"], true);
+        assert_eq!(updated["fromPersonId"], alice);
+        assert_eq!(updated["toPersonId"], bob);
+    }
+
+    #[test]
+    fn person_references_fall_back_to_prefix_then_substring_and_reject_ambiguity() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        let (self_id, alice, bob) = seed_people(&conn);
+        let resolve = |raw: &str| resolve_active_person_id(&conn, raw);
+
+        assert_eq!(resolve(" SELF ").unwrap(), self_id);
+        assert_eq!(resolve("person:p-02-bob").unwrap(), bob);
+        assert_eq!(resolve("ali").unwrap(), alice, "prefix");
+        assert_eq!(resolve("chen").unwrap(), alice, "substring");
+        for literal in ["b_b", "%", "_"] {
+            assert!(
+                matches!(resolve(literal), Err(CliError::NotFound(_))),
+                "{literal} is not a wildcard"
+            );
+        }
+        assert_eq!(
+            resolve("al").unwrap_err().to_string(),
+            "ambiguous person reference 'al' matched multiple people: \
+             Alex Self (p-00-self), Alice Chen (p-01-alice); specify by person:<id> or email"
+        );
+        assert_eq!(
+            resolve("e").unwrap_err().to_string(),
+            "ambiguous person reference 'e' matched multiple people: \
+             Alex Self (p-00-self), Alice Chen (p-01-alice), Bob Rivera (p-02-bob); \
+             specify by person:<id> or email"
+        );
+        assert!(matches!(resolve("nobody"), Err(CliError::NotFound(_))));
+        assert!(matches!(resolve("person:self"), Err(CliError::NotFound(_))));
+
+        conn.execute("UPDATE people SET is_self = 0", []).unwrap();
+        let missing_self = resolve("self").unwrap_err();
+        assert!(matches!(missing_self, CliError::NotFound(_)));
+        assert_eq!(
+            missing_self.to_string(),
+            "self person not found (run `brain self set ...`)"
+        );
+    }
+
+    #[test]
+    fn unresolvable_evidence_names_the_missing_chunk() {
+        let mut conn = brain_schema::open_in_memory().unwrap();
+        let (_, alice, bob) = seed_people(&conn);
+        for (evidence, message) in [
+            (
+                "interaction:i#3",
+                "could not find evidence chunk interaction:i#3",
+            ),
+            (
+                "interaction:i~hello",
+                "could not find a interaction:i chunk containing quote \"hello\"",
+            ),
+        ] {
+            let err = add_relationship_value(
+                &mut conn,
+                AddRelationshipArgs {
+                    evidence: Some(evidence),
+                    ..relate(&alice, &bob, "friend", None, None)
+                },
+            )
+            .unwrap_err();
+            assert_eq!(err.to_string(), message);
+        }
     }
 }

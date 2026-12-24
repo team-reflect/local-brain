@@ -1,9 +1,11 @@
 import { sql } from 'kysely'
 import { db } from '../db/client'
-import { embedQuery, embedStatus } from '../embeddings/commands'
-import { isEmbedReady } from '../embeddings/model'
-import { fuseRanked, semanticHits } from '../embeddings/semantic'
-import { isEmbeddingsEnabled } from '../embeddings/status'
+import {
+  embedAndFindHits,
+  isSemanticSearchReady,
+  semanticHitsIfReady,
+} from '../embeddings/query-hits'
+import { fuseRanked } from '../embeddings/semantic'
 import {
   chunkFilterClauses,
   chunkRecordDate,
@@ -12,14 +14,15 @@ import {
   chunkVisibilityFilter,
   type ChunkFilters,
 } from './chunk-sources'
-import { sanitizeSnippet } from '../text/sanitize-snippet'
+import { previewText, sanitizeSnippet } from '../text/sanitize-snippet'
 import { toMatchQuery } from './match-query'
 import { combineScore, lexicalScore, recencyScore } from './ranking'
-import type {
-  RetrievalMode,
-  RetrievedChunk,
-  SortMode,
-  SourceRecordType,
+import {
+  recordTime,
+  type RetrievalMode,
+  type RetrievedChunk,
+  type SortMode,
+  type SourceRecordType,
 } from './types'
 
 export {
@@ -32,11 +35,11 @@ export {
 } from './types'
 
 /**
- * The one shared retrieval contract (Plan 06). Daily reports, graph
- * context, search enrichment, and the CLI all call {@link retrieve} rather than
- * each building their own index access. It runs FTS5 over derived
- * `content_chunks` and ranks the hits by lexical relevance + recency + an
- * optional explicit-link boost.
+ * Chunk-level retrieval (Plan 06). Chat searches whole records and the palette
+ * takes semantic hits directly; both share this module's joins, filters and
+ * semantic primitives. {@link retrieve} runs FTS5 over derived `content_chunks`
+ * and ranks the hits by lexical relevance + recency + an optional explicit-link
+ * boost.
  *
  * `mode` accepts `lexical | semantic | hybrid`. Semantic/hybrid use the local
  * embedding runtime (sqlite-vec + llama-cpp-2, desktop): when the user has enabled
@@ -99,21 +102,9 @@ const CANDIDATE_MULTIPLIER = 4
 /** Multiplicative boost for a chunk whose record is in the active context. */
 const LINK_BOOST = 1.25
 
-/** Epoch millis for a record date, or -Infinity when missing/unparseable. */
-function recordTime(date: string | null): number {
-  if (!date) return Number.NEGATIVE_INFINITY
-  const parsed = Date.parse(date)
-  return Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed
-}
-
 /** Newest first, undated last; ties broken by combined score. */
 function byRecency(a: RetrievedChunk, b: RetrievedChunk): number {
   return recordTime(b.recordDate) - recordTime(a.recordDate) || b.score - a.score
-}
-
-/** A short plain preview for a chunk that has no FTS snippet (browse hits). */
-function previewOf(text: string, max = 240): string {
-  return sanitizeSnippet(text, { maxLength: max })
 }
 
 /**
@@ -226,7 +217,7 @@ async function browseHits(options: {
   return result.rows.map((row) => ({
     chunkId: row.chunkId,
     text: row.text,
-    snippet: previewOf(row.text),
+    snippet: previewText(row.text),
     recordType: row.recordType,
     recordId: row.recordId,
     recordTitle: row.recordTitle,
@@ -293,27 +284,10 @@ export async function retrieve(query: string, options: RetrieveOptions = {}): Pr
     return { query, mode, semanticAvailable: false, chunks }
   }
 
-  async function isSemanticReady(): Promise<boolean> {
-    try {
-      const status = (await isEmbeddingsEnabled()) ? await embedStatus() : null
-      return Boolean(status && isEmbedReady(status))
-    } catch {
-      return false
-    }
-  }
-
-  async function runSemanticHits(searchLimit: number): Promise<RetrievedChunk[] | null> {
-    const vector = await embedQuery(query)
-    if (vector.length === 0) return null
-
-    const semantic = await semanticHits(vector, { limit: searchLimit, filters })
-    return semantic.length > 0 ? semantic : null
-  }
-
   if (mode === 'hybrid') {
     // Check readiness before starting the over-fetched hybrid lexical query so
     // disabled/unready embeddings fall straight through to a single FTS query.
-    if (await isSemanticReady()) {
+    if (await isSemanticSearchReady()) {
       const lexicalPromise = lexicalHits(match, {
         limit: candidateLimit,
         filters,
@@ -335,7 +309,7 @@ export async function retrieve(query: string, options: RetrieveOptions = {}): Pr
         // `embed_query` starts on the bridge.
         await Promise.resolve()
         await Promise.resolve()
-        const semantic = await runSemanticHits(candidateLimit)
+        const semantic = await embedAndFindHits(query, { limit: candidateLimit, filters })
         // A `ready` runtime can still contribute nothing: KNN may find no neighbour
         // within the distance cutoff (sparse/empty vector index, or a query whose
         // nearest vectors are all too far). `semanticAvailable` means "a semantic
@@ -365,27 +339,15 @@ export async function retrieve(query: string, options: RetrieveOptions = {}): Pr
     return { query, mode, semanticAvailable: false, chunks }
   }
 
-  // Semantic mode: try the embedding runtime, degrade to lexical on anything
-  // that isn't a clean `ready` + successful embed. Lexical never gets skipped on
-  // failure, so retrieval can't return empty just because vectors are missing.
-  // Respect the user's kill-switch first: if semantic search is disabled we must
-  // not embed the query or use vectors, even while the model stays loaded.
-  if (await isSemanticReady()) {
-    try {
-      const semantic = await runSemanticHits(limit)
-      // Fall through to the lexical-only path below when a ready runtime
-      // contributes nothing, so `semantic` mode never returns empty while lexical
-      // hits exist.
-      if (semantic) {
-        return {
-          query,
-          mode,
-          semanticAvailable: true,
-          chunks: boostSemantic(semantic, boost).slice(0, limit),
-        }
-      }
-    } catch {
-      // Runtime unavailable (no bridge, non-desktop host, embed error): degrade.
+  // Semantic mode degrades to lexical whenever vectors contribute nothing, so it
+  // never returns empty while lexical hits exist.
+  const semantic = await semanticHitsIfReady(query, { limit, filters })
+  if (semantic) {
+    return {
+      query,
+      mode,
+      semanticAvailable: true,
+      chunks: boostSemantic(semantic, boost).slice(0, limit),
     }
   }
 

@@ -6,6 +6,7 @@ use serde_json::json;
 
 use super::relink::{recompute_relationship_intelligence, relink_participants_for_handle};
 use crate::commands::add::affiliation::apply_affiliation;
+use crate::commands::add::cleanup::contacts::email_owned_by_other;
 use crate::commands::add::fill_blanks;
 use crate::commands::add::text::{
     normalize_email, normalize_name, normalize_optional, normalize_title, valid_email,
@@ -129,8 +130,7 @@ fn attach_email_if_safe(
     email: &str,
     normalized_email: &str,
 ) -> Result<bool, CliError> {
-    let owners = person_ids_by_email(conn, normalized_email)?;
-    if owners.iter().any(|owner| owner != person_id) {
+    if email_owned_by_other(conn, person_id, normalized_email)? {
         return Err(CliError::Runtime(format!(
             "email {normalized_email} is already owned by another active person"
         )));

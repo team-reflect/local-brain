@@ -1,7 +1,7 @@
 import { sql } from 'kysely'
 import { db } from '../../db/client'
 import { listProjects, type Project } from '../../domains/projects/getters'
-import { recordRefVisibleSql } from '../../retrieval/chunk-sources'
+import { extractedFactVisibleSql, recordRefVisibleSql } from '../../retrieval/chunk-sources'
 import type { SourceRecordType } from '../../retrieval/types'
 
 const MAX_INTERACTION_KINDS = 12
@@ -114,13 +114,7 @@ async function recordCounts(): Promise<RecordCountRow[]> {
         UNION ALL
         SELECT 'extracted_fact', ef.id, COALESCE(ef.observed_at, ef.updated_at)
         FROM extracted_facts ef
-        WHERE ef.archived_at IS NULL
-          AND ${recordRefVisibleSql(sql`ef.subject_type`, sql`ef.subject_id`)}
-          AND (
-            ef.source_record_type IS NULL
-            OR ef.source_record_id IS NULL
-            OR ${recordRefVisibleSql(sql`ef.source_record_type`, sql`ef.source_record_id`)}
-          )
+        WHERE ${extractedFactVisibleSql}
         UNION ALL
         SELECT 'memory', id, COALESCE(valid_from, updated_at)
         FROM memories WHERE archived_at IS NULL

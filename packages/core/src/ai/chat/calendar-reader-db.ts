@@ -1,19 +1,22 @@
 import { sql, type RawBuilder } from 'kysely'
 import { z } from 'zod'
-import { db, dbForDatabase } from '../../db/client'
+import { readDatabase } from '../../db/client'
 import type { DatabaseIdentity } from '../../db/identity'
 import { localDateString } from '../../db/time'
 import { cleanCalendarNotes, extractMeetingUrl } from '../../domains/calendar/events'
 import { resolveDisplayLocation } from '../../domains/calendar/notes'
 import { toLikePattern } from '../../retrieval/match-query'
 import { foldAccents, foldedNameContains } from '../../text/accent-fold'
+import { clipText } from '../../text/clip-text'
 import { trimToNull } from '../../text/normalize'
-import { safeSlice } from '../../text/safe-slice'
-import type { ChatCalendarAttendee, ChatCalendarEvent } from './calendar-reader'
+import {
+  MAX_CHAT_CALENDAR_ATTENDEES,
+  MAX_CHAT_CALENDAR_LIMIT,
+  type ChatCalendarAttendee,
+  type ChatCalendarEvent,
+} from './calendar-types'
 
 const MAX_CHAT_CALENDAR_NOTES_CHARS = 320
-const MAX_CHAT_CALENDAR_ATTENDEES = 20
-const MAX_CHAT_CALENDAR_LIMIT = 50
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/
 
 interface DatabaseCalendarRow {
@@ -50,11 +53,8 @@ const interactionCalendarMetadataSchema = z
   .passthrough()
 
 export function truncateChatCalendarNotes(notes: string | null): string | null {
-  if (!notes) return null
-  const trimmed = notes.trim()
-  if (!trimmed) return null
-  if (trimmed.length <= MAX_CHAT_CALENDAR_NOTES_CHARS) return trimmed
-  return `${safeSlice(trimmed, MAX_CHAT_CALENDAR_NOTES_CHARS - 1).trimEnd()}…`
+  const trimmed = trimToNull(notes)
+  return trimmed === null ? null : clipText(trimmed, MAX_CHAT_CALENDAR_NOTES_CHARS)
 }
 
 function parseCalendarMetadata(raw: string | null): {
@@ -194,7 +194,7 @@ export async function readDatabaseCalendarEvents(
   limit: number,
   databaseIdentity?: DatabaseIdentity,
 ): Promise<ChatCalendarEvent[]> {
-  const readDb = databaseIdentity ? dbForDatabase(databaseIdentity) : db
+  const readDb = readDatabase(databaseIdentity)
   const startIso = new Date(startMs).toISOString()
   const endIso = new Date(endMs).toISOString()
   const afterDate = DATE_ONLY_RE.test(after) ? after : localDateString(new Date(startMs))

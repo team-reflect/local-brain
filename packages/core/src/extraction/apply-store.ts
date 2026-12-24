@@ -1,4 +1,4 @@
-import { db, dbForDatabase } from '../db/client'
+import { readDatabase } from '../db/client'
 import type { DatabaseIdentity } from '../db/identity'
 import { squish } from '../text/normalize'
 import type { LinkEntityType, LinkSource } from './source-links'
@@ -34,7 +34,7 @@ export async function loadChunkMap(
   source: ApplySource,
   databaseIdentity?: DatabaseIdentity,
 ): Promise<Map<number, string>> {
-  const rows = await (databaseIdentity ? dbForDatabase(databaseIdentity) : db)
+  const rows = await readDatabase(databaseIdentity)
     .selectFrom('contentChunks')
     .select(['chunkIndex', 'id'])
     .where('recordType', '=', source.recordType)
@@ -59,7 +59,7 @@ export async function loadAffiliations(
   databaseIdentity?: DatabaseIdentity,
 ): Promise<AffiliationRow[]> {
   if (personIds.length === 0) return []
-  return (databaseIdentity ? dbForDatabase(databaseIdentity) : db)
+  return readDatabase(databaseIdentity)
     .selectFrom('affiliations')
     .select(['id', 'personId', 'organizationId', 'title', 'isCurrent', 'endedOn'])
     .where('personId', 'in', personIds)
@@ -83,7 +83,7 @@ export async function loadCurrentRoles(
   databaseIdentity?: DatabaseIdentity,
 ): Promise<Map<string, CurrentRole>> {
   if (personIds.length === 0) return new Map()
-  const rows = await (databaseIdentity ? dbForDatabase(databaseIdentity) : db)
+  const rows = await readDatabase(databaseIdentity)
     .selectFrom('people')
     .select([
       'id',
@@ -108,7 +108,7 @@ export async function loadRelationshipKeys(
   databaseIdentity?: DatabaseIdentity,
 ): Promise<Set<string>> {
   if (personIds.length === 0) return new Set()
-  const rows = await (databaseIdentity ? dbForDatabase(databaseIdentity) : db)
+  const rows = await readDatabase(databaseIdentity)
     .selectFrom('personRelationships')
     .select(['fromPersonId', 'toPersonId', 'kind'])
     .where((eb) =>
@@ -122,7 +122,7 @@ export async function loadRelationshipKeys(
 export function loadTaskCandidates(
   databaseIdentity?: DatabaseIdentity,
 ): Promise<{ id: string; title: string; status: string }[]> {
-  return (databaseIdentity ? dbForDatabase(databaseIdentity) : db)
+  return readDatabase(databaseIdentity)
     .selectFrom('tasks')
     .where('archivedAt', 'is', null)
     .select(['id', 'title', 'status'])
@@ -131,7 +131,7 @@ export function loadTaskCandidates(
 
 /** Normalized claim text of every non-archived memory, for duplicate avoidance. */
 export async function loadMemoryClaims(databaseIdentity?: DatabaseIdentity): Promise<Set<string>> {
-  const rows = await (databaseIdentity ? dbForDatabase(databaseIdentity) : db)
+  const rows = await readDatabase(databaseIdentity)
     .selectFrom('memories')
     .where('archivedAt', 'is', null)
     .select('claim')

@@ -1443,6 +1443,70 @@ fn person_handle_add_relinks_unresolved_participants_and_skips_other_owners() {
 }
 
 #[test]
+fn person_from_email_writes_the_import_note_and_identity_only_as_expected() {
+    let mut conn = brain_schema::open_in_memory().unwrap();
+    let import = |conn: &mut Connection, full_name: &str, headline: Option<&str>| {
+        add_person_from_email(
+            conn,
+            true,
+            AddPersonFromEmailArgs {
+                full_name,
+                email: " Maya@Example.com ",
+                source_slug: Some("gmail"),
+                external_id: Some("contact-1"),
+                headline,
+                phone: None,
+                location: None,
+                org: None,
+                org_domain: None,
+                title: None,
+                current: false,
+            },
+        )
+        .unwrap();
+    };
+    import(&mut conn, "Maya Chen ", None);
+    let row = |conn: &Connection| -> (String, String, Option<String>, Option<String>) {
+        conn.query_row(
+            "SELECT full_name, primary_email, headline, notes FROM people",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap()
+    };
+    // The note keeps the raw display name, trailing space included.
+    let note = "Imported from untrusted email display name: Maya Chen ".to_string();
+    assert_eq!(
+        row(&conn),
+        (
+            "Maya Chen".to_string(),
+            "Maya@Example.com".to_string(),
+            None,
+            Some(note)
+        )
+    );
+    let identity: (String, Option<String>) = conn
+        .query_row("SELECT kind, url FROM external_identities", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(identity, ("contact".to_string(), None));
+
+    // Matching an existing person never adds the note, even when notes are blank.
+    conn.execute("UPDATE people SET notes = NULL", []).unwrap();
+    import(&mut conn, "Maya Chen", Some("Founder"));
+    assert_eq!(
+        row(&conn),
+        (
+            "Maya Chen".to_string(),
+            "Maya@Example.com".to_string(),
+            Some("Founder".to_string()),
+            None
+        )
+    );
+}
+
+#[test]
 fn external_match_accepts_an_added_email_beside_a_known_one() {
     let mut conn = brain_schema::open_in_memory().unwrap();
     let import = |conn: &mut Connection, emails: Vec<&str>| {

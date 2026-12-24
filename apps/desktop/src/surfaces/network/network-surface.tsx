@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { PeopleSort } from '@local-brain/core'
 import { useInspector } from '../../components/inspector-sheet'
 import { WorkspaceToolbar } from '../../components/workspace-toolbar'
@@ -59,11 +59,6 @@ export function NetworkSurface({
   const { navigate, back, canBack } = useRouter()
   const { openInspector } = useInspector()
   const [peopleSort, setPeopleSort] = useState<PeopleSort>('strength')
-  const [filterText, setFilterText] = useState('')
-
-  useEffect(() => {
-    setFilterText('')
-  }, [tab])
 
   return (
     <>
@@ -83,15 +78,13 @@ export function NetworkSurface({
             className="relative -mx-[var(--gutter)] -my-section h-full min-h-0 flex-1 overflow-hidden"
             data-testid="network-graph-layout"
           >
-            <GraphSurface showHeader={false} className="max-w-none" />
+            <GraphSurface />
           </div>
         ) : (
           <NetworkDirectory
             key={tab}
             showPreview={!detail}
             tab={tab}
-            filterText={filterText}
-            onFilterTextChange={setFilterText}
             peopleSort={peopleSort}
             onPeopleSortChange={setPeopleSort}
             onInspectPerson={(id) => openInspector({ kind: 'person', id })}

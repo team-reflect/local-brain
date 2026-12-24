@@ -1,11 +1,11 @@
 import type { LanguageModel } from 'ai'
 import {
-  cliAiDetect,
   getModelSettings,
   resolveActiveCliProvider,
   type AiProviderId,
 } from '@local-brain/core'
 import { createCliLanguageModel } from './cli-language-model'
+import { detectConfiguredCliAi } from './detect-cli'
 
 export interface LanguageModelSelection {
   provider: AiProviderId
@@ -21,10 +21,7 @@ export async function resolveLanguageModel(
   selection?: LanguageModelSelection | null,
 ): Promise<{ model: LanguageModel; label: string }> {
   const settings = await getModelSettings()
-  const detection = await cliAiDetect({
-    claudePath: settings.binaryPaths.claude,
-    codexPath: settings.binaryPaths.codex,
-  })
+  const detection = await detectConfiguredCliAi(settings)
   const resolved = resolveActiveCliProvider(settings, detection, selection)
   if (!resolved.ok) throw new Error(resolved.reason)
 

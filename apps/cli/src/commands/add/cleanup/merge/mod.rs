@@ -5,17 +5,20 @@
 mod notes;
 mod profile;
 mod relations;
+mod relationships;
 #[cfg(test)]
 mod tests;
 
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
+use super::contacts::{EMAIL, PHONE};
 use super::{
-    has_current_affiliation, insert_cleanup_provenance, refresh_person_chunks,
-    sync_person_current_affiliation, CurrentRole, MergePersonArgs,
+    has_current_affiliation, insert_cleanup_provenance, sync_person_current_affiliation,
+    CurrentRole, MergePersonArgs,
 };
 use crate::commands::add::participants::recompute_relationship_intelligence;
+use crate::commands::add::refresh_person_chunks;
 use crate::commands::now_iso;
 use crate::commands::record_ref::require_record;
 use crate::error::CliError;
@@ -25,14 +28,15 @@ pub(crate) use notes::merge_ai_note_references;
 
 use profile::{
     ensure_external_identities_mergeable, fill_person_profile_from_source, insert_merge_provenance,
-    move_affiliations, move_external_identities, move_person_relationships, notes_would_change,
-    profile_fields_filled, source_provenance_rows, PersonRelationshipMergeStats,
+    merged_notes, move_affiliations, move_external_identities, profile_fields_filled,
+    source_provenance_rows,
 };
 use relations::{
     apply_contact_decisions, classify_contact_moves, contact_stats, move_relation, MoveStats,
-    ASSET_LINKS, DOCUMENT_LINKS, EMAIL_CHANNEL, EVIDENCE_REFS, MEMORY_LINKS, PARTICIPANTS,
-    PHONE_CHANNEL, PROJECT_LINKS, SUGGESTION_LINKS, TAGGINGS, TASK_LINKS,
+    ASSET_LINKS, DOCUMENT_LINKS, EVIDENCE_REFS, MEMORY_LINKS, PARTICIPANTS, PROJECT_LINKS,
+    SUGGESTION_LINKS, TAGGINGS, TASK_LINKS,
 };
+use relationships::{move_person_relationships, PersonRelationshipMergeStats};
 
 #[derive(Debug, Default)]
 struct MergePlan {
@@ -144,20 +148,18 @@ fn apply_person_merge(
     // otherwise change what these report.
     let profile_fields_filled =
         profile_fields_filled(conn, from_person_id, to_person_id, fill_current_role)?;
-    let notes_appended = notes_would_change(conn, from_person_id, to_person_id)?;
+    let notes_appended = merged_notes(conn, from_person_id, to_person_id)?.is_some();
     let source_provenance_rows_preserved = source_provenance_rows(conn, from_person_id)?;
 
-    let email_decisions =
-        classify_contact_moves(conn, &EMAIL_CHANNEL, from_person_id, to_person_id)?;
-    let phone_decisions =
-        classify_contact_moves(conn, &PHONE_CHANNEL, from_person_id, to_person_id)?;
+    let email_decisions = classify_contact_moves(conn, &EMAIL, from_person_id, to_person_id)?;
+    let phone_decisions = classify_contact_moves(conn, &PHONE, from_person_id, to_person_id)?;
 
     fill_person_profile_from_source(conn, from_person_id, to_person_id, fill_current_role)?;
 
-    apply_contact_decisions(conn, &EMAIL_CHANNEL, to_person_id, &email_decisions)?;
-    apply_contact_decisions(conn, &PHONE_CHANNEL, to_person_id, &phone_decisions)?;
-    let (emails, email_warnings) = contact_stats(&email_decisions, EMAIL_CHANNEL.noun);
-    let (phones, phone_warnings) = contact_stats(&phone_decisions, PHONE_CHANNEL.noun);
+    apply_contact_decisions(conn, &EMAIL, to_person_id, &email_decisions)?;
+    apply_contact_decisions(conn, &PHONE, to_person_id, &phone_decisions)?;
+    let (emails, email_warnings) = contact_stats(&email_decisions, EMAIL.noun);
+    let (phones, phone_warnings) = contact_stats(&phone_decisions, PHONE.noun);
     let mut warnings = email_warnings;
     warnings.extend(phone_warnings);
     super::contacts::normalize_primary_email(conn, to_person_id)?;

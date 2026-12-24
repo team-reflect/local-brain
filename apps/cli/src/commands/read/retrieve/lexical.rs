@@ -8,11 +8,10 @@ use super::ranking::{
     term_present_in, title_and_participant_bonus_weighted,
 };
 use super::scope::RetrievalFilter;
-use super::RetrievedChunkRow;
+use super::{chunk_row_columns, RetrievedChunkRow};
 use crate::commands::read::query::{
     chunk_record_day_sql, combined_search_score, fold_for_match, highlight_snippet, lexical_score,
-    recency_score, CHUNK_RECORD_DATE, CHUNK_RECORD_JOINS, CHUNK_RECORD_TITLE,
-    CHUNK_VISIBILITY_FILTER,
+    recency_score, CHUNK_RECORD_JOINS, CHUNK_VISIBILITY_FILTER,
 };
 use crate::commands::to_match_query;
 use crate::error::CliError;
@@ -40,16 +39,10 @@ struct LexicalFtsQuery<'a> {
 const EXHAUSTIVE_CHUNKS_PER_RECORD: usize = 10;
 
 fn lexical_select_cols() -> String {
+    let chunk_columns = chunk_row_columns();
     let record_day = chunk_record_day_sql();
     format!(
-        "SELECT cc.id,
-                cc.text,
-                cc.content_hash,
-                cc.record_type,
-                cc.record_id,
-                cc.chunk_index,
-                {CHUNK_RECORD_TITLE} AS title,
-                {CHUNK_RECORD_DATE} AS record_date,
+        "SELECT {chunk_columns},
                 hits.bm25_score,
                 julianday('now') - {record_day},
                 CASE
@@ -76,25 +69,17 @@ fn lexical_select_cols() -> String {
 /// capped to the best `limit` by BM25.
 fn fts_hits_cte(spec: &LexicalFtsQuery<'_>, limit: Option<usize>) -> (String, Vec<SqlValue>) {
     let mut params = vec![SqlValue::from(spec.match_query.to_string())];
-    let mut joins = "";
-    let mut inner_where = String::new();
-    if !spec.filter.record_types.is_empty() {
-        let ph = std::iter::repeat_n("?", spec.filter.record_types.len())
-            .collect::<Vec<_>>()
-            .join(", ");
-        inner_where.push_str(&format!(" AND cc_f.record_type IN ({ph})"));
-        for rt in &spec.filter.record_types {
-            params.push(SqlValue::from(rt.clone()));
-        }
-    }
-    if let Some(scope) = spec.filter.scope.as_ref() {
-        let (scope_sql, scope_params) = scope.to_sql_clause("cc_f");
-        inner_where.push_str(&format!(" AND {scope_sql}"));
-        params.extend(scope_params);
-    }
-    if !inner_where.is_empty() {
-        joins = "JOIN content_chunks cc_f ON cc_f.rowid = content_chunks_fts.rowid";
-    }
+    let (pushdown, pushdown_params) = spec.filter.pushdown_clauses("cc_f");
+    params.extend(pushdown_params);
+    let joins = if pushdown.is_empty() {
+        ""
+    } else {
+        "JOIN content_chunks cc_f ON cc_f.rowid = content_chunks_fts.rowid"
+    };
+    let inner_where: String = pushdown
+        .iter()
+        .map(|clause| format!(" AND {clause}"))
+        .collect();
     let limit_sql = match limit {
         Some(limit) => {
             params.push(SqlValue::from(limit as i64));
@@ -199,25 +184,16 @@ fn collect_rows(
 ) -> Result<Vec<RawLexicalRow>, CliError> {
     let mut stmt = conn.prepare(sql)?;
     let rows = stmt.query_map(params_from_iter(query_params), |row| {
-        let text: String = row.get(1)?;
-        let bm25 = row.get::<_, f64>(8)?;
+        let lex = lexical_score(row.get::<_, f64>(8)?);
         let age_days = row.get::<_, Option<f64>>(9)?;
-        let lex = lexical_score(bm25);
-        let snippet = highlight_snippet(&text, spec.highlight_terms, 220);
         Ok(RawLexicalRow {
             row: RetrievedChunkRow {
-                chunk_id: row.get(0)?,
-                text,
-                content_hash: row.get(2)?,
-                snippet,
-                record_type: row.get(3)?,
-                record_id: row.get(4)?,
-                chunk_index: row.get(5)?,
-                record_title: row.get(6)?,
-                record_date: row.get(7)?,
                 record_day: row.get(11)?,
                 score: combined_search_score(lex, age_days),
                 lexical_score: lex,
+                ..RetrievedChunkRow::from_row(row, |text| {
+                    highlight_snippet(text, spec.highlight_terms, 220)
+                })?
             },
             age_days,
             participants: row.get(10)?,

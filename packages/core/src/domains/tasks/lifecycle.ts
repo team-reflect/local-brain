@@ -1,4 +1,4 @@
-import { localDateString } from '../../db/time'
+import { DAY_MS, localDateString } from '../../db/time'
 
 /** Every supported durable task lifecycle status, in user-facing progression order. */
 export const TASK_STATUSES = [
@@ -22,7 +22,6 @@ export const TERMINAL_TASK_STATUSES = ['done', 'cancelled'] as const satisfies r
 /** Undated open tasks not updated within this window are flagged as stale. */
 export const STALE_TASK_DAYS = 30
 
-const MS_PER_DAY = 86_400_000
 const TASK_STATUS_SET: ReadonlySet<string> = new Set(TASK_STATUSES)
 const OPEN_TASK_STATUS_SET: ReadonlySet<string> = new Set(OPEN_TASK_STATUSES)
 
@@ -38,7 +37,7 @@ export function isOpenTaskStatus(value: string): boolean {
 
 /** Instant and local day a task must predate to be stale. */
 export function staleTaskCutoff(now: Date = new Date()): { updatedBefore: string; scheduledBefore: string } {
-  const cutoff = new Date(now.getTime() - STALE_TASK_DAYS * MS_PER_DAY)
+  const cutoff = new Date(now.getTime() - STALE_TASK_DAYS * DAY_MS)
   return { updatedBefore: cutoff.toISOString(), scheduledBefore: localDateString(cutoff) }
 }
 

@@ -1,8 +1,9 @@
 use serde::Serialize;
 use tauri::State;
 
+use crate::blocking::run_blocking;
 use crate::db::DbState;
-use crate::error::{AppError, AppResult};
+use crate::error::AppResult;
 
 /// Basic app identity, surfaced to the foundation UI. Serialized camelCase to
 /// match the zod schema the frontend validates against.
@@ -32,9 +33,8 @@ pub fn app_version() -> AppResult<AppInfo> {
 #[tauri::command]
 pub async fn database_path(db: State<'_, DbState>) -> AppResult<String> {
     let db = db.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking("database path", move || {
         Ok(db.active_database_path()?.display().to_string())
     })
     .await
-    .map_err(|err| AppError::io(format!("database path task panicked: {err}")))?
 }

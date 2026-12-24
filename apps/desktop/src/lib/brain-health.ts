@@ -1,4 +1,9 @@
-import { STALE_SOURCE_DAYS, type BrainHealth, type BrainHealthSource } from '@local-brain/core'
+import {
+  APPLE_CALENDAR_SOURCE_SLUG,
+  STALE_SOURCE_DAYS,
+  type BrainHealth,
+  type BrainHealthSource,
+} from '@local-brain/core'
 
 export const EMBEDDING_COVERAGE_ATTENTION_THRESHOLD = 95
 export const STALE_TASKS_ATTENTION_THRESHOLD = 10
@@ -54,6 +59,38 @@ export function sortSourcesForDisplay(sources: readonly BrainHealthSource[]): Br
     if (stateDiff !== 0) return stateDiff
     return a.name.localeCompare(b.name)
   })
+}
+
+/** A health snapshot's sources in display order, split around the live calendar lane. */
+export interface SourceLanes {
+  /** Live Apple Calendar replaces its archived source with a single live lane. */
+  showLiveCalendar: boolean
+  /** The archived Apple Calendar source hidden behind the live lane, if any. */
+  archivedCalendar: BrainHealthSource | undefined
+  /** Sources that get their own lane: the stale ones followed by the rest. */
+  visible: BrainHealthSource[]
+  stale: BrainHealthSource[]
+  nonStale: BrainHealthSource[]
+}
+
+/** Sort and split a health snapshot's sources into the lanes that status views render. */
+export function partitionSourceLanes(
+  health: Pick<BrainHealth, 'sources' | 'liveCalendarEnabled'>,
+): SourceLanes {
+  const showLiveCalendar = health.liveCalendarEnabled === true
+  const isLiveCalendarSource = (source: BrainHealthSource): boolean =>
+    showLiveCalendar && source.slug.trim().toLowerCase() === APPLE_CALENDAR_SOURCE_SLUG
+  const isStale = (source: BrainHealthSource): boolean => classifySourceLane(source) === 'stale'
+
+  const sorted = sortSourcesForDisplay(health.sources)
+  const visible = sorted.filter((source) => !isLiveCalendarSource(source))
+  return {
+    showLiveCalendar,
+    archivedCalendar: sorted.find(isLiveCalendarSource),
+    visible,
+    stale: visible.filter(isStale),
+    nonStale: visible.filter((source) => !isStale(source)),
+  }
 }
 
 /** Format the most recent recurring-sync watermark for compact display. */

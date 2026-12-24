@@ -5,6 +5,7 @@
 //! shell and the `brain` CLI sidecar, so the desktop writer and CLI reader never
 //! skew on schema or SQLite version.
 
+mod blocking;
 mod brains;
 mod calendar;
 mod cli;

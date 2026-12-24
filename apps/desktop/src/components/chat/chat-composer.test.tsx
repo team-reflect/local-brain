@@ -2,8 +2,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createEvent, fireEvent, render, screen } from '@testing-library/react'
 import type { FormEvent } from 'react'
-import { ChatComposer, type ChatComposerProps, type ChatModelOption } from './chat-composer'
 import type { ChatAttachment } from '../../lib/ai/chat-attachments'
+import type { ChatModelOption } from '../../lib/ai/chat-model-options'
+import { ChatComposer, type ChatComposerProps } from './chat-composer'
 
 const MODEL_OPTIONS: ChatModelOption[] = [
   {

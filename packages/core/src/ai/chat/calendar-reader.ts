@@ -15,13 +15,17 @@ import { getCalendarAuthorizationStatus, listNativeCalendars } from '../../ipc/c
 import { trimToNull } from '../../text/normalize'
 import { ValidationError } from '../../validation'
 import { readDatabaseCalendarEvents, truncateChatCalendarNotes } from './calendar-reader-db'
+import {
+  MAX_CHAT_CALENDAR_ATTENDEES,
+  MAX_CHAT_CALENDAR_LIMIT,
+  type ChatCalendarAttendee,
+  type ChatCalendarEvent,
+} from './calendar-types'
+
+export { MAX_CHAT_CALENDAR_LIMIT } from './calendar-types'
 
 /** Default number of calendar events returned by Chat's calendar read tool. */
 export const DEFAULT_CHAT_CALENDAR_LIMIT = 30
-/** Maximum number of calendar events returned by Chat's calendar read tool. */
-export const MAX_CHAT_CALENDAR_LIMIT = 50
-
-const MAX_CHAT_CALENDAR_ATTENDEES = 20
 
 /** Options for reading calendar events in Desktop Chat. */
 export interface ChatCalendarReadOptions {
@@ -37,35 +41,6 @@ export interface ChatCalendarReadOptions {
   now?: Date
   /** Optional pinned database identity for SQLite reads. */
   databaseIdentity?: DatabaseIdentity
-}
-
-/** Concise attendee/organizer shape returned to Chat. */
-export interface ChatCalendarAttendee {
-  name: string | null
-  email: string | null
-  status: string | null
-  isCurrentUser: boolean
-  personId: string | null
-  personName: string | null
-}
-
-/** Bounded, structured calendar event returned to Chat. */
-export interface ChatCalendarEvent {
-  /** Present only for SQLite fallback rows so Chat citations map to real stored records. */
-  recordType?: 'interaction'
-  recordId?: string
-  recordRef?: string
-  title: string
-  /** Local-offset ISO-8601 timestamp for live EventKit events, or stored timestamp for SQLite rows. */
-  startsAt: string
-  endsAt: string | null
-  allDay: boolean
-  calendarTitle: string | null
-  displayLocation: string | null
-  meetingUrl: string | null
-  organizer: ChatCalendarAttendee | null
-  attendees: ChatCalendarAttendee[]
-  cleanNotes: string | null
 }
 
 /** Structured result returned by Chat's `get_calendar_events` read tool. */
@@ -146,6 +121,18 @@ export async function readChatCalendarEvents(
       ? DEFAULT_CHAT_CALENDAR_LIMIT
       : Math.max(1, Math.min(MAX_CHAT_CALENDAR_LIMIT, Math.floor(options.limit)))
 
+  const toResult = (
+    calendarSource: ChatCalendarResult['calendarSource'],
+    events: ChatCalendarEvent[],
+  ): ChatCalendarResult => ({
+    calendarSource,
+    after: range.after,
+    before: range.before,
+    ...(query ? { query } : {}),
+    count: events.length,
+    events,
+  })
+
   let settings = DEFAULT_CALENDAR_SETTINGS
   try {
     settings = await getCalendarSettings(options.databaseIdentity)
@@ -165,14 +152,7 @@ export async function readChatCalendarEvents(
             : defaultSelectedCalendarIds(await listNativeCalendars())
 
         if (calendarIds.length === 0) {
-          return {
-            calendarSource: 'eventkit',
-            after: range.after,
-            before: range.before,
-            ...(query ? { query } : {}),
-            count: 0,
-            events: [],
-          }
+          return toResult('eventkit', [])
         }
 
         const liveEvents = await listLiveCalendarEventsInRange({
@@ -186,15 +166,7 @@ export async function readChatCalendarEvents(
             ? { databaseIdentity: options.databaseIdentity }
             : {}),
         })
-        const events = liveEvents.map(mapLiveEvent)
-        return {
-          calendarSource: 'eventkit',
-          after: range.after,
-          before: range.before,
-          ...(query ? { query } : {}),
-          count: events.length,
-          events,
-        }
+        return toResult('eventkit', liveEvents.map(mapLiveEvent))
       }
     } catch (error) {
       if (error instanceof ValidationError || (isAppError(error) && error.kind === 'stale')) {
@@ -213,12 +185,5 @@ export async function readChatCalendarEvents(
     limit,
     options.databaseIdentity,
   )
-  return {
-    calendarSource: 'database',
-    after: range.after,
-    before: range.before,
-    ...(query ? { query } : {}),
-    count: events.length,
-    events,
-  }
+  return toResult('database', events)
 }

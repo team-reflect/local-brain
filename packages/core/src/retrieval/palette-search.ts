@@ -2,8 +2,9 @@ import type { RecordKind } from '../domains/relations/types'
 import { parseSearchQuery } from './search-query'
 import { globalSearch } from './search'
 import type { SearchHit, SearchOptions } from './search-types'
-import { retrieve, type RetrievedChunk, type SourceRecordType } from './retrieve'
-import { RRF_K } from '../embeddings/semantic'
+import { toMatchQuery } from './match-query'
+import { RRF_K, type RetrievedChunk, type SourceRecordType } from './types'
+import { semanticHitsIfReady } from '../embeddings/query-hits'
 import { sanitizeSnippet } from '../text/sanitize-snippet'
 
 const DEFAULT_LIMIT = 20
@@ -92,7 +93,9 @@ export async function paletteSearch(
     ? NAVIGABLE_RETRIEVAL_TYPES.filter((type) => kinds.includes(type))
     : NAVIGABLE_RETRIEVAL_TYPES
   const wantsSemantic =
-    parsed.tagFilters.length === 0 && parsed.text.trim().length > 0 && semanticTypes.length > 0
+    parsed.tagFilters.length === 0 &&
+    toMatchQuery(parsed.text) !== null &&
+    semanticTypes.length > 0
   const [lexical, semantic] = await Promise.all([
     globalSearch(query, {
       limit,
@@ -100,18 +103,19 @@ export async function paletteSearch(
       ...(interactionKinds ? { interactionKinds } : {}),
     }),
     wantsSemantic
-      ? retrieve(parsed.text, {
-          mode: 'semantic',
+      ? semanticHitsIfReady(parsed.text, {
           limit,
-          recordTypes: semanticTypes,
-          ...(interactionKinds ? { kinds: interactionKinds } : {}),
+          filters: {
+            recordTypes: semanticTypes,
+            ...(interactionKinds ? { kinds: interactionKinds } : {}),
+          },
         })
       : Promise.resolve(null),
   ])
 
-  if (!semantic?.semanticAvailable) {
+  if (!semantic) {
     return lexical
   }
 
-  return fusePaletteHits(lexical, semanticSearchHits(semantic.chunks), limit)
+  return fusePaletteHits(lexical, semanticSearchHits(semantic), limit)
 }

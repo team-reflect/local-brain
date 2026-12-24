@@ -111,7 +111,7 @@ const NOOP_CONTEXT: InspectorContextValue = {
 
 const InspectorContext = createContext<InspectorContextValue>(NOOP_CONTEXT)
 
-const INSPECTABLE_KINDS = new Set<InspectorTargetKind>([
+const INSPECTABLE_KINDS: ReadonlySet<string> = new Set<InspectorTargetKind>([
   'task',
   'person',
   'organization',
@@ -120,11 +120,14 @@ const INSPECTABLE_KINDS = new Set<InspectorTargetKind>([
   'project',
 ])
 
+/** Whether a stored record type has a detail view the inspector and router can open. */
+export function isInspectorTargetKind(value: string): value is InspectorTargetKind {
+  return INSPECTABLE_KINDS.has(value)
+}
+
 /** Narrow a {@link RecordKind} to an {@link InspectorTargetKind}, or `null` if not inspectable. */
 export function toInspectorKind(kind: RecordKind): InspectorTargetKind | null {
-  return INSPECTABLE_KINDS.has(kind as InspectorTargetKind)
-    ? (kind as InspectorTargetKind)
-    : null
+  return isInspectorTargetKind(kind) ? kind : null
 }
 
 /** Open a linked record in the slide-over inspector when supported, falling back to routing. */
@@ -144,22 +147,7 @@ export function openLinkedRecord(
 
 /** Convert an {@link InspectorTarget} to its full-page {@link Route}, or `null` for ephemeral live items. */
 export function routeForInspectorTarget(target: InspectorTarget): Route | null {
-  switch (target.kind) {
-    case 'task':
-      return { kind: 'task', id: target.id }
-    case 'person':
-      return { kind: 'person', id: target.id }
-    case 'organization':
-      return { kind: 'organization', id: target.id }
-    case 'document':
-      return { kind: 'document', id: target.id }
-    case 'interaction':
-      return { kind: 'interaction', id: target.id }
-    case 'project':
-      return { kind: 'project', id: target.id }
-    case 'calendar-event':
-      return null
-  }
+  return target.kind === 'calendar-event' ? null : routeForRecord(target.kind, target.id)
 }
 
 /**

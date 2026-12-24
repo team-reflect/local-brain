@@ -11,13 +11,16 @@ import { useChat } from '@ai-sdk/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { lastAssistantMessageIsCompleteWithApprovalResponses, type UIMessage } from 'ai'
 import { createChatId, type BrainInfo } from '@local-brain/core'
-import { messageHasAwaitingToolApproval } from '../components/chat/chat-tool-chip'
 import {
   attachmentsToFileParts,
   readChatAttachments,
   type ChatAttachment,
 } from '../lib/ai/chat-attachments'
 import { createChatTransport } from '../lib/ai/chat-transport'
+import {
+  messageHasAwaitingToolApproval,
+  streamingMessageHasContent,
+} from '../lib/ai/ui-message-utils'
 import { ACTIVE_BRAIN_KEY } from '../lib/queries/brains'
 import {
   invalidateChatTurnQueries,
@@ -35,19 +38,18 @@ import {
   ChatSurfaceSyncContext,
 } from './chat-session-context'
 import { useStoredThread, useThreadHydration } from './chat-session-hydration'
-import {
-  readPendingAskQuery,
-  streamingMessageHasContent,
-  useChatSessionAutomation,
-  useChatSessionModel,
-  useChatToolApproval,
-  type ChatSessionActions,
-  type ChatSessionState,
-  type ChatSurfaceRouterBridge,
-  type ChatSurfaceSyncActions,
-  type PendingAskState,
-  type ThreadResetOptions,
-} from './chat-session-helpers'
+import type {
+  ChatSessionActions,
+  ChatSessionState,
+  ChatSurfaceRouterBridge,
+  ChatSurfaceSyncActions,
+  PendingAskState,
+  ThreadResetOptions,
+} from './chat-session-types'
+import { readPendingAskQuery } from './pending-ask-query'
+import { useChatSessionAutomation } from './use-chat-session-automation'
+import { useChatSessionModel } from './use-chat-session-model'
+import { useChatToolApproval } from './use-chat-tool-approval'
 
 export {
   useChatActions,
@@ -57,14 +59,14 @@ export {
   useChatState,
   useSyncChatSurface,
 } from './chat-session-context'
-export {
-  CHAT_IDLE_CUTOFF_MS,
-  type ChatModelState,
-  type ChatSessionActions,
-  type ChatSessionState,
-  type ChatSurfaceRouterBridge,
-  type ProviderSetupState,
-} from './chat-session-helpers'
+export type {
+  ChatModelState,
+  ChatSessionActions,
+  ChatSessionState,
+  ChatSurfaceRouterBridge,
+  ProviderSetupState,
+} from './chat-session-types'
+export { CHAT_IDLE_CUTOFF_MS } from './use-chat-session-automation'
 
 /**
  * Brain-scoped chat session provider. Mounted inside `BrainWorkspace` so

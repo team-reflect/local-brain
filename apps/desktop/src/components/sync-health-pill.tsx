@@ -1,18 +1,13 @@
 import { useState, type ReactNode } from 'react'
 import { ArrowUpRight, ChevronUp } from 'lucide-react'
-import {
-  APPLE_CALENDAR_SOURCE_SLUG,
-  type BrainHealth,
-  type BrainHealthSource,
-} from '@local-brain/core'
+import type { BrainHealth, BrainHealthSource } from '@local-brain/core'
 import {
   clampPct,
   classifyHealthAttention,
-  classifySourceLane,
   classifySourceStatus,
   formatIndexCoverage,
   formatSyncFreshness,
-  sortSourcesForDisplay,
+  partitionSourceLanes,
   type SourceStatus,
 } from '../lib/brain-health'
 import { localCalendarDay } from '../lib/date-format'
@@ -23,28 +18,19 @@ import { useRouter } from '../routing/router'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
 import { Progress } from './ui/progress'
 
-/** Props for {@link SyncHealthPill}. */
-export interface SyncHealthPillProps {
-  /** Optional explicit health snapshot (defaults to {@link useBrainHealth}). */
-  health?: BrainHealth | null
-  /** Optional extra className for the trigger container. */
-  className?: string
-}
-
 /**
  * Calm sidebar-footer sync & brain health pill.
  * Shows a subtle status dot (`Synced today` or `N stale sources`) and opens a
  * popover detailing per-source sync freshness, semantic embedding coverage,
  * stale open tasks, and a direct link to Settings → Semantic search.
  */
-export function SyncHealthPill({ health: providedHealth, className }: SyncHealthPillProps): ReactNode {
+export function SyncHealthPill(): ReactNode {
   const { navigate } = useRouter()
   const { openOnboarding } = useOnboardingModal()
-  const healthQuery = useBrainHealth()
+  const health = useBrainHealth().data
   const semanticOff = useEmbeddingsStatus().data?.enabled === false
   const [open, setOpen] = useState(false)
 
-  const health = providedHealth !== undefined ? providedHealth : healthQuery.data
   if (!health) return null
 
   const attention = classifyHealthAttention(health)
@@ -53,16 +39,9 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
     attention.needsAttention = attention.syncStale || attention.staleTasksHigh
   }
   const pillLabel = formatPillLabel(health, attention)
-  const sortedSources = sortSourcesForDisplay(health.sources)
-  const showLiveCalendar = health.liveCalendarEnabled === true
-  const visibleSources = showLiveCalendar
-    ? sortedSources.filter(
-        (source) => source.slug.trim().toLowerCase() !== APPLE_CALENDAR_SOURCE_SLUG,
-      )
-    : sortedSources
-  const staleSources = visibleSources.filter((source) => classifySourceLane(source) === 'stale')
-  const nonStaleSources = visibleSources.filter((source) => classifySourceLane(source) !== 'stale')
-  const hasAnySources = showLiveCalendar || visibleSources.length > 0
+  const lanes = partitionSourceLanes(health)
+  const { showLiveCalendar } = lanes
+  const hasAnySources = showLiveCalendar || lanes.visible.length > 0
   const coveragePct = clampPct(health.embeddings.coveragePct)
 
   function openSyncSetup(): void {
@@ -81,7 +60,7 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
   }
 
   return (
-    <div className={className}>
+    <div>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button
@@ -146,7 +125,7 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
             <p className="mb-1.5 text-[11px] font-medium text-muted-foreground">Sources</p>
             {hasAnySources ? (
               <ul className="flex flex-col gap-1.5">
-                {staleSources.map((source) => renderSourceRow(source))}
+                {lanes.stale.map((source) => renderSourceRow(source))}
                 {showLiveCalendar ? (
                   <li
                     key="__live_apple_calendar__"
@@ -164,7 +143,7 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
                     </span>
                   </li>
                 ) : null}
-                {nonStaleSources.map((source) => renderSourceRow(source))}
+                {lanes.nonStale.map((source) => renderSourceRow(source))}
               </ul>
             ) : (
               <p className="text-xs text-muted-foreground">No sources synced yet.</p>
@@ -203,7 +182,7 @@ export function SyncHealthPill({ health: providedHealth, className }: SyncHealth
           </div>
 
           <div className="flex flex-col gap-0.5 border-t border-border/60 p-1.5">
-            {!sortedSources.some((source) => source.count > 0) ? (
+            {!health.sources.some((source) => source.count > 0) ? (
               <button
                 type="button"
                 onClick={openSyncSetup}

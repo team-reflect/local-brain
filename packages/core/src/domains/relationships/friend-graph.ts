@@ -33,13 +33,11 @@ export interface PersonOrgTenure {
   isPrimary: boolean
 }
 
-export interface PairwiseEdge {
-  personA: string
-  personB: string
+/** The scored tie between two people and the evidence behind it. */
+export interface TieEvidence {
   score: number
   strength: number
   summary: string
-  reasons: string[]
   explicitKinds: string[]
   sharedInteractionCount: number
   smallGroupInteractionCount: number
@@ -47,6 +45,12 @@ export interface PairwiseEdge {
   latestInteractionTitle: string | null
   sharedOrganizations: string[]
   sharedProjects: string[]
+}
+
+export interface PairwiseEdge extends TieEvidence {
+  personA: string
+  personB: string
+  reasons: string[]
 }
 
 export interface NeighborEdge {
@@ -81,6 +85,22 @@ interface PairAccumulator {
   sharedOrganizationNames: string[]
   sharedProjects: PairwiseSharedProjectSignal[]
   sharedProjectNames: string[]
+}
+
+/** Copy only an edge's tie evidence, so results never alias the graph's arrays. */
+export function tieEvidence(edge: PairwiseEdge): TieEvidence {
+  return {
+    score: edge.score,
+    strength: edge.strength,
+    summary: edge.summary,
+    explicitKinds: [...edge.explicitKinds],
+    sharedInteractionCount: edge.sharedInteractionCount,
+    smallGroupInteractionCount: edge.smallGroupInteractionCount,
+    latestInteractionId: edge.latestInteractionId,
+    latestInteractionTitle: edge.latestInteractionTitle,
+    sharedOrganizations: [...edge.sharedOrganizations],
+    sharedProjects: [...edge.sharedProjects],
+  }
 }
 
 export function pairKey(a: string, b: string): string {
@@ -173,7 +193,7 @@ function loadRawFriendGraphRows() {
       .selectFrom('interactionParticipants')
       .select(['id', 'interactionId', 'personId'])
       // Float weights are summed and rounded, so the order must be fixed, and the
-      // same as in the CLI twin (apps/cli/src/commands/read/intro.rs).
+      // same as in the CLI twin (apps/cli/src/commands/read/intro/graph.rs).
       .orderBy('interactionId')
       .execute(),
     db.selectFrom('organizations').where('archivedAt', 'is', null).select(['id', 'name']).execute(),

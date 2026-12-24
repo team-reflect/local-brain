@@ -8,7 +8,7 @@ use super::identity::{
     has_external_key, insert_external_identity, insert_record_provenance, source_id,
     ExternalIdentityWrite, RecordProvenanceWrite,
 };
-use super::links::{insert_chunks, insert_links, replace_chunks};
+use super::links::{chunk_count, insert_chunks, insert_links, replace_chunks};
 use super::report_record;
 use super::text::{normalize_optional, normalize_title};
 use crate::commands::LinkRef;
@@ -33,19 +33,6 @@ pub struct AddDocumentArgs<'a> {
     pub original_url: Option<&'a str>,
     pub links: Vec<LinkRef>,
     pub allow_duplicate: bool,
-}
-
-fn existing_chunk_count(
-    conn: &Connection,
-    record_type: &str,
-    record_id: &str,
-) -> Result<usize, CliError> {
-    let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM content_chunks WHERE record_type = ?1 AND record_id = ?2",
-        params![record_type, record_id],
-        |row| row.get(0),
-    )?;
-    Ok(count as usize)
 }
 
 pub fn add_document(
@@ -99,7 +86,7 @@ pub fn add_document(
                 )?;
                 replace_chunks(&tx, "document", existing, &body)?
             } else {
-                existing_chunk_count(&tx, "document", existing)?
+                chunk_count(&tx, "document", existing)?
             };
             super::fill_blanks(
                 &tx,
@@ -129,15 +116,10 @@ pub fn add_document(
             insert_record_provenance(
                 &tx,
                 RecordProvenanceWrite {
-                    record_type: "document",
-                    record_id: existing,
-                    provenance_kind: "imported",
                     source_id: source_id.as_deref(),
                     original_path: args.original_path,
                     original_url: args.original_url,
-                    model: None,
-                    prompt_fingerprint: None,
-                    metadata_json: None,
+                    ..RecordProvenanceWrite::new("document", existing, "imported")
                 },
             )?;
             tx.commit()?;
@@ -183,15 +165,10 @@ pub fn add_document(
     insert_record_provenance(
         &tx,
         RecordProvenanceWrite {
-            record_type: "document",
-            record_id: &id,
-            provenance_kind: "imported",
             source_id: source_id.as_deref(),
             original_path: args.original_path,
             original_url: args.original_url,
-            model: None,
-            prompt_fingerprint: None,
-            metadata_json: None,
+            ..RecordProvenanceWrite::new("document", &id, "imported")
         },
     )?;
     tx.commit()?;

@@ -28,3 +28,11 @@ export function dbForDatabase(identity: DatabaseIdentity): ReturnType<typeof cre
     invokeDbQuery({ sql, params, ...expectedDatabaseArgs(identity) }),
   )
 }
+
+/**
+ * The read client for an operation that may be pinned: identity-guarded when a
+ * brain was captured, otherwise the app-wide {@link db}.
+ */
+export function readDatabase(identity?: DatabaseIdentity): ReturnType<typeof createDb> {
+  return identity ? dbForDatabase(identity) : db
+}

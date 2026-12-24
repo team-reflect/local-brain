@@ -1,12 +1,11 @@
 import { sql, type Kysely } from 'kysely'
 import type { Database } from '@local-brain/db'
 import { db } from '../../db/client'
+import { DAY_MS } from '../../db/time'
 import { EMBEDDING_MODEL_ID } from '../../embeddings/model'
 import { DAILY_BRIEF_NOTE_KIND } from '../../reports/daily-brief-note'
 import { CALENDAR_SETTINGS_KEY, calendarSettingsSchema } from '../settings/calendar'
 import { OPEN_TASK_STATUSES, staleTaskCutoff } from '../tasks/lifecycle'
-
-const MS_PER_DAY = 86_400_000
 
 /** A recently-active source older than this many days is counted as stale. */
 export const STALE_SOURCE_DAYS = 2
@@ -80,12 +79,6 @@ interface SourceStatRow {
   latestAt: string | null
 }
 
-interface SourceAggregate {
-  sourceId: string
-  count: number
-  latestAt: string | null
-}
-
 interface SourceFreshnessSummary {
   staleSourceCount: number
   latestSyncAt: string | null
@@ -105,7 +98,7 @@ function computeDaysStale(iso: string | null, nowMs: number): number | null {
   if (!iso) return null
   const ts = Date.parse(iso)
   if (Number.isNaN(ts)) return null
-  const ageDays = Math.max(0, (nowMs - ts) / MS_PER_DAY)
+  const ageDays = Math.max(0, (nowMs - ts) / DAY_MS)
   return Math.round(ageDays * 10) / 10
 }
 
@@ -120,8 +113,8 @@ function isRecurringSource(slug: string): boolean {
 function aggregateSourceStats(
   interactionStats: readonly SourceStatRow[],
   documentStats: readonly SourceStatRow[],
-): Map<string, SourceAggregate> {
-  const statsBySource = new Map<string, SourceAggregate>()
+): Map<string, SourceStatRow> {
+  const statsBySource = new Map<string, SourceStatRow>()
   for (const row of [...interactionStats, ...documentStats]) {
     const existing = statsBySource.get(row.sourceId)
     const rowCount = Number(row.count ?? 0)
@@ -161,7 +154,7 @@ function parseLiveCalendarEnabled(rawValueJson: string | undefined): boolean {
 
 function buildHealthSources(
   sourcesList: readonly SourceRow[],
-  statsBySource: ReadonlyMap<string, SourceAggregate>,
+  statsBySource: ReadonlyMap<string, SourceStatRow>,
   nowMs: number,
 ): BrainHealthSource[] {
   return sourcesList

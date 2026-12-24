@@ -1,9 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection, OptionalExtension};
+use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection};
 
 use super::RetrieveArgs;
-use crate::commands::read::query::{chunk_record_day_sql, is_retrievable_record_type};
+use crate::commands::read::query::{
+    chunk_record_day_sql, find_id, is_retrievable_record_type, placeholders,
+};
 use crate::commands::{inclusive_upper_bound, to_like_pattern_lower, utc_timestamp_arg};
 use crate::error::CliError;
 
@@ -96,6 +98,26 @@ pub(super) struct RetrievalFilter {
     pub(super) is_impossible: bool,
 }
 
+impl RetrievalFilter {
+    /// The record-type and scope predicates over `content_chunks` (as `cc_alias`)
+    /// that can run inside an inner CTE, with their parameters in clause order.
+    pub(super) fn pushdown_clauses(&self, cc_alias: &str) -> (Vec<String>, Vec<SqlValue>) {
+        let mut clauses = Vec::new();
+        let mut params = Vec::new();
+        if !self.record_types.is_empty() {
+            let type_placeholders = placeholders(self.record_types.len());
+            clauses.push(format!("{cc_alias}.record_type IN ({type_placeholders})"));
+            params.extend(self.record_types.iter().cloned().map(SqlValue::from));
+        }
+        if let Some(scope) = self.scope.as_ref() {
+            let (scope_sql, scope_params) = scope.to_sql_clause(cc_alias);
+            clauses.push(scope_sql);
+            params.extend(scope_params);
+        }
+        (clauses, params)
+    }
+}
+
 fn ids_json_array(ids: &[String]) -> String {
     serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_string())
 }
@@ -106,14 +128,11 @@ fn resolve_person_ids_for_filter(conn: &Connection, raw: &str) -> Result<Vec<Str
         return Ok(Vec::new());
     }
     // 1. Exact ID match
-    if let Some(id) = conn
-        .query_row(
-            "SELECT id FROM people WHERE id = ?1 AND archived_at IS NULL LIMIT 1",
-            params![key],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?
-    {
+    if let Some(id) = find_id(
+        conn,
+        "SELECT id FROM people WHERE id = ?1 AND archived_at IS NULL LIMIT 1",
+        key,
+    )? {
         return Ok(vec![id]);
     }
     // 2. Case-insensitive exact match on full_name, preferred_name, primary_email, or person_emails
@@ -169,14 +188,11 @@ fn resolve_project_ids_for_filter(conn: &Connection, raw: &str) -> Result<Vec<St
         return Ok(Vec::new());
     }
     // 1. Exact ID match
-    if let Some(id) = conn
-        .query_row(
-            "SELECT id FROM projects WHERE id = ?1 AND archived_at IS NULL LIMIT 1",
-            params![key],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?
-    {
+    if let Some(id) = find_id(
+        conn,
+        "SELECT id FROM projects WHERE id = ?1 AND archived_at IS NULL LIMIT 1",
+        key,
+    )? {
         return Ok(vec![id]);
     }
     // 2. Case-insensitive exact match on name
@@ -454,10 +470,8 @@ pub(super) fn retrieval_filter(
             }
             record_types.push((*record_type).to_string());
         }
-        let placeholders = std::iter::repeat_n("?", args.record_types.len())
-            .collect::<Vec<_>>()
-            .join(", ");
-        clauses.push(format!("cc.record_type IN ({placeholders})"));
+        let type_placeholders = placeholders(args.record_types.len());
+        clauses.push(format!("cc.record_type IN ({type_placeholders})"));
         params.extend(
             args.record_types
                 .iter()
@@ -467,11 +481,9 @@ pub(super) fn retrieval_filter(
 
     if !args.kinds.is_empty() {
         has_unpushed_filter = true;
-        let placeholders = std::iter::repeat_n("?", args.kinds.len())
-            .collect::<Vec<_>>()
-            .join(", ");
+        let kind_placeholders = placeholders(args.kinds.len());
         clauses.push(format!(
-            "(i.kind IN ({placeholders}) OR transcript_interaction.kind IN ({placeholders}))"
+            "(i.kind IN ({kind_placeholders}) OR transcript_interaction.kind IN ({kind_placeholders}))"
         ));
         params.extend(
             args.kinds

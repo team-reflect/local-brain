@@ -232,13 +232,17 @@ pub fn resolve_optional_text(
     resolve_optional_payload(text, text_file, "--text", "--text-file")
 }
 
+/// Whether `value` has the `YYYY-MM-DD` shape; the digits are not checked.
+pub(crate) fn is_date_only(value: &str) -> bool {
+    value.len() == 10
+        && value.as_bytes().get(4) == Some(&b'-')
+        && value.as_bytes().get(7) == Some(&b'-')
+}
+
 /// Expand a `YYYY-MM-DD` date upper bound to an inclusive end-of-day UTC
 /// timestamp (`YYYY-MM-DDT23:59:59.999Z`); pass full timestamps through.
 pub(crate) fn inclusive_upper_bound(value: &str) -> String {
-    if value.len() == 10
-        && value.as_bytes().get(4) == Some(&b'-')
-        && value.as_bytes().get(7) == Some(&b'-')
-    {
+    if is_date_only(value) {
         format!("{value}T23:59:59.999Z")
     } else {
         value.to_string()
@@ -316,6 +320,18 @@ pub(crate) fn compute_last_interaction_at(
     )
     .optional()
     .map_err(CliError::from)
+}
+
+/// SQL list of the task statuses that count as active work, for `status IN`.
+pub(crate) const ACTIVE_TASK_STATUSES_SQL: &str = "('open', 'in_progress', 'waiting', 'blocked')";
+
+/// Canonical key for an undirected pair of record ids: the smaller id first.
+pub(crate) fn ordered_pair(a: &str, b: &str) -> (String, String) {
+    if a < b {
+        (a.to_string(), b.to_string())
+    } else {
+        (b.to_string(), a.to_string())
+    }
 }
 
 /// Current timestamp as the app's ISO-8601 millisecond format, from SQLite so it

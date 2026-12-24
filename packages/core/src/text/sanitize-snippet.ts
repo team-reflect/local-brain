@@ -153,6 +153,13 @@ function stripLegacyCalendarNoise(value: string): string {
     .replace(LEGACY_CALENDAR_FIELD_LABEL_RE, ' ')
 }
 
+const PREVIEW_MAX_LENGTH = 240
+
+/** Clean plain chunk text into a short preview, for hits without an FTS snippet. */
+export function previewText(text: string, maxLength = PREVIEW_MAX_LENGTH): string {
+  return sanitizeSnippet(text, { maxLength })
+}
+
 /** Clean a raw snippet or document/interaction preview for compact UI display. */
 export function sanitizeSnippet(
   value: string | null | undefined,

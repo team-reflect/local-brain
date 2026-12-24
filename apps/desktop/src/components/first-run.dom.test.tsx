@@ -4,6 +4,13 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { CalendarAuthorizationStatus, CliAiDetection } from '@local-brain/core'
 import { OnboardingModalProvider, useOnboardingModal } from '../providers/onboarding-modal'
 import { useRouter } from '../routing/router'
+import {
+  SIGNED_IN_CLI,
+  cliAiDetection,
+  cliStatus,
+  skillPayload,
+  skillStatus,
+} from '../test/fixtures'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
 import { newDraft, readDraft, saveDraft } from '../lib/setup-draft'
 import { pickBrainDirectory } from '../lib/native-dialog'
@@ -31,68 +38,34 @@ interface TestBridgeConfig {
 }
 
 function makeDetection(claudeReady = false, codexReady = false): CliAiDetection {
-  return {
-    claude: {
-      id: 'claude',
-      installed: claudeReady,
-      authenticated: claudeReady,
-      available: claudeReady,
-      binaryPath: claudeReady ? '/opt/homebrew/bin/claude' : null,
-      version: claudeReady ? 'claude 2.1.0' : null,
-      authSummary: claudeReady ? 'Claude Max (claude.ai)' : null,
-      detail: claudeReady ? null : 'Install Claude Code CLI and run `claude auth login`.',
-    },
-    codex: {
-      id: 'codex',
-      installed: codexReady,
-      authenticated: codexReady,
-      available: codexReady,
-      binaryPath: codexReady ? '/opt/homebrew/bin/codex' : null,
-      version: codexReady ? 'codex 0.50.0' : null,
-      authSummary: codexReady ? 'ChatGPT Plus' : null,
-      detail: codexReady ? null : 'Install Codex CLI and run `codex login`.',
-    },
-  }
+  return cliAiDetection({
+    claude: claudeReady
+      ? {
+          ...SIGNED_IN_CLI,
+          binaryPath: '/opt/homebrew/bin/claude',
+          version: 'claude 2.1.0',
+          authSummary: 'Claude Max (claude.ai)',
+        }
+      : {},
+    codex: codexReady
+      ? {
+          ...SIGNED_IN_CLI,
+          binaryPath: '/opt/homebrew/bin/codex',
+          version: 'codex 0.50.0',
+          authSummary: 'ChatGPT Plus',
+        }
+      : {},
+  })
 }
 
 function makeSkills(installState: 'missing' | 'current' | 'stale' | 'conflict') {
-  const hashFor = (base: string): string | null =>
-    installState === 'current' ? base : installState === 'stale' ? 'oldhash000000' : null
-  return {
-    supported: true,
-    installTargetDir: '/mock-home/.agents/skills',
-    installState,
-    skills: [
-      {
-        id: 'brain',
-        installTargetDir: '/mock-home/.agents/skills/brain',
-        bundledHash: 'abc123abc123abc123',
-        installedHash: hashFor('abc123abc123abc123'),
-        installState,
-      },
-      {
-        id: 'brain-backfill',
-        installTargetDir: '/mock-home/.agents/skills/brain-backfill',
-        bundledHash: 'def456def456def456',
-        installedHash: hashFor('def456def456def456'),
-        installState,
-      },
-      {
-        id: 'brain-sync',
-        installTargetDir: '/mock-home/.agents/skills/brain-sync',
-        bundledHash: '321fed321fed321fed',
-        installedHash: hashFor('321fed321fed321fed'),
-        installState,
-      },
-      {
-        id: 'brain-task-review',
-        installTargetDir: '/mock-home/.agents/skills/brain-task-review',
-        bundledHash: '789abc789abc789abc',
-        installedHash: hashFor('789abc789abc789abc'),
-        installState,
-      },
-    ],
-  }
+  const installedHash = installState === 'stale' ? 'oldhash000000' : undefined
+  return skillStatus(installState, [
+    skillPayload('brain', installState, installedHash),
+    skillPayload('brain-backfill', installState, installedHash),
+    skillPayload('brain-sync', installState, installedHash),
+    skillPayload('brain-task-review', installState, installedHash),
+  ])
 }
 
 function installOnboardingBridge(config: TestBridgeConfig = {}): {
@@ -178,35 +151,27 @@ function installOnboardingBridge(config: TestBridgeConfig = {}): {
         case 'cli_ai_detect':
           return makeDetection(config.claudeReady ?? false, config.codexReady ?? false)
         case 'cli_status':
-          return {
-            supported: true,
-            bundledPath: '/Applications/Local Brain.app/Contents/MacOS/brain',
+          return cliStatus({
             bundledVersion: 'v0.1.33',
-            installTargetPath: '/mock-home/.local/bin/brain',
-            installTargetDir: '/mock-home/.local/bin',
             targetDirOnPath,
             installedPath:
               cliState === 'current' ? '/Applications/Local Brain.app/Contents/MacOS/brain' : null,
             installedVersion: cliState === 'current' ? 'v0.1.33' : null,
             installState: cliState,
-          }
+          })
         case 'cli_install':
           if (remainingCliInstallFailures > 0) {
             remainingCliInstallFailures -= 1
             return Promise.reject(new Error('Permission denied writing ~/.local/bin/brain'))
           }
           cliState = 'current'
-          return {
-            supported: true,
-            bundledPath: '/Applications/Local Brain.app/Contents/MacOS/brain',
+          return cliStatus({
             bundledVersion: 'v0.1.33',
-            installTargetPath: '/mock-home/.local/bin/brain',
-            installTargetDir: '/mock-home/.local/bin',
             targetDirOnPath,
             installedPath: '/Applications/Local Brain.app/Contents/MacOS/brain',
             installedVersion: 'v0.1.33',
             installState: 'current',
-          }
+          })
         case 'skill_status':
           return makeSkills(skillState)
         case 'skill_install':

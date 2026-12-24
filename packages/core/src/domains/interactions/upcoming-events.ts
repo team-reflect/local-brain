@@ -1,4 +1,3 @@
-export const DAY_MS = 86_400_000
 const MINUTE_MS = 60_000
 const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 

@@ -18,6 +18,7 @@ mod types;
 
 use tauri::State;
 
+use crate::blocking::run_blocking;
 use crate::db::DbState;
 use crate::error::{AppError, AppResult};
 use state::{create_brain_impl, edit_metadata, forget_brain_impl, open_brain_impl};
@@ -25,6 +26,7 @@ use types::{require_color, BrainMetadataEdit};
 
 pub use state::BrainState;
 pub(crate) use state::{list_brain_infos, open_startup_brain};
+pub(crate) use types::now_ms;
 pub use types::BrainInfo;
 
 /// List every known brain, newest-opened first.
@@ -35,9 +37,7 @@ pub async fn list_brains(
 ) -> AppResult<Vec<BrainInfo>> {
     let db = db.inner().clone();
     let brains = brains.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || list_brain_infos(&db, &brains))
-        .await
-        .map_err(|err| AppError::io(format!("list brains task panicked: {err}")))?
+    run_blocking("list brains", move || list_brain_infos(&db, &brains)).await
 }
 
 /// The currently open brain.
@@ -48,9 +48,7 @@ pub async fn active_brain(
 ) -> AppResult<Option<BrainInfo>> {
     let db = db.inner().clone();
     let brains = brains.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || brains.active_info(&db))
-        .await
-        .map_err(|err| AppError::io(format!("active brain task panicked: {err}")))?
+    run_blocking("active brain", move || brains.active_info(&db)).await
 }
 
 /// Open an existing folder as a brain and make it active; an empty folder starts
@@ -63,9 +61,10 @@ pub async fn open_brain(
 ) -> AppResult<BrainInfo> {
     let db = db.inner().clone();
     let brains = brains.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || open_brain_impl(&db, &brains, &root_path))
-        .await
-        .map_err(|err| AppError::io(format!("open brain task panicked: {err}")))?
+    run_blocking("open brain", move || {
+        open_brain_impl(&db, &brains, &root_path)
+    })
+    .await
 }
 
 /// Create or bootstrap a brain root directory, then open it.
@@ -78,11 +77,10 @@ pub async fn create_brain(
 ) -> AppResult<BrainInfo> {
     let db = db.inner().clone();
     let brains = brains.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking("create brain", move || {
         create_brain_impl(&db, &brains, &root_path, name.as_deref())
     })
     .await
-    .map_err(|err| AppError::io(format!("create brain task panicked: {err}")))?
 }
 
 /// Rename a brain in the catalogue.
@@ -99,11 +97,10 @@ pub async fn rename_brain(
     }
     let db = db.inner().clone();
     let brains = brains.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking("rename brain", move || {
         edit_metadata(&db, &brains, &root_path, BrainMetadataEdit::Name(&trimmed))
     })
     .await
-    .map_err(|err| AppError::io(format!("rename brain task panicked: {err}")))?
 }
 
 /// Set a brain's identity color.
@@ -117,11 +114,10 @@ pub async fn set_brain_color(
     require_color(&color)?;
     let db = db.inner().clone();
     let brains = brains.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking("set brain color", move || {
         edit_metadata(&db, &brains, &root_path, BrainMetadataEdit::Color(&color))
     })
     .await
-    .map_err(|err| AppError::io(format!("set brain color task panicked: {err}")))?
 }
 
 /// Drop a brain from the catalogue (does not delete the database file). If the
@@ -134,18 +130,18 @@ pub async fn forget_brain(
 ) -> AppResult<Vec<BrainInfo>> {
     let db = db.inner().clone();
     let brains = brains.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || forget_brain_impl(&db, &brains, &root_path))
-        .await
-        .map_err(|err| AppError::io(format!("forget brain task panicked: {err}")))?
+    run_blocking("forget brain", move || {
+        forget_brain_impl(&db, &brains, &root_path)
+    })
+    .await
 }
 
 /// Reveal a brain's root folder in the OS file manager (best effort).
 #[tauri::command]
 pub async fn reveal_brain(root_path: String) -> AppResult<()> {
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking("reveal brain", move || {
         tauri_plugin_opener::reveal_item_in_dir(&root_path)
             .map_err(|err| AppError::io(format!("could not reveal {root_path}: {err}")))
     })
     .await
-    .map_err(|err| AppError::io(format!("reveal brain task panicked: {err}")))?
 }

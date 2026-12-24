@@ -195,7 +195,7 @@ pub(super) fn dedupe_exact_chunks_for_record(
 /// Chunk `body` and insert the ordered `content_chunks` rows for a record,
 /// returning the chunk count. The chunking is the Rust twin of the app's, so the
 /// derived FTS/embedding data matches regardless of which writer ingested it.
-pub(super) fn insert_chunks(
+pub(crate) fn insert_chunks(
     conn: &Connection,
     record_type: &str,
     record_id: &str,
@@ -206,6 +206,20 @@ pub(super) fn insert_chunks(
         insert_chunk_row(conn, record_type, record_id, index as i64, text)?;
     }
     Ok(chunks.len())
+}
+
+/// How many `content_chunks` rows a record has.
+pub(super) fn chunk_count(
+    conn: &Connection,
+    record_type: &str,
+    record_id: &str,
+) -> Result<usize, CliError> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM content_chunks WHERE record_type = ?1 AND record_id = ?2",
+        params![record_type, record_id],
+        |row| row.get(0),
+    )?;
+    Ok(count as usize)
 }
 
 /// Re-chunk `body` over a record's existing chunks: refresh the text (and hash)
@@ -273,8 +287,7 @@ pub(crate) fn delete_record_chunks_and_vectors(
     record_id: &str,
     preserve_cited: bool,
 ) -> Result<(usize, usize), CliError> {
-    let embeddings_removed = brain_embed::delete_record_embeddings(conn, record_type, record_id)
-        .map_err(|err| CliError::Runtime(err.to_string()))?;
+    let embeddings_removed = brain_embed::delete_record_embeddings(conn, record_type, record_id)?;
     let chunks_removed = if preserve_cited {
         conn.execute(
             "DELETE FROM content_chunks
@@ -303,14 +316,66 @@ pub(crate) fn delete_chunks_by_ids(
     if chunk_ids.is_empty() {
         return Ok((0, 0));
     }
-    let embeddings_removed = brain_embed::delete_chunks(conn, chunk_ids)
-        .map_err(|err| CliError::Runtime(err.to_string()))?;
+    let embeddings_removed = brain_embed::delete_chunks(conn, chunk_ids)?;
     let mut chunks_removed = 0usize;
     let mut stmt = conn.prepare_cached("DELETE FROM content_chunks WHERE id = ?1")?;
     for chunk_id in chunk_ids {
         chunks_removed += stmt.execute(params![chunk_id])?;
     }
     Ok((embeddings_removed, chunks_removed))
+}
+
+/// Resolve an evidence pointer to the `content_chunks.id` it cites, erroring when
+/// no chunk matches.
+pub(super) fn resolve_evidence_chunk_id(
+    conn: &Connection,
+    reference: &EvidenceRef,
+) -> Result<String, CliError> {
+    let EvidenceRef {
+        record_type, id, ..
+    } = reference;
+    match &reference.locator {
+        EvidenceLocator::Chunk(chunk_index) => conn
+            .query_row(
+                "SELECT id FROM content_chunks
+                 WHERE record_type = ?1 AND record_id = ?2 AND chunk_index = ?3
+                 LIMIT 1",
+                params![record_type, id, chunk_index],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .ok_or_else(|| {
+                CliError::Runtime(format!(
+                    "could not find evidence chunk {record_type}:{id}#{chunk_index}"
+                ))
+            }),
+        EvidenceLocator::Quote(quote) => {
+            // Resolve the lowest-index chunk whose text contains the quote
+            // (case-insensitive), so an agent can cite by phrase without
+            // knowing chunk boundaries. LIKE wildcards in the quote are escaped.
+            // A blank pattern or no matching chunk both collapse to the same
+            // "not found" error rather than silently matching everything.
+            let chunk = match to_like_pattern_lower(quote) {
+                Some(pattern) => conn
+                    .query_row(
+                        "SELECT id FROM content_chunks
+                         WHERE record_type = ?1 AND record_id = ?2
+                           AND lower(text) LIKE ?3 ESCAPE '\\'
+                         ORDER BY chunk_index ASC
+                         LIMIT 1",
+                        params![record_type, id, pattern],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?,
+                None => None,
+            };
+            chunk.ok_or_else(|| {
+                CliError::Runtime(format!(
+                    "could not find a {record_type}:{id} chunk containing quote {quote:?}"
+                ))
+            })
+        }
+    }
 }
 
 /// Attach exact chunk evidence to a memory, task, fact, or AI artifact. Citing a
@@ -323,51 +388,7 @@ pub(super) fn insert_evidence_refs(
     evidence: &[EvidenceRef],
 ) -> Result<(), CliError> {
     for reference in evidence {
-        let record_type = reference.record_type.as_str();
-        let chunk_id = match &reference.locator {
-            EvidenceLocator::Chunk(chunk_index) => conn
-                .query_row(
-                    "SELECT id FROM content_chunks
-                     WHERE record_type = ?1 AND record_id = ?2 AND chunk_index = ?3
-                     LIMIT 1",
-                    params![record_type, reference.id, chunk_index],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()?
-                .ok_or_else(|| {
-                    CliError::Runtime(format!(
-                        "could not find evidence chunk {record_type}:{}#{chunk_index}",
-                        reference.id
-                    ))
-                })?,
-            EvidenceLocator::Quote(quote) => {
-                // Resolve the lowest-index chunk whose text contains the quote
-                // (case-insensitive), so an agent can cite by phrase without
-                // knowing chunk boundaries. LIKE wildcards in the quote are escaped.
-                // A blank pattern or no matching chunk both collapse to the same
-                // "not found" error rather than silently matching everything.
-                let chunk = match to_like_pattern_lower(quote) {
-                    Some(pattern) => conn
-                        .query_row(
-                            "SELECT id FROM content_chunks
-                             WHERE record_type = ?1 AND record_id = ?2
-                               AND lower(text) LIKE ?3 ESCAPE '\\'
-                             ORDER BY chunk_index ASC
-                             LIMIT 1",
-                            params![record_type, reference.id, pattern],
-                            |row| row.get::<_, String>(0),
-                        )
-                        .optional()?,
-                    None => None,
-                };
-                chunk.ok_or_else(|| {
-                    CliError::Runtime(format!(
-                        "could not find a {record_type}:{} chunk containing quote {quote:?}",
-                        reference.id
-                    ))
-                })?
-            }
-        };
+        let chunk_id = resolve_evidence_chunk_id(conn, reference)?;
         conn.execute(
             "INSERT INTO evidence_refs (id, subject_type, subject_id, chunk_id)
              SELECT ?1, ?2, ?3, ?4

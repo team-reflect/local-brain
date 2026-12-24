@@ -1,6 +1,5 @@
 import {
   aiProvider,
-  cliAiDetect,
   createModelExtractor,
   getModelSettings,
   installExtractionPipeline,
@@ -15,6 +14,7 @@ import {
   type ResolvedCliProvider,
 } from '@local-brain/core'
 import { runCliAiOnce } from './cli-language-model'
+import { detectConfiguredCliAi } from './detect-cli'
 
 /**
  * Wire the local CLI model boundary for the desktop (Plans 06 + 08).
@@ -87,12 +87,7 @@ async function resolveCliProvider(precomputed?: {
 }): Promise<ModelProvider | null> {
   try {
     const settings = precomputed?.settings ?? (await getModelSettings())
-    const detection =
-      precomputed?.detection ??
-      (await cliAiDetect({
-        claudePath: settings.binaryPaths.claude,
-        codexPath: settings.binaryPaths.codex,
-      }))
+    const detection = precomputed?.detection ?? (await detectConfiguredCliAi(settings))
     const resolved = resolveActiveCliProvider(settings, detection)
     return resolved.ok ? createCliExtractionProvider(resolved) : null
   } catch {
@@ -102,7 +97,8 @@ async function resolveCliProvider(precomputed?: {
 
 let providerGeneration = 0
 
-async function applyResolvedProvider(precomputed?: {
+/** Re-detect local CLIs and (de)register the extraction model provider live. */
+export async function refreshModelProvider(precomputed?: {
   settings: ModelSettings
   detection: CliAiDetection
 }): Promise<void> {
@@ -115,13 +111,5 @@ async function applyResolvedProvider(precomputed?: {
 /** Register the extraction pipeline and detect an active local CLI provider. */
 export async function installModel(): Promise<void> {
   installExtractionPipeline(createModelExtractor())
-  await applyResolvedProvider()
-}
-
-/** Re-detect local CLIs and (de)register the extraction model provider live. */
-export async function refreshModelProvider(precomputed?: {
-  settings: ModelSettings
-  detection: CliAiDetection
-}): Promise<void> {
-  await applyResolvedProvider(precomputed)
+  await refreshModelProvider()
 }

@@ -2058,6 +2058,75 @@ fn repair_chunks_dedupe_exact_scans_an_existing_record_without_chunks() {
 }
 
 #[test]
+fn unlinking_an_older_interaction_still_reports_the_person_as_changed() {
+    let dir = TempDir::new().unwrap();
+    let db = db_path(&dir);
+    let person = run_json(
+        &db,
+        &[
+            "--json",
+            "add",
+            "person",
+            "--full-name",
+            "Clara Vance",
+            "--email",
+            "clara@vance.example",
+        ],
+    );
+    let person_id = person["id"].as_str().unwrap();
+    let add_email = |title: &str, occurred_at: &str| {
+        let added = run_json(
+            &db,
+            &[
+                "--json",
+                "add",
+                "interaction",
+                "--kind",
+                "email",
+                "--title",
+                title,
+                "--occurred-at",
+                occurred_at,
+                "--participant",
+                "from:Clara Vance <clara@vance.example>",
+            ],
+        );
+        added["id"].as_str().unwrap().to_string()
+    };
+    let older = add_email("Kickoff", "2025-01-01T09:00:00Z");
+    add_email("Follow-up", "2025-02-01T09:00:00Z");
+
+    let conn = Connection::open(&db).unwrap();
+    conn.execute(
+        "UPDATE people SET updated_at = '2025-03-01T00:00:00.000Z'",
+        [],
+    )
+    .unwrap();
+
+    run_json(
+        &db,
+        &[
+            "--json",
+            "unlink",
+            &format!("interaction:{older}"),
+            &format!("person:{person_id}"),
+            "--reason",
+            "wrong person",
+        ],
+    );
+
+    let (last_interaction_at, updated_at): (String, String) = conn
+        .query_row(
+            "SELECT last_interaction_at, updated_at FROM people",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(last_interaction_at, "2025-02-01T09:00:00Z");
+    assert!(updated_at.as_str() > "2025-03-01T00:00:00.000Z");
+}
+
+#[test]
 fn future_event_does_not_pollute_person_last_interaction_at_across_unlink_and_promote() {
     let dir = TempDir::new().unwrap();
     let db = db_path(&dir);

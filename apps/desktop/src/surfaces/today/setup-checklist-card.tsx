@@ -3,6 +3,7 @@ import { Terminal, X } from 'lucide-react'
 import { SetupProgress } from './setup-progress'
 import { Badge } from '../../components/badge'
 import { Button } from '../../components/button'
+import { isCalendarConnected } from '../../lib/calendar-access'
 import {
   computeOnboardingReadiness,
   countSyncedSources,
@@ -67,8 +68,7 @@ export function SetupChecklistCard(): ReactNode {
   const installedSkillsCount =
     skillStatus.data?.skills.filter((skill) => skill.installState === 'current').length ?? 0
   const totalSkillsCount = skillStatus.data?.skills.length ?? 0
-  const calendarConnected =
-    calendarAuth.data === 'fullAccess' && calendarSettings.data?.enabled === true
+  const calendarConnected = isCalendarConnected(calendarAuth.data, calendarSettings.data)
   const { syncedSourceCount, syncedItemCount } = countSyncedSources(health.data?.sources)
 
   const readiness = computeOnboardingReadiness({

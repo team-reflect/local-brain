@@ -16,11 +16,7 @@ import {
 } from '../../components/detail'
 import { CopyChip, DetailFields, InitialsAvatar } from '../../components/detail-fields'
 import { DetailPage } from '../../components/detail-page'
-import {
-  openLinkedRecord,
-  useInspector,
-  type InspectorTargetKind,
-} from '../../components/inspector-sheet'
+import { isInspectorTargetKind, useInspector } from '../../components/inspector-sheet'
 import { LinkedRecords } from '../../components/linked-records'
 import { MemoryList } from '../../components/memory-list'
 import { formatLastSeen, localCalendarDay } from '../../lib/date-format'
@@ -35,21 +31,8 @@ import {
   useRecordProvenance,
   useUnlinkFrom,
 } from '../../lib/queries'
-import { filterPastLinkedInteractions } from '../../lib/record-format'
-import { useRouter } from '../../routing/router'
-
-const EVIDENCE_INSPECTOR_KINDS = new Set<InspectorTargetKind>([
-  'interaction',
-  'document',
-  'person',
-  'organization',
-  'project',
-  'task',
-])
-
-function isInspectorRecordKind(value: string): value is InspectorTargetKind {
-  return EVIDENCE_INSPECTOR_KINDS.has(value as InspectorTargetKind)
-}
+import { compactText, filterPastLinkedInteractions } from '../../lib/record-format'
+import { useOpenLinkedRecord } from './use-open-linked-record'
 
 function fullLocation({
   location,
@@ -62,8 +45,7 @@ function fullLocation({
   region: string | null
   country: string | null
 }): string | null {
-  const structured = [city, region, country].filter(Boolean).join(', ')
-  return location ?? (structured || null)
+  return location ?? compactText([city, region, country])
 }
 
 /** A person profile, with current colleagues when opened from the directory. */
@@ -74,8 +56,8 @@ export function PersonDetail({
   id: string
   colleagues?: ReadonlyMap<string, ReadonlyMap<string, LinkedRecord>>
 }): ReactNode {
-  const { navigate } = useRouter()
   const { openInspector } = useInspector()
+  const openRecord = useOpenLinkedRecord()
   const person = usePerson(id)
   const links = usePersonLinks(id)
   const emails = usePersonEmails(id)
@@ -95,10 +77,10 @@ export function PersonDetail({
       {(p) => {
         const currentAffiliation = affiliations.data?.find((affiliation) => affiliation.isCurrent)
         const currentOrganization = currentAffiliation?.organizationName
-        const currentRole =
-          [p.currentTitle ?? currentAffiliation?.title, currentOrganization]
-            .filter(Boolean)
-            .join(' at ') || null
+        const currentRole = compactText(
+          [p.currentTitle ?? currentAffiliation?.title, currentOrganization],
+          ' at ',
+        )
 
         const heroEmail =
           p.primaryEmail ??
@@ -203,7 +185,7 @@ export function PersonDetail({
                   title="Recent interactions"
                   records={pastInteractions}
                   onUnlink={onUnlink}
-                  onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
+                  onOpenRecord={openRecord}
                 />
               </>
             ) : null}
@@ -231,7 +213,7 @@ export function PersonDetail({
               isSelf={Boolean(p.isSelf)}
               onOpenPerson={(personId) => openInspector({ kind: 'person', id: personId })}
               onOpenEvidence={(recordType, recordId) => {
-                if (isInspectorRecordKind(recordType)) {
+                if (isInspectorTargetKind(recordType)) {
                   openInspector({ kind: recordType, id: recordId })
                 }
               }}
@@ -248,21 +230,21 @@ export function PersonDetail({
                   title="Projects"
                   records={links.data.projects}
                   onUnlink={onUnlink}
-                  onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
+                  onOpenRecord={openRecord}
                 />
                 <LinkedRecords
                   profile
                   title="Documents"
                   records={links.data.documents}
                   onUnlink={onUnlink}
-                  onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
+                  onOpenRecord={openRecord}
                 />
                 <LinkedRecords
                   profile
                   title="Organizations"
                   records={links.data.organizations}
                   onUnlink={onUnlink}
-                  onOpenRecord={(record) => openLinkedRecord(record, openInspector, navigate)}
+                  onOpenRecord={openRecord}
                 />
               </>
             ) : null}

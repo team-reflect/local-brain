@@ -6,17 +6,51 @@
 
 use std::path::{Path, PathBuf};
 
+use brain_schema::BrainPaths;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::Connection;
+use serde_json::{json, Value};
 
 use crate::commands::add::text::normalize_phone;
 use crate::error::CliError;
 
+/// Where one CLI invocation reads and writes. An exact-file override has no
+/// brain root, so it has no assets folder either.
 #[derive(Debug, Clone)]
 pub struct StoragePaths {
     pub root_path: Option<PathBuf>,
     pub database_path: PathBuf,
     pub assets_path: Option<PathBuf>,
+}
+
+impl StoragePaths {
+    fn exact_file(database_path: PathBuf) -> Self {
+        Self {
+            root_path: None,
+            database_path,
+            assets_path: None,
+        }
+    }
+
+    /// The `brainRoot` / `dbPath` / `assetsPath` object that `path`, `status`,
+    /// `doctor`, and `contract` report.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "brainRoot": self.root_path.as_ref().map(|path| path.display().to_string()),
+            "dbPath": self.database_path.display().to_string(),
+            "assetsPath": self.assets_path.as_ref().map(|path| path.display().to_string()),
+        })
+    }
+}
+
+impl From<BrainPaths> for StoragePaths {
+    fn from(paths: BrainPaths) -> Self {
+        Self {
+            root_path: Some(paths.root_path),
+            database_path: paths.database_path,
+            assets_path: Some(paths.assets_path),
+        }
+    }
 }
 
 /// Resolve storage paths: `--db` wins as an exact-file override, then `--brain`
@@ -27,23 +61,14 @@ pub fn resolve_storage(
     db_flag: Option<&Path>,
 ) -> Result<StoragePaths, CliError> {
     if let Some(path) = db_flag {
-        return Ok(StoragePaths {
-            root_path: None,
-            database_path: path.to_path_buf(),
-            assets_path: None,
-        });
+        return Ok(StoragePaths::exact_file(path.to_path_buf()));
     }
 
     if let Some(root) = brain_flag
         .map(Path::to_path_buf)
         .or_else(brain_schema::resolve_brain_root)
     {
-        let paths = brain_schema::bootstrap_brain_root(&root)?;
-        return Ok(StoragePaths {
-            root_path: Some(paths.root_path),
-            database_path: paths.database_path,
-            assets_path: Some(paths.assets_path),
-        });
+        return Ok(brain_schema::bootstrap_brain_root(&root)?.into());
     }
 
     let database_path = brain_schema::resolve_db_path().ok_or_else(|| {
@@ -52,11 +77,7 @@ pub fn resolve_storage(
                 .to_string(),
         )
     })?;
-    Ok(StoragePaths {
-        root_path: None,
-        database_path,
-        assets_path: None,
-    })
+    Ok(StoragePaths::exact_file(database_path))
 }
 
 /// Resolve storage for `brain mcp`: tries `--db` -> `--brain` / `$BRAIN_ROOT` ->
@@ -70,12 +91,7 @@ pub fn resolve_storage_with_manifest_fallback(
         Ok(paths) => Ok(paths),
         Err(CliError::NoDatabase(_)) => {
             if let Some(root) = resolve_active_brain_from_manifest() {
-                let paths = brain_schema::bootstrap_brain_root(&root)?;
-                return Ok(StoragePaths {
-                    root_path: Some(paths.root_path),
-                    database_path: paths.database_path,
-                    assets_path: Some(paths.assets_path),
-                });
+                return Ok(brain_schema::bootstrap_brain_root(&root)?.into());
             }
             Err(CliError::NoDatabase(
                 "no brain selected; pass --brain <dir>, set BRAIN_ROOT, or configure ~/.agents/skills/brain/brains.json"
@@ -87,11 +103,7 @@ pub fn resolve_storage_with_manifest_fallback(
 }
 
 fn resolve_active_brain_from_manifest() -> Option<PathBuf> {
-    let manifest_path = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .filter(|path| !path.as_os_str().is_empty())
-        .map(|home| brain_schema::brains_manifest_path_for_home(&home))
-        .or_else(brain_schema::brains_manifest_path)?;
+    let manifest_path = brain_schema::brains_manifest_path()?;
     brain_schema::read_brains_manifest(&manifest_path)
         .ok()?
         .active_root_path()

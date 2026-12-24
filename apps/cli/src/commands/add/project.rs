@@ -175,7 +175,11 @@ pub fn add_project(
         &identity_kind,
         args.external_id,
     )?;
-    if let Some(existing) = existing_by_external.as_deref() {
+    let existing = match existing_by_external {
+        Some(id) => Some(id),
+        None => find_duplicate_project(&tx, &name)?,
+    };
+    if let Some(existing) = existing.as_deref() {
         if !args.allow_duplicate {
             enrich_existing_project(&tx, existing, &args, source_id.as_deref(), &identity_kind)?;
             tx.commit()?;
@@ -183,16 +187,7 @@ pub fn add_project(
         }
     }
 
-    let existing_by_name = find_duplicate_project(&tx, &name)?;
-    if let Some(existing) = existing_by_name.as_deref() {
-        if !args.allow_duplicate {
-            enrich_existing_project(&tx, existing, &args, source_id.as_deref(), &identity_kind)?;
-            tx.commit()?;
-            return report_project(json, existing, true);
-        }
-    }
-
-    let force_duplicate = existing_by_external.is_some() || existing_by_name.is_some();
+    let force_duplicate = existing.is_some();
     let id = new_id();
     tx.execute(
         "INSERT INTO projects

@@ -1,9 +1,6 @@
 import { tool } from 'ai'
 import { z } from 'zod'
-import {
-  assertActiveDatabaseIdentity,
-  type DatabaseIdentity,
-} from '../../db/identity'
+import type { DatabaseIdentity } from '../../db/identity'
 import { addLocalDays } from '../../domains/calendar/date-range'
 import { listProjects } from '../../domains/projects/getters'
 import {
@@ -20,6 +17,7 @@ import {
   MAX_CHAT_CALENDAR_LIMIT,
   readChatCalendarEvents,
 } from './calendar-reader'
+import { guardedRead } from './guarded-read'
 import { createFindIntroPathsTool } from './intro-tool'
 import {
   DEFAULT_RECORD_DETAIL_CHARS,
@@ -91,16 +89,6 @@ type RecordFilterInput = z.infer<z.ZodObject<typeof recordFilterFields>>
 
 function nonBlank(value: string | undefined): string | undefined {
   return trimToNull(value) ?? undefined
-}
-
-async function guardedRead<T>(
-  identity: DatabaseIdentity | undefined,
-  read: () => Promise<T>,
-): Promise<T> {
-  if (identity) await assertActiveDatabaseIdentity(identity)
-  const result = await read()
-  if (identity) await assertActiveDatabaseIdentity(identity)
-  return result
 }
 
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/

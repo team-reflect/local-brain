@@ -4,12 +4,11 @@ import { recordDateClauses } from './chunk-sources'
 import { foldAccents, foldedGlob, foldedNameEquals, MAX_GLOB_NEEDLE_CHARS } from '../text/accent-fold'
 import { candidateQueryTerms, foldedTokens, matchingTerms } from './record-candidate-evidence'
 import {
-  candidateRecordTime,
   newInternalCandidate,
   type InternalCandidate,
   type RecordCandidateSearchOptions,
 } from './record-candidate-types'
-import type { SourceRecordType } from './types'
+import { recordTime, type SourceRecordType } from './types'
 
 interface DirectRow {
   recordId: string
@@ -281,13 +280,13 @@ async function directSourceHits(
   })
   return candidates.sort(
     options.sort === 'recency'
-      ? (a, b) => candidateRecordTime(b.date) - candidateRecordTime(a.date)
+      ? (a, b) => recordTime(b.date) - recordTime(a.date)
       : compareDirect,
   )
 }
 
 function compareRecency(a: InternalCandidate, b: InternalCandidate): number {
-  return candidateRecordTime(b.date) - candidateRecordTime(a.date)
+  return recordTime(b.date) - recordTime(a.date)
     || compareDirect(a, b)
 }
 
@@ -295,7 +294,7 @@ function compareDirect(a: InternalCandidate, b: InternalCandidate): number {
   return Number(b.exactTitle) - Number(a.exactTitle)
     || b.termMatches - a.termMatches
     || a.quality - b.quality
-    || candidateRecordTime(b.date) - candidateRecordTime(a.date)
+    || recordTime(b.date) - recordTime(a.date)
 }
 
 /** Search every direct record source concurrently and merge its ranked rows. */

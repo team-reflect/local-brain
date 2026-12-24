@@ -1,29 +1,24 @@
 import type { ReactNode } from 'react'
-import { Calendar, FolderOpen, ListTodo, PencilLine, Search, TextSearch } from 'lucide-react'
-import { cn } from '../../lib/utils'
-import type { ChatSource } from './chat-sources'
+import {
+  Calendar,
+  FolderOpen,
+  ListTodo,
+  PencilLine,
+  Search,
+  TextSearch,
+  type LucideIcon,
+} from 'lucide-react'
 import {
   isToolPartInterrupted,
   isToolPartPending,
   toolNameFromPart,
   type ToolApprovalResponse,
   type ToolPart,
-} from './chat-tool-state'
+} from '../../lib/ai/ui-message-utils'
+import { cn } from '../../lib/utils'
+import type { ChatSource } from './chat-sources'
 import { ChatToolSources } from './chat-tool-sources'
 import { ChatWriteToolChip, isWriteToolName } from './chat-write-tool-chip'
-
-export {
-  isToolPartAwaitingApproval,
-  isToolPartInterrupted,
-  isToolPartPending,
-  messageHasAwaitingToolApproval,
-  toolNameFromPart,
-} from './chat-tool-state'
-export type {
-  ToolApprovalResponse,
-  ToolPart,
-  ToolPartPendingOptions,
-} from './chat-tool-state'
 
 /** A small inline spinner — 12 px, no dependency. */
 function Spinner(): ReactNode {
@@ -101,146 +96,96 @@ function browseLabel(input: Record<string, unknown> | undefined): string {
   return `${recent ? 'recent ' : ''}${noun}`
 }
 
-function SearchRecordsChip({
-  part,
-  settled,
-  onOpenSource,
-}: {
-  part: ToolPart
-  settled: boolean
-  onOpenSource?: (source: ChatSource) => void
-}): ReactNode {
-  const pending = isToolPartPending(part, { settled })
-  const interrupted = isToolPartInterrupted(part, settled)
-  const errored = !pending && part.state === 'output-error'
-  const query = String(part.input?.['query'] ?? '').trim()
-  const count = typeof part.output?.['count'] === 'number' ? part.output['count'] : null
-
-  return (
-    <div className="min-w-0">
-      <ChipFrame pending={pending} errored={errored} icon={<Search aria-hidden className="size-3.5" />}>
-        {query ? `Searched "${query}"` : `Browsed ${browseLabel(part.input)}`}
-        {interrupted ? ' — Stopped' : ''}
-        {!pending && !interrupted && count !== null ? countSuffix(count, 'result') : ''}
-        {errored ? ` — ${part.errorText ?? 'error'}` : ''}
-      </ChipFrame>
-      <ChatToolSources part={part} {...(onOpenSource ? { onOpenSource } : {})} />
-    </div>
-  )
-}
-
-function GetRecordsChip({
-  part,
-  settled,
-  onOpenSource,
-}: {
-  part: ToolPart
-  settled: boolean
-  onOpenSource?: (source: ChatSource) => void
-}): ReactNode {
-  const pending = isToolPartPending(part, { settled })
-  const interrupted = isToolPartInterrupted(part, settled)
-  const errored = !pending && part.state === 'output-error'
-  const count = typeof part.output?.['count'] === 'number' ? part.output['count'] : null
-
-  return (
-    <div className="min-w-0">
-      <ChipFrame pending={pending} errored={errored} icon={<TextSearch aria-hidden className="size-3.5" />}>
-        Loaded records
-        {interrupted ? ' — Stopped' : ''}
-        {!pending && !interrupted && count !== null ? countSuffix(count, 'record') : ''}
-        {errored ? ` — ${part.errorText ?? 'error'}` : ''}
-      </ChipFrame>
-      <ChatToolSources part={part} {...(onOpenSource ? { onOpenSource } : {})} />
-    </div>
-  )
-}
-
-function ListTasksChip({
-  part,
-  settled,
-  onOpenSource,
-}: {
-  part: ToolPart
-  settled: boolean
-  onOpenSource?: (source: ChatSource) => void
-}): ReactNode {
-  const pending = isToolPartPending(part, { settled })
-  const interrupted = isToolPartInterrupted(part, settled)
-  const errored = !pending && part.state === 'output-error'
-  const statuses = stringArray(part.input?.['statuses'])
-  const count = typeof part.output?.['count'] === 'number' ? part.output['count'] : null
-
-  return (
-    <div className="min-w-0">
-      <ChipFrame pending={pending} errored={errored} icon={<ListTodo aria-hidden className="size-3.5" />}>
-        {statuses.length > 0 ? `Listed ${statuses.join(', ')} tasks` : 'Listed tasks'}
-        {interrupted ? ' — Stopped' : ''}
-        {!pending && !interrupted && count !== null ? countSuffix(count, 'task') : ''}
-        {errored ? ` — ${part.errorText ?? 'error'}` : ''}
-      </ChipFrame>
-      <ChatToolSources part={part} {...(onOpenSource ? { onOpenSource } : {})} />
-    </div>
-  )
-}
-
-function ListProjectsChip({
-  part,
-  settled,
-  onOpenSource,
-}: {
-  part: ToolPart
-  settled: boolean
-  onOpenSource?: (source: ChatSource) => void
-}): ReactNode {
-  const pending = isToolPartPending(part, { settled })
-  const interrupted = isToolPartInterrupted(part, settled)
-  const errored = !pending && part.state === 'output-error'
-  const statusFilter = part.input?.['status'] ? String(part.input['status']) : null
-  const count = typeof part.output?.['count'] === 'number' ? part.output['count'] : null
-
-  return (
-    <div className="min-w-0">
-      <ChipFrame pending={pending} errored={errored} icon={<FolderOpen aria-hidden className="size-3.5" />}>
-        {statusFilter ? `Listed ${statusFilter} projects` : 'Listed projects'}
-        {interrupted ? ' — Stopped' : ''}
-        {!pending && !interrupted && count !== null ? countSuffix(count, 'project') : ''}
-        {errored ? ` — ${part.errorText ?? 'error'}` : ''}
-      </ChipFrame>
-      <ChatToolSources part={part} {...(onOpenSource ? { onOpenSource } : {})} />
-    </div>
-  )
-}
-
 function calendarSourceLabel(source: unknown): string | null {
   if (source === 'eventkit') return 'Apple Calendar'
   if (source === 'database') return 'Local Brain'
   return null
 }
 
-function GetCalendarEventsChip({
+function queryFromInput(part: ToolPart): string {
+  return String(part.input?.['query'] ?? '').trim()
+}
+
+/** How one read tool's call and result are summarized. */
+interface ReadToolSummary {
+  icon: LucideIcon
+  /** Singular noun for the result count. */
+  noun: string
+  label: (part: ToolPart) => string
+  /** Extra suffix after the count of a successful call. */
+  detail?: (part: ToolPart) => string
+  /** Drop the count when the call failed. */
+  hideCountOnError?: boolean
+}
+
+const SEARCH_RECORDS_SUMMARY: ReadToolSummary = {
+  icon: Search,
+  noun: 'result',
+  label: (part) => {
+    const query = queryFromInput(part)
+    return query ? `Searched "${query}"` : `Browsed ${browseLabel(part.input)}`
+  },
+}
+
+const READ_TOOL_SUMMARIES = new Map(Object.entries<ReadToolSummary>({
+  search_records: SEARCH_RECORDS_SUMMARY,
+  browse_records: SEARCH_RECORDS_SUMMARY,
+  get_records: { icon: TextSearch, noun: 'record', label: () => 'Loaded records' },
+  list_tasks: {
+    icon: ListTodo,
+    noun: 'task',
+    label: (part) => {
+      const statuses = stringArray(part.input?.['statuses'])
+      return statuses.length > 0 ? `Listed ${statuses.join(', ')} tasks` : 'Listed tasks'
+    },
+  },
+  list_projects: {
+    icon: FolderOpen,
+    noun: 'project',
+    label: (part) =>
+      part.input?.['status'] ? `Listed ${String(part.input['status'])} projects` : 'Listed projects',
+  },
+  get_calendar_events: {
+    icon: Calendar,
+    noun: 'event',
+    label: (part) => {
+      const query = queryFromInput(part)
+      return query ? `Checked calendar for "${query}"` : 'Checked calendar'
+    },
+    detail: (part) => {
+      const source = calendarSourceLabel(part.output?.['calendarSource'])
+      return source ? ` · ${source}` : ''
+    },
+    hideCountOnError: true,
+  },
+}))
+
+/** One read-tool call: its summary chip and the sources it returned. */
+function ReadToolChip({
   part,
+  summary,
   settled,
   onOpenSource,
 }: {
   part: ToolPart
+  summary: ReadToolSummary
   settled: boolean
-  onOpenSource?: (source: ChatSource) => void
+  onOpenSource?: ((source: ChatSource) => void) | undefined
 }): ReactNode {
+  const { icon: Icon, noun, label, detail, hideCountOnError = false } = summary
   const pending = isToolPartPending(part, { settled })
   const interrupted = isToolPartInterrupted(part, settled)
   const errored = !pending && part.state === 'output-error'
-  const query = String(part.input?.['query'] ?? '').trim()
+  const finished = !pending && !interrupted
   const count = typeof part.output?.['count'] === 'number' ? part.output['count'] : null
-  const sourceLabel = calendarSourceLabel(part.output?.['calendarSource'])
 
   return (
     <div className="min-w-0">
-      <ChipFrame pending={pending} errored={errored} icon={<Calendar aria-hidden className="size-3.5" />}>
-        {query ? `Checked calendar for "${query}"` : 'Checked calendar'}
+      <ChipFrame pending={pending} errored={errored} icon={<Icon aria-hidden className="size-3.5" />}>
+        {label(part)}
         {interrupted ? ' — Stopped' : ''}
-        {!pending && !interrupted && !errored && count !== null ? countSuffix(count, 'event') : ''}
-        {!pending && !interrupted && !errored && sourceLabel ? ` · ${sourceLabel}` : ''}
+        {finished && count !== null && !(errored && hideCountOnError) ? countSuffix(count, noun) : ''}
+        {finished && !errored ? detail?.(part) : ''}
         {errored ? ` — ${part.errorText ?? 'error'}` : ''}
       </ChipFrame>
       <ChatToolSources part={part} {...(onOpenSource ? { onOpenSource } : {})} />
@@ -269,75 +214,39 @@ export function ChatToolChip({
 }: ChatToolChipProps): ReactNode {
   const toolName = toolNameFromPart(part)
 
-  switch (toolName) {
-    case 'search_records':
-    case 'browse_records':
-      return (
-        <SearchRecordsChip
-          part={part}
-          settled={settled}
-          {...(onOpenSource ? { onOpenSource } : {})}
-        />
-      )
-    case 'get_records':
-      return (
-        <GetRecordsChip
-          part={part}
-          settled={settled}
-          {...(onOpenSource ? { onOpenSource } : {})}
-        />
-      )
-    case 'list_tasks':
-      return (
-        <ListTasksChip
-          part={part}
-          settled={settled}
-          {...(onOpenSource ? { onOpenSource } : {})}
-        />
-      )
-    case 'list_projects':
-      return (
-        <ListProjectsChip
-          part={part}
-          settled={settled}
-          {...(onOpenSource ? { onOpenSource } : {})}
-        />
-      )
-    case 'get_calendar_events':
-      return (
-        <GetCalendarEventsChip
-          part={part}
-          settled={settled}
-          {...(onOpenSource ? { onOpenSource } : {})}
-        />
-      )
-    default:
-      if (isWriteToolName(toolName)) {
-        if (isToolPartInterrupted(part, settled)) {
-          return (
-            <ChipFrame pending={false} icon={<PencilLine aria-hidden className="size-3.5" />}>
-              {formatWriteToolLabel(toolName)} — Stopped
-            </ChipFrame>
-          )
-        }
-        return (
-          <ChatWriteToolChip
-            part={part}
-            toolName={toolName}
-            settled={settled}
-            {...(onApprovalResponse ? { onApprovalResponse } : {})}
-          />
-        )
-      } {
-        const pending = isToolPartPending(part, { settled })
-        const interrupted = isToolPartInterrupted(part, settled)
-        return (
-          <ChipFrame pending={pending} icon={<Search aria-hidden className="size-3.5" />}>
-            {toolName.replace(/_/g, ' ')}
-            {interrupted ? ' — Stopped' : ''}
-            {!pending && part.state === 'output-error' ? ` — ${part.errorText ?? 'error'}` : ''}
-          </ChipFrame>
-        )
-      }
+  const readSummary = READ_TOOL_SUMMARIES.get(toolName)
+  if (readSummary) {
+    return (
+      <ReadToolChip part={part} summary={readSummary} settled={settled} onOpenSource={onOpenSource} />
+    )
   }
+
+  const interrupted = isToolPartInterrupted(part, settled)
+  if (isWriteToolName(toolName)) {
+    if (interrupted) {
+      return (
+        <ChipFrame pending={false} icon={<PencilLine aria-hidden className="size-3.5" />}>
+          {formatWriteToolLabel(toolName)} — Stopped
+        </ChipFrame>
+      )
+    }
+    return (
+      <ChatWriteToolChip
+        part={part}
+        toolName={toolName}
+        settled={settled}
+        {...(onApprovalResponse ? { onApprovalResponse } : {})}
+      />
+    )
+  }
+
+  // Unknown tools from older or newer transcripts stay neutral, even when they failed.
+  const pending = isToolPartPending(part, { settled })
+  return (
+    <ChipFrame pending={pending} icon={<Search aria-hidden className="size-3.5" />}>
+      {toolName.replace(/_/g, ' ')}
+      {interrupted ? ' — Stopped' : ''}
+      {!pending && part.state === 'output-error' ? ` — ${part.errorText ?? 'error'}` : ''}
+    </ChipFrame>
+  )
 }

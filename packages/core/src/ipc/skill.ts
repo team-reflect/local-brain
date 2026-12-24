@@ -20,7 +20,6 @@ const skillStatusSchema = z.object({
 })
 
 export type SkillInstallState = z.infer<typeof skillInstallStateSchema>
-export type ManagedSkillStatus = z.infer<typeof managedSkillStatusSchema>
 export type SkillStatus = z.infer<typeof skillStatusSchema>
 
 export function skillStatus(): Promise<SkillStatus> {

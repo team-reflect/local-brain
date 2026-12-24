@@ -1,14 +1,7 @@
 import type { AiNotes, ExtractedFacts } from '@local-brain/db'
-import type { Selectable } from 'kysely'
+import { sql, type Selectable } from 'kysely'
 import { db } from '../../db/client'
-import { getAssetDetail } from '../../domains/assets/getters'
-import { getDocument } from '../../domains/documents/getters'
-import { getInteraction } from '../../domains/interactions/getters'
-import { getMemory } from '../../domains/memories/getters'
-import { getOrganization } from '../../domains/organizations/getters'
-import { getPerson } from '../../domains/people/getters'
-import { getProject } from '../../domains/projects/getters'
-import { getTask } from '../../domains/tasks/getters'
+import { recordRefVisibleSql } from '../../retrieval/chunk-sources'
 
 type AiNote = Selectable<AiNotes>
 type ExtractedFact = Selectable<ExtractedFacts>
@@ -26,60 +19,10 @@ export async function isRecordRefVisible(
   recordType: string,
   recordId: string,
 ): Promise<boolean> {
-  switch (recordType) {
-    case 'person': {
-      const person = await getPerson(recordId)
-      return person !== undefined && isVisibleArchived(person)
-    }
-    case 'organization': {
-      const organization = await getOrganization(recordId)
-      return organization !== undefined && isVisibleArchived(organization)
-    }
-    case 'organization_profile': {
-      const profile = await db
-        .selectFrom('organizationProfiles')
-        .select('organizationId')
-        .where('id', '=', recordId)
-        .executeTakeFirst()
-      if (!profile) return false
-      const organization = await getOrganization(profile.organizationId)
-      return organization !== undefined && isVisibleArchived(organization)
-    }
-    case 'project': {
-      const project = await getProject(recordId)
-      return project !== undefined && isVisibleArchived(project)
-    }
-    case 'task': {
-      const task = await getTask(recordId)
-      return task !== undefined && isVisibleArchived(task)
-    }
-    case 'document': {
-      const document = await getDocument(recordId)
-      return document !== undefined && isVisibleArchived(document)
-    }
-    case 'interaction': {
-      const interaction = await getInteraction(recordId)
-      return interaction !== undefined && isVisibleArchived(interaction)
-    }
-    case 'interaction_transcript': {
-      const transcript = await db
-        .selectFrom('interactionTranscripts')
-        .select('interactionId')
-        .where('id', '=', recordId)
-        .executeTakeFirst()
-      if (!transcript) return false
-      const interaction = await getInteraction(transcript.interactionId)
-      return interaction !== undefined && isVisibleArchived(interaction)
-    }
-    case 'memory': {
-      const memory = await getMemory(recordId)
-      return memory !== undefined && isVisibleArchived(memory)
-    }
-    case 'asset':
-      return (await getAssetDetail(recordId)) !== undefined
-    default:
-      return true
-  }
+  const result = await sql<{ visible: number }>`
+    SELECT ${recordRefVisibleSql(sql`${recordType}`, sql`${recordId}`)} AS "visible"
+  `.execute(db)
+  return Number(result.rows[0]?.visible) === 1
 }
 
 /**

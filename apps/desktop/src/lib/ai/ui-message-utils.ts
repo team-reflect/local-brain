@@ -1,4 +1,5 @@
 import type { ToolUIPart, UIMessage } from 'ai'
+import type { ChatMessage } from '@local-brain/core'
 
 /**
  * A generic "part" from a persisted UIMessage. We work with plain JSON records
@@ -254,6 +255,24 @@ export function parsePersistedUiMessage(raw: unknown): UIMessage | null {
     if (parsed) parts.push(parsed)
   }
   return { id, role, parts }
+}
+
+/** Convert a persisted SQLite chat message row into an AI SDK UIMessage. */
+export function toUiMessage(message: ChatMessage): UIMessage {
+  const uiMessage: UIMessage = parsePersistedUiMessage(message.uiMessageJson) ?? {
+    id: message.id,
+    role: message.role,
+    parts: [{ type: 'text', text: message.contentText, state: 'done' }],
+  }
+  // A turn that failed before streaming already states its error as the reply.
+  if (
+    message.status !== 'error' ||
+    !message.error ||
+    message.contentText.includes(message.error)
+  ) {
+    return uiMessage
+  }
+  return { ...uiMessage, metadata: { error: message.error } }
 }
 
 /** True when a streaming assistant message already has visible text, reasoning, or tool content. */

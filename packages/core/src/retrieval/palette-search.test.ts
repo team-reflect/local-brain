@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { EMBEDDING_MODEL_ID } from '../embeddings/model'
-import { setBridge } from '../ipc/bridge'
+import { getBridge, setBridge } from '../ipc/bridge'
 import { paletteSearch } from './palette-search'
 
 function lexicalDocumentRow(id: string, title: string, snippet: string | null = null) {
@@ -87,6 +87,23 @@ describe('paletteSearch', () => {
     expect(commands).not.toContain('embed_query')
   })
 
+  it('does not run a chunk search whose results it would discard', async () => {
+    installPaletteBridge({ enabled: false })
+    const statements: string[] = []
+    const working = getBridge()
+    setBridge({
+      invoke: (command, args) => {
+        if (command === 'db_query') statements.push(String((args as { sql: string }).sql))
+        return working.invoke(command, args)
+      },
+    })
+
+    await paletteSearch('planning')
+
+    expect(statements.length).toBeGreaterThan(0)
+    expect(statements.filter((sql) => sql.includes('content_chunks'))).toEqual([])
+  })
+
   it('includes a semantic-only navigable result when vectors contribute', async () => {
     installPaletteBridge({
       semanticRows: [
@@ -153,6 +170,31 @@ describe('paletteSearch', () => {
     expect(commands).not.toContain('embed_query')
   })
 
+  it('does not embed a query without any searchable words', async () => {
+    const commands = installPaletteBridge({
+      semanticRows: [
+        semanticRow({ chunkId: 's1', recordType: 'document', recordId: 'd2', recordTitle: 'Semantic note' }),
+      ],
+    })
+
+    expect(await paletteSearch('?!')).toEqual([])
+    expect(commands).not.toContain('embed_status')
+    expect(commands).not.toContain('embed_query')
+  })
+
+  it('returns lexical results when the embedding query fails', async () => {
+    installPaletteBridge({ lexicalRows: [lexicalDocumentRow('d1', 'Lexical note', '[Lexical] note')] })
+    const working = getBridge()
+    setBridge({
+      invoke: (command, args) =>
+        command === 'embed_query'
+          ? Promise.reject(new Error('model crashed'))
+          : working.invoke(command, args),
+    })
+
+    expect((await paletteSearch('planning')).map((hit) => hit.id)).toEqual(['d1'])
+  })
+
   it('labels a semantic-only interaction with its kind so type chips can place it', async () => {
     installPaletteBridge({
       semanticRows: [
@@ -169,6 +211,30 @@ describe('paletteSearch', () => {
     expect(await paletteSearch('renovation money')).toMatchObject([
       { kind: 'interaction', id: 'i1', subtitle: 'email' },
     ])
+  })
+
+  it('applies the kind scope to the vector query itself', async () => {
+    installPaletteBridge({})
+    const vectorParams: unknown[] = []
+    const working = getBridge()
+    setBridge({
+      invoke: (command, args) => {
+        const statement = args as { sql?: string; params?: unknown[] }
+        if (statement.sql?.includes('chunk_vectors')) vectorParams.push(...(statement.params ?? []))
+        return working.invoke(command, args)
+      },
+    })
+
+    await paletteSearch('budget', { kinds: ['interaction'], interactionKinds: ['email'] })
+
+    expect(vectorParams).toEqual(expect.arrayContaining(['interaction', 'email']))
+    expect(vectorParams).not.toContain('document')
+  })
+
+  it('skips semantic search when the scope has no kinds it can return', async () => {
+    const commands = installPaletteBridge({})
+    await paletteSearch('budget', { kinds: ['memory'] })
+    expect(commands).not.toContain('embed_query')
   })
 
   it('ignores non-navigable semantic source types', async () => {

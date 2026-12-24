@@ -7,6 +7,7 @@ import { archiveRecord, updateRecord } from '../../db/records'
 import { nowIso } from '../../db/time'
 import { contentChunkProjection, taskChunkText } from '../../ingest/content-projection'
 import { trimToNull } from '../../text/normalize'
+import { uniqueTrimmed } from '../../unique-values'
 import { ValidationError } from '../../validation'
 import {
   isTaskStatus,
@@ -115,15 +116,10 @@ export function setTaskCompleted(
   completedAt = nowIso(),
   expectedIdentity?: DatabaseIdentity,
 ): Promise<number> {
-  return execute(
-    db
-      .updateTable('tasks')
-      .set({
-        status: completed ? 'done' : 'open',
-        completedAt: completed ? completedAt : null,
-        updatedAt: nowIso(),
-      })
-      .where('id', '=', id),
+  return updateRecord(
+    'tasks',
+    id,
+    { status: completed ? 'done' : 'open', completedAt: completed ? completedAt : null },
     expectedIdentity,
   )
 }
@@ -166,7 +162,7 @@ export async function bulkArchiveStaleTasks(
   reason?: string,
   expectedIdentity?: DatabaseIdentity,
 ): Promise<number> {
-  const uniqueIds = [...new Set(taskIds.map((id) => id.trim()).filter((id) => id.length > 0))]
+  const uniqueIds = uniqueTrimmed(taskIds)
   if (uniqueIds.length === 0) return 0
 
   const timestamp = nowIso()

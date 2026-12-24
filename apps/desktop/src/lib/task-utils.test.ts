@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Task, UpcomingEvent } from '@local-brain/core'
-import { detectEventConflicts } from '../components/upcoming-schedule'
+import { detectEventConflicts } from '../components/upcoming-schedule-helpers'
 import {
   computeSnoozeDate,
   extractFirstName,
@@ -8,8 +8,8 @@ import {
   groupActiveTasks,
   groupTodayTasks,
   selectNeedsAttentionTasks,
-  timeOfDayGreeting,
 } from './task-utils'
+import { timeOfDayGreeting } from './date-format'
 
 function task(id: string, patch: Partial<Task> = {}): Task {
   return {

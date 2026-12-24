@@ -12,6 +12,10 @@ import { cleanCalendarNotes, extractMeetingUrl, resolveDisplayLocation } from '.
  * helpers for selective Apple Calendar archival.
  */
 
+/** `sources` row identity for events archived from macOS Apple Calendar. */
+export const APPLE_CALENDAR_SOURCE_SLUG = 'apple_calendar'
+export const APPLE_CALENDAR_SOURCE_NAME = 'Apple Calendar'
+
 const CROSS_SOURCE_MATCH_WINDOW_MS = 15 * 60_000
 const MIN_MEANINGFUL_NOTES_CHARS = 20
 
@@ -58,19 +62,6 @@ export interface ParticipantInsertRow {
   normalizedHandle?: string
   displayName?: string
   sourceId: string
-}
-
-export function normalizeCalendarIdList(ids: readonly string[]): string[] {
-  const seen = new Set<string>()
-  const normalized: string[] = []
-  for (const raw of ids) {
-    const trimmed = raw.trim()
-    if (trimmed.length > 0 && !seen.has(trimmed)) {
-      seen.add(trimmed)
-      normalized.push(trimmed)
-    }
-  }
-  return normalized
 }
 
 export function currentUserEmails(event: CalendarEvent): Set<string> {

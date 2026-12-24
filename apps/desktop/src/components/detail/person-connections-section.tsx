@@ -1,42 +1,19 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import {
-  CANONICAL_RELATIONSHIP_KINDS,
-  defaultStrengthForKind,
-  formatRelationshipKindLabel,
-  type CanonicalRelationshipKind,
-  type PersonRelationshipView,
-} from '@local-brain/core'
+import { useMemo, useState, type ReactNode } from 'react'
+import { formatRelationshipKindLabel, type PersonRelationshipView } from '@local-brain/core'
 import { ArrowLeft, ArrowRight, FileText, Plus, Trash2 } from 'lucide-react'
 import {
   useDeletePersonRelationship,
   usePeople,
   usePersonConnections,
   usePersonRelationships,
-  useUpsertPersonRelationship,
 } from '../../lib/queries'
-import { controlClass, metaText, sectionLabel } from '../../lib/ui'
+import { metaText, sectionLabel } from '../../lib/ui'
 import { Badge } from '../badge'
 import { Button } from '../button'
+import { isInspectorTargetKind } from '../inspector-sheet'
 import { Section } from '../section'
-import { NativeSelect } from '../ui/native-select'
+import { AddConnectionForm } from './add-connection-form'
 import { StrengthMeter } from './strength-meter'
-
-const NAVIGABLE_EVIDENCE_TYPES = new Set([
-  'interaction',
-  'document',
-  'person',
-  'organization',
-  'project',
-  'task',
-])
-
-const STRENGTH_OPTIONS = [
-  { value: '5', label: '5 — Closest' },
-  { value: '4', label: '4 — Strong' },
-  { value: '3', label: '3 — Regular' },
-  { value: '2', label: '2 — Light' },
-  { value: '1', label: '1 — Distant' },
-] as const
 
 export interface PersonConnectionsSectionProps {
   personId: string
@@ -73,8 +50,15 @@ function directionCue(
 /**
  * Explicit person-to-person relationships (with inline add/remove) plus top
  * inferred and mutual connections from the pairwise relationship graph.
+ *
+ * Keyed by person so an open form, a failed mutation, or a save still in
+ * flight never carries over to the next person viewed.
  */
-export function PersonConnectionsSection({
+export function PersonConnectionsSection(props: PersonConnectionsSectionProps): ReactNode {
+  return <PersonConnections key={props.personId} {...props} />
+}
+
+function PersonConnections({
   personId,
   personName,
   isSelf = false,
@@ -82,32 +66,12 @@ export function PersonConnectionsSection({
   onOpenEvidence,
 }: PersonConnectionsSectionProps): ReactNode {
   const [isAdding, setIsAdding] = useState(false)
-  const [selectedPersonId, setSelectedPersonId] = useState('')
-  const [kind, setKind] = useState<CanonicalRelationshipKind>('friend')
-  const [strengthInput, setStrengthInput] = useState('')
-  const [notes, setNotes] = useState('')
-  const activePersonIdRef = useRef(personId)
-  activePersonIdRef.current = personId
-  const draftTokenRef = useRef(0)
 
   const relationshipsQuery = usePersonRelationships(personId)
   const connectionsQuery = usePersonConnections(personId, { limit: 6, excludeExplicit: true })
-  const peopleQuery = usePeople({}, isAdding)
-  const upsert = useUpsertPersonRelationship()
+  // Observed here too so the form's people list stays cached while the form is closed.
+  usePeople({}, isAdding)
   const remove = useDeletePersonRelationship()
-
-  useEffect(() => {
-    draftTokenRef.current += 1
-    setIsAdding(false)
-    setSelectedPersonId('')
-    setKind('friend')
-    setStrengthInput('')
-    setNotes('')
-    upsert.reset()
-    remove.reset()
-    // Reset inline editor and mutation error state whenever the viewed person changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [personId])
 
   const explicitRelationships = relationshipsQuery.data ?? []
   const allConnections = connectionsQuery.data ?? []
@@ -130,57 +94,6 @@ export function PersonConnectionsSection({
     [allConnections, explicitCounterpartyIds],
   )
 
-  const candidatePeople = useMemo(
-    () =>
-      (peopleQuery.data ?? [])
-        .filter((person) => person.id !== personId)
-        .sort((a, b) => a.fullName.localeCompare(b.fullName)),
-    [peopleQuery.data, personId],
-  )
-
-  const resetForm = (): void => {
-    setSelectedPersonId('')
-    setKind('friend')
-    setStrengthInput('')
-    setNotes('')
-    upsert.reset()
-  }
-
-  const handleCancel = (): void => {
-    resetForm()
-    setIsAdding(false)
-  }
-
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault()
-    if (!selectedPersonId) return
-    const submittedPersonId = personId
-    const submittedToken = draftTokenRef.current
-    try {
-      await upsert.mutateAsync({
-        fromPersonId: submittedPersonId,
-        toPersonId: selectedPersonId,
-        kind,
-        // Re-adding a saved pair reactivates it; blanks must not erase what it holds.
-        ...(strengthInput !== '' ? { strength: Number(strengthInput) } : {}),
-        ...(notes.trim() ? { notes: notes.trim() } : {}),
-        endedOn: null,
-      })
-      if (
-        activePersonIdRef.current === submittedPersonId &&
-        draftTokenRef.current === submittedToken
-      ) {
-        resetForm()
-        setIsAdding(false)
-      }
-    } catch {
-      // Mutation error state is rendered inline below.
-    }
-  }
-
-  const defaultKindStrength = defaultStrengthForKind(kind)
-  const previewStrength = strengthInput === '' ? defaultKindStrength : Number(strengthInput)
-
   return (
     <Section
       title="Connections"
@@ -189,10 +102,7 @@ export function PersonConnectionsSection({
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => {
-              upsert.reset()
-              setIsAdding(true)
-            }}
+            onClick={() => setIsAdding(true)}
             className="h-7 gap-1 px-2 text-xs"
           >
             <Plus aria-hidden className="size-3.5" />
@@ -202,135 +112,11 @@ export function PersonConnectionsSection({
       }
     >
       {isAdding ? (
-        <form
-          onSubmit={(event) => void handleSubmit(event)}
-          aria-label="Add connection"
-          className="lb-card-elevated flex flex-col gap-3 rounded-xl p-3.5"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-foreground">
-              {personName ? `Connect ${personName} with…` : 'New connection'}
-            </span>
-            <StrengthMeter strength={previewStrength} showLabel />
-          </div>
-
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            <label className="flex flex-col gap-1">
-              <span className={sectionLabel}>Person</span>
-              <NativeSelect
-                aria-label="Person"
-                value={selectedPersonId}
-                onChange={(event) => setSelectedPersonId(event.target.value)}
-                disabled={peopleQuery.isLoading || upsert.isPending}
-                required
-              >
-                <option value="">
-                  {peopleQuery.isLoading ? 'Loading people…' : 'Select person…'}
-                </option>
-                {candidatePeople.map((candidate) => (
-                  <option key={candidate.id} value={candidate.id}>
-                    {candidate.fullName}
-                  </option>
-                ))}
-              </NativeSelect>
-            </label>
-
-            <label className="flex flex-col gap-1">
-              <span className={sectionLabel}>Relationship kind</span>
-              <NativeSelect
-                aria-label="Relationship kind"
-                value={kind}
-                onChange={(event) => setKind(event.target.value as CanonicalRelationshipKind)}
-                disabled={upsert.isPending}
-              >
-                {CANONICAL_RELATIONSHIP_KINDS.map((option) => (
-                  <option key={option} value={option}>
-                    {formatRelationshipKindLabel(option)}
-                  </option>
-                ))}
-              </NativeSelect>
-            </label>
-          </div>
-
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-            <label className="flex flex-col gap-1">
-              <span className={sectionLabel}>Strength</span>
-              <NativeSelect
-                aria-label="Strength"
-                value={strengthInput}
-                onChange={(event) => setStrengthInput(event.target.value)}
-                disabled={upsert.isPending}
-              >
-                <option value="">Default ({defaultKindStrength}/5)</option>
-                {STRENGTH_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </NativeSelect>
-            </label>
-
-            <label className="flex flex-col gap-1 sm:col-span-2">
-              <span className={sectionLabel}>Notes</span>
-              <input
-                type="text"
-                aria-label="Connection notes"
-                value={notes}
-                onChange={(event) => setNotes(event.target.value)}
-                disabled={upsert.isPending}
-                placeholder="How they know each other…"
-                className={controlClass}
-              />
-            </label>
-          </div>
-
-          {peopleQuery.isError ? (
-            <div role="alert" className="flex items-center justify-between gap-2 text-xs text-destructive">
-              <span>
-                {peopleQuery.error instanceof Error
-                  ? peopleQuery.error.message
-                  : 'Could not load people list.'}
-              </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => void peopleQuery.refetch()}
-                className="h-6 px-2 text-xs"
-              >
-                Retry
-              </Button>
-            </div>
-          ) : null}
-
-          {upsert.isError ? (
-            <p role="alert" className="text-xs text-destructive">
-              {upsert.error instanceof Error
-                ? upsert.error.message
-                : 'Could not save connection.'}
-            </p>
-          ) : null}
-
-          <div className="flex items-center justify-end gap-2">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={handleCancel}
-              disabled={upsert.isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              size="sm"
-              disabled={!selectedPersonId || upsert.isPending}
-            >
-              {upsert.isPending ? 'Saving…' : 'Save'}
-            </Button>
-          </div>
-        </form>
+        <AddConnectionForm
+          personId={personId}
+          {...(personName !== undefined ? { personName } : {})}
+          onClose={() => setIsAdding(false)}
+        />
       ) : null}
 
       {remove.isError ? (
@@ -388,7 +174,7 @@ export function PersonConnectionsSection({
                   ) : null}
                   {rel.evidence ? (
                     <div className="mt-1 flex items-center gap-1.5">
-                      {onOpenEvidence && NAVIGABLE_EVIDENCE_TYPES.has(rel.evidence.recordType) ? (
+                      {onOpenEvidence && isInspectorTargetKind(rel.evidence.recordType) ? (
                         <button
                           type="button"
                           onClick={() =>

@@ -16,9 +16,6 @@ use rusqlite::Connection;
 use crate::error::CliError;
 use crate::output::{diag, print_json};
 
-// The SQLite vec0 schema must always match the embedding runtime's vector width.
-const _: () = assert!(brain_embed::VECTOR_DIM == brain_schema::EMBEDDING_DIMS);
-
 /// Emit download progress to stderr every 16 MiB (and at completion).
 const DOWNLOAD_PROGRESS_STEP: u64 = 16 * 1024 * 1024;
 
@@ -32,7 +29,7 @@ pub struct EmbedRunArgs {
 
 /// `brain embed --status` — read-only embedding coverage without loading the model.
 pub fn status(conn: &Connection, json: bool) -> Result<(), CliError> {
-    let summary = embedding_status(conn).map_err(|err| CliError::Runtime(err.to_string()))?;
+    let summary = embedding_status(conn)?;
     if json {
         print_json(&serde_json::to_value(&summary)?)
     } else {
@@ -125,34 +122,31 @@ fn run_inner<E: TextEmbedder>(
     let mut loaded = None;
     if args.rebuild {
         // Load the model first: if that fails, the existing vectors must survive.
-        let has_chunks = embedding_status(conn)
-            .map_err(|err| CliError::Runtime(err.to_string()))?
-            .total_chunks
-            > 0;
+        let has_chunks = embedding_status(conn)?.total_chunks > 0;
         if injected_embedder.is_none() && has_chunks && args.limit != Some(0) {
             loaded = Some(load_embedder()?);
         }
         diag("clearing existing embeddings for rebuild...");
         let tx = conn.transaction()?;
-        cleared = clear_embeddings(&tx).map_err(|err| CliError::Runtime(err.to_string()))?;
+        cleared = clear_embeddings(&tx)?;
         tx.commit()?;
     }
 
     // Fast path: check once before paying model startup cost. If nothing needs
     // inference, prune any orphans without loading the model.
-    ensure_chunk_hashes(conn).map_err(|err| CliError::Runtime(err.to_string()))?;
-    let before = embedding_status(conn).map_err(|err| CliError::Runtime(err.to_string()))?;
+    ensure_chunk_hashes(conn)?;
+    let before = embedding_status(conn)?;
     if before.pending_chunks == 0 || args.limit == Some(0) {
         let pruned_orphans = if before.orphan_embeddings > 0 {
             let tx = conn.transaction()?;
-            let count = prune_orphans(&tx).map_err(|err| CliError::Runtime(err.to_string()))?;
+            let count = prune_orphans(&tx)?;
             tx.commit()?;
             count
         } else {
             0
         };
         let after = if pruned_orphans > 0 {
-            embedding_status(conn).map_err(|err| CliError::Runtime(err.to_string()))?
+            embedding_status(conn)?
         } else {
             before.clone()
         };
@@ -179,8 +173,7 @@ fn run_inner<E: TextEmbedder>(
             args.batch_size,
             args.limit,
             Some(&mut on_progress),
-        )
-        .map_err(|err| CliError::Runtime(err.to_string()))?
+        )?
     } else {
         let mut embedder = match loaded {
             Some(embedder) => embedder,
@@ -192,8 +185,7 @@ fn run_inner<E: TextEmbedder>(
             args.batch_size,
             args.limit,
             Some(&mut on_progress),
-        )
-        .map_err(|err| CliError::Runtime(err.to_string()))?
+        )?
     };
 
     summary.pruned += cleared;

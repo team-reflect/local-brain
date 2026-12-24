@@ -9,7 +9,6 @@ export {
 export {
   createOrganization,
   updateOrganization,
-  archiveOrganization,
   type NewOrganization,
   type OrganizationPatch,
 } from './setters'

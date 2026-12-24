@@ -69,6 +69,13 @@ export interface RetrievedChunk {
 /** Standard RRF damping constant. Larger = flatter contribution per rank. */
 export const RRF_K = 60
 
+/** Epoch millis for a record date, or -Infinity when missing/unparseable. */
+export function recordTime(date: string | null): number {
+  if (!date) return Number.NEGATIVE_INFINITY
+  const parsed = Date.parse(date)
+  return Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed
+}
+
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
 
 /**

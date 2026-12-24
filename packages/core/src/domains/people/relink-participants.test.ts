@@ -183,6 +183,36 @@ describe('person participant auto-relink (real SQLite)', () => {
     expect((await getPerson(bystanderId))?.lastInteractionAt).toBeNull()
   })
 
+  it('updatePerson with a handle-only or profile patch on a missing person returns 0 and relinks nothing', async () => {
+    await db
+      .insertInto('interactions')
+      .values({ id: 'int-missing', kind: 'message', title: 'Ping', occurredAt: '2026-03-12T11:00:00Z' })
+      .execute()
+    await db
+      .insertInto('interactionParticipants')
+      .values({
+        id: 'ip-missing',
+        interactionId: 'int-missing',
+        personId: null,
+        handle: 'nobody@example.com',
+        normalizedHandle: 'nobody@example.com',
+        role: 'from',
+      })
+      .execute()
+
+    await expect(updatePerson('missing', { primaryEmail: 'nobody@example.com' })).resolves.toBe(0)
+    await expect(
+      updatePerson('missing', { headline: 'Ghost', primaryEmail: 'nobody@example.com' }),
+    ).resolves.toBe(0)
+
+    const row = await db
+      .selectFrom('interactionParticipants')
+      .select('personId')
+      .where('id', '=', 'ip-missing')
+      .executeTakeFirst()
+    expect(row?.personId).toBeNull()
+  })
+
   it('upsertSelfProfile relinks unresolved self email participants without setting self lastInteractionAt', async () => {
     await db
       .insertInto('interactions')

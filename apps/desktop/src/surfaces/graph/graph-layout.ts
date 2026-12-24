@@ -133,7 +133,8 @@ interface SimLink extends SimulationLinkDatum<SimNode> {
   endedOn?: string | null
 }
 
-function clampRelationshipStrength(strength: number | undefined): number {
+/** Clamp an edge's closeness strength to 1–5, treating unscored edges as 3. */
+export function clampRelationshipStrength(strength: number | undefined): number {
   if (strength === undefined || !Number.isFinite(strength)) return 3
   return Math.max(1, Math.min(5, strength))
 }

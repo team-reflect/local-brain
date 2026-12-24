@@ -37,6 +37,20 @@ export function recordRefVisibleSql(
 }
 
 /**
+ * SQL predicate for a live `extracted_facts` row aliased `ef`: unarchived, with a
+ * live subject and, when one is recorded, a live source record.
+ */
+export const extractedFactVisibleSql = sql`(
+    ef.archived_at IS NULL
+    AND ${recordRefVisibleSql(sql`ef.subject_type`, sql`ef.subject_id`)}
+    AND (
+      ef.source_record_type IS NULL
+      OR ef.source_record_id IS NULL
+      OR ${recordRefVisibleSql(sql`ef.source_record_type`, sql`ef.source_record_id`)}
+    )
+  )`
+
+/**
  * Shared SQL fragments for joining `content_chunks` back to their owning typed
  * record. Both the lexical retriever ({@link import('./retrieve').retrieve}) and
  * the semantic retriever ({@link import('../embeddings/semantic').semanticHits})
@@ -117,13 +131,7 @@ export const chunkVisibilityFilter = sql`(
           AND ai_note_asset.id IS NOT NULL AND ai_note_asset.archived_at IS NULL)
         OR (an.subject_type NOT IN ('person', 'organization', 'project', 'task', 'document', 'interaction', 'asset'))
       ))
-    OR (cc.record_type = 'extracted_fact' AND ef.id IS NOT NULL AND ef.archived_at IS NULL
-        AND ${recordRefVisibleSql(sql`ef.subject_type`, sql`ef.subject_id`)}
-        AND (
-          ef.source_record_type IS NULL
-          OR ef.source_record_id IS NULL
-          OR ${recordRefVisibleSql(sql`ef.source_record_type`, sql`ef.source_record_id`)}
-        ))
+    OR (cc.record_type = 'extracted_fact' AND ef.id IS NOT NULL AND ${extractedFactVisibleSql})
     OR (cc.record_type = 'memory' AND m.id IS NOT NULL AND m.archived_at IS NULL)
     OR (cc.record_type = 'asset' AND a.id IS NOT NULL AND a.archived_at IS NULL)
   )`

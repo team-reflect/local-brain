@@ -6,6 +6,7 @@ mod assets_docs;
 mod cleanup_repair;
 mod common;
 mod contract;
+mod hygiene;
 mod import_enrichment;
 mod interactions;
 mod people_orgs;

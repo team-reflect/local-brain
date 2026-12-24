@@ -1,4 +1,4 @@
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
 
 use crate::commands::add::identity::{insert_record_provenance, RecordProvenanceWrite};
@@ -62,13 +62,35 @@ fn extract_brief_date(
     })
 }
 
+/// Render one `ai_notes` row selected as
+/// `id, subject_id, title, content, model, generated_at, updated_at`.
+fn brief_row_value(row: &Row<'_>) -> rusqlite::Result<Value> {
+    let subject_id: Option<String> = row.get(1)?;
+    let title: Option<String> = row.get(2)?;
+    let generated_at: Option<String> = row.get(5)?;
+    let date = extract_brief_date(
+        subject_id.as_deref(),
+        title.as_deref(),
+        generated_at.as_deref(),
+    );
+    Ok(json!({
+        "id": row.get::<_, String>(0)?,
+        "date": date,
+        "title": title,
+        "content": row.get::<_, String>(3)?,
+        "model": row.get::<_, Option<String>>(4)?,
+        "generatedAt": generated_at,
+        "updatedAt": row.get::<_, String>(6)?,
+    }))
+}
+
 /// Fetch the latest or date-specific `daily_brief` AI note as a JSON value.
 /// Shared by `brain brief get`, `report.rs`, and `mcp`.
 pub fn get_daily_brief_value(
     conn: &Connection,
     date: Option<&str>,
 ) -> Result<Option<Value>, CliError> {
-    let row = if let Some(raw_date) = date {
+    let brief = if let Some(raw_date) = date {
         let date = validate_brief_date(raw_date)?;
         let default_title = format!("Daily brief - {date}");
         conn.query_row(
@@ -82,19 +104,8 @@ pub fn get_daily_brief_value(
              ORDER BY COALESCE(generated_at, created_at) DESC, created_at DESC, id DESC
              LIMIT 1",
             params![date, default_title],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, Option<String>>(5)?,
-                    row.get::<_, String>(6)?,
-                ))
-            },
+            brief_row_value,
         )
-        .optional()?
     } else {
         conn.query_row(
             "SELECT id, subject_id, title, content, model, generated_at, updated_at
@@ -103,39 +114,10 @@ pub fn get_daily_brief_value(
              ORDER BY COALESCE(generated_at, created_at) DESC, created_at DESC, id DESC
              LIMIT 1",
             [],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, Option<String>>(5)?,
-                    row.get::<_, String>(6)?,
-                ))
-            },
+            brief_row_value,
         )
-        .optional()?
     };
-
-    Ok(row.map(
-        |(id, subject_id, title, content, model, generated_at, updated_at)| {
-            let brief_date = extract_brief_date(
-                subject_id.as_deref(),
-                title.as_deref(),
-                generated_at.as_deref(),
-            );
-            json!({
-                "id": id,
-                "date": brief_date,
-                "title": title,
-                "content": content,
-                "model": model,
-                "generatedAt": generated_at,
-                "updatedAt": updated_at,
-            })
-        },
-    ))
+    Ok(brief.optional()?)
 }
 
 pub fn brief_get(conn: &Connection, json_output: bool, date: Option<&str>) -> Result<(), CliError> {
@@ -233,26 +215,6 @@ pub fn brief_set(
             params![keep_id, &date, &title, &content, model.as_deref(), &now],
         )?;
         let count = replace_chunks(&tx, "ai_note", keep_id, &content)?;
-        tx.execute(
-            "UPDATE content_chunks
-             SET citation_label = ?1
-             WHERE record_type = 'ai_note' AND record_id = ?2",
-            params![&citation_label, keep_id],
-        )?;
-        insert_record_provenance(
-            &tx,
-            RecordProvenanceWrite {
-                record_type: "ai_note",
-                record_id: keep_id,
-                provenance_kind: "refreshed",
-                source_id: None,
-                original_path: None,
-                original_url: None,
-                model: args.model,
-                prompt_fingerprint: None,
-                metadata_json: None,
-            },
-        )?;
         (keep_id.clone(), true, count)
     } else {
         let new_note_id = new_id();
@@ -270,28 +232,25 @@ pub fn brief_set(
             ],
         )?;
         let count = insert_chunks(&tx, "ai_note", &new_note_id, &content)?;
-        tx.execute(
-            "UPDATE content_chunks
-             SET citation_label = ?1
-             WHERE record_type = 'ai_note' AND record_id = ?2",
-            params![&citation_label, &new_note_id],
-        )?;
-        insert_record_provenance(
-            &tx,
-            RecordProvenanceWrite {
-                record_type: "ai_note",
-                record_id: &new_note_id,
-                provenance_kind: "generated",
-                source_id: None,
-                original_path: None,
-                original_url: None,
-                model: args.model,
-                prompt_fingerprint: None,
-                metadata_json: None,
-            },
-        )?;
         (new_note_id, false, count)
     };
+    tx.execute(
+        "UPDATE content_chunks
+         SET citation_label = ?1
+         WHERE record_type = 'ai_note' AND record_id = ?2",
+        params![&citation_label, &id],
+    )?;
+    insert_record_provenance(
+        &tx,
+        RecordProvenanceWrite {
+            model: args.model,
+            ..RecordProvenanceWrite::new(
+                "ai_note",
+                &id,
+                if updated { "refreshed" } else { "generated" },
+            )
+        },
+    )?;
     tx.commit()?;
 
     if json_output {
@@ -313,7 +272,7 @@ pub fn brief_set(
 
 #[cfg(test)]
 mod tests {
-    use super::extract_brief_date;
+    use super::*;
 
     #[test]
     fn extract_brief_date_handles_multibyte_utf8_without_panicking() {
@@ -329,5 +288,95 @@ mod tests {
             extract_brief_date(None, None, Some("2026-04-20T08:30:00Z")),
             Some("2026-04-20".to_string())
         );
+    }
+
+    /// The provenance kinds and chunk labels recorded for one brief.
+    fn brief_side_effects(conn: &Connection, id: &str) -> (Vec<String>, Vec<String>) {
+        let column = |sql: &str| -> Vec<String> {
+            conn.prepare(sql)
+                .unwrap()
+                .query_map([id], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        (
+            column(
+                "SELECT provenance_kind || ':' || COALESCE(model, '') FROM record_provenance
+                 WHERE record_type = 'ai_note' AND record_id = ?1 ORDER BY rowid",
+            ),
+            column(
+                "SELECT citation_label FROM content_chunks
+                 WHERE record_type = 'ai_note' AND record_id = ?1",
+            ),
+        )
+    }
+
+    #[test]
+    fn brief_set_labels_chunks_records_provenance_and_collapses_duplicates() {
+        let mut conn = brain_schema::open_in_memory().unwrap();
+        let set = |conn: &mut Connection, content: &str, model: Option<&str>| {
+            brief_set(
+                conn,
+                true,
+                SetBriefArgs {
+                    date: Some("2026-06-21"),
+                    title: None,
+                    content: content.to_string(),
+                    model,
+                },
+            )
+            .unwrap();
+        };
+        set(&mut conn, "First", Some("agent-v1"));
+        let id: String = conn
+            .query_row("SELECT id FROM ai_notes", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            brief_side_effects(&conn, &id),
+            (
+                vec!["generated:agent-v1".to_string()],
+                vec!["Daily brief 2026-06-21".to_string()]
+            )
+        );
+
+        // An older note with the default title counts as the same day's brief.
+        conn.execute_batch(
+            "INSERT INTO ai_notes (id, kind, subject_type, subject_id, title, content, generated_at)
+             VALUES ('older', 'daily_brief', 'person', 'p', 'Daily brief - 2026-06-21', 'Old',
+                     '2026-01-01T00:00:00.000Z');
+             INSERT INTO content_chunks (id, record_type, record_id, chunk_index, text)
+             VALUES ('old-chunk', 'ai_note', 'older', 0, 'Old');
+             INSERT INTO evidence_refs (id, subject_type, subject_id, chunk_id)
+             VALUES ('old-ref', 'ai_note', 'older', 'old-chunk');",
+        )
+        .unwrap();
+        set(&mut conn, "Second", None);
+        assert_eq!(
+            brief_side_effects(&conn, &id),
+            (
+                vec!["generated:agent-v1".to_string(), "refreshed:".to_string()],
+                vec!["Daily brief 2026-06-21".to_string()]
+            )
+        );
+        let leftovers: i64 = conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM ai_notes WHERE id = 'older')
+                      + (SELECT COUNT(*) FROM content_chunks WHERE record_id = 'older')
+                      + (SELECT COUNT(*) FROM evidence_refs WHERE subject_id = 'older')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(leftovers, 0);
+
+        let dated = get_daily_brief_value(&conn, Some("2026-06-21"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(get_daily_brief_value(&conn, None).unwrap().unwrap(), dated);
+        assert_eq!(dated["id"], id);
+        assert_eq!(dated["date"], "2026-06-21");
+        assert_eq!(dated["content"], "Second");
+        assert_eq!(dated["model"], "agent-v1");
     }
 }

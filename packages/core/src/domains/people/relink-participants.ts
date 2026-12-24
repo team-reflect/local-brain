@@ -12,11 +12,9 @@ export interface RelinkParticipantsInput {
   phones?: readonly (string | null | undefined)[]
 }
 
-/** Planned SQL statements and counts for unresolved participant relinking. */
+/** Planned SQL statements for unresolved participant relinking. */
 export interface PlannedParticipantRelink {
   statements: Compilable[]
-  updatedRows: number
-  mergedRows: number
 }
 
 interface NormalizedHandleEntry {
@@ -132,7 +130,7 @@ export async function planUnresolvedParticipantRelink(
   identity: DatabaseIdentity,
 ): Promise<PlannedParticipantRelink> {
   const handles = collectHandles(input)
-  if (handles.length === 0) return { statements: [], updatedRows: 0, mergedRows: 0 }
+  if (handles.length === 0) return { statements: [] }
 
   const readDb = dbForDatabase(identity)
   const matchedByRowId = new Map<string, MatchedParticipantRow>()
@@ -252,7 +250,7 @@ export async function planUnresolvedParticipantRelink(
     }
   }
 
-  if (matchedByRowId.size === 0) return { statements: [], updatedRows: 0, mergedRows: 0 }
+  if (matchedByRowId.size === 0) return { statements: [] }
 
   const byInteraction = new Map<string, MatchedParticipantRow[]>()
   for (const row of matchedByRowId.values()) {
@@ -271,8 +269,7 @@ export async function planUnresolvedParticipantRelink(
   )
 
   const statements: Compilable[] = []
-  let updatedRows = 0
-  let mergedRows = 0
+  let linksAnyRow = false
 
   for (const [interactionId, rows] of byInteraction) {
     if (alreadyLinked.has(interactionId)) {
@@ -283,7 +280,6 @@ export async function planUnresolvedParticipantRelink(
             .where('id', '=', row.id)
             .where('personId', 'is', null),
         )
-        mergedRows += 1
       }
       continue
     }
@@ -311,7 +307,7 @@ export async function planUnresolvedParticipantRelink(
         .where('id', '=', keep.id)
         .where('personId', 'is', null),
     )
-    updatedRows += 1
+    linksAnyRow = true
 
     for (const dup of duplicates) {
       statements.push(
@@ -329,13 +325,12 @@ export async function planUnresolvedParticipantRelink(
             ),
           ),
       )
-      mergedRows += 1
     }
   }
 
-  if (updatedRows > 0) {
+  if (linksAnyRow) {
     statements.push(recomputeRecencyUpdate(nowIso()).where('id', '=', personId))
   }
 
-  return { statements, updatedRows, mergedRows }
+  return { statements }
 }

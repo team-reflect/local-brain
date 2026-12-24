@@ -17,7 +17,7 @@ import {
   type RetrievedChunk,
   type SourceRecordType,
 } from '../retrieval/types'
-import { sanitizeSnippet } from '../text/sanitize-snippet'
+import { previewText } from '../text/sanitize-snippet'
 import { EMBEDDING_MODEL_ID } from './model'
 
 export { RRF_K } from '../retrieval/types'
@@ -39,7 +39,7 @@ export const KNN_CANDIDATES = 24
  * the typed joins run.
  */
 const KNN_OVERFETCH_MULTIPLIER = 4
-/** sqlite-vec rejects a larger `k`; matches `MAX_VEC0_K` in crates/brain-embed. */
+/** sqlite-vec rejects a larger `k`; matches `MAX_VEC0_K` in the CLI's `retrieve/semantic.rs`. */
 const MAX_KNN_CANDIDATES = 4_096
 const DEFAULT_RECORD_CHUNK_CAP = 2
 
@@ -82,11 +82,6 @@ export interface SemanticHitOptions {
   minUniqueRecords?: number
   /** Per-record cap used with record-diverse retrieval. */
   maxChunksPerRecord?: number
-}
-
-/** A short preview when there is no FTS snippet (semantic-only hits). */
-function previewOf(text: string, max = 240): string {
-  return sanitizeSnippet(text, { maxLength: max })
 }
 
 /**
@@ -160,7 +155,7 @@ function mapSemanticRows(rows: readonly SemanticHitRow[]): SemanticChunk[] {
         chunkId: row.chunkId,
         text: row.text,
         contentHash: row.contentHash,
-        snippet: previewOf(row.text),
+        snippet: previewText(row.text),
         recordType: row.recordType,
         recordId: row.recordId,
         recordTitle: row.recordTitle,

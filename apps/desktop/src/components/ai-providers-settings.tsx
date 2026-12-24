@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { Check, ChevronDown, ChevronRight, RefreshCw, Terminal } from 'lucide-react'
 import {
   AI_PROVIDERS,
@@ -6,7 +6,6 @@ import {
   DEFAULT_MODEL_SETTINGS,
   isAppError,
   resolveActiveCliProvider,
-  type AiModelOption,
   type AiProviderId,
   type AiProviderInfo,
   type CliAgentStatus,
@@ -21,9 +20,9 @@ import { cn } from '../lib/utils'
 import { Badge } from './badge'
 import { Button } from './button'
 import { ChatInstructionsField } from './chat-instructions-field'
+import { CliOverrideField } from './settings/cli-override-field'
 import { SettingsField } from './settings/field'
 import { SettingsSection } from './settings/section'
-import { Input } from './ui/input'
 import { NativeSelect } from './ui/native-select'
 
 /**
@@ -141,9 +140,12 @@ export function AiProvidersSettings(): ReactNode {
       >
         <div className="mt-2.5 grid grid-cols-1 gap-3 sm:grid-cols-2">
           {AI_PROVIDERS.map((provider) => (
-            <ModelOverrideField
+            <CliOverrideField
               key={provider.id}
-              provider={provider}
+              id={`cli-model-${provider.id}`}
+              label={`${provider.label} model`}
+              placeholder="CLI default"
+              suggestions={provider.models}
               savedValue={currentSettings.models[provider.id]}
               disabled={settings.isPending || saving?.models?.[provider.id] !== undefined}
               onSave={(value) => handleModelSave(provider.id, value)}
@@ -175,9 +177,11 @@ export function AiProvidersSettings(): ReactNode {
         {advancedOpen ? (
           <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
             {AI_PROVIDERS.map((provider) => (
-              <BinaryPathField
+              <CliOverrideField
                 key={provider.id}
-                provider={provider}
+                id={`cli-binary-path-${provider.id}`}
+                label={`${provider.label} binary path`}
+                placeholder="Auto-detect from PATH"
                 savedValue={currentSettings.binaryPaths[provider.id]}
                 disabled={settings.isPending || saving?.binaryPaths?.[provider.id] !== undefined}
                 onSave={(value) => handleBinaryPathSave(provider.id, value)}
@@ -255,161 +259,6 @@ function DetectedCliRow({
       {hint ? (
         <p className="pl-5 text-xs text-muted-foreground">{hint}</p>
       ) : null}
-    </div>
-  )
-}
-
-function ModelOverrideField({
-  provider,
-  savedValue,
-  disabled,
-  onSave,
-}: {
-  provider: AiProviderInfo
-  savedValue: string | null
-  disabled: boolean
-  onSave: (value: string | null) => void
-}): ReactNode {
-  const [draft, setDraft] = useState(savedValue ?? '')
-  const inputId = `cli-model-${provider.id}`
-  const listId = `${inputId}-options`
-
-  useEffect(() => {
-    setDraft(savedValue ?? '')
-  }, [savedValue])
-
-  const normalizedDraft = draft.trim() || null
-  const dirty = normalizedDraft !== savedValue
-
-  function commit(): void {
-    const next = draft.trim() || null
-    if (next === savedValue) {
-      setDraft(savedValue ?? '')
-      return
-    }
-    onSave(next)
-  }
-
-  function onKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
-    if (event.key === 'Enter') {
-      event.preventDefault()
-      commit()
-    } else if (event.key === 'Escape') {
-      event.preventDefault()
-      setDraft(savedValue ?? '')
-    }
-  }
-
-  return (
-    <div className="flex flex-col gap-1">
-      <label htmlFor={inputId} className="text-xs font-medium text-muted-foreground">
-        {provider.label} model
-      </label>
-      <div className="flex items-center gap-1.5">
-        <Input
-          id={inputId}
-          list={listId}
-          value={draft}
-          disabled={disabled}
-          placeholder="CLI default"
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={commit}
-          onKeyDown={onKeyDown}
-          className="font-mono text-xs"
-        />
-        <datalist id={listId}>
-          {provider.models.map((model: AiModelOption) => (
-            <option key={model.id} value={model.id}>
-              {model.label}
-            </option>
-          ))}
-        </datalist>
-        {dirty ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={disabled}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={commit}
-          >
-            Save
-          </Button>
-        ) : null}
-      </div>
-    </div>
-  )
-}
-
-function BinaryPathField({
-  provider,
-  savedValue,
-  disabled,
-  onSave,
-}: {
-  provider: AiProviderInfo
-  savedValue: string | null
-  disabled: boolean
-  onSave: (value: string | null) => void
-}): ReactNode {
-  const [draft, setDraft] = useState(savedValue ?? '')
-  const inputId = `cli-binary-path-${provider.id}`
-
-  useEffect(() => {
-    setDraft(savedValue ?? '')
-  }, [savedValue])
-
-  const normalizedDraft = draft.trim() || null
-  const dirty = normalizedDraft !== savedValue
-
-  function commit(): void {
-    const next = draft.trim() || null
-    if (next === savedValue) {
-      setDraft(savedValue ?? '')
-      return
-    }
-    onSave(next)
-  }
-
-  function onKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
-    if (event.key === 'Enter') {
-      event.preventDefault()
-      commit()
-    } else if (event.key === 'Escape') {
-      event.preventDefault()
-      setDraft(savedValue ?? '')
-    }
-  }
-
-  return (
-    <div className="flex flex-col gap-1">
-      <label htmlFor={inputId} className="text-xs font-medium text-muted-foreground">
-        {provider.label} binary path
-      </label>
-      <div className="flex items-center gap-1.5">
-        <Input
-          id={inputId}
-          value={draft}
-          disabled={disabled}
-          placeholder="Auto-detect from PATH"
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={commit}
-          onKeyDown={onKeyDown}
-          className="font-mono text-xs"
-        />
-        {dirty ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={disabled}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={commit}
-          >
-            Save
-          </Button>
-        ) : null}
-      </div>
     </div>
   )
 }

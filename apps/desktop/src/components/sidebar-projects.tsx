@@ -7,39 +7,28 @@ import { useRouter } from '../routing/router'
 import { ProjectFolder } from './project-folder'
 import { ProjectCreateDialog } from './project-create-dialog'
 
-export interface SidebarProjectsProps {
+interface SidebarProjectsProps {
   route: Route
   /** Open task counts aligned with the Tasks row above. */
-  openTaskCounts?: ReadonlyMap<string, number>
-  /** Optional controlled expansion state (preserved when the parent hides the sidebar). */
-  open?: boolean
-  /** Called when the user toggles the projects disclosure in controlled mode. */
-  onOpenChange?: (open: boolean) => void
+  openTaskCounts: ReadonlyMap<string, number>
+  /** Expansion state, owned by the shell so it survives hiding the sidebar. */
+  open: boolean
+  onOpenChange: (open: boolean) => void
 }
 
 export function SidebarProjects({
   route,
   openTaskCounts,
-  open: controlledOpen,
+  open,
   onOpenChange,
 }: SidebarProjectsProps): ReactNode {
   const { navigate } = useRouter()
   const projects = useProjects()
-  const [uncontrolledOpen, setUncontrolledOpen] = useState(true)
   const [createOpen, setCreateOpen] = useState(false)
-  const open = controlledOpen ?? uncontrolledOpen
   const projectId = route.kind === 'project' ? route.id : undefined
   const hiddenProject = route.kind === 'project' &&
     (!open || !projects.data?.some((project) => project.id === projectId))
   const ExpandIcon = open ? ChevronDown : ChevronRight
-
-  function toggleOpen(): void {
-    const next = !open
-    if (controlledOpen === undefined) {
-      setUncontrolledOpen(next)
-    }
-    onOpenChange?.(next)
-  }
 
   function openProject(project: Project): void {
     navigate({ kind: 'project', id: project.id })
@@ -60,7 +49,7 @@ export function SidebarProjects({
           type="button"
           aria-label={open ? 'Collapse projects' : 'Expand projects'}
           aria-expanded={open}
-          onClick={toggleOpen}
+          onClick={() => onOpenChange(!open)}
           className="size-7"
         >
           <ExpandIcon className="size-3.5" />
@@ -82,7 +71,7 @@ export function SidebarProjects({
             <div className="px-2.5 py-1.5 text-xs text-muted-foreground">Loading projects</div>
           ) : null}
           {projects.data?.map((project) => {
-            const openCount = openTaskCounts?.get(project.id) ?? 0
+            const openCount = openTaskCounts.get(project.id) ?? 0
             return (
               <button
                 key={project.id}

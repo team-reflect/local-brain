@@ -11,7 +11,7 @@ mod semantic;
 mod tests;
 
 use brain_embed::{has_embeddings, LocalEmbedder, TextEmbedder};
-use rusqlite::{params_from_iter, types::Value as SqlValue, Connection};
+use rusqlite::{params_from_iter, types::Value as SqlValue, Connection, Row};
 use serde_json::{json, Value};
 
 use super::super::to_match_query;
@@ -57,6 +57,46 @@ pub(super) struct RetrievedChunkRow {
     pub(super) chunk_index: i64,
     pub(super) score: f64,
     pub(super) lexical_score: f64,
+}
+
+/// The leading `SELECT` columns (0-7) every retrieval leg shares, in the order
+/// [`RetrievedChunkRow::from_row`] reads them. Legs append their own from 8.
+pub(super) fn chunk_row_columns() -> String {
+    format!(
+        "cc.id,
+                cc.text,
+                cc.content_hash,
+                cc.record_type,
+                cc.record_id,
+                cc.chunk_index,
+                {CHUNK_RECORD_TITLE} AS title,
+                {CHUNK_RECORD_DATE} AS record_date"
+    )
+}
+
+impl RetrievedChunkRow {
+    /// Read the [`chunk_row_columns`] of a row, building the snippet from its
+    /// text. Scores start at zero; each leg sets its own.
+    pub(super) fn from_row(
+        row: &Row<'_>,
+        snippet: impl FnOnce(&str) -> String,
+    ) -> rusqlite::Result<Self> {
+        let text: String = row.get(1)?;
+        Ok(Self {
+            chunk_id: row.get(0)?,
+            snippet: snippet(&text),
+            text,
+            content_hash: row.get(2)?,
+            record_type: row.get(3)?,
+            record_id: row.get(4)?,
+            chunk_index: row.get(5)?,
+            record_title: row.get(6)?,
+            record_date: row.get(7)?,
+            record_day: None,
+            score: 0.0,
+            lexical_score: 0.0,
+        })
+    }
 }
 
 pub(super) struct RetrieveOutcome {
@@ -256,22 +296,7 @@ fn retrieve_browse(
     if limit == 0 || filter.is_impossible {
         return Ok(Vec::new());
     }
-    let mut query_params: Vec<SqlValue> = Vec::new();
-    let mut inner_where: Vec<String> = Vec::new();
-    if !filter.record_types.is_empty() {
-        let ph = std::iter::repeat_n("?", filter.record_types.len())
-            .collect::<Vec<_>>()
-            .join(", ");
-        inner_where.push(format!("record_type IN ({ph})"));
-        for rt in &filter.record_types {
-            query_params.push(SqlValue::from(rt.clone()));
-        }
-    }
-    if let Some(scope) = filter.scope.as_ref() {
-        let (scope_sql, scope_params) = scope.to_sql_clause("content_chunks");
-        inner_where.push(scope_sql);
-        query_params.extend(scope_params);
-    }
+    let (inner_where, mut query_params) = filter.pushdown_clauses("content_chunks");
     let inner_where_sql = if inner_where.is_empty() {
         String::new()
     } else {
@@ -280,6 +305,7 @@ fn retrieve_browse(
     query_params.extend(filter.params.iter().cloned());
     query_params.push(SqlValue::from(limit as i64));
 
+    let chunk_columns = chunk_row_columns();
     let record_day = chunk_record_day_sql();
     let sql = format!(
         "WITH first_chunks AS (
@@ -291,14 +317,7 @@ fn retrieve_browse(
            FROM content_chunks
            {inner_where_sql}
          )
-         SELECT cc.id,
-                cc.text,
-                cc.content_hash,
-                cc.record_type,
-                cc.record_id,
-                cc.chunk_index,
-                {CHUNK_RECORD_TITLE} AS title,
-                {CHUNK_RECORD_DATE} AS record_date,
+         SELECT {chunk_columns},
                 julianday('now') - {record_day}
          FROM first_chunks cc
          {CHUNK_RECORD_JOINS}
@@ -311,22 +330,10 @@ fn retrieve_browse(
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params_from_iter(query_params), |row| {
-        let text = row.get::<_, String>(1)?;
         let age_days = row.get::<_, Option<f64>>(8)?;
-        Ok(RetrievedChunkRow {
-            chunk_id: row.get(0)?,
-            snippet: preview_of(&text, 240),
-            text,
-            content_hash: row.get(2)?,
-            record_type: row.get(3)?,
-            record_id: row.get(4)?,
-            chunk_index: row.get(5)?,
-            record_title: row.get(6)?,
-            record_date: row.get(7)?,
-            record_day: None,
-            score: recency_score(age_days),
-            lexical_score: 0.0,
-        })
+        let mut hit = RetrievedChunkRow::from_row(row, |text| preview_of(text, 240))?;
+        hit.score = recency_score(age_days);
+        Ok(hit)
     })?;
     rows.collect::<Result<Vec<_>, _>>().map_err(CliError::from)
 }

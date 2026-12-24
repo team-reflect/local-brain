@@ -86,8 +86,13 @@ pub(crate) fn merge_ai_note_references(
             )
             .optional()?;
         if let Some(twin) = twin {
-            stats.evidence_refs_removed +=
-                collapse_duplicate_row(conn, &EVIDENCE_REFS, &citation.id, &twin)?;
+            stats.evidence_refs_removed += collapse_duplicate_row(
+                conn,
+                EVIDENCE_REFS.table,
+                EVIDENCE_REFS.fill_groups,
+                &citation.id,
+                &twin,
+            )?;
         } else {
             let moved = conn.execute(
                 "UPDATE evidence_refs SET chunk_id = ?2 WHERE id = ?1",

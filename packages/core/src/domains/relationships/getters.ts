@@ -1,7 +1,8 @@
 import type { Selectable } from 'kysely'
 import type { PersonRelationships } from '@local-brain/db'
-import { db, dbForDatabase } from '../../db/client'
+import { db, readDatabase } from '../../db/client'
 import type { DatabaseIdentity } from '../../db/identity'
+import { clipText } from '../../text/clip-text'
 import { sanitizeSnippet } from '../../text/sanitize-snippet'
 import {
   effectiveRelationshipStrength,
@@ -61,7 +62,7 @@ function buildEvidenceSnippet(
       ? text.slice(quoteStart, quoteEnd)
       : text
   const clean = sanitizeSnippet(raw).replace(/\s+/g, ' ').trim()
-  return clean.length > 120 ? `${clean.slice(0, 119).trimEnd()}…` : clean
+  return clipText(clean, 120)
 }
 
 async function loadRelationshipEvidence(
@@ -153,7 +154,7 @@ export async function getPersonRelationship(
   id: string,
   databaseIdentity?: DatabaseIdentity,
 ): Promise<PersonRelationship | undefined> {
-  const readDb = databaseIdentity ? dbForDatabase(databaseIdentity) : db
+  const readDb = readDatabase(databaseIdentity)
   const row = await readDb
     .selectFrom('personRelationships')
     .selectAll()

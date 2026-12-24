@@ -7,19 +7,16 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react'
-import type { IntroPath, IntroTarget } from '@local-brain/core'
 import { InitialsAvatar } from '../../components/detail-fields'
 import { Button } from '../../components/button'
 import { StrengthMeter } from '../../components/detail/strength-meter'
 import { EmptyState } from '../../components/empty-state'
 import { useInspector } from '../../components/inspector-sheet'
 import { Loading } from '../../components/loading'
-import { PageHead } from '../../components/page-head'
 import { QueryError } from '../../components/query-error'
 import { blockingModalOpen } from '../../lib/commands/modal-guard'
-import { useGraph, useIntroPaths } from '../../lib/queries'
-import { cn } from '../../lib/utils'
-import { GraphCanvas, type IntroPathHighlightEdge } from './graph-canvas'
+import { useGraph } from '../../lib/queries'
+import { GraphCanvas } from './graph-canvas'
 import { GraphControlDock } from './graph-dock'
 import { GraphIntroCard } from './graph-intro-card'
 import type { PositionedNode } from './graph-layout'
@@ -28,7 +25,6 @@ import {
   DEFAULT_VISIBLE_KINDS,
   HIDDEN_NODE_KINDS,
   KIND_LABEL,
-  countConnections,
   filterGraphForView,
   inspectorTargetForNode,
   nodeAccentColor,
@@ -38,18 +34,11 @@ import {
   type VisibleGraphNodeKind,
 } from './graph-nodes'
 import { useAsyncGraphLayout } from './use-async-graph-layout'
+import { useGraphIntro } from './use-graph-intro'
 import { useGraphViewport } from './use-graph-viewport'
 
-const GRAPH_INTRO_OPTIONS = { maxHops: 2, limit: 5 } as const
-const EMPTY_INTRO_PATHS: readonly IntroPath[] = []
-
-export function GraphSurface({
-  showHeader = true,
-  className,
-}: {
-  showHeader?: boolean
-  className?: string
-} = {}): ReactNode {
+/** The Network graph: filtered constellation, warm-intro paths and floating canvas tools. */
+export function GraphSurface(): ReactNode {
   const { target: inspectorTarget, openInspector } = useInspector()
   const graph = useGraph()
   const [visibleKinds, setVisibleKinds] = useState<ReadonlySet<VisibleGraphFilterKind>>(
@@ -57,21 +46,11 @@ export function GraphSurface({
   )
   const [minStrength, setMinStrength] = useState<MinStrengthFilter>(0)
   const [showUnlinked, setShowUnlinked] = useState(false)
-  const [introTarget, setIntroTarget] = useState<IntroTarget | null>(null)
-  const [selectedPathIndex, setSelectedPathIndex] = useState(0)
+  const intro = useGraphIntro(graph.data)
+  const { clear: clearIntro, nodeIds: introPathNodeIds, requestedTarget: introTarget } = intro
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null)
   const hadInspectorTargetRef = useRef(false)
-
-  const activeIntroTarget = useMemo<IntroTarget | null>(() => {
-    if (!introTarget || !graph.data) return introTarget
-    const exists = graph.data.nodes.some(
-      (node) => node.id === introTarget.id && node.kind === introTarget.kind,
-    )
-    return exists ? introTarget : null
-  }, [graph.data, introTarget])
-
-  const introPathsQuery = useIntroPaths(activeIntroTarget, GRAPH_INTRO_OPTIONS)
 
   const presentKinds = useMemo(() => {
     if (!graph.data) return [] as VisibleGraphFilterKind[]
@@ -92,53 +71,6 @@ export function GraphSurface({
       (node) => node.kind === 'person' || node.kind === 'organization',
     )
   }, [graph.data])
-
-  const introTargetLabel = useMemo(() => {
-    if (!activeIntroTarget || !graph.data) return ''
-    return (
-      graph.data.nodes.find((node) => node.id === activeIntroTarget.id)?.label ??
-      activeIntroTarget.id
-    )
-  }, [activeIntroTarget, graph.data])
-
-  const activeIntroPaths = introPathsQuery.data?.paths ?? EMPTY_INTRO_PATHS
-  const clampedPathIndex =
-    activeIntroPaths.length === 0 ? 0 : Math.min(selectedPathIndex, activeIntroPaths.length - 1)
-
-  const introPathNodeIds = useMemo<ReadonlySet<string> | null>(() => {
-    if (!activeIntroTarget) return null
-    const ids = new Set<string>([activeIntroTarget.id])
-    if (graph.data?.selfId) ids.add(graph.data.selfId)
-    for (const path of activeIntroPaths) {
-      for (const nodeId of path.nodeIds) ids.add(nodeId)
-    }
-    return ids
-  }, [activeIntroPaths, activeIntroTarget, graph.data?.selfId])
-
-  const introPathEdges = useMemo<IntroPathHighlightEdge[]>(() => {
-    if (!activeIntroTarget || activeIntroPaths.length === 0) return []
-    const byPair = new Map<string, IntroPathHighlightEdge>()
-    const recordEdge = (a: string, b: string, isPrimary: boolean): void => {
-      const [sourceId, targetId] = a < b ? [a, b] : [b, a]
-      const key = `${sourceId}\u0000${targetId}`
-      const existing = byPair.get(key)
-      if (!existing || (isPrimary && !existing.isPrimary)) {
-        byPair.set(key, { sourceId, targetId, isPrimary })
-      }
-    }
-
-    activeIntroPaths.forEach((path, index) => {
-      const isPrimary = index === clampedPathIndex
-      for (const hop of path.hops) {
-        recordEdge(hop.fromPersonId, hop.toPersonId, isPrimary)
-      }
-      if (activeIntroTarget.kind === 'organization') {
-        recordEdge(path.targetPerson.id, activeIntroTarget.id, isPrimary)
-      }
-    })
-
-    return [...byPair.values()]
-  }, [activeIntroPaths, activeIntroTarget, clampedPathIndex])
 
   const filteredView = useMemo(() => {
     if (!graph.data) return null
@@ -166,7 +98,7 @@ export function GraphSurface({
     fit,
   } = useGraphViewport(layout)
 
-  // Precompute 1-hop adjacency map for fast hover spotlighting.
+  // 1-hop adjacency for hover spotlighting and the active node's connection count.
   const adjacency = useMemo(() => {
     const map = new Map<string, Set<string>>()
     if (!layout) return map
@@ -204,10 +136,7 @@ export function GraphSurface({
     return layout.nodes.find((node) => node.id === activeId) ?? null
   }, [hoveredNodeId, layout, selectedNodeId])
 
-  const activeMetaConnections = useMemo(() => {
-    if (!layout || !activeMetaNode) return 0
-    return countConnections(layout, activeMetaNode.id)
-  }, [activeMetaNode, layout])
+  const activeMetaConnections = activeMetaNode ? (adjacency.get(activeMetaNode.id)?.size ?? 0) : 0
 
   useEffect(() => {
     if (!filteredGraph) return
@@ -230,17 +159,18 @@ export function GraphSurface({
     }
   }, [inspectorTarget])
 
+  // Follow the requested target, so Escape also forgets one the current graph no longer holds.
   useEffect(() => {
     if (!selectedNodeId && !introTarget) return undefined
     const handleKey = (event: globalThis.KeyboardEvent): void => {
       if (blockingModalOpen()) return
       if (event.key !== 'Escape') return
       if (selectedNodeId) setSelectedNodeId(null)
-      else if (introTarget) setIntroTarget(null)
+      else clearIntro()
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [introTarget, selectedNodeId])
+  }, [clearIntro, introTarget, selectedNodeId])
 
   const toggleKind = useCallback((kind: VisibleGraphFilterKind): void => {
     setVisibleKinds((current) => {
@@ -255,19 +185,8 @@ export function GraphSurface({
     setVisibleKinds(new Set(DEFAULT_VISIBLE_KINDS))
     setMinStrength(0)
     setShowUnlinked(false)
-    setIntroTarget(null)
-    setSelectedPathIndex(0)
-  }, [])
-
-  const handleSelectIntroTarget = useCallback((target: IntroTarget): void => {
-    setIntroTarget(target)
-    setSelectedPathIndex(0)
-  }, [])
-
-  const handleClearIntroTarget = useCallback((): void => {
-    setIntroTarget(null)
-    setSelectedPathIndex(0)
-  }, [])
+    clearIntro()
+  }, [clearIntro])
 
   const activateNode = useCallback(
     (node: PositionedNode): void => {
@@ -326,8 +245,7 @@ export function GraphSurface({
   )
 
   return (
-    <div className={cn('mx-auto flex h-full min-h-0 w-full max-w-none flex-col gap-3', className)}>
-      {showHeader ? <PageHead eyebrow="Graph" title="Graph" /> : null}
+    <div className="mx-auto flex h-full min-h-0 w-full flex-col gap-3 max-w-none">
       {graph.isError && graph.data !== undefined ? (
         <QueryError
           title="Could not refresh the graph"
@@ -389,18 +307,18 @@ export function GraphSurface({
             </>
           ) : null}
 
-          {activeIntroTarget ? (
+          {intro.target ? (
             <GraphIntroCard
-              target={activeIntroTarget}
-              targetLabel={introTargetLabel}
+              target={intro.target}
+              targetLabel={intro.targetLabel}
               selfId={graph.data?.selfId ?? null}
-              result={introPathsQuery.data}
-              isLoading={introPathsQuery.isLoading}
-              isError={introPathsQuery.isError}
-              selectedPathIndex={clampedPathIndex}
-              onSelectPath={setSelectedPathIndex}
+              result={intro.result}
+              isLoading={intro.isLoading}
+              isError={intro.isError}
+              selectedPathIndex={intro.selectedPathIndex}
+              onSelectPath={intro.selectPath}
               onOpenPerson={handleOpenIntroPerson}
-              onClear={handleClearIntroTarget}
+              onClear={clearIntro}
             />
           ) : null}
 
@@ -448,7 +366,7 @@ export function GraphSurface({
               hoveredNodeId={hoveredNodeId}
               spotlightNodes={spotlightNodes}
               introPathNodeIds={introPathNodeIds}
-              introPathEdges={introPathEdges}
+              introPathEdges={intro.edges}
               onHoverNode={setHoveredNodeId}
               onNodeClick={handleNodeClick}
               onNodeActivate={activateNode}
@@ -473,9 +391,9 @@ export function GraphSurface({
             searchableNodes={layout?.nodes ?? []}
             onFocusNode={handleFocusNode}
             introCandidates={introCandidates}
-            introTarget={activeIntroTarget}
-            onSelectIntroTarget={handleSelectIntroTarget}
-            onClearIntroTarget={handleClearIntroTarget}
+            introTarget={intro.target}
+            onSelectIntroTarget={intro.selectTarget}
+            onClearIntroTarget={clearIntro}
             onZoomIn={zoomIn}
             onZoomOut={zoomOut}
             onFit={fit}

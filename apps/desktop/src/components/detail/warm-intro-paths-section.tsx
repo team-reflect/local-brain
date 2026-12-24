@@ -12,6 +12,30 @@ export interface WarmIntroPathsSectionProps {
   onOpenPerson: (personId: string) => void
 }
 
+/** The target's title and whether that role is current. */
+function TargetAffiliation({
+  affiliation,
+}: {
+  affiliation: IntroPath['targetAffiliation']
+}): ReactNode {
+  if (!affiliation) return null
+  return (
+    <>
+      {affiliation.title ? (
+        <>
+          <span aria-hidden className="text-muted-foreground/50">
+            ·
+          </span>
+          <span className="text-xs text-muted-foreground">{affiliation.title}</span>
+        </>
+      ) : null}
+      <Badge tone={affiliation.isCurrent ? 'accent' : 'neutral'}>
+        {affiliation.isCurrent ? 'Current' : 'Alumni'}
+      </Badge>
+    </>
+  )
+}
+
 function renderPathHeader(
   path: IntroPath,
   targetKind: IntroTarget['kind'],
@@ -32,19 +56,7 @@ function renderPathHeader(
         ) : (
           <span className="text-[13px] font-medium text-foreground">Direct connection</span>
         )}
-        {path.targetAffiliation?.title ? (
-          <>
-            <span aria-hidden className="text-muted-foreground/50">
-              ·
-            </span>
-            <span className="text-xs text-muted-foreground">{path.targetAffiliation.title}</span>
-          </>
-        ) : null}
-        {path.targetAffiliation ? (
-          <Badge tone={path.targetAffiliation.isCurrent ? 'accent' : 'neutral'}>
-            {path.targetAffiliation.isCurrent ? 'Current' : 'Alumni'}
-          </Badge>
-        ) : null}
+        <TargetAffiliation affiliation={path.targetAffiliation} />
       </div>
     )
   }
@@ -76,19 +88,7 @@ function renderPathHeader(
       ) : (
         <span className="truncate font-medium text-foreground">{path.targetPerson.name}</span>
       )}
-      {path.targetAffiliation?.title ? (
-        <>
-          <span aria-hidden className="text-muted-foreground/50">
-            ·
-          </span>
-          <span className="text-xs text-muted-foreground">{path.targetAffiliation.title}</span>
-        </>
-      ) : null}
-      {path.targetAffiliation ? (
-        <Badge tone={path.targetAffiliation.isCurrent ? 'accent' : 'neutral'}>
-          {path.targetAffiliation.isCurrent ? 'Current' : 'Alumni'}
-        </Badge>
-      ) : null}
+      <TargetAffiliation affiliation={path.targetAffiliation} />
     </div>
   )
 }

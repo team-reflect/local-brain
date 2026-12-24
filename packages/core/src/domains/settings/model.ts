@@ -3,6 +3,8 @@ import { cliAiPreferenceSchema, type CliAiPreference } from '../../ai/provider-c
 import { batch } from '../../db/commands'
 import { activeDatabaseIdentity, type DatabaseIdentity } from '../../db/identity'
 import { nowIso } from '../../db/time'
+import { createSerialQueue } from '../../serial-queue'
+import { trimToNull } from '../../text/normalize'
 import { getSetting } from './getters'
 import { setSettingQuery } from './setters'
 
@@ -42,9 +44,7 @@ export const DEFAULT_MODEL_SETTINGS: ModelSettings = {
 }
 
 function normalizeOptionalString(value: unknown): string | null {
-  if (typeof value !== 'string') return null
-  const trimmed = value.trim()
-  return trimmed.length > 0 ? trimmed : null
+  return typeof value === 'string' ? trimToNull(value) : null
 }
 
 const nullableTrimmedStringSchema = z.unknown().transform(normalizeOptionalString)
@@ -107,41 +107,34 @@ export async function setModelSettings(
   )
 }
 
-let modelSettingsUpdateQueue: Promise<void> = Promise.resolve()
+const enqueueModelSettingsUpdate = createSerialQueue()
 
 export function updateModelSettings(
   patch: ModelSettingsPatch,
   expectedIdentity?: DatabaseIdentity,
 ): Promise<ModelSettings> {
-  const run = modelSettingsUpdateQueue
-    .catch(() => undefined)
-    .then(async () => {
-      const identity = expectedIdentity ?? (await activeDatabaseIdentity())
-      const current = await getModelSettings(identity)
-      const next = normalizeModelSettings({
-        preferredProvider: patch.preferredProvider ?? current.preferredProvider,
-        models: {
-          claude:
-            patch.models?.claude !== undefined ? patch.models.claude : current.models.claude,
-          codex: patch.models?.codex !== undefined ? patch.models.codex : current.models.codex,
-        },
-        binaryPaths: {
-          claude:
-            patch.binaryPaths?.claude !== undefined
-              ? patch.binaryPaths.claude
-              : current.binaryPaths.claude,
-          codex:
-            patch.binaryPaths?.codex !== undefined
-              ? patch.binaryPaths.codex
-              : current.binaryPaths.codex,
-        },
-      })
-      await setModelSettings(next, identity)
-      return next
+  return enqueueModelSettingsUpdate(async () => {
+    const identity = expectedIdentity ?? (await activeDatabaseIdentity())
+    const current = await getModelSettings(identity)
+    const next = normalizeModelSettings({
+      preferredProvider: patch.preferredProvider ?? current.preferredProvider,
+      models: {
+        claude:
+          patch.models?.claude !== undefined ? patch.models.claude : current.models.claude,
+        codex: patch.models?.codex !== undefined ? patch.models.codex : current.models.codex,
+      },
+      binaryPaths: {
+        claude:
+          patch.binaryPaths?.claude !== undefined
+            ? patch.binaryPaths.claude
+            : current.binaryPaths.claude,
+        codex:
+          patch.binaryPaths?.codex !== undefined
+            ? patch.binaryPaths.codex
+            : current.binaryPaths.codex,
+      },
     })
-  modelSettingsUpdateQueue = run.then(
-    () => undefined,
-    () => undefined,
-  )
-  return run
+    await setModelSettings(next, identity)
+    return next
+  })
 }

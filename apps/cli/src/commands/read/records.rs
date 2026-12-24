@@ -5,12 +5,13 @@ use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection, O
 use serde_json::{json, Value};
 
 use super::query::{
-    record_ref, truncate_to_boundary, CHUNK_RECORD_DATE, CHUNK_RECORD_JOINS, CHUNK_RECORD_TITLE,
+    placeholders, record_ref, CHUNK_RECORD_DATE, CHUNK_RECORD_JOINS, CHUNK_RECORD_TITLE,
     CHUNK_VISIBILITY_FILTER, DEFAULT_RECORD_DETAIL_CHARS, MAX_RECORD_DETAIL_CHARS,
 };
 use crate::commands::record_ref::parse_record_ref;
 use crate::error::CliError;
 use crate::output::print_json;
+use crate::text::truncate_to_char_boundary;
 
 /// Arguments for loading bounded record context across one or more `kind:id` refs.
 #[derive(Default)]
@@ -180,15 +181,13 @@ fn chunks_around_ids(
     if chunk_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let placeholders = std::iter::repeat_n("?", chunk_ids.len())
-        .collect::<Vec<_>>()
-        .join(", ");
+    let id_placeholders = placeholders(chunk_ids.len());
     let index_sql = format!(
         "SELECT chunk_index
          FROM content_chunks
          WHERE record_type = ?
            AND record_id = ?
-           AND id IN ({placeholders})"
+           AND id IN ({id_placeholders})"
     );
     let mut query_params = vec![
         SqlValue::from(record_type.to_string()),
@@ -212,9 +211,7 @@ fn chunks_around_ids(
         return Ok(Vec::new());
     }
 
-    let index_placeholders = std::iter::repeat_n("?", indexes.len())
-        .collect::<Vec<_>>()
-        .join(", ");
+    let index_placeholders = placeholders(indexes.len());
     let chunk_sql = format!(
         "SELECT id, chunk_index, text
          FROM content_chunks
@@ -247,7 +244,7 @@ fn fit_chunks(rows: Vec<(String, i64, String)>, max_chars: usize) -> (Vec<Value>
         let text_chars = text.chars().count();
         let truncated = text_chars > remaining;
         let fitted = if truncated {
-            truncate_to_boundary(&text, remaining).to_string()
+            truncate_to_char_boundary(&text, remaining).to_string()
         } else {
             text
         };

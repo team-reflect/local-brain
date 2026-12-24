@@ -1,4 +1,5 @@
-import { normalizeEmail, squish, trimToNull } from '../text/normalize'
+import { squish, trimToNull } from '../text/normalize'
+import { uniqueNormalizedEmails } from '../unique-values'
 
 /** Supported data sources offered during guided onboarding sync setup. */
 export type OnboardingSourceId = 'gmail' | 'granola' | 'reflect' | 'messages' | 'files'
@@ -156,15 +157,7 @@ function schedulerPhrase(agent: OnboardingAgentTarget): string {
  * addresses into unique, normalized emails, dropping blank or invalid entries.
  */
 export function parseEmailList(raw: string): string[] {
-  const seen = new Set<string>()
-  const emails: string[] = []
-  for (const token of raw.split(/[\s,;]+/)) {
-    const normalized = normalizeEmail(token)
-    if (!normalized || !isBasicEmail(normalized) || seen.has(normalized)) continue
-    seen.add(normalized)
-    emails.push(normalized)
-  }
-  return emails
+  return uniqueNormalizedEmails(raw.split(/[\s,;]+/)).filter(isBasicEmail)
 }
 
 /** Return the CLI command or JSON config needed to register Local Brain's MCP server. */

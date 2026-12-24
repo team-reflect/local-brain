@@ -197,6 +197,28 @@ describe('calendar settings persistence', () => {
     })
   })
 
+  it('serializes overlapping patches, continuing after a failed one, so no update is lost', async () => {
+    const store: Record<string, string> = {}
+    installSettingsBridge(store)
+
+    const failing = setCalendarSettings({
+      get enabled(): boolean {
+        throw new Error('patch failed')
+      },
+    })
+    const [failed, , , last] = await Promise.allSettled([
+      failing,
+      setCalendarSettings({ enabled: true }),
+      setCalendarSettings({ selectedCalendarIds: ['cal-a'] }),
+      setCalendarSettings({ archivePastEvents: false }),
+    ])
+
+    const expected = { enabled: true, selectedCalendarIds: ['cal-a'], archivePastEvents: false }
+    expect(failed).toMatchObject({ status: 'rejected', reason: { message: 'patch failed' } })
+    expect(last).toEqual({ status: 'fulfilled', value: expected })
+    expect(JSON.parse(store[CALENDAR_SETTINGS_KEY] ?? 'null')).toEqual(expected)
+  })
+
   it('degrades corrupt stored JSON to safe defaults', async () => {
     installSettingsBridge({
       [CALENDAR_SETTINGS_KEY]: '{not valid json',

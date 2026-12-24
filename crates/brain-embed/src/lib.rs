@@ -1,10 +1,10 @@
-//! Shared local embedding runtime, `sqlite-vec` persistence, and semantic KNN
-//! search for Local Brain.
+//! Shared local embedding runtime, `sqlite-vec` persistence, and vector scoring
+//! for Local Brain.
 //!
 //! Both the Tauri desktop app (`local-brain-desktop`) and the standalone
 //! `brain` CLI depend on this crate so model identity, cache discovery,
-//! `chunk_embeddings` / `chunk_vectors` storage semantics, and `vec0` search
-//! stay in one place with zero Tauri coupling.
+//! `chunk_embeddings` / `chunk_vectors` storage semantics, and the shared search
+//! thresholds stay in one place with zero Tauri coupling.
 
 mod backfill;
 mod cache;
@@ -24,23 +24,19 @@ mod store;
 ))]
 mod unsupported;
 
-pub use backfill::{embed_pending_chunks, embed_pending_chunks_with_progress, EmbedRunSummary};
+pub use backfill::{embed_pending_chunks_with_progress, EmbedRunSummary};
 pub use cache::{
-    default_primary_cache_dir, effective_cache_dir, has_complete_model_cache, model_downloaded,
-    model_filename, model_path, remove_other_models, resolve_cache_dir,
-    resolve_cache_dir_with_fallbacks, resolve_default_cache_dir,
+    effective_cache_dir, has_complete_model_cache, remove_other_models, resolve_cache_dir,
+    resolve_default_cache_dir,
 };
-pub use download::{download_model, download_model_blocking, model_url};
+pub use download::download_model;
 #[cfg(not(any(
     target_os = "android",
     all(target_os = "macos", target_arch = "x86_64")
 )))]
 pub use llama::Model;
 pub use model::{LocalEmbedder, TextEmbedder};
-pub use search::{
-    cosine_distance_f32_le, semantic_search_chunks, semantic_search_chunks_with_threshold,
-    SemanticChunkHit, MAX_COSINE_DISTANCE, RRF_K,
-};
+pub use search::{cosine_distance_f32_le, MAX_COSINE_DISTANCE, RRF_K};
 pub use status::{embedding_status, ensure_chunk_hashes, has_embeddings, EmbeddingStatusSummary};
 pub use store::{
     apply_chunks, clear_embeddings, delete_chunks, delete_record_embeddings, prune_orphans,
@@ -59,6 +55,9 @@ pub const MODEL_ID: &str = "embeddinggemma-300m-q8_0-d256";
 /// Embedding vector width produced by [`MODEL_ID`] (Matryoshka-truncated and
 /// re-normalized) and enforced by `vec0`.
 pub const VECTOR_DIM: usize = 256;
+
+// The SQLite vec0 schema must always match the embedding runtime's vector width.
+const _: () = assert!(VECTOR_DIM == brain_schema::EMBEDDING_DIMS);
 
 /// Pinned Hugging Face repository for EmbeddingGemma 300M Q8_0 GGUF.
 pub const MODEL_REPO: &str = "ggml-org/embeddinggemma-300M-GGUF";
@@ -148,17 +147,6 @@ pub(crate) fn truncate_and_normalize(full: &[f32], dims: usize) -> Result<Vec<f3
     Ok(vector)
 }
 
-/// Format bytes as lowercase hex.
-pub(crate) fn hex_encode(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut hex = String::with_capacity(bytes.len() * 2);
-    for &byte in bytes {
-        hex.push(HEX[(byte >> 4) as usize] as char);
-        hex.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    hex
-}
-
 /// Errors surfaced by `brain-embed` operations.
 #[derive(Debug)]
 pub enum EmbedError {
@@ -219,8 +207,6 @@ impl From<rusqlite::Error> for EmbedError {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const _: () = assert!(VECTOR_DIM == brain_schema::EMBEDDING_DIMS);
 
     #[test]
     fn keeps_the_leading_dimensions_as_a_unit_vector() {

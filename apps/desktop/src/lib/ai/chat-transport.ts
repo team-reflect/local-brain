@@ -42,7 +42,6 @@ import { attachmentNote } from './cli-protocol'
 import { resolveLanguageModel, type LanguageModelSelection } from './provider'
 
 export { CHAT_NO_REPLY_FALLBACK } from './chat-stream-adapter'
-export { uiMessageText } from './ui-message-utils'
 
 const MAX_OUTPUT_TOKENS = 8192
 

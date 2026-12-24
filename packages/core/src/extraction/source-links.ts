@@ -1,5 +1,5 @@
 import type { Compilable } from 'kysely'
-import { db, dbForDatabase } from '../db/client'
+import { db, readDatabase } from '../db/client'
 import type { DatabaseIdentity } from '../db/identity'
 import { newId } from '../db/id'
 import type { SourceRecordType } from './preprocess'
@@ -159,7 +159,7 @@ export async function loadSourceLinks(
   source: LinkSource,
   databaseIdentity?: DatabaseIdentity,
 ): Promise<SourceLinks> {
-  const readDb = databaseIdentity ? dbForDatabase(databaseIdentity) : db
+  const readDb = readDatabase(databaseIdentity)
   const [person, organization, project, task] = await Promise.all(
     LINK_ENTITY_TYPES.map((type) =>
       BINDINGS[source.recordType][type].loadLinked(source.recordId, readDb),

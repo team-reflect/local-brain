@@ -1,3 +1,4 @@
+import { DAY_MS } from '../db/time'
 import { getChangesSince, type ChangedRecord } from './changes'
 import { recentInteractions, type BriefInteraction } from './interactions'
 import { relationshipContext, type BriefRelationshipContext } from './relationships'
@@ -48,7 +49,7 @@ export async function getDailyBrief(options: DailyBriefOptions = {}): Promise<Da
   const recentLimit = options.recentLimit ?? 5
   const changeLimit = options.changeLimit ?? 12
   const relationshipLimit = options.relationshipLimit ?? 8
-  const recentChangeSince = new Date(now.getTime() - RECENT_CHANGE_DAYS * 86_400_000).toISOString()
+  const recentChangeSince = new Date(now.getTime() - RECENT_CHANGE_DAYS * DAY_MS).toISOString()
   const recentChangeUntil = now.toISOString()
 
   const [tasks, interactions, recentChanges, relationships] = await Promise.all([

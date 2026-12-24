@@ -97,14 +97,7 @@ fn remove_legacy_file_rows(conn: &Connection) -> rusqlite::Result<()> {
     // Reads before it writes, so take the write lock up front: SQLite skips the
     // busy timeout when a read transaction upgrades.
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-    let mut stmt = tx.prepare(
-        "SELECT path, name, color, created_ms, last_opened_ms FROM brains \
-         ORDER BY last_opened_ms DESC, name ASC",
-    )?;
-    let records = stmt
-        .query_map([], row_to_record)?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(stmt);
+    let records = query_records(&tx)?;
 
     let mut stale = Vec::new();
     for record in records {
@@ -118,7 +111,7 @@ fn remove_legacy_file_rows(conn: &Connection) -> rusqlite::Result<()> {
         tx.execute("DELETE FROM brains WHERE path = ?1", [path])?;
     }
     if active.is_some() {
-        tx.execute("DELETE FROM registry_meta WHERE key = 'active_path'", [])?;
+        clear_active_path(&tx)?;
     }
     tx.execute(
         "INSERT INTO registry_meta (key, value) VALUES (?1, '1') \
@@ -180,8 +173,9 @@ fn open_registry_raw(path: &Path) -> Result<Connection, RegistryOpenError> {
 }
 
 /// Open (creating if needed) the registry database at `path` with the shared
-/// WAL + busy-timeout settings, and ensure its schema.
-#[cfg_attr(not(test), allow(dead_code))]
+/// WAL + busy-timeout settings, and ensure its schema. Tests only: the app
+/// opens through [`open_resilient`].
+#[cfg(test)]
 pub(super) fn open_registry(path: &Path) -> AppResult<Connection> {
     open_registry_raw(path).map_err(RegistryOpenError::into_app_error)
 }
@@ -323,6 +317,11 @@ pub(super) fn set_active_path(conn: &Connection, path: &str) -> AppResult<()> {
     Ok(())
 }
 
+fn clear_active_path(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM registry_meta WHERE key = 'active_path'", [])?;
+    Ok(())
+}
+
 /// One brain record by path.
 pub(super) fn find(conn: &Connection, path: &str) -> AppResult<Option<BrainRecord>> {
     conn.query_row(
@@ -336,13 +335,16 @@ pub(super) fn find(conn: &Connection, path: &str) -> AppResult<Option<BrainRecor
 
 /// Every catalogued brain, newest-opened first.
 pub(super) fn all_records(conn: &Connection) -> AppResult<Vec<BrainRecord>> {
+    query_records(conn).map_err(AppError::from)
+}
+
+fn query_records(conn: &Connection) -> rusqlite::Result<Vec<BrainRecord>> {
     let mut stmt = conn.prepare(
         "SELECT path, name, color, created_ms, last_opened_ms FROM brains \
          ORDER BY last_opened_ms DESC, name ASC",
     )?;
     let rows = stmt.query_map([], row_to_record)?;
-    rows.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(AppError::from)
+    rows.collect()
 }
 
 fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<BrainRecord> {
@@ -427,13 +429,11 @@ pub(super) fn delete_brain_record(
         )));
     }
     if clear_recorded_active {
-        tx.execute("DELETE FROM registry_meta WHERE key = 'active_path'", [])?;
+        clear_active_path(&tx)?;
     } else if active_path(&tx)?.as_deref() == Some(key) {
         match replacement_active_path {
             Some(live) => set_active_path(&tx, live)?,
-            None => {
-                tx.execute("DELETE FROM registry_meta WHERE key = 'active_path'", [])?;
-            }
+            None => clear_active_path(&tx)?,
         }
     }
     tx.commit().map_err(AppError::from)

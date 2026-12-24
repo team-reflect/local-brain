@@ -1,14 +1,14 @@
 //! Atomic install, uninstall, and snapshot-based rollback for managed skills.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use brain_schema::atomic_write_bytes;
 
 use super::catalog::{
-    brain_manifest_target, install_target, managed_script_content, managed_skill_by_id,
-    managed_skill_content, read_optional_file, script_target, status_for, ManagedSkillStatus,
-    SkillInstallState, SkillPaths, SkillStatus, MANAGED_SKILLS,
+    brain_manifest_skill, brain_manifest_target, install_target, managed_script_content,
+    managed_skill_by_id, managed_skill_content, read_optional_file, remove_optional_file,
+    script_target, status_for, ManagedSkillStatus, SkillInstallState, SkillPaths, SkillStatus,
+    MANAGED_SKILLS,
 };
 use super::manifest::{remove_brain_manifest, sync_brain_manifest_for_paths_locked};
 use crate::brains::BrainInfo;
@@ -22,7 +22,7 @@ pub(super) struct FileSnapshot {
 
 /// Apply missing/stale skill writes using an already-computed `status` so we
 /// do not redundantly re-read every installed skill before mutating.
-pub(super) fn apply_install_from_status(paths: &SkillPaths, status: &SkillStatus) -> AppResult<()> {
+fn apply_install_from_status(paths: &SkillPaths, status: &SkillStatus) -> AppResult<()> {
     match status.install_state {
         SkillInstallState::Missing | SkillInstallState::Stale => {
             for skill_status in &status.skills {
@@ -43,25 +43,16 @@ pub(super) fn apply_install_from_status(paths: &SkillPaths, status: &SkillStatus
             Ok(())
         }
         SkillInstallState::Current | SkillInstallState::Unsupported => Ok(()),
-        SkillInstallState::Conflict => {
-            let conflict = status
-                .skills
-                .iter()
-                .find(|skill| skill.install_state == SkillInstallState::Conflict);
-            let path = conflict
-                .map(|skill| skill.install_target_dir.as_str())
-                .unwrap_or(&status.install_target_dir);
-            Err(AppError::io(format!(
-                "Refusing to overwrite existing skill at {}",
-                path
-            )))
-        }
+        SkillInstallState::Conflict => Err(AppError::io(format!(
+            "Refusing to overwrite existing skill at {}",
+            conflict_dir(status)
+        ))),
     }
 }
 
-/// Install managed skills without manifest sync (used by unit tests and
-/// `install_and_sync_locked`). Caller holds `SKILL_LOCK` in production.
-#[cfg_attr(not(test), allow(dead_code))]
+/// Install managed skills without manifest sync, so tests can set up skill
+/// files alone. Production installs go through [`install_and_sync_locked`].
+#[cfg(test)]
 pub(super) fn install_for(paths: &SkillPaths) -> AppResult<SkillStatus> {
     let status = status_for(paths)?;
     if !paths.supported || status.install_state == SkillInstallState::Current {
@@ -86,22 +77,9 @@ pub(super) fn install_and_sync_locked(
     }
 
     let snapshot = snapshot_install_files(paths)?;
-    if let Err(err) = apply_install_from_status(paths, &status) {
-        if let Err(rollback_err) = restore_file_snapshot(&snapshot) {
-            return Err(AppError::io(format!(
-                "{err}; also failed to roll back agent skill install: {rollback_err}"
-            )));
-        }
-        return Err(err);
-    }
-    if let Err(err) = sync_brain_manifest_for_paths_locked(paths, infos) {
-        if let Err(rollback_err) = restore_file_snapshot(&snapshot) {
-            return Err(AppError::io(format!(
-                "{err}; also failed to roll back agent skill install: {rollback_err}"
-            )));
-        }
-        return Err(err);
-    }
+    let installed = apply_install_from_status(paths, &status)
+        .and_then(|()| sync_brain_manifest_for_paths_locked(paths, infos));
+    rollback_on_error(&snapshot, "install", installed)?;
 
     if status.install_state == SkillInstallState::Current {
         Ok(status)
@@ -120,16 +98,9 @@ pub(super) fn uninstall_for(paths: &SkillPaths) -> AppResult<SkillStatus> {
 
     let removable = status.skills.iter().any(is_removable_skill);
     if !removable && status.install_state == SkillInstallState::Conflict {
-        let conflict = status
-            .skills
-            .iter()
-            .find(|skill| skill.install_state == SkillInstallState::Conflict);
-        let path = conflict
-            .map(|skill| skill.install_target_dir.as_str())
-            .unwrap_or(&status.install_target_dir);
         return Err(AppError::io(format!(
             "Refusing to remove unmanaged skill at {}",
-            path
+            conflict_dir(&status)
         )));
     }
 
@@ -138,16 +109,36 @@ pub(super) fn uninstall_for(paths: &SkillPaths) -> AppResult<SkillStatus> {
     }
 
     let snapshot = snapshot_install_files(paths)?;
-    if let Err(err) = remove_managed_skill_files(paths, &status) {
-        if let Err(rollback_err) = restore_file_snapshot(&snapshot) {
-            return Err(AppError::io(format!(
-                "{err}; also failed to roll back agent skill uninstall: {rollback_err}"
-            )));
-        }
-        return Err(err);
-    }
+    let removed = remove_managed_skill_files(paths, &status);
+    rollback_on_error(&snapshot, "uninstall", removed)?;
 
     status_for(paths)
+}
+
+/// Restore `snapshot` if `result` failed, reporting a failed restore alongside
+/// the original error.
+fn rollback_on_error<T>(
+    snapshot: &[FileSnapshot],
+    action: &str,
+    result: AppResult<T>,
+) -> AppResult<T> {
+    result.map_err(|err| match restore_file_snapshot(snapshot) {
+        Ok(()) => err,
+        Err(rollback_err) => AppError::io(format!(
+            "{err}; also failed to roll back agent skill {action}: {rollback_err}"
+        )),
+    })
+}
+
+/// Directory of the first conflicting skill, for refusal messages.
+fn conflict_dir(status: &SkillStatus) -> &str {
+    status
+        .skills
+        .iter()
+        .find(|skill| skill.install_state == SkillInstallState::Conflict)
+        .map_or(&status.install_target_dir, |skill| {
+            &skill.install_target_dir
+        })
 }
 
 fn is_removable_skill(skill: &ManagedSkillStatus) -> bool {
@@ -195,10 +186,7 @@ pub(super) fn snapshot_install_files(paths: &SkillPaths) -> AppResult<Vec<FileSn
             });
         }
     }
-    if let Some(skill) = MANAGED_SKILLS
-        .iter()
-        .find(|skill| skill.sync_brain_manifest)
-    {
+    if let Some(skill) = brain_manifest_skill() {
         let path = brain_manifest_target(paths, skill);
         snapshots.push(FileSnapshot {
             content: read_optional_file(&path, "brain manifest")?,
@@ -208,30 +196,18 @@ pub(super) fn snapshot_install_files(paths: &SkillPaths) -> AppResult<Vec<FileSn
     Ok(snapshots)
 }
 
-fn remove_optional_file(path: &Path) -> AppResult<()> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(err.into()),
-    }
-}
-
 pub(super) fn restore_file_snapshot(snapshot: &[FileSnapshot]) -> AppResult<()> {
     for file in snapshot {
         match &file.content {
             Some(content) => {
                 atomic_write_bytes(&file.path, content.as_bytes())?;
             }
-            None => match fs::remove_file(&file.path) {
-                Ok(()) => {}
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                Err(err) => {
-                    return Err(AppError::io(format!(
-                        "Could not remove restored-missing file at {}: {err}",
-                        file.path.display()
-                    )));
-                }
-            },
+            None => remove_optional_file(&file.path).map_err(|err| {
+                AppError::io(format!(
+                    "Could not remove restored-missing file at {}: {err}",
+                    file.path.display()
+                ))
+            })?,
         }
     }
     Ok(())

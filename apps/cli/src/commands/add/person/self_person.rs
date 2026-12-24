@@ -7,7 +7,7 @@ use serde_json::json;
 use super::handles::{
     insert_person_handles, normalize_email_handles, normalize_values, primary_email_for,
 };
-use super::refresh_profile_chunks;
+use crate::commands::add::refresh_person_chunks;
 use crate::commands::add::text::normalize_optional;
 use crate::error::CliError;
 use crate::id::new_id;
@@ -26,6 +26,7 @@ pub struct SetSelfArgs<'a> {
     pub location: Option<&'a str>,
 }
 
+/// The active self person's id, if one is set.
 pub(crate) fn find_self_person_id(conn: &Connection) -> Result<Option<String>, CliError> {
     Ok(conn
         .query_row(
@@ -34,6 +35,13 @@ pub(crate) fn find_self_person_id(conn: &Connection) -> Result<Option<String>, C
             |row| row.get::<_, String>(0),
         )
         .optional()?)
+}
+
+/// The active self person's id, erroring when none is set.
+pub(crate) fn require_self_person_id(conn: &Connection) -> Result<String, CliError> {
+    find_self_person_id(conn)?.ok_or_else(|| {
+        CliError::NotFound("self person not found (run `brain self set ...`)".into())
+    })
 }
 
 /// Create or update the single self person and its known handles, in one
@@ -102,7 +110,7 @@ pub fn set_self(conn: &mut Connection, json: bool, args: SetSelfArgs) -> Result<
         }
     };
     insert_person_handles(&tx, &id, &emails, &phones, None)?;
-    refresh_profile_chunks(&tx, &id)?;
+    refresh_person_chunks(&tx, &id)?;
     tx.commit()?;
     report_self(conn, json, &id, created)
 }

@@ -8,7 +8,8 @@ import type {
   CalendarSettings,
 } from '@local-brain/core'
 import { installFakeBridge, renderWithProviders } from '../../test/utils'
-import { CalendarSettings as CalendarSettingsSection, groupCalendarsBySource } from './calendar'
+import { CalendarSettings as CalendarSettingsSection } from './calendar'
+import { groupCalendarsBySource } from './calendar-picker'
 
 const SAMPLE_CALENDARS: CalendarInfo[] = [
   {

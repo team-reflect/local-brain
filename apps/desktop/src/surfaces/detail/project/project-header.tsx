@@ -4,8 +4,8 @@ import type { Project } from '@local-brain/core'
 import { ProjectFolder } from '../../../components/project-folder'
 import { WorkspaceToolbar } from '../../../components/workspace-toolbar'
 import { formatShortDate, isoDatePrefix } from '../../../lib/date-format'
+import { isArchivedProject, projectStatus } from '../../../lib/project-status'
 import { useRouter } from '../../../routing/router'
-import { isArchivedProject, projectStatus } from '../../projects/project-status'
 
 /** Keep project identity and task creation in the toolbar, with the brief in the workspace. */
 export function ProjectHeader({

@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use super::round1;
 use crate::commands::add::{delete_record_chunks_and_vectors, insert_chunks, task_chunk_body};
-use crate::commands::now_iso;
+use crate::commands::{now_iso, ACTIVE_TASK_STATUSES_SQL};
 use crate::error::CliError;
 use crate::id::new_id;
 use crate::output::print_json;
@@ -31,7 +31,7 @@ pub fn stale_tasks(
     args: StaleTasksArgs<'_>,
 ) -> Result<(), CliError> {
     let modifier = format!("-{} days", args.older_than_days);
-    let mut sql = String::from(
+    let mut sql = format!(
         "SELECT t.id, t.title, t.status, t.due_at, t.updated_at,
                 t.project_id, p.name AS project_name,
                 julianday('now') - julianday(t.updated_at) AS days_stale,
@@ -39,7 +39,7 @@ pub fn stale_tasks(
          FROM tasks t
          LEFT JOIN projects p ON p.id = t.project_id
          WHERE t.archived_at IS NULL
-           AND t.status IN ('open', 'in_progress', 'waiting', 'blocked')
+           AND t.status IN {ACTIVE_TASK_STATUSES_SQL}
            AND t.updated_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1)",
     );
     let mut query_params: Vec<SqlValue> = vec![SqlValue::from(modifier)];

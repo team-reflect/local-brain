@@ -5,7 +5,6 @@ import { act, cleanup, render } from '@testing-library/react'
 import type {
   ArchiveCompletedCalendarEventsOptions,
   ArchiveCompletedCalendarEventsResult,
-  BrainInfo,
   CalendarAuthorizationStatus,
   CalendarSettings,
   DatabaseIdentity,
@@ -16,6 +15,7 @@ import {
   CALENDAR_ARCHIVE_INTERVAL_MS,
 } from '../lib/calendar-archive-sync-controller'
 import { queryKeys } from '../lib/queries/keys'
+import { activeBrainAt } from '../test/fixtures'
 import { CalendarArchiveSync } from './calendar-archive-sync'
 
 const mocks = vi.hoisted(() => ({
@@ -63,20 +63,6 @@ function makeResult(
     skippedDuplicate: 1,
     archivedIds: [],
     ...overrides,
-  }
-}
-
-function makeBrain(databasePath: string): BrainInfo {
-  return {
-    rootPath: databasePath.replace(/\/brain\.sqlite$/, ''),
-    databasePath,
-    assetsPath: `${databasePath}.assets`,
-    name: 'Test brain',
-    color: 'blue',
-    createdMs: 0,
-    lastOpenedMs: 0,
-    isActive: true,
-    schemaVersion: 1,
   }
 }
 
@@ -353,7 +339,7 @@ describe('CalendarArchiveSync', () => {
     )
 
     const client = createTestQueryClient()
-    client.setQueryData(queryKeys.activeBrain(), makeBrain('/test/brain.sqlite'))
+    client.setQueryData(queryKeys.activeBrain(), activeBrainAt('/test/brain.sqlite'))
     const invalidateSpy = vi.spyOn(client, 'invalidateQueries')
 
     const view = render(
@@ -371,7 +357,7 @@ describe('CalendarArchiveSync', () => {
 
     // Simulate switching to another brain before the pass resolves.
     mocks.identity = { databasePath: '/test/other-brain.sqlite', generation: 2 }
-    client.setQueryData(queryKeys.activeBrain(), makeBrain('/test/other-brain.sqlite'))
+    client.setQueryData(queryKeys.activeBrain(), activeBrainAt('/test/other-brain.sqlite'))
 
     await act(async () => {
       resolvePass?.(makeResult({ archived: 3, archivedIds: ['a', 'b', 'c'] }))

@@ -8,6 +8,7 @@ import { TaskCompletionControl } from '../../components/task-completion-control'
 import { TaskDate, TaskProjectLabel } from '../../components/tasks'
 import { isTerminalTaskStatus } from '../../lib/task-utils'
 import { cn } from '../../lib/utils'
+import { taskProjectName } from '../../lib/project-names'
 import { TaskAssigneeAvatar } from './task-assignee-avatar'
 
 export interface NeedsAttentionCardProps {
@@ -25,10 +26,6 @@ export interface NeedsAttentionCardProps {
   onRetry: () => void
   onOpenTask: (id: string) => void
   onViewAll: () => void
-}
-
-function resolveProjectName(task: Task, projectNames: ReadonlyMap<string, string>): string | null {
-  return task.projectName ?? (task.projectId ? (projectNames.get(task.projectId) ?? null) : null)
 }
 
 /** High-signal active tasks card on the Today right-hand action rail. */
@@ -78,7 +75,7 @@ export function NeedsAttentionCard(props: NeedsAttentionCardProps): ReactNode {
               {props.tasks.map((task) => {
                 const isCompleting = Boolean(props.completingIds?.has(task.id))
                 const isCompleted = task.status === 'done' || isCompleting
-                const projectName = resolveProjectName(task, props.projectNames)
+                const projectName = taskProjectName(task, props.projectNames)
                 const people = props.assigneesByTask.get(task.id)
                 return (
                   <li

@@ -1,37 +1,33 @@
-import { db, dbForDatabase } from '../../db/client'
+import { dbForDatabase } from '../../db/client'
 import { batch } from '../../db/commands'
-import { newId } from '../../db/id'
 import { activeDatabaseIdentity, type DatabaseIdentity } from '../../db/identity'
+import { DAY_MS } from '../../db/time'
 import { isAppError } from '../../errors'
-import { contentChunkProjection } from '../../ingest/content-projection'
 import {
   getCalendarAuthorizationStatus,
   listNativeCalendarEvents,
   listNativeCalendars,
   type CalendarEvent,
 } from '../../ipc/calendar'
-import { squish, trimToNull } from '../../text/normalize'
+import { uniqueTrimmed } from '../../unique-values'
 import {
   CALENDAR_SETTINGS_KEY,
   calendarSettingsSchema,
   defaultSelectedCalendarIds,
 } from '../settings/calendar'
 import { getSettingRaw } from '../settings/getters'
+import { planEventArchive } from './archive-plan'
 import {
   drainPendingRelationshipRecomputes,
   readPendingRecomputePersonIds,
 } from './archive-recompute'
 import {
-  buildArchivedBodyText,
-  buildParticipantRows,
+  APPLE_CALENDAR_SOURCE_SLUG,
   calendarCopyKey,
   collectNonSelfEventIdentities,
-  currentUserEmails,
   effectiveEventEndMs,
-  hasOtherHumanParticipant,
   isExternalIdentityUniqueConflict,
   matchesExistingCandidate,
-  normalizeCalendarIdList,
   normalizeTitleForCrossSourceMatch,
   shouldArchiveCompletedCalendarEvent,
 } from './archive-rules'
@@ -41,19 +37,23 @@ import {
   loadExistingInteractionCandidates,
   loadExistingOccurrenceKeys,
 } from './archive-store'
-import { filterDisplayableCalendarEvents, resolveCalendarPeopleByEmail } from './events'
-import { cleanCalendarNotes, extractMeetingUrl, resolveDisplayLocation } from './notes'
+import {
+  calendarOccurrenceKey,
+  filterDisplayableCalendarEvents,
+  resolveCalendarPeopleByEmail,
+} from './events'
 
-export { shouldArchiveCompletedCalendarEvent } from './archive-rules'
+export {
+  APPLE_CALENDAR_SOURCE_NAME,
+  APPLE_CALENDAR_SOURCE_SLUG,
+  shouldArchiveCompletedCalendarEvent,
+} from './archive-rules'
 
 /**
  * Selective archival of completed macOS Apple Calendar (EventKit) events into
  * durable SQLite `interactions`, with exact idempotency and cross-source
  * deduplication against existing meetings and events (such as Granola notes).
  */
-
-export const APPLE_CALENDAR_SOURCE_SLUG = 'apple_calendar'
-export const APPLE_CALENDAR_SOURCE_NAME = 'Apple Calendar'
 
 export interface ArchiveCompletedCalendarEventsOptions {
   /** Days before `now` to scan for completed events (default 30, clamped 1..90). */
@@ -88,7 +88,6 @@ export interface ArchiveCompletedCalendarEventsResult {
 }
 
 const MS_PER_MINUTE = 60_000
-const MS_PER_DAY = 86_400_000
 const DEFAULT_LOOKBACK_DAYS = 30
 const MIN_LOOKBACK_DAYS = 1
 const MAX_LOOKBACK_DAYS = 90
@@ -126,7 +125,7 @@ export async function archiveCompletedCalendarEvents(
 
   const calendarIds =
     options.calendarIds !== undefined
-      ? normalizeCalendarIdList(options.calendarIds)
+      ? uniqueTrimmed(options.calendarIds)
       : settings.selectedCalendarIds !== null
         ? settings.selectedCalendarIds
         : defaultSelectedCalendarIds(await listNativeCalendars())
@@ -150,7 +149,7 @@ export async function archiveCompletedCalendarEvents(
   const settleMinutes = Math.max(0, rawSettle)
 
   const cutoffMs = nowMs - settleMinutes * MS_PER_MINUTE
-  const windowStartMs = nowMs - lookbackDays * MS_PER_DAY
+  const windowStartMs = nowMs - lookbackDays * DAY_MS
   if (cutoffMs <= windowStartMs) {
     return emptyResult('archived')
   }
@@ -175,17 +174,17 @@ export async function archiveCompletedCalendarEvents(
 
   const persistedPendingIds = await readPendingRecomputePersonIds(identity)
   const hadPersistedPending = persistedPendingIds.length > 0
+  const drainRecomputes = (personIds: ReadonlySet<string>): Promise<number> =>
+    drainPendingRelationshipRecomputes(
+      personIds,
+      hadPersistedPending,
+      identity,
+      nowIsoStr,
+      options.onRelationshipsRecomputed,
+    )
 
   if (eligible.length === 0) {
-    if (hadPersistedPending) {
-      await drainPendingRelationshipRecomputes(
-        new Set(persistedPendingIds),
-        true,
-        identity,
-        nowIsoStr,
-        options.onRelationshipsRecomputed,
-      )
-    }
+    if (hadPersistedPending) await drainRecomputes(new Set(persistedPendingIds))
     return emptyResult('archived', completed.length, skippedNoise, 0)
   }
 
@@ -196,7 +195,7 @@ export async function archiveCompletedCalendarEvents(
     .where('slug', '=', APPLE_CALENDAR_SOURCE_SLUG)
     .executeTakeFirst()
 
-  const occurrenceKeys = eligible.map((event) => `${event.id}:${event.startsAt}`)
+  const occurrenceKeys = eligible.map(calendarOccurrenceKey)
   const existingOccurrenceKeys = existingSource
     ? await loadExistingOccurrenceKeys(identity, existingSource.id, occurrenceKeys)
     : new Set<string>()
@@ -225,7 +224,7 @@ export async function archiveCompletedCalendarEvents(
   let skippedDuplicate = 0
 
   for (const event of eligible) {
-    const occurrenceKey = `${event.id}:${event.startsAt}`
+    const occurrenceKey = calendarOccurrenceKey(event)
     if (existingOccurrenceKeys.has(occurrenceKey)) {
       skippedDuplicate += 1
       continue
@@ -260,25 +259,12 @@ export async function archiveCompletedCalendarEvents(
   }
 
   if (toArchive.length === 0) {
-    if (hadPersistedPending) {
-      await drainPendingRelationshipRecomputes(
-        new Set(persistedPendingIds),
-        true,
-        identity,
-        nowIsoStr,
-        options.onRelationshipsRecomputed,
-      )
-    }
+    if (hadPersistedPending) await drainRecomputes(new Set(persistedPendingIds))
     return emptyResult('archived', completed.length, skippedNoise, skippedDuplicate)
   }
 
   const appleCalendarSourceId =
-    existingSource?.id ??
-    (await ensureAppleCalendarSourceId(
-      identity,
-      APPLE_CALENDAR_SOURCE_SLUG,
-      APPLE_CALENDAR_SOURCE_NAME,
-    ))
+    existingSource?.id ?? (await ensureAppleCalendarSourceId(identity))
   const archivedIds: string[] = []
   const touchedPersonIds = new Set<string>(persistedPendingIds)
   let hasLoopError = false
@@ -286,96 +272,14 @@ export async function archiveCompletedCalendarEvents(
 
   for (const event of toArchive) {
     try {
-      const interactionId = newId()
-      const externalIdentityId = newId()
-      const occurrenceKey = `${event.id}:${event.startsAt}`
-      const selfEmails = currentUserEmails(event)
-      const otherHuman = hasOtherHumanParticipant(event, selfEmails)
-      const meetingUrl = extractMeetingUrl(event)
-      const displayLocation = resolveDisplayLocation(event.location, meetingUrl)
-      const cleanNotes = cleanCalendarNotes(event.notes)
-      const title = squish(event.title)
-      const bodyText = buildArchivedBodyText(cleanNotes, displayLocation, meetingUrl)
-      const kind = otherHuman || meetingUrl !== null ? 'meeting' : 'event'
-      const originalUrl = meetingUrl ?? trimToNull(event.url)
-      const rawEndedAt = effectiveEventEndMs(event)
-      const durationSeconds = Math.max(0, Math.round((rawEndedAt - event.startsAt) / 1000))
-      const metadataJson = JSON.stringify({
-        provider: APPLE_CALENDAR_SOURCE_SLUG,
-        calendarId: event.calendarId,
-        calendarTitle: event.calendarTitle,
-        calendarSource: event.calendarSource,
-        allDay: event.allDay,
-        recurring: event.recurring,
-        location: displayLocation,
-        meetingUrl,
-      })
-
-      const participantRows = buildParticipantRows(
-        interactionId,
-        event,
+      const planned = await planEventArchive(event, {
+        identity,
+        sourceId: appleCalendarSourceId,
         peopleByEmail,
-        appleCalendarSourceId,
-      )
-      const chunkInput = bodyText ? `${title}\n\n${bodyText}` : title
-      const projection = await contentChunkProjection('interaction', interactionId, chunkInput, {
-        databaseIdentity: identity,
-        readExisting: false,
+        importedAt: nowIsoStr,
       })
-
       try {
-        await batch(
-          [
-            db.insertInto('interactions').values({
-              id: interactionId,
-              kind,
-              title,
-              bodyText,
-              occurredAt: new Date(event.startsAt).toISOString(),
-              endedAt: new Date(rawEndedAt).toISOString(),
-              durationSeconds,
-              location: displayLocation,
-              externalId: occurrenceKey,
-              originalUrl,
-              metadataJson,
-            }),
-            ...projection.statements,
-            ...participantRows.map((row) => db.insertInto('interactionParticipants').values(row)),
-            db.insertInto('externalIdentities').values({
-              id: externalIdentityId,
-              entityType: 'interaction',
-              entityId: interactionId,
-              sourceId: appleCalendarSourceId,
-              kind: 'event',
-              externalId: occurrenceKey,
-              url: originalUrl,
-              metadataJson: JSON.stringify({
-                calendarId: event.calendarId,
-                calendarTitle: event.calendarTitle,
-                eventId: event.id,
-                startsAt: event.startsAt,
-                endsAt: rawEndedAt,
-              }),
-            }),
-            db.insertInto('recordProvenance').values({
-              id: newId(),
-              recordType: 'interaction',
-              recordId: interactionId,
-              provenanceKind: 'imported',
-              sourceId: appleCalendarSourceId,
-              externalIdentityId,
-              originalUrl,
-              importedAt: nowIsoStr,
-              metadataJson: JSON.stringify({
-                provider: APPLE_CALENDAR_SOURCE_SLUG,
-                calendarId: event.calendarId,
-                calendarTitle: event.calendarTitle,
-                occurrenceKey,
-              }),
-            }),
-          ],
-          identity,
-        )
+        await batch(planned.statements, identity)
       } catch (error) {
         if (isExternalIdentityUniqueConflict(error)) {
           skippedDuplicate += 1
@@ -383,11 +287,9 @@ export async function archiveCompletedCalendarEvents(
         }
         throw error
       }
-      archivedIds.push(interactionId)
-      for (const row of participantRows) {
-        if (row.personId !== undefined) touchedPersonIds.add(row.personId)
-      }
-      options.onEventArchived?.(interactionId)
+      archivedIds.push(planned.interactionId)
+      for (const personId of planned.personIds) touchedPersonIds.add(personId)
+      options.onEventArchived?.(planned.interactionId)
     } catch (error) {
       if (!hasLoopError) {
         hasLoopError = true
@@ -405,13 +307,7 @@ export async function archiveCompletedCalendarEvents(
   const isStaleLoopError = hasLoopError && isAppError(loopError) && loopError.kind === 'stale'
   if (!isStaleLoopError && (touchedPersonIds.size > 0 || hadPersistedPending)) {
     try {
-      await drainPendingRelationshipRecomputes(
-        touchedPersonIds,
-        hadPersistedPending,
-        identity,
-        nowIsoStr,
-        options.onRelationshipsRecomputed,
-      )
+      await drainRecomputes(touchedPersonIds)
     } catch (recomputeError) {
       if (!hasLoopError) throw recomputeError
     }

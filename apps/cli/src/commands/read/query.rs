@@ -6,7 +6,7 @@ use rusqlite::{params, types::Value as SqlValue, Connection, OptionalExtension};
 use unicode_normalization::UnicodeNormalization;
 
 use super::super::record_ref::record_table;
-use super::super::{escape_like_chars, julian_day_sql};
+use super::super::{escape_like_chars, julian_day_sql, to_like_pattern_lower};
 use crate::error::CliError;
 use crate::text::truncate_to_char_boundary;
 
@@ -318,19 +318,34 @@ pub(crate) fn like_prefix_lower(raw: &str) -> Option<String> {
     Some(format!("{}%", escape_like_chars(&needle)))
 }
 
+/// `n` comma-separated positional placeholders for an `IN (…)` list.
+pub(crate) fn placeholders(n: usize) -> String {
+    vec!["?"; n].join(", ")
+}
+
+/// Lowercase `LIKE` patterns for a fuzzy name lookup, in the order to try them:
+/// prefix (`foo%`), then substring (`%foo%`). Empty for blank input.
+pub(crate) fn name_like_patterns(raw: &str) -> impl Iterator<Item = String> {
+    [like_prefix_lower(raw), to_like_pattern_lower(raw)]
+        .into_iter()
+        .flatten()
+}
+
+/// Run `sql` with `key` bound to `?1` and return the first row's id, if any.
+pub(crate) fn find_id(conn: &Connection, sql: &str, key: &str) -> Result<Option<String>, CliError> {
+    Ok(conn
+        .query_row(sql, params![key], |row| row.get::<_, String>(0))
+        .optional()?)
+}
+
 /// Return a compact preview bounded to `max` Unicode scalar values.
 pub(crate) fn preview_of(text: &str, max: usize) -> String {
     let trimmed = text.trim();
     if trimmed.chars().count() <= max {
         trimmed.to_string()
     } else {
-        format!("{}...", truncate_to_boundary(trimmed, max).trim_end())
+        format!("{}...", truncate_to_char_boundary(trimmed, max).trim_end())
     }
-}
-
-/// Truncate a string slice at a UTF-8 character boundary after at most `max` chars.
-pub(crate) fn truncate_to_boundary(value: &str, max: usize) -> &str {
-    truncate_to_char_boundary(value, max)
 }
 
 /// Lowercase and strip diacritics the way the FTS index (`porter unicode61`) does,

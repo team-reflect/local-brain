@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import type { DatabaseIdentity } from '../../db/identity'
 import type { CalendarInfo } from '../../ipc/calendar'
+import { createSerialQueue } from '../../serial-queue'
+import { uniqueTrimmed } from '../../unique-values'
 import { getSettingRaw } from './getters'
 import { setSetting } from './setters'
 
@@ -34,21 +36,8 @@ function defaultCalendarSettings(): CalendarSettings {
 /** Default calendar settings when no persisted value exists or stored JSON is invalid. */
 export const DEFAULT_CALENDAR_SETTINGS: Readonly<CalendarSettings> = defaultCalendarSettings()
 
-function normalizeCalendarIds(ids: readonly string[]): string[] {
-  const seen = new Set<string>()
-  const normalized: string[] = []
-  for (const raw of ids) {
-    const trimmed = raw.trim()
-    if (trimmed.length > 0 && !seen.has(trimmed)) {
-      seen.add(trimmed)
-      normalized.push(trimmed)
-    }
-  }
-  return normalized
-}
-
 const selectedCalendarIdsSchema = z
-  .union([z.array(z.string()).transform(normalizeCalendarIds), z.null()])
+  .union([z.array(z.string()).transform(uniqueTrimmed), z.null()])
   .catch(null)
 
 /** Zod schema for `settings['calendar.v1']`, degrading invalid stored shapes safely. */
@@ -68,7 +57,7 @@ export async function getCalendarSettings(
   return calendarSettingsSchema.parse(raw)
 }
 
-let calendarSettingsUpdateQueue: Promise<void> = Promise.resolve()
+const enqueueCalendarSettingsUpdate = createSerialQueue()
 
 /**
  * Merge a partial update into persisted calendar settings and return the saved
@@ -79,30 +68,22 @@ export function setCalendarSettings(
   patch: Partial<CalendarSettings>,
   identity?: DatabaseIdentity,
 ): Promise<CalendarSettings> {
-  const run = calendarSettingsUpdateQueue
-    .catch(() => undefined)
-    .then(async () => {
-      const current = await getCalendarSettings(identity)
-      const next = calendarSettingsSchema.parse({
-        enabled: patch.enabled !== undefined ? patch.enabled : current.enabled,
-        selectedCalendarIds:
-          patch.selectedCalendarIds !== undefined
-            ? patch.selectedCalendarIds
-            : current.selectedCalendarIds,
-        archivePastEvents:
-          patch.archivePastEvents !== undefined
-            ? patch.archivePastEvents
-            : current.archivePastEvents,
-      })
-      await setSetting(CALENDAR_SETTINGS_KEY, next, identity)
-      return next
+  return enqueueCalendarSettingsUpdate(async () => {
+    const current = await getCalendarSettings(identity)
+    const next = calendarSettingsSchema.parse({
+      enabled: patch.enabled !== undefined ? patch.enabled : current.enabled,
+      selectedCalendarIds:
+        patch.selectedCalendarIds !== undefined
+          ? patch.selectedCalendarIds
+          : current.selectedCalendarIds,
+      archivePastEvents:
+        patch.archivePastEvents !== undefined
+          ? patch.archivePastEvents
+          : current.archivePastEvents,
     })
-
-  calendarSettingsUpdateQueue = run.then(
-    () => undefined,
-    () => undefined,
-  )
-  return run
+    await setSetting(CALENDAR_SETTINGS_KEY, next, identity)
+    return next
+  })
 }
 
 /**
@@ -111,22 +92,15 @@ export function setCalendarSettings(
  * calendars. Returns `[]` if no calendars match so the user explicitly picks.
  */
 export function defaultSelectedCalendarIds(calendars: readonly CalendarInfo[]): string[] {
-  const seen = new Set<string>()
-  const selected: string[] = []
-  for (const calendar of calendars) {
-    if (
-      !calendar.allowsContentModifications ||
-      calendar.isSubscribed ||
-      calendar.calendarType === 'birthday' ||
-      calendar.calendarType === 'subscription'
-    ) {
-      continue
-    }
-    const id = calendar.id.trim()
-    if (id.length > 0 && !seen.has(id)) {
-      seen.add(id)
-      selected.push(id)
-    }
-  }
-  return selected
+  return uniqueTrimmed(
+    calendars
+      .filter(
+        (calendar) =>
+          calendar.allowsContentModifications &&
+          !calendar.isSubscribed &&
+          calendar.calendarType !== 'birthday' &&
+          calendar.calendarType !== 'subscription',
+      )
+      .map((calendar) => calendar.id),
+  )
 }

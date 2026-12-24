@@ -4,6 +4,7 @@ import {
   addDays,
   daysBetween,
   relationshipStrength,
+  STRENGTH_WINDOW_DAYS,
   type RelationshipSignals,
 } from '../domains/relationships/strength'
 import { TERMINAL_REPORT_TASK_STATUSES } from './tasks'
@@ -34,7 +35,7 @@ export async function relationshipContext(
   limit: number,
 ): Promise<BriefRelationshipContext[]> {
   const asOfIso = now.toISOString()
-  const windowStartIso = addDays(asOfIso, -365)
+  const windowStartIso = addDays(asOfIso, -STRENGTH_WINDOW_DAYS)
   const terminalStatuses = [...TERMINAL_REPORT_TASK_STATUSES]
 
   const [people, interactionAgg, taskAgg] = await Promise.all([

@@ -5,17 +5,14 @@
 //! before atomic rename, deletes `.part` on hash mismatch, and honors
 //! `HF_ENDPOINT`.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use sha2::{Digest, Sha256};
+use brain_schema::sha256_hex_reader;
 use tokio::io::AsyncWriteExt;
 
 use crate::cache::{has_complete_model_cache, model_downloaded, model_path};
-use crate::{
-    hex_encode, EmbedError, MODEL_FILE, MODEL_REPO, MODEL_REVISION, MODEL_SHA256, MODEL_SIZE,
-};
+use crate::{EmbedError, MODEL_FILE, MODEL_REPO, MODEL_REVISION, MODEL_SHA256, MODEL_SIZE};
 
 /// One file to fetch, pinned by size and SHA-256.
 pub(crate) struct Download<'a> {
@@ -25,7 +22,7 @@ pub(crate) struct Download<'a> {
 }
 
 /// The pinned model's download URL; `HF_ENDPOINT` points it at a mirror.
-pub fn model_url() -> String {
+pub(crate) fn model_url() -> String {
     let endpoint = std::env::var("HF_ENDPOINT")
         .ok()
         .map(|value| value.trim().to_string())
@@ -86,7 +83,7 @@ pub async fn download_model(
 /// Synchronous wrapper around [`download_model`] for CLI / non-async callers.
 /// Returns immediately without starting a Tokio runtime when the model file is
 /// already complete on disk.
-pub fn download_model_blocking(
+pub(crate) fn download_model_blocking(
     models_dir: &Path,
     progress: impl FnMut(u64),
 ) -> Result<PathBuf, EmbedError> {
@@ -193,20 +190,10 @@ pub(crate) async fn fetch(
 }
 
 fn sha256_file(path: &Path) -> Result<String, EmbedError> {
-    let mut file = std::fs::File::open(path)
+    let file = std::fs::File::open(path)
         .map_err(|err| EmbedError::Io(format!("opening {}: {err}", path.display())))?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0; 1 << 20];
-    loop {
-        let read = file
-            .read(&mut buffer)
-            .map_err(|err| EmbedError::Io(format!("reading {}: {err}", path.display())))?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    Ok(hex_encode(&hasher.finalize()))
+    sha256_hex_reader(file)
+        .map_err(|err| EmbedError::Io(format!("reading {}: {err}", path.display())))
 }
 
 #[cfg(test)]

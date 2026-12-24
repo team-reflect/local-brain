@@ -83,4 +83,26 @@ describe('SuggestionsView', () => {
     )
     expect((screen.getByRole('button', { name: 'Accept' }) as HTMLButtonElement).disabled).toBe(true)
   })
+
+  it('disables evidence that has no detail page', () => {
+    const [first] = sample
+    if (!first) throw new Error('Missing sample')
+    const links = [
+      ...first.links,
+      { recordType: 'asset', recordId: 'a1', title: 'Scan' },
+      { recordType: 'memory', recordId: 'm1', title: 'Hunch' },
+    ]
+    renderWithProviders(
+      <SuggestionsView
+        suggestions={[{ ...first, links }]}
+        onAccept={noop}
+        onDismiss={noop}
+        onOpenRecord={noop}
+      />,
+    )
+    const disabled = ['SA trip thread', 'Scan', 'Hunch'].map(
+      (name) => (screen.getByRole('button', { name }) as HTMLButtonElement).disabled,
+    )
+    expect(disabled).toEqual([false, true, true])
+  })
 })

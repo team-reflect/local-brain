@@ -1,11 +1,15 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryKey,
+  type UseMutationResult,
+} from '@tanstack/react-query'
 import {
   appVersion,
-  cliAiDetect,
   cliInstall,
   cliStatus,
   cliUninstall,
-  databasePath,
   getChatSettings,
   getModelSettings,
   normalizeChatSystemPrompt,
@@ -19,6 +23,8 @@ import {
   type ChatSettings,
   type ModelSettingsPatch,
 } from '@local-brain/core'
+import { detectConfiguredCliAi } from '../ai/detect-cli'
+import { readLocal, writeLocal } from '../local-storage'
 import { queryKeys } from './keys'
 
 /**
@@ -31,8 +37,17 @@ export function useAppVersion() {
   return useQuery({ queryKey: queryKeys.appVersion(), queryFn: appVersion })
 }
 
-export function useDatabasePath() {
-  return useQuery({ queryKey: queryKeys.databasePath(), queryFn: databasePath })
+/** Run an installer command and cache the status it returns, without a refetch. */
+function useInstallerMutation<TStatus>(
+  mutationFn: () => Promise<TStatus>,
+  statusKey: QueryKey,
+): UseMutationResult<TStatus, Error, void> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn,
+    onSuccess: (status) => queryClient.setQueryData(statusKey, status),
+    meta: { affectsChunks: false },
+  })
 }
 
 export function useCliStatus() {
@@ -40,21 +55,11 @@ export function useCliStatus() {
 }
 
 export function useInstallCli() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: cliInstall,
-    onSuccess: (status) => queryClient.setQueryData(queryKeys.cliStatus(), status),
-    meta: { affectsChunks: false },
-  })
+  return useInstallerMutation(cliInstall, queryKeys.cliStatus())
 }
 
 export function useUninstallCli() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: cliUninstall,
-    onSuccess: (status) => queryClient.setQueryData(queryKeys.cliStatus(), status),
-    meta: { affectsChunks: false },
-  })
+  return useInstallerMutation(cliUninstall, queryKeys.cliStatus())
 }
 
 export function useSkillStatus() {
@@ -62,21 +67,11 @@ export function useSkillStatus() {
 }
 
 export function useInstallSkill() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: skillInstall,
-    onSuccess: (status) => queryClient.setQueryData(queryKeys.skillStatus(), status),
-    meta: { affectsChunks: false },
-  })
+  return useInstallerMutation(skillInstall, queryKeys.skillStatus())
 }
 
 export function useUninstallSkill() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: skillUninstall,
-    onSuccess: (status) => queryClient.setQueryData(queryKeys.skillStatus(), status),
-    meta: { affectsChunks: false },
-  })
+  return useInstallerMutation(skillUninstall, queryKeys.skillStatus())
 }
 
 export function useModelSettings() {
@@ -135,10 +130,7 @@ export function useCliAiDetection() {
     queryKey: queryKeys.cliAiDetection(),
     queryFn: async () => {
       const settings = await getModelSettings()
-      return cliAiDetect({
-        claudePath: settings.binaryPaths.claude,
-        codexPath: settings.binaryPaths.codex,
-      })
+      return detectConfiguredCliAi(settings)
     },
   })
 }
@@ -167,10 +159,7 @@ export function useRecheckCliAi() {
   return useMutation({
     mutationFn: async () => {
       const settings = await getModelSettings()
-      const detection = await cliAiDetect({
-        claudePath: settings.binaryPaths.claude,
-        codexPath: settings.binaryPaths.codex,
-      })
+      const detection = await detectConfiguredCliAi(settings)
       const latestSettings = await getModelSettings()
       const pathsUnchanged =
         latestSettings.binaryPaths.claude === settings.binaryPaths.claude &&
@@ -199,27 +188,11 @@ export function useRecheckCliAi() {
 // seeds this query with false for the new workspace only. Drafts are per folder.
 const FIRST_RUN_KEY = 'firstRun.completed'
 
-function readFirstRunCompleted(): boolean {
-  try {
-    return globalThis.localStorage?.getItem(FIRST_RUN_KEY) === 'true'
-  } catch {
-    // A locked-down or unavailable store means we cannot know; show onboarding.
-    return false
-  }
-}
-
-function writeFirstRunCompleted(): void {
-  try {
-    globalThis.localStorage?.setItem(FIRST_RUN_KEY, 'true')
-  } catch {
-    // Best effort: if the store rejects the write, onboarding simply reappears.
-  }
-}
-
 export function useFirstRun() {
   return useQuery({
     queryKey: queryKeys.firstRun(),
-    queryFn: () => readFirstRunCompleted(),
+    // An unreadable store means we cannot know, so onboarding shows.
+    queryFn: () => readLocal(FIRST_RUN_KEY) === 'true',
     staleTime: Infinity,
   })
 }
@@ -228,7 +201,7 @@ export function useCompleteFirstRun() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: () => {
-      writeFirstRunCompleted()
+      writeLocal(FIRST_RUN_KEY, 'true')
       return Promise.resolve(true)
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.firstRun() }),

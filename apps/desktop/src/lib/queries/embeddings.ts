@@ -16,7 +16,7 @@ import {
   isDatabaseLockedMessage,
   runGuardedBackfill,
 } from '../embeddings-sync-controller'
-import { queryKeys } from './keys'
+import { invalidateQueryKeys, queryKeys } from './keys'
 
 export { EMBEDDINGS_CATCH_UP_REFETCH_MS, withBackfillActive } from '../embeddings-sync-controller'
 
@@ -115,19 +115,11 @@ export function useSetEmbeddingsEnabled() {
   })
 }
 
-/** Optional hooks for a rebuild (kept symmetric with the incremental backfill). */
-export interface RebuildOptions {
+/** Options shared by the manual backfill and rebuild actions. */
+export interface ManualBackfillOptions {
   /**
-   * Abort the rebuild's backfill cooperatively between batches — e.g. semantic
-   * search was disabled mid-rebuild.
-   */
-  isStale?: () => boolean
-}
-
-export interface BackfillNowOptions {
-  /**
-   * Abort the backfill cooperatively between batches — e.g. semantic search was
-   * disabled mid-run.
+   * Abort cooperatively between batches — e.g. semantic search was disabled
+   * mid-run.
    */
   isStale?: () => boolean
 }
@@ -137,7 +129,7 @@ export interface BackfillNowOptions {
  * This bypasses the daily automatic cap, but records today's day key so the
  * automatic coordinator does not immediately repeat the same work.
  */
-export async function backfillEmbeddingsNow(options: BackfillNowOptions = {}): Promise<void> {
+export async function backfillEmbeddingsNow(options: ManualBackfillOptions = {}): Promise<void> {
   await runGuardedBackfill({
     ensureReady: true,
     actionLabel: 'backfill',
@@ -153,7 +145,7 @@ export async function backfillEmbeddingsNow(options: BackfillNowOptions = {}): P
  * Brings the runtime up first and only clears the existing projection once the
  * model is confirmed `ready`.
  */
-export async function rebuildEmbeddings(options: RebuildOptions = {}): Promise<void> {
+export async function rebuildEmbeddings(options: ManualBackfillOptions = {}): Promise<void> {
   await runGuardedBackfill({
     ensureReady: true,
     actionLabel: 'rebuild',
@@ -178,40 +170,28 @@ function makeManualStaleGuard(
   }
 }
 
-/** Wipe and rebuild every vector (model change / repair). */
-export function useRebuildEmbeddings() {
+function useManualBackfill(run: (options: ManualBackfillOptions) => Promise<void>) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: () => {
-      const promise = rebuildEmbeddings({ isStale: makeManualStaleGuard(queryClient) })
+      // Start first: `run` marks a backfill active synchronously, so the status
+      // refetch below already sees it and switches to fast polling.
+      const promise = run({ isStale: makeManualStaleGuard(queryClient) })
       void queryClient.invalidateQueries({ queryKey: EMBEDDINGS_STATUS_KEY })
       return promise
     },
-    onSettled: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: EMBEDDINGS_STATUS_KEY }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.brainHealth() }),
-      ])
-    },
+    onSettled: () =>
+      invalidateQueryKeys(queryClient, [EMBEDDINGS_STATUS_KEY, queryKeys.brainHealth()]),
     meta: { affectsChunks: false },
   })
 }
 
+/** Wipe and rebuild every vector (model change / repair). */
+export function useRebuildEmbeddings() {
+  return useManualBackfill(rebuildEmbeddings)
+}
+
 /** Non-destructive manual backfill of pending vectors. */
 export function useBackfillEmbeddingsNow() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: () => {
-      const promise = backfillEmbeddingsNow({ isStale: makeManualStaleGuard(queryClient) })
-      void queryClient.invalidateQueries({ queryKey: EMBEDDINGS_STATUS_KEY })
-      return promise
-    },
-    onSettled: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: EMBEDDINGS_STATUS_KEY }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.brainHealth() }),
-      ])
-    },
-    meta: { affectsChunks: false },
-  })
+  return useManualBackfill(backfillEmbeddingsNow)
 }

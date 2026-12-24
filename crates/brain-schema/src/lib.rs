@@ -17,7 +17,9 @@ mod paths;
 
 pub use connection::{open_and_migrate, open_brain_root, open_in_memory, register_sqlite_vec};
 pub use error::SchemaError;
-pub use fs_util::{atomic_write_bytes, sha256_hex, validate_contained_relative_path};
+pub use fs_util::{
+    atomic_write_bytes, sha256_hex, sha256_hex_reader, validate_contained_relative_path,
+};
 pub use manifest::{
     brains_manifest_path, brains_manifest_path_for_home, read_brains_manifest,
     write_brains_manifest_atomic, BrainsManifest, BrainsManifestEntry, BRAINS_MANIFEST_VERSION,

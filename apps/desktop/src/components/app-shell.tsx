@@ -10,6 +10,7 @@ import {
 import { CalendarDays, MessageCircle, Plus, Search, SquareCheckBig, UsersRound } from 'lucide-react'
 import { isOpenTaskStatus } from '@local-brain/core'
 import { useTasks } from '../lib/queries'
+import { readLocal, writeLocal } from '../lib/local-storage'
 import { cn } from '../lib/utils'
 import { hasMacosTitleBarOverlay } from '../lib/window-chrome'
 import { useAppShortcuts } from '../lib/commands/use-shortcuts'
@@ -57,19 +58,11 @@ const SCROLL_RESTORE_WINDOW_MS = 2_000
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'layout.sidebarCollapsed'
 
 function readSidebarCollapsed(): boolean {
-  try {
-    return globalThis.localStorage?.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true'
-  } catch {
-    return false
-  }
+  return readLocal(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true'
 }
 
 function writeSidebarCollapsed(collapsed: boolean): void {
-  try {
-    globalThis.localStorage?.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(collapsed))
-  } catch {
-    // Best effort: state still updates for the current session.
-  }
+  writeLocal(SIDEBAR_COLLAPSED_STORAGE_KEY, String(collapsed))
 }
 
 export function AppShell(): ReactNode {

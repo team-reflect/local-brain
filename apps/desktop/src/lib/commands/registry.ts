@@ -30,10 +30,6 @@ export function getCommand(id: string): AppCommand | undefined {
   return commands.get(id)
 }
 
-export function keybindingFor(id: string): string | undefined {
-  return commands.get(id)?.keybinding
-}
-
 export async function runCommand(id: string, context: CommandContext): Promise<void> {
   const command = commands.get(id)
   if (!command) {

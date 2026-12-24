@@ -8,6 +8,7 @@ import { InspectorSheetProvider } from '../components/inspector-sheet'
 import { TodaySurface } from './today'
 import { queryKeys } from '../lib/queries/keys'
 import { useRouter } from '../routing/router'
+import { SIGNED_IN_CLI, cliAiDetection } from '../test/fixtures'
 import { rawTaskRow } from '../test/task-completion-fixtures'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
 
@@ -47,28 +48,16 @@ function isDailyBriefNoteQuery(sql: string): boolean {
 }
 
 function makeDetection(available: boolean): CliAiDetection {
-  return {
-    claude: {
-      id: 'claude',
-      installed: available,
-      authenticated: available,
-      available,
-      binaryPath: available ? '/opt/homebrew/bin/claude' : null,
-      version: available ? 'claude 2.1.0' : null,
-      authSummary: available ? 'Claude Max (claude.ai)' : null,
-      detail: available ? null : 'Install Claude Code CLI and run `claude auth login`.',
-    },
-    codex: {
-      id: 'codex',
-      installed: false,
-      authenticated: false,
-      available: false,
-      binaryPath: null,
-      version: null,
-      authSummary: null,
-      detail: 'Install Codex CLI and run `codex login`.',
-    },
-  }
+  return cliAiDetection({
+    claude: available
+      ? {
+          ...SIGNED_IN_CLI,
+          binaryPath: '/opt/homebrew/bin/claude',
+          version: 'claude 2.1.0',
+          authSummary: 'Claude Max (claude.ai)',
+        }
+      : {},
+  })
 }
 
 function installTodayBridge({

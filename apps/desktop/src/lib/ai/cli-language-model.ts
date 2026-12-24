@@ -7,6 +7,8 @@ import {
 } from '@local-brain/core'
 import {
   createToolCallStreamParser,
+  incompleteToolCallError,
+  missingToolCallError,
   normalizeStructuredJsonOutput,
   parseToolCallsFromText,
   prepareCliCall,
@@ -169,19 +171,11 @@ export function createCliLanguageModel(config: CliLanguageModelConfig): Language
 
       const content: LanguageModelV3Content[] = []
       let finishReason: LanguageModelV3FinishReason = { unified: 'stop', raw: 'stop' }
-      const isJsonOutput = options.responseFormat?.type === 'json' && !prepared.toolsEnabled
-      const requiresToolCall =
-        prepared.toolsEnabled &&
-        (options.toolChoice?.type === 'required' || options.toolChoice?.type === 'tool')
-      if (prepared.toolsEnabled || (prepared.hasToolHistory && !isJsonOutput)) {
+      if (prepared.parsesToolCalls) {
         const parsed = parseToolCallsFromText(result.text, prepared.allowedToolNames)
-        if (parsed.incompleteToolCall) {
-          throw new Error('CLI model response ended with an incomplete tool call.')
-        }
-        if (requiresToolCall && parsed.toolCalls.length === 0) {
-          const target =
-            options.toolChoice?.type === 'tool' ? `tool "${options.toolChoice.toolName}"` : 'a declared tool'
-          throw new Error(`CLI model did not invoke required ${target}.`)
+        if (parsed.incompleteToolCall) throw incompleteToolCallError()
+        if (prepared.requiresToolCall && parsed.toolCalls.length === 0) {
+          throw missingToolCallError(options.toolChoice)
         }
         if (parsed.text) content.push({ type: 'text', text: parsed.text })
         for (const call of parsed.toolCalls) {
@@ -189,7 +183,7 @@ export function createCliLanguageModel(config: CliLanguageModelConfig): Language
         }
         if (parsed.toolCalls.length > 0) finishReason = { unified: 'tool-calls', raw: 'tool_calls' }
       } else {
-        const text = isJsonOutput ? normalizeStructuredJsonOutput(result.text) : result.text
+        const text = prepared.isJsonOutput ? normalizeStructuredJsonOutput(result.text) : result.text
         if (text) content.push({ type: 'text', text })
       }
 
@@ -207,11 +201,6 @@ export function createCliLanguageModel(config: CliLanguageModelConfig): Language
 
       const prepared = prepareCliCall(options)
       const runId = crypto.randomUUID()
-      const isJsonOutput = options.responseFormat?.type === 'json' && !prepared.toolsEnabled
-      const requiresToolCall =
-        prepared.toolsEnabled &&
-        (options.toolChoice?.type === 'required' || options.toolChoice?.type === 'tool')
-      const useToolParser = prepared.toolsEnabled || (prepared.hasToolHistory && !isJsonOutput)
       let unlisten: (() => void) | null = null
       let closed = false
       let textPartSeq = 0
@@ -243,7 +232,7 @@ export function createCliLanguageModel(config: CliLanguageModelConfig): Language
         }
         streamController.enqueue({ type: 'text-delta', id: activeTextPartId, delta })
       }
-      const parser = useToolParser
+      const parser = prepared.parsesToolCalls
         ? createToolCallStreamParser({
             allowedToolNames: prepared.allowedToolNames,
             onEvent(parsed) {
@@ -260,8 +249,18 @@ export function createCliLanguageModel(config: CliLanguageModelConfig): Language
         : null
       const feedText = (chunk: string): void => {
         if (parser) parser.push(chunk)
-        else if (isJsonOutput) rawJsonBuffer += chunk
+        else if (prepared.isJsonOutput) rawJsonBuffer += chunk
         else emitTextDelta(chunk)
+      }
+      /** Finish the stream normally; abort and cancel have their own teardown below. */
+      const closeStream = (): void => {
+        closed = true
+        cleanup()
+        streamController?.close()
+      }
+      const failStream = (error: Error): void => {
+        streamController?.enqueue({ type: 'error', error })
+        closeStream()
       }
       const handleAbort = (): void => {
         if (closed) return
@@ -293,37 +292,21 @@ export function createCliLanguageModel(config: CliLanguageModelConfig): Language
             receivedAnyDelta = true
             feedText(event.text)
           } else if (event.type === 'done') {
-            if (!isJsonOutput && !receivedAnyDelta && event.text) feedText(event.text)
+            if (!prepared.isJsonOutput && !receivedAnyDelta && event.text) feedText(event.text)
             let incompleteToolCall = false
             if (parser) {
               incompleteToolCall = parser.flush().incompleteToolCall
-            } else if (isJsonOutput) {
+            } else if (prepared.isJsonOutput) {
               const normalized = normalizeStructuredJsonOutput(event.text || rawJsonBuffer)
               if (normalized) emitTextDelta(normalized)
             }
             closeTextIfStarted()
             if (incompleteToolCall) {
-              streamController.enqueue({
-                type: 'error',
-                error: new Error('CLI model response ended with an incomplete tool call.'),
-              })
-              closed = true
-              cleanup()
-              streamController.close()
+              failStream(incompleteToolCallError())
               return
             }
-            if (requiresToolCall && emittedToolCalls === 0) {
-              const target =
-                options.toolChoice?.type === 'tool'
-                  ? `tool "${options.toolChoice.toolName}"`
-                  : 'a declared tool'
-              streamController.enqueue({
-                type: 'error',
-                error: new Error(`CLI model did not invoke required ${target}.`),
-              })
-              closed = true
-              cleanup()
-              streamController.close()
+            if (prepared.requiresToolCall && emittedToolCalls === 0) {
+              failStream(missingToolCallError(options.toolChoice))
               return
             }
             streamController.enqueue({
@@ -340,15 +323,10 @@ export function createCliLanguageModel(config: CliLanguageModelConfig): Language
                   ? { unified: 'tool-calls', raw: 'tool_calls' }
                   : { unified: 'stop', raw: 'stop' },
             })
-            closed = true
-            cleanup()
-            streamController.close()
+            closeStream()
           } else {
             closeTextIfStarted()
-            streamController.enqueue({ type: 'error', error: new Error(event.message) })
-            closed = true
-            cleanup()
-            streamController.close()
+            failStream(new Error(event.message))
           }
         })
         if (closed || options.abortSignal?.aborted) {

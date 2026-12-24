@@ -15,7 +15,7 @@ import { clearChatApprovalLeases } from '../ai/chat-approval'
 import { clearDraft } from '../setup-draft'
 import { writeSetupStripDismissed } from '../onboarding'
 import { HOME_ROUTE, routeFromPath, routeToPath, type Route } from '../../routing/route'
-import { queryKeys } from './keys'
+import { invalidateQueryKeys, queryKeys } from './keys'
 
 /**
  * Hooks for the top-level brain picker. Switching the active brain (open/create)
@@ -156,12 +156,7 @@ export function useRenameBrain() {
     mutationFn: (vars: { rootPath: string; name: string }) => renameBrain(vars.rootPath, vars.name),
     // Stay pending until the new name is readable, so callers can drop a draft
     // without flashing the old one.
-    onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: BRAINS_KEY }),
-        queryClient.invalidateQueries({ queryKey: ACTIVE_BRAIN_KEY }),
-      ])
-    },
+    onSuccess: () => invalidateQueryKeys(queryClient, [BRAINS_KEY, ACTIVE_BRAIN_KEY]),
   })
 }
 

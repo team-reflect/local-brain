@@ -1,10 +1,7 @@
 import { sql } from 'kysely'
 import { db } from '../db/client'
-import { embedQuery, embedStatus } from '../embeddings/commands'
-import { isEmbedReady } from '../embeddings/model'
-import { semanticHits } from '../embeddings/semantic'
-import { isEmbeddingsEnabled } from '../embeddings/status'
-import { sanitizeSnippet } from '../text/sanitize-snippet'
+import { semanticHitsIfReady } from '../embeddings/query-hits'
+import { previewText, sanitizeSnippet } from '../text/sanitize-snippet'
 import {
   chunkFilterClauses,
   chunkNavigationRecordId,
@@ -57,10 +54,6 @@ export function buildChunkFilters(
   }
 }
 
-function preview(text: string, max = 240): string {
-  return sanitizeSnippet(text, { maxLength: max })
-}
-
 function quantitativePreview(
   text: string,
   valueStart: number | null,
@@ -69,7 +62,7 @@ function quantitativePreview(
 ): string {
   const trimmed = text.trim()
   if (trimmed.length <= max) return trimmed
-  if (valueStart === null || valueEnd === null) return preview(trimmed, max)
+  if (valueStart === null || valueEnd === null) return previewText(trimmed, max)
   const center = Math.floor((valueStart + valueEnd) / 2)
   const start = Math.max(0, Math.min(text.length - max, center - Math.floor(max / 2)))
   const end = Math.min(text.length, start + max)
@@ -92,7 +85,7 @@ export function scoreCandidateEvidence(candidate: InternalCandidate, query: stri
     chunkIndex: Number(hit.chunkIndex),
     snippet: answerStrength > 0
       ? quantitativePreview(hit.text, answerValueStart, answerValueEnd)
-      : (hit.snippet ? sanitizeSnippet(hit.snippet) : preview(hit.text)),
+      : (hit.snippet ? sanitizeSnippet(hit.snippet) : previewText(hit.text)),
   }))
 }
 
@@ -278,20 +271,15 @@ export async function semanticChunkCandidates(
   limit: number,
 ): Promise<InternalCandidate[] | null> {
   try {
-    if (!(await isEmbeddingsEnabled())) return null
-    const status = await embedStatus()
-    if (!isEmbedReady(status)) return null
-    const vector = await embedQuery(query)
-    if (vector.length === 0) return null
-    const hits = await semanticHits(vector, {
+    const hits = await semanticHitsIfReady(query, {
       limit: limit * 2,
       filters,
       minUniqueRecords: limit,
       maxChunksPerRecord: SEMANTIC_EVIDENCE_POOL_SIZE,
     })
-    if (hits.length === 0) return null
-    return collapseChunkHits(hits, 'chunk_semantic', query).slice(0, limit)
+    return hits && collapseChunkHits(hits, 'chunk_semantic', query).slice(0, limit)
   } catch {
+    // Grouping failures degrade to lexical results too, not just runtime ones.
     return null
   }
 }

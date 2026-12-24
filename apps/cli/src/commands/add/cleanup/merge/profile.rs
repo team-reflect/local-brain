@@ -4,8 +4,9 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::json;
 
-use super::super::contacts::active_contact_owner_excluding;
+use super::super::contacts::{active_contact_owner_excluding, EMAIL, PHONE};
 use super::relations::{count, MoveStats};
+use crate::commands::add::affiliation::{fill_affiliation, AffiliationFill};
 use crate::commands::add::identity::{insert_record_provenance, RecordProvenanceWrite};
 use crate::commands::add::text::{normalize_email, normalize_optional, normalize_phone};
 use crate::error::CliError;
@@ -142,12 +143,14 @@ pub(super) fn profile_fields_filled(
     Ok(filled.max(0) as usize)
 }
 
-/// Whether the merge would change the target's notes.
-pub(super) fn notes_would_change(
+/// The target's notes after the merge, or `None` when the merge leaves them as
+/// they are. Source notes fill blank target notes and are appended to different
+/// ones.
+pub(super) fn merged_notes(
     conn: &Connection,
     from_person_id: &str,
     to_person_id: &str,
-) -> Result<bool, CliError> {
+) -> Result<Option<String>, CliError> {
     let (source_notes, target_notes): (Option<String>, Option<String>) = conn.query_row(
         "SELECT source.notes, target.notes
          FROM people source
@@ -157,11 +160,14 @@ pub(super) fn notes_would_change(
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     let Some(source_notes) = normalize_optional(source_notes.as_deref()) else {
-        return Ok(false);
+        return Ok(None);
     };
     Ok(match normalize_optional(target_notes.as_deref()) {
-        None => true,
-        Some(target_notes) => target_notes != source_notes,
+        None => Some(source_notes),
+        Some(target_notes) if target_notes != source_notes => Some(format!(
+            "{target_notes}\n\nMerged from {from_person_id}:\n{source_notes}"
+        )),
+        Some(_) => None,
     })
 }
 
@@ -174,208 +180,6 @@ pub(super) fn source_provenance_rows(
         "SELECT COUNT(*) FROM record_provenance WHERE record_type = 'person' AND record_id = ?1",
         &[from_person_id],
     )
-}
-
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct PersonRelationshipMergeStats {
-    pub(super) moved: usize,
-    pub(super) merged: usize,
-    pub(super) dropped: usize,
-}
-
-struct PersonRelationshipMergeRow {
-    id: String,
-    from_person_id: String,
-    to_person_id: String,
-    kind: String,
-    direction: String,
-    strength: Option<i64>,
-    confidence: Option<f64>,
-    started_on: Option<String>,
-    ended_on: Option<String>,
-    notes: Option<String>,
-    evidence_ref_id: Option<String>,
-    source_id: Option<String>,
-}
-
-fn canonical_relationship_endpoints(from: String, to: String, direction: &str) -> (String, String) {
-    if direction == "undirected" && from > to {
-        (to, from)
-    } else {
-        (from, to)
-    }
-}
-
-fn load_person_relationships_for(
-    conn: &Connection,
-    person_id: &str,
-) -> Result<Vec<PersonRelationshipMergeRow>, CliError> {
-    let mut stmt = conn.prepare(
-        "SELECT id, from_person_id, to_person_id, kind, direction, strength,
-                confidence, started_on, ended_on, notes, evidence_ref_id, source_id
-         FROM person_relationships
-         WHERE from_person_id = ?1 OR to_person_id = ?1
-         ORDER BY created_at ASC, id ASC",
-    )?;
-    let rows = stmt.query_map(params![person_id], |row| {
-        Ok(PersonRelationshipMergeRow {
-            id: row.get(0)?,
-            from_person_id: row.get(1)?,
-            to_person_id: row.get(2)?,
-            kind: row.get(3)?,
-            direction: row.get(4)?,
-            strength: row.get(5)?,
-            confidence: row.get(6)?,
-            started_on: row.get(7)?,
-            ended_on: row.get(8)?,
-            notes: row.get(9)?,
-            evidence_ref_id: row.get(10)?,
-            source_id: row.get(11)?,
-        })
-    })?;
-    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-}
-
-/// Migrate `person_relationships` referencing `from_person_id` onto
-/// `to_person_id`: drop self-loops, re-canonicalize undirected endpoints so
-/// `from_person_id < to_person_id`, and merge duplicate `(from, to, kind)` rows
-/// onto the target keeping the strongest signal and non-blank notes.
-pub(super) fn move_person_relationships(
-    conn: &Connection,
-    from_person_id: &str,
-    to_person_id: &str,
-) -> Result<PersonRelationshipMergeStats, CliError> {
-    let source_rows = load_person_relationships_for(conn, from_person_id)?;
-    let mut stats = PersonRelationshipMergeStats::default();
-
-    for row in source_rows {
-        let remapped_from = if row.from_person_id == from_person_id {
-            to_person_id.to_string()
-        } else {
-            row.from_person_id
-        };
-        let remapped_to = if row.to_person_id == from_person_id {
-            to_person_id.to_string()
-        } else {
-            row.to_person_id
-        };
-        if remapped_from == remapped_to {
-            stats.dropped += conn.execute(
-                "DELETE FROM person_relationships WHERE id = ?1",
-                params![&row.id],
-            )?;
-            continue;
-        }
-
-        let (new_from, new_to) =
-            canonical_relationship_endpoints(remapped_from, remapped_to, &row.direction);
-
-        let existing: Option<PersonRelationshipMergeRow> = conn
-            .query_row(
-                "SELECT id, from_person_id, to_person_id, kind, direction, strength,
-                        confidence, started_on, ended_on, notes, evidence_ref_id, source_id
-                 FROM person_relationships
-                 WHERE id <> ?4
-                   AND kind = ?3
-                   AND (
-                     (from_person_id = ?1 AND to_person_id = ?2)
-                     OR (?5 = 'undirected' AND direction = 'undirected' AND from_person_id = ?2 AND to_person_id = ?1)
-                   )
-                 LIMIT 1",
-                params![&new_from, &new_to, &row.kind, &row.id, &row.direction],
-                |r| {
-                    Ok(PersonRelationshipMergeRow {
-                        id: r.get(0)?,
-                        from_person_id: r.get(1)?,
-                        to_person_id: r.get(2)?,
-                        kind: r.get(3)?,
-                        direction: r.get(4)?,
-                        strength: r.get(5)?,
-                        confidence: r.get(6)?,
-                        started_on: r.get(7)?,
-                        ended_on: r.get(8)?,
-                        notes: r.get(9)?,
-                        evidence_ref_id: r.get(10)?,
-                        source_id: r.get(11)?,
-                    })
-                },
-            )
-            .optional()?;
-
-        if let Some(target_row) = existing {
-            let default_str = crate::commands::add::default_strength_for_kind(&row.kind);
-            let target_eff = target_row.strength.unwrap_or(default_str);
-            let source_eff = row.strength.unwrap_or(default_str);
-            let merged_strength = if target_eff > source_eff {
-                target_row.strength
-            } else if source_eff > target_eff {
-                row.strength
-            } else {
-                target_row.strength.or(row.strength)
-            };
-            let merged_confidence = match (target_row.confidence, row.confidence) {
-                (Some(a), Some(b)) => Some(a.max(b)),
-                (a, b) => a.or(b),
-            };
-            let merged_started_on = match (
-                normalize_optional(target_row.started_on.as_deref()),
-                normalize_optional(row.started_on.as_deref()),
-            ) {
-                (Some(a), Some(b)) => Some(if a <= b { a } else { b }),
-                (a, b) => a.or(b),
-            };
-            // If either row is still active (ended_on is None), keep the merged row active.
-            let merged_ended_on = match (
-                normalize_optional(target_row.ended_on.as_deref()),
-                normalize_optional(row.ended_on.as_deref()),
-            ) {
-                (Some(a), Some(b)) => Some(if a >= b { a } else { b }),
-                _ => None,
-            };
-            let merged_notes = normalize_optional(target_row.notes.as_deref())
-                .or_else(|| normalize_optional(row.notes.as_deref()));
-            let merged_evidence = target_row.evidence_ref_id.or(row.evidence_ref_id);
-            let merged_source = target_row.source_id.or(row.source_id);
-
-            conn.execute(
-                "UPDATE person_relationships
-                 SET strength = ?2,
-                     confidence = ?3,
-                     started_on = ?4,
-                     ended_on = ?5,
-                     notes = ?6,
-                     evidence_ref_id = ?7,
-                     source_id = ?8,
-                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                 WHERE id = ?1",
-                params![
-                    &target_row.id,
-                    merged_strength,
-                    merged_confidence,
-                    merged_started_on.as_deref(),
-                    merged_ended_on.as_deref(),
-                    merged_notes.as_deref(),
-                    merged_evidence.as_deref(),
-                    merged_source.as_deref(),
-                ],
-            )?;
-            stats.merged += conn.execute(
-                "DELETE FROM person_relationships WHERE id = ?1",
-                params![&row.id],
-            )?;
-        } else {
-            stats.moved += conn.execute(
-                "UPDATE person_relationships
-                 SET from_person_id = ?2,
-                     to_person_id = ?3,
-                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                 WHERE id = ?1",
-                params![&row.id, &new_from, &new_to],
-            )?;
-        }
-    }
-
-    Ok(stats)
 }
 
 /// Move affiliations onto the target, preserving at most one `is_current` and
@@ -443,48 +247,44 @@ pub(super) fn move_affiliations(
         if let Some(existing_target_id) = existing_target_id {
             let promote_current = row.is_current == 1 && !current_taken;
             let promote_primary = row.is_primary == 1 && !primary_taken;
+            // Before the promotion below, so `is_current` still tells whether the
+            // target already held this job.
             conn.execute(
                 "UPDATE affiliations
-                 SET title = CASE
-                       WHEN (title IS NULL OR trim(title) = '') AND ?2 IS NOT NULL THEN ?2 ELSE title END,
-                     department = CASE
-                       WHEN (department IS NULL OR trim(department) = '') AND ?3 IS NOT NULL THEN ?3 ELSE department END,
-                     role = CASE
-                       WHEN (role IS NULL OR trim(role) = '') AND ?4 IS NOT NULL THEN ?4 ELSE role END,
-                     role_family = CASE
-                       WHEN (role_family IS NULL OR trim(role_family) = '') AND ?5 IS NOT NULL THEN ?5 ELSE role_family END,
-                     seniority = CASE
-                       WHEN (seniority IS NULL OR trim(seniority) = '') AND ?6 IS NOT NULL THEN ?6 ELSE seniority END,
-                     is_current = CASE WHEN ?7 = 1 THEN 1 ELSE is_current END,
-                     is_primary = CASE WHEN ?8 = 1 THEN 1 ELSE is_primary END,
-                     started_on = COALESCE(NULLIF(trim(started_on), ''), ?9),
+                 SET started_on = COALESCE(NULLIF(trim(started_on), ''), ?3),
                      -- An end date left on a current job hides the person as a
                      -- current colleague, so a promoted row takes the source's.
                      ended_on = CASE
-                       WHEN ?7 = 1 THEN ?10
+                       WHEN ?2 = 1 THEN ?4
                        WHEN is_current = 1 THEN ended_on
-                       ELSE COALESCE(NULLIF(trim(ended_on), ''), ?10) END,
+                       ELSE COALESCE(NULLIF(trim(ended_on), ''), ?4) END,
                      notes = CASE
-                       WHEN COALESCE(trim(notes), '') = '' THEN ?11
-                       WHEN ?11 IS NULL OR trim(notes) = ?11 THEN notes
-                       ELSE notes || char(10) || char(10) || ?11 END,
-                     evidence_ref_id = COALESCE(evidence_ref_id, ?12),
-                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                       WHEN COALESCE(trim(notes), '') = '' THEN ?5
+                       WHEN ?5 IS NULL OR trim(notes) = ?5 THEN notes
+                       ELSE notes || char(10) || char(10) || ?5 END,
+                     evidence_ref_id = COALESCE(evidence_ref_id, ?6)
                  WHERE id = ?1",
                 params![
                     existing_target_id,
-                    row.title.as_deref(),
-                    row.department.as_deref(),
-                    row.role.as_deref(),
-                    row.role_family.as_deref(),
-                    row.seniority.as_deref(),
                     i64::from(promote_current),
-                    i64::from(promote_primary),
                     normalize_optional(row.started_on.as_deref()),
                     normalize_optional(row.ended_on.as_deref()),
                     normalize_optional(row.notes.as_deref()),
                     row.evidence_ref_id.as_deref(),
                 ],
+            )?;
+            fill_affiliation(
+                conn,
+                &existing_target_id,
+                AffiliationFill {
+                    title: row.title.as_deref(),
+                    department: row.department.as_deref(),
+                    role: row.role.as_deref(),
+                    role_family: row.role_family.as_deref(),
+                    seniority: row.seniority.as_deref(),
+                    make_current: promote_current,
+                    make_primary: promote_primary,
+                },
             )?;
             current_taken |= promote_current;
             primary_taken |= promote_primary;
@@ -600,15 +400,8 @@ pub(super) fn insert_merge_provenance(
     insert_record_provenance(
         conn,
         RecordProvenanceWrite {
-            record_type: "person",
-            record_id: to_person_id,
-            provenance_kind: "merged",
-            source_id: None,
-            original_path: None,
-            original_url: None,
-            model: None,
-            prompt_fingerprint: None,
             metadata_json: Some(metadata.as_str()),
+            ..RecordProvenanceWrite::new("person", to_person_id, "merged")
         },
     )
 }
@@ -629,14 +422,14 @@ pub(super) fn fill_person_profile_from_source(
     )?;
     let copy_email = match normalize_email(source_email.as_deref()) {
         Some(norm) => {
-            active_contact_owner_excluding(conn, true, &norm, from_person_id, to_person_id)?
+            active_contact_owner_excluding(conn, &EMAIL, &norm, from_person_id, to_person_id)?
                 .is_none()
         }
         None => false,
     };
     let copy_phone = match normalize_phone(source_phone.as_deref()) {
         Some(norm) => {
-            active_contact_owner_excluding(conn, false, &norm, from_person_id, to_person_id)?
+            active_contact_owner_excluding(conn, &PHONE, &norm, from_person_id, to_person_id)?
                 .is_none()
         }
         None => false,
@@ -668,38 +461,14 @@ pub(super) fn fill_person_profile_from_source(
     );
     conn.execute(&sql, params![from_person_id, to_person_id])?;
 
-    let (source_notes, target_notes): (Option<String>, Option<String>) = conn.query_row(
-        "SELECT source.notes, target.notes
-         FROM people source
-         JOIN people target ON target.id = ?2
-         WHERE source.id = ?1",
-        params![from_person_id, to_person_id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    if let Some(source_notes) = normalize_optional(source_notes.as_deref()) {
-        match normalize_optional(target_notes.as_deref()) {
-            None => {
-                conn.execute(
-                    "UPDATE people
-                     SET notes = ?2,
-                         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                     WHERE id = ?1",
-                    params![to_person_id, source_notes],
-                )?;
-            }
-            Some(target_notes) if target_notes != source_notes => {
-                let appended =
-                    format!("{target_notes}\n\nMerged from {from_person_id}:\n{source_notes}");
-                conn.execute(
-                    "UPDATE people
-                     SET notes = ?2,
-                         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                     WHERE id = ?1",
-                    params![to_person_id, appended],
-                )?;
-            }
-            _ => {}
-        }
+    if let Some(notes) = merged_notes(conn, from_person_id, to_person_id)? {
+        conn.execute(
+            "UPDATE people
+             SET notes = ?2,
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id = ?1",
+            params![to_person_id, notes],
+        )?;
     }
     Ok(())
 }

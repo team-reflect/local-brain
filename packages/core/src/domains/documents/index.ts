@@ -7,7 +7,6 @@ export {
 export {
   createDocument,
   updateDocument,
-  archiveDocument,
   type NewDocument,
   type DocumentPatch,
 } from './setters'

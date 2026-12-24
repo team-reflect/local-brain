@@ -1,5 +1,5 @@
 import { db } from '../db/client'
-import { localDateString } from '../db/time'
+import { DAY_MS, localDateString } from '../db/time'
 import type { Task } from '../domains/tasks/getters'
 import { OPEN_TASK_STATUSES, TERMINAL_TASK_STATUSES } from '../domains/tasks/lifecycle'
 
@@ -60,7 +60,7 @@ function bucketFor(
   if (scheduled && scheduled <= today) return 'today'
   if (task.dueAt) {
     const due = task.dueAt.slice(0, 10)
-    const soonCutoff = dayKey(new Date(now.getTime() + soonDays * 86_400_000))
+    const soonCutoff = dayKey(new Date(now.getTime() + soonDays * DAY_MS))
     if (due <= soonCutoff) return 'soon'
   }
   return scheduled ? 'scheduled' : 'open'
@@ -164,15 +164,4 @@ export async function planDay(options: PlanDayOptions = {}): Promise<BriefTask[]
     if (group) group.push(task)
   }
   return buckets.flatMap((group) => group.sort(byPriority)).slice(0, limit)
-}
-
-/** Tasks blocked on someone/something else. */
-export function getWaitingItems(): Promise<Task[]> {
-  return db
-    .selectFrom('tasks')
-    .selectAll()
-    .where('archivedAt', 'is', null)
-    .where('status', 'in', ['waiting', 'blocked'])
-    .orderBy('updatedAt', 'desc')
-    .execute()
 }

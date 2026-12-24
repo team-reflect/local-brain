@@ -16,13 +16,11 @@ mod runtime;
 use brain_embed::{effective_cache_dir, supported};
 use tauri::{AppHandle, Manager, State};
 
+use crate::blocking::run_blocking;
 use crate::db::{ActiveDatabaseIdentity, DbState};
 use crate::error::{AppError, AppResult};
 
 pub use runtime::{ChunkToEmbed, EmbedState, EmbedStatus};
-
-// The SQLite vec0 schema must always match the embedding runtime's vector width.
-const _: () = assert!(brain_embed::VECTOR_DIM == brain_schema::EMBEDDING_DIMS);
 
 /// Current runtime status. Poll this; it carries live download progress.
 #[tauri::command]
@@ -87,24 +85,18 @@ pub async fn embed_chunks(
         return Err(runtime::unsupported_error());
     }
     let db = db.inner().clone();
-    if chunks.is_empty() {
-        return tauri::async_runtime::spawn_blocking(move || {
-            db.with_expected_connection_mut(&expected_database_path, expected_generation, |conn| {
-                brain_embed::apply_chunks(conn, &[]).map_err(AppError::from)
-            })
-        })
-        .await
-        .map_err(|err| AppError::io(format!("embedding apply task panicked: {err}")))?;
-    }
-
-    let embedded = state.embed_chunks(chunks).await?;
-    tauri::async_runtime::spawn_blocking(move || {
+    // An empty batch still checks the expected identity, without needing a model.
+    let embedded = if chunks.is_empty() {
+        Vec::new()
+    } else {
+        state.embed_chunks(chunks).await?
+    };
+    run_blocking("embedding apply", move || {
         db.with_expected_connection_mut(&expected_database_path, expected_generation, |conn| {
             brain_embed::apply_chunks(conn, &embedded).map_err(AppError::from)
         })
     })
     .await
-    .map_err(|err| AppError::io(format!("embedding apply task panicked: {err}")))?
 }
 
 /// Drop the embeddings for content chunks that no longer exist (pruning).
@@ -116,13 +108,12 @@ pub async fn embed_delete(
     chunk_ids: Vec<String>,
 ) -> AppResult<usize> {
     let db = db.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking("embedding delete", move || {
         db.with_expected_connection_mut(&expected_database_path, expected_generation, |conn| {
             brain_embed::delete_chunks(conn, &chunk_ids).map_err(AppError::from)
         })
     })
     .await
-    .map_err(|err| AppError::io(format!("embedding delete task panicked: {err}")))?
 }
 
 /// Wipe every embedding + vector (rebuild / model change). Product data and the
@@ -134,13 +125,12 @@ pub async fn embed_clear(
     expected_generation: u64,
 ) -> AppResult<usize> {
     let db = db.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking("embedding clear", move || {
         db.with_expected_connection_mut(&expected_database_path, expected_generation, |conn| {
             brain_embed::clear_embeddings(conn).map_err(AppError::from)
         })
     })
     .await
-    .map_err(|err| AppError::io(format!("embedding clear task panicked: {err}")))?
 }
 
 #[cfg(test)]

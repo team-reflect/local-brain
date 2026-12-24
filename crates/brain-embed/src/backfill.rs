@@ -7,7 +7,7 @@ use brain_schema::sha256_hex;
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
-use crate::model::{LocalEmbedder, TextEmbedder};
+use crate::model::TextEmbedder;
 use crate::status::{embedding_status, ensure_chunk_hashes};
 use crate::store::{apply_chunks_lenient, prune_orphans, EmbeddedChunk};
 use crate::{EmbedError, MODEL_ID};
@@ -16,7 +16,7 @@ use crate::{EmbedError, MODEL_ID};
 /// single backfill run to avoid redundant model inference on duplicate chunk text.
 const MAX_RUN_VECTOR_CACHE: usize = 4096;
 
-/// Summary returned by [`embed_pending_chunks`].
+/// Summary returned by [`embed_pending_chunks_with_progress`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EmbedRunSummary {
@@ -77,18 +77,8 @@ fn select_pending_chunks_batch(
 }
 
 /// Incrementally prune orphans and embed pending `content_chunks` in atomic
-/// batches using `embedder`.
-pub fn embed_pending_chunks(
-    conn: &mut Connection,
-    embedder: &mut LocalEmbedder,
-    batch_size: usize,
-    limit: Option<usize>,
-) -> Result<EmbedRunSummary, EmbedError> {
-    embed_pending_chunks_with_progress(conn, embedder, batch_size, limit, None)
-}
-
-/// Generic version of [`embed_pending_chunks`] supporting any [`TextEmbedder`]
-/// implementation and an optional progress callback `(done, total)`.
+/// batches using any [`TextEmbedder`], reporting `(done, total)` to an optional
+/// progress callback.
 ///
 /// Pending chunks are fetched in cursor-paginated batches of `batch_size` so
 /// memory stays bounded regardless of database size. If a chunk is modified or

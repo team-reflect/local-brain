@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use brain_schema::sha256_hex;
 use serde::Serialize;
 
+use crate::blocking::run_blocking;
 use crate::error::{AppError, AppResult};
 
 /// Per-file import ceiling. Text/markdown notes are tiny; this guards against
@@ -230,42 +231,23 @@ fn scan_with_limits(
                 continue;
             };
 
-            let canonical = if file_type.is_symlink() {
-                // `entry.file_type()` uses lstat, so symlinks must be handled
-                // explicitly to classify outside-root targets as `"traversal"`,
-                // broken/cyclic symlinks as `"unreadable"`, and valid in-root
-                // targets by their resolved type.
-                match path.canonicalize() {
-                    Ok(canonical) => {
-                        if !canonical.starts_with(&root_canonical) {
-                            skip(&path, "traversal", &mut skipped);
-                            continue;
-                        }
-                        canonical
-                    }
-                    Err(_) => {
-                        skip(&path, "unreadable", &mut skipped);
-                        continue;
-                    }
-                }
-            } else if file_type.is_dir() || file_type.is_file() {
-                match path.canonicalize() {
-                    Ok(canonical) => {
-                        if !canonical.starts_with(&root_canonical) {
-                            skip(&path, "traversal", &mut skipped);
-                            continue;
-                        }
-                        canonical
-                    }
-                    Err(_) => {
-                        skip(&path, "unreadable", &mut skipped);
-                        continue;
-                    }
-                }
-            } else {
+            if !(file_type.is_symlink() || file_type.is_dir() || file_type.is_file()) {
                 skip(&path, "unsupported", &mut skipped);
                 continue;
+            }
+
+            // `entry.file_type()` uses lstat, so resolve symlinks here to
+            // classify outside-root targets as `"traversal"`, broken/cyclic
+            // symlinks as `"unreadable"`, and valid in-root targets by their
+            // resolved type.
+            let Ok(canonical) = path.canonicalize() else {
+                skip(&path, "unreadable", &mut skipped);
+                continue;
             };
+            if !canonical.starts_with(&root_canonical) {
+                skip(&path, "traversal", &mut skipped);
+                continue;
+            }
 
             if canonical.is_dir() {
                 if depth >= max_depth {
@@ -317,17 +299,13 @@ fn scan_with_limits(
 /// Read one user-selected text/markdown file.
 #[tauri::command]
 pub async fn read_text_file(path: String) -> AppResult<FileImport> {
-    tauri::async_runtime::spawn_blocking(move || read_one(&path))
-        .await
-        .map_err(|err| AppError::io(format!("file read task panicked: {err}")))?
+    run_blocking("file read", move || read_one(&path)).await
 }
 
 /// Scan a user-selected folder for importable text/markdown files.
 #[tauri::command]
 pub async fn read_text_folder(path: String) -> AppResult<FolderScan> {
-    tauri::async_runtime::spawn_blocking(move || scan(&path))
-        .await
-        .map_err(|err| AppError::io(format!("folder scan task panicked: {err}")))?
+    run_blocking("folder scan", move || scan(&path)).await
 }
 
 #[cfg(test)]

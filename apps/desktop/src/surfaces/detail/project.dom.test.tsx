@@ -7,44 +7,23 @@ import { ToolbarSlots } from '../../components/workspace-toolbar'
 import { useRouter } from '../../routing/router'
 import { ProjectDetail } from './project'
 import { sortActiveProjectTasks } from './project/project-active-tasks'
+import { rawProjectRow, type RawProjectRow } from '../../test/fixtures'
 import { installFakeBridge, renderWithProviders } from '../../test/utils'
 
-interface ProjectRow {
-  id: string
-  name: string
-  summary: string | null
-  status: string
-  target_date: string | null
-  completed_on: string | null
-  archived_at: string | null
-  created_at: string
-  updated_at: string
-  kind: string | null
-  notes: string | null
-  started_on: string | null
-}
-
-const projectRow: ProjectRow = {
+const projectRow = rawProjectRow({
   id: 'pr1',
-  name: 'Launch',
   summary: 'Ship the first version',
-  status: 'active',
-  target_date: null,
-  completed_on: null,
-  archived_at: null,
+  notes: 'Keep launch narrow and evidence-backed.',
   created_at: '2026-06-01T00:00:00.000Z',
   updated_at: '2026-06-01T00:00:00.000Z',
-  kind: null,
-  notes: 'Keep launch narrow and evidence-backed.',
-  started_on: null,
-}
+})
 
 const TODAY = new Date()
 const PAST_DATE = new Date(TODAY.getTime() - 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
 const FUTURE_DUE = new Date(TODAY.getTime() + 5 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
 const PAST_INTERACTION = new Date(TODAY.getTime() - 2 * 24 * 60 * 60 * 1000).toISOString()
 
-function installProjectBridge(overrides: Partial<ProjectRow> = {}, writes: string[] = []): void {
+function installProjectBridge(overrides: Partial<RawProjectRow> = {}, writes: string[] = []): void {
   const row = { ...projectRow, ...overrides }
   installFakeBridge({
     respond: (command, args) => {

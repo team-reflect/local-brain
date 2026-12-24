@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { db, dbForDatabase } from '../../db/client'
+import { db, readDatabase } from '../../db/client'
 import type { DatabaseIdentity } from '../../db/identity'
 
 /**
@@ -72,7 +72,7 @@ export function getConversation(
   id: string,
   expectedIdentity?: DatabaseIdentity,
 ): Promise<ChatConversation | undefined> {
-  const readDb = expectedIdentity ? dbForDatabase(expectedIdentity) : db
+  const readDb = readDatabase(expectedIdentity)
   return readDb.selectFrom('chatConversations').selectAll().where('id', '=', id).executeTakeFirst()
 }
 
@@ -81,7 +81,7 @@ export async function listMessages(
   conversationId: string,
   expectedIdentity?: DatabaseIdentity,
 ): Promise<ChatMessage[]> {
-  const readDb = expectedIdentity ? dbForDatabase(expectedIdentity) : db
+  const readDb = readDatabase(expectedIdentity)
   const rows = await readDb
     .selectFrom('chatMessages')
     .selectAll()

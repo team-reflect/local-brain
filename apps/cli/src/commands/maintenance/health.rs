@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 
 use super::{db_file_bytes, round1};
 use crate::commands::report::read_calendar_settings;
+use crate::commands::ACTIVE_TASK_STATUSES_SQL;
 use crate::error::CliError;
 use crate::output::print_json;
 
@@ -134,10 +135,10 @@ pub fn health_value(conn: &Connection, db_path: Option<&Path>) -> Result<Value, 
         "organizations": count("SELECT COUNT(*) FROM organizations WHERE archived_at IS NULL")?,
         "projects": count("SELECT COUNT(*) FROM projects WHERE archived_at IS NULL")?,
         "tasks": count("SELECT COUNT(*) FROM tasks WHERE archived_at IS NULL")?,
-        "openTasks": count(
+        "openTasks": count(&format!(
             "SELECT COUNT(*) FROM tasks
-             WHERE archived_at IS NULL AND status IN ('open', 'in_progress', 'waiting', 'blocked')"
-        )?,
+             WHERE archived_at IS NULL AND status IN {ACTIVE_TASK_STATUSES_SQL}"
+        ))?,
         "documents": count("SELECT COUNT(*) FROM documents WHERE archived_at IS NULL")?,
         "interactions": count("SELECT COUNT(*) FROM interactions WHERE archived_at IS NULL")?,
         "aiNotes": count("SELECT COUNT(*) FROM ai_notes")?,
@@ -181,16 +182,16 @@ pub fn health_value(conn: &Connection, db_path: Option<&Path>) -> Result<Value, 
          )",
     )?;
 
-    let stale_tasks_30d = count(
+    let stale_tasks_30d = count(&format!(
         "SELECT COUNT(*)
          FROM tasks
          WHERE archived_at IS NULL
-           AND status IN ('open', 'in_progress', 'waiting', 'blocked')
+           AND status IN {ACTIVE_TASK_STATUSES_SQL}
            AND due_at IS NULL
            AND (scheduled_for IS NULL
                 OR substr(scheduled_for, 1, 10) < date('now', 'localtime', '-30 days'))
            AND updated_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 days')",
-    )?;
+    ))?;
 
     let unresolved_participants = count(
         "SELECT COUNT(*)
@@ -229,11 +230,9 @@ pub fn health_value(conn: &Connection, db_path: Option<&Path>) -> Result<Value, 
 }
 
 /// Compact health summary embedded in `brain today` / `brain report daily`.
-pub fn health_summary_for_today(
-    conn: &Connection,
-    db_path: Option<&Path>,
-) -> Result<Value, CliError> {
-    let full = health_value(conn, db_path)?;
+pub fn health_summary_for_today(conn: &Connection) -> Result<Value, CliError> {
+    // The summary omits `dbBytes`, so the database path is irrelevant here.
+    let full = health_value(conn, None)?;
     let stale_sources =
         stale_sources_summary(full["sources"].as_array().map(Vec::as_slice).unwrap_or(&[]));
     Ok(json!({
@@ -248,18 +247,8 @@ pub fn health_summary_for_today(
 }
 
 /// CLI entrypoint for `brain maintenance health`.
-pub fn health(
-    conn: &Connection,
-    db_path: Option<&Path>,
-    json_output: bool,
-) -> Result<(), CliError> {
-    let value = health_value(conn, db_path)?;
-    if json_output {
-        print_json(&value)
-    } else {
-        println!("{}", serde_json::to_string_pretty(&value)?);
-        Ok(())
-    }
+pub fn health(conn: &Connection, db_path: Option<&Path>) -> Result<(), CliError> {
+    print_json(&health_value(conn, db_path)?)
 }
 
 #[cfg(test)]
@@ -297,7 +286,7 @@ mod tests {
                     ('e3', 'document', 'doc', 'source_granola', '1');",
         )
         .unwrap();
-        let today = health_summary_for_today(&conn, None).unwrap();
+        let today = health_summary_for_today(&conn).unwrap();
         let stale: Vec<(&str, f64)> = today["staleSources"]
             .as_array()
             .unwrap()

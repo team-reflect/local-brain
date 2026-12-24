@@ -30,7 +30,3 @@ export async function setSetting(
 ): Promise<void> {
   await execute(setSettingQuery(key, value), identity)
 }
-
-export async function deleteSetting(key: string): Promise<number> {
-  return execute(db.deleteFrom('settings').where('key', '=', key))
-}

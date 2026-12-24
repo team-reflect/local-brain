@@ -135,15 +135,8 @@ pub fn archive_record(
     insert_record_provenance(
         &tx,
         RecordProvenanceWrite {
-            record_type: args.kind.record_type(),
-            record_id: args.id,
-            provenance_kind: "archived",
-            source_id: None,
-            original_path: None,
-            original_url: None,
-            model: None,
-            prompt_fingerprint: None,
             metadata_json: Some(&metadata),
+            ..RecordProvenanceWrite::new(args.kind.record_type(), args.id, "archived")
         },
     )?;
     tx.commit()?;

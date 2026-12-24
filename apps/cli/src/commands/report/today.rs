@@ -5,20 +5,20 @@
 //! - `brain import-context`
 
 use std::collections::HashMap;
-use std::path::Path;
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 use super::calendar::upcoming_events;
 use super::{
-    clip_text, emit, event_instant_sql, interaction_excerpt, interaction_participants, soon_cutoff,
-    INTERACTION_EXCERPT_CHARS,
+    clip_text, event_instant_sql, excerpt_or_preview, interaction_excerpts_batch,
+    interaction_participants_batch, soon_cutoff, INTERACTION_EXCERPT_CHARS,
 };
 use crate::commands::add::get_daily_brief_value;
 use crate::commands::maintenance::health_summary_for_today;
-use crate::commands::{now_iso, today, utc_timestamp_arg};
+use crate::commands::{now_iso, today, utc_timestamp_arg, ACTIVE_TASK_STATUSES_SQL};
 use crate::error::CliError;
+use crate::output::print_json;
 use crate::text::truncate_to_char_boundary;
 
 const RECENT_CHANGE_DAYS: i64 = 2;
@@ -43,12 +43,12 @@ struct InteractionRow {
 }
 
 fn fetch_open_tasks(conn: &Connection) -> Result<Vec<TaskRow>, CliError> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare(&format!(
         "SELECT id, title, status, due_at, scheduled_for, priority, project_id
          FROM tasks
-         WHERE archived_at IS NULL AND status IN ('open','in_progress','waiting','blocked')
+         WHERE archived_at IS NULL AND status IN {ACTIVE_TASK_STATUSES_SQL}
          ORDER BY due_at ASC",
-    )?;
+    ))?;
     let rows = stmt.query_map([], |row| {
         Ok(TaskRow {
             id: row.get(0)?,
@@ -206,11 +206,14 @@ fn recent_interactions(conn: &Connection, limit: i64) -> Result<Vec<Value>, CliE
         .collect::<rusqlite::Result<Vec<_>>>()?;
     drop(stmt);
 
+    let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+    let mut chunks_by_id = interaction_excerpts_batch(conn, &ids)?;
+    let mut participants_by_id = interaction_participants_batch(conn, &ids)?;
     let mut interactions = Vec::with_capacity(rows.len());
     for row in rows {
-        let excerpt = interaction_excerpt(conn, &row.id, row.body_preview)?;
+        let excerpt = excerpt_or_preview(chunks_by_id.remove(&row.id), row.body_preview);
         let source = interaction_source(conn, &row.id)?;
-        let participants = interaction_participants(conn, &row.id)?;
+        let participants = participants_by_id.remove(&row.id).unwrap_or_default();
         interactions.push(json!({
             "id": row.id,
             "title": row.title,
@@ -401,7 +404,7 @@ fn active_projects(conn: &Connection, limit: i64) -> Result<Vec<Value>, CliError
 
 /// Build the daily brief value shared by `brain today`, `brain report daily`,
 /// and `brain mcp`.
-pub fn daily_brief_value(conn: &Connection, db_path: Option<&Path>) -> Result<Value, CliError> {
+pub fn daily_brief_value(conn: &Connection) -> Result<Value, CliError> {
     let generated_at = now_iso(conn)?;
     let today = today(conn)?;
     let cutoff = soon_cutoff(conn, 7)?;
@@ -438,7 +441,7 @@ pub fn daily_brief_value(conn: &Connection, db_path: Option<&Path>) -> Result<Va
     let user_name = self_user_name(conn)?;
     let active_projects = active_projects(conn, 12)?;
     let latest_daily_brief = get_daily_brief_value(conn, None)?;
-    let health = health_summary_for_today(conn, db_path)?;
+    let health = health_summary_for_today(conn)?;
     Ok(json!({
         "generatedAt": generated_at,
         "date": today,
@@ -465,18 +468,14 @@ pub fn daily_brief_value(conn: &Connection, db_path: Option<&Path>) -> Result<Va
     }))
 }
 
-pub fn today_brief(conn: &Connection, json: bool) -> Result<(), CliError> {
-    let brief = daily_brief_value(conn, None)?;
-    emit(json, &brief)
-}
-
-pub fn report_daily(conn: &Connection, json: bool) -> Result<(), CliError> {
-    let brief = daily_brief_value(conn, None)?;
-    emit(json, &brief)
+/// `brain today` and `brain report daily`. Like the other report commands here,
+/// it prints the same JSON with or without `--json`.
+pub fn today_brief(conn: &Connection) -> Result<(), CliError> {
+    print_json(&daily_brief_value(conn)?)
 }
 
 /// `brain tasks plan-day` — a prioritized todo list (overdue → today → soon → open).
-pub fn plan_day(conn: &Connection, json: bool, limit: usize) -> Result<(), CliError> {
+pub fn plan_day(conn: &Connection, limit: usize) -> Result<(), CliError> {
     let today = today(conn)?;
     let cutoff = soon_cutoff(conn, 7)?;
     let mut tasks = fetch_open_tasks(conn)?;
@@ -507,14 +506,14 @@ pub fn plan_day(conn: &Connection, json: bool, limit: usize) -> Result<(), CliEr
             task_json(t, bucket_for(t, &today, &cutoff), assignees)
         })
         .collect();
-    emit(json, &json!({ "tasks": plan }))
+    print_json(&json!({ "tasks": plan }))
 }
 
 /// `brain changes --since <iso>` — records created/updated at or after a timestamp.
-pub fn changes(conn: &Connection, json: bool, since: &str, limit: usize) -> Result<(), CliError> {
+pub fn changes(conn: &Connection, since: &str, limit: usize) -> Result<(), CliError> {
     let since_utc = utc_timestamp_arg(conn, "since", since)?;
     let out = recent_changes_since(conn, &since_utc, None, limit)?;
-    emit(json, &json!({ "since": since, "changes": out }))
+    print_json(&json!({ "since": since, "changes": out }))
 }
 
 fn collect_strings(conn: &Connection, sql: &str, id: &str) -> Result<Vec<String>, CliError> {
@@ -534,7 +533,7 @@ fn collect_strings(conn: &Connection, sql: &str, id: &str) -> Result<Vec<String>
 ///   * `imports` — the latest imported interaction per source (an incremental
 ///     watermark to resume from),
 ///   * `counts` — orientation totals.
-pub fn import_context(conn: &Connection, json: bool, limit: usize) -> Result<(), CliError> {
+pub fn import_context(conn: &Connection, limit: usize) -> Result<(), CliError> {
     let limit = limit as i64;
 
     let self_value = match conn
@@ -679,18 +678,15 @@ pub fn import_context(conn: &Connection, json: bool, limit: usize) -> Result<(),
         "openSuggestions": count("SELECT COUNT(*) FROM suggestions WHERE status = 'open'")?,
     });
 
-    emit(
-        json,
-        &json!({
-            "self": self_value,
-            "sources": sources,
-            "projects": projects,
-            "organizations": organizations,
-            "openSuggestions": open_suggestions,
-            "imports": imports,
-            "counts": counts,
-        }),
-    )
+    print_json(&json!({
+        "self": self_value,
+        "sources": sources,
+        "projects": projects,
+        "organizations": organizations,
+        "openSuggestions": open_suggestions,
+        "imports": imports,
+        "counts": counts,
+    }))
 }
 
 #[cfg(test)]
@@ -709,6 +705,70 @@ mod tests {
             project_id: None,
         };
         let _ = bucket_for(&row, "2026-06-19", "2026-06-26");
+    }
+
+    #[test]
+    fn recent_interactions_cap_participants_and_excerpt_chunks_per_interaction() {
+        let conn = brain_schema::open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO people (id, full_name) VALUES ('p-maya', 'Maya Chen');
+             INSERT INTO interactions (id, kind, title, body_text, occurred_at) VALUES
+               ('i-new', 'meeting', 'Crowd', 'unused body', '2026-02-02T10:00:00Z'),
+               ('i-old', 'note', 'Body only', '  body   preview ', '2026-01-01T10:00:00Z'),
+               ('i-bare', 'note', 'Bare', NULL, '2025-01-01T10:00:00Z');",
+        )
+        .unwrap();
+        for index in 0..3 {
+            conn.execute(
+                "INSERT INTO content_chunks (id, record_type, record_id, chunk_index, text)
+                 VALUES (?1, 'interaction', 'i-new', ?2, ?1)",
+                params![format!("chunk-{index}"), index],
+            )
+            .unwrap();
+        }
+        // One import writes its participants in a single instant, so created_at ties.
+        for index in 0..10 {
+            conn.execute(
+                "INSERT INTO interaction_participants
+                   (id, interaction_id, person_id, handle, normalized_handle, role, created_at)
+                 VALUES (?1, 'i-new', ?2, ?3, ?1, 'attendee', '2026-02-02T10:00:00.000Z')",
+                params![
+                    format!("ip-{index}"),
+                    (index == 1).then_some("p-maya"),
+                    (index != 2).then(|| format!("h{index}")),
+                ],
+            )
+            .unwrap();
+        }
+
+        let recent = recent_interactions(&conn, 5).unwrap();
+        let ids: Vec<_> = recent.iter().map(|item| item["id"].clone()).collect();
+        assert_eq!(ids, ["i-new", "i-old", "i-bare"]);
+
+        assert_eq!(recent[0]["excerpt"], "chunk-0 chunk-1");
+        let names: Vec<_> = recent[0]["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|person| person["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "h0",
+                "Maya Chen",
+                "Unknown participant",
+                "h3",
+                "h4",
+                "h5",
+                "h6",
+                "h7"
+            ]
+        );
+
+        assert_eq!(recent[1]["excerpt"], "body preview");
+        assert_eq!(recent[1]["participants"], json!([]));
+        assert_eq!(recent[2]["excerpt"], Value::Null);
     }
 
     #[test]

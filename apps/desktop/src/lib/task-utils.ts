@@ -1,22 +1,11 @@
 import type { Task } from '@local-brain/core'
 import {
   addDaysToIsoDate,
-  formatRelativeTimestamp,
   formatShortCalendarDate,
   isoDatePrefix,
   MS_PER_DAY,
   parseIsoDateUtc,
-  timeOfDayGreeting,
 } from './date-format'
-
-export {
-  addDaysToIsoDate,
-  formatRelativeTimestamp,
-  formatShortCalendarDate,
-  isoDatePrefix,
-  parseIsoDateUtc,
-  timeOfDayGreeting,
-}
 
 export interface TodayTaskGroups {
   due: Task[]

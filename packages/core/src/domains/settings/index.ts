@@ -2,10 +2,8 @@ export {
   getSetting,
   getSettingRaw,
   getValidatedSetting,
-  listSettings,
-  type SettingEntry,
 } from './getters'
-export { setSetting, deleteSetting } from './setters'
+export { setSetting } from './setters'
 export {
   MODEL_PREFERRED_CLI_KEY,
   MODEL_CLI_MODELS_KEY,

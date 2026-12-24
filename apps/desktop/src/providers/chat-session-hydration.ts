@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import type { UIMessage } from 'ai'
+import { toUiMessage } from '../lib/ai/ui-message-utils'
 import { useConversation, useMessages } from '../lib/queries/chat'
-import { toUiMessage } from './chat-session-helpers'
 
 /** The active thread as SQLite has it. */
 export interface StoredThread {

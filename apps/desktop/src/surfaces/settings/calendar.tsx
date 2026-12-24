@@ -1,18 +1,16 @@
-import { useEffect, useMemo, type ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Archive, ExternalLink, RefreshCw } from 'lucide-react'
-import {
-  defaultSelectedCalendarIds,
-  type ArchiveCompletedCalendarEventsResult,
-  type CalendarAuthorizationStatus,
-  type CalendarInfo,
+import type {
+  ArchiveCompletedCalendarEventsResult,
+  CalendarAuthorizationStatus,
 } from '@local-brain/core'
 import { Alert } from '../../components/alert'
 import { Badge, type BadgeTone } from '../../components/badge'
 import { Button } from '../../components/button'
 import { QueryError } from '../../components/query-error'
 import { SettingsSection } from '../../components/settings/section'
-import { Checkbox } from '../../components/ui/checkbox'
+import { isCalendarAccessBlocked, isCalendarConnected } from '../../lib/calendar-access'
 import {
   CALENDAR_AUTH_KEY,
   CALENDAR_LIVE_EVENTS_PREFIX,
@@ -26,45 +24,8 @@ import {
   useOpenCalendarSystemSettings,
   useSetCalendarSettings,
 } from '../../lib/queries'
-import { sectionLabel } from '../../lib/ui'
 import { cn, errorMessage } from '../../lib/utils'
-
-export interface CalendarSourceGroup {
-  source: string
-  calendars: CalendarInfo[]
-}
-
-/** Group native macOS calendars by account/source name with stable, readable ordering. */
-export function groupCalendarsBySource(calendars: readonly CalendarInfo[]): CalendarSourceGroup[] {
-  const bySource = new Map<string, CalendarInfo[]>()
-
-  for (const calendar of calendars) {
-    const source = calendar.source.trim() || 'Other'
-    const bucket = bySource.get(source) ?? []
-    bucket.push(calendar)
-    bySource.set(source, bucket)
-  }
-
-  return [...bySource.entries()]
-    .sort(([a], [b]) => {
-      if (a === 'Other' && b !== 'Other') return 1
-      if (b === 'Other' && a !== 'Other') return -1
-      return a.localeCompare(b, undefined, { sensitivity: 'base' })
-    })
-    .map(([source, items]) => ({
-      source,
-      calendars: [...items].sort((a, b) => {
-        const aWritable = a.allowsContentModifications && !a.isSubscribed ? 0 : 1
-        const bWritable = b.allowsContentModifications && !b.isSubscribed ? 0 : 1
-        if (aWritable !== bWritable) return aWritable - bWritable
-        return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' })
-      }),
-    }))
-}
-
-function isAccessBlocked(status: CalendarAuthorizationStatus | undefined): boolean {
-  return status === 'denied' || status === 'restricted' || status === 'writeOnly'
-}
+import { CalendarPicker } from './calendar-picker'
 
 function statusBadgeForCalendar(
   status: CalendarAuthorizationStatus | undefined,
@@ -72,15 +33,9 @@ function statusBadgeForCalendar(
 ): { label: string; tone: BadgeTone } | null {
   if (status === undefined) return null
   if (status === 'unsupported') return { label: 'Unavailable', tone: 'neutral' }
-  if (isAccessBlocked(status)) return { label: 'Access denied', tone: 'warning' }
+  if (isCalendarAccessBlocked(status)) return { label: 'Access denied', tone: 'warning' }
   if (status === 'fullAccess' && enabled) return { label: 'Connected', tone: 'success' }
   return { label: 'Not connected', tone: 'neutral' }
-}
-
-function calendarPillLabel(calendar: CalendarInfo): string | null {
-  if (calendar.isSubscribed || calendar.calendarType === 'subscription') return 'Subscribed'
-  if (!calendar.allowsContentModifications) return 'Read-only'
-  return null
 }
 
 function formatArchiveResultMessage(result: ArchiveCompletedCalendarEventsResult): string {
@@ -154,8 +109,8 @@ export function CalendarSettings(): ReactNode {
   const status = authQuery.data
   const enabled = settingsQuery.data?.enabled ?? false
   const archivePastEvents = settingsQuery.data?.archivePastEvents ?? true
-  const isConnected = status === 'fullAccess' && enabled
-  const blocked = isAccessBlocked(status)
+  const isConnected = isCalendarConnected(status, settingsQuery.data)
+  const blocked = isCalendarAccessBlocked(status)
 
   const calendarsQuery = useCalendars(isConnected)
   useCalendarChangeSubscription(isConnected)
@@ -170,21 +125,6 @@ export function CalendarSettings(): ReactNode {
     window.addEventListener('focus', handleFocus)
     return () => window.removeEventListener('focus', handleFocus)
   }, [blocked, queryClient, status])
-
-  const calendars = useMemo(() => calendarsQuery.data ?? [], [calendarsQuery.data])
-  const groups = useMemo(() => groupCalendarsBySource(calendars), [calendars])
-
-  const effectiveSelectedIds = useMemo(() => {
-    const saved = settingsQuery.data?.selectedCalendarIds
-    if (saved !== undefined && saved !== null) return saved
-    return defaultSelectedCalendarIds(calendars)
-  }, [calendars, settingsQuery.data?.selectedCalendarIds])
-
-  const selectedSet = useMemo(() => new Set(effectiveSelectedIds), [effectiveSelectedIds])
-  const selectedCount = useMemo(
-    () => calendars.filter((calendar) => selectedSet.has(calendar.id)).length,
-    [calendars, selectedSet],
-  )
 
   const badge = statusBadgeForCalendar(status, enabled)
   const busy = connectCalendar.isPending || setCalendarSettings.isPending
@@ -214,13 +154,6 @@ export function CalendarSettings(): ReactNode {
 
   function handleArchiveNow(): void {
     archiveEvents.mutate()
-  }
-
-  function handleToggleCalendar(calendarId: string, checked: boolean): void {
-    const nextIds = checked
-      ? [...new Set([...effectiveSelectedIds, calendarId])]
-      : effectiveSelectedIds.filter((id) => id !== calendarId)
-    setCalendarSettings.mutate({ enabled: true, selectedCalendarIds: nextIds })
   }
 
   function handleRefresh(): void {
@@ -374,90 +307,15 @@ export function CalendarSettings(): ReactNode {
       ) : null}
 
       {isConnected ? (
-        <div className="px-4 py-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-medium text-foreground">Calendars</span>
-              {!calendarsQuery.isPending ? (
-                <span className="lb-tabular font-mono text-[11px] text-muted-foreground">
-                  {selectedCount} of {calendars.length}{' '}
-                  {calendars.length === 1 ? 'calendar' : 'calendars'}
-                </span>
-              ) : null}
-            </div>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={calendarsQuery.isFetching}
-              onClick={handleRefresh}
-            >
-              <RefreshCw
-                aria-hidden
-                className={cn('size-3.5', calendarsQuery.isFetching && 'animate-spin')}
-              />
-              <span>Refresh</span>
-            </Button>
-          </div>
-
-          {calendarsQuery.isError && !calendarsQuery.data ? (
-            <div className="mt-3">
-              <QueryError
-                title="Could not load calendars"
-                error={calendarsQuery.error}
-                onRetry={() => void calendarsQuery.refetch()}
-              />
-            </div>
-          ) : calendarsQuery.isPending ? (
-            <p className="mt-3 text-xs text-muted-foreground">Loading calendars…</p>
-          ) : groups.length === 0 ? (
-            <p className="mt-3 text-xs text-pretty text-muted-foreground">
-              No calendars found. Add your Google, iCloud, or Exchange accounts in System Settings →
-              Internet Accounts.
-            </p>
-          ) : (
-            <div className="mt-3 flex flex-col gap-4">
-              {groups.map((group) => (
-                <div key={group.source}>
-                  <p className={cn(sectionLabel, 'mb-1.5 px-1')}>{group.source}</p>
-                  <ul
-                    aria-label={group.source}
-                    className="divide-y divide-border/70 rounded-lg border border-border bg-background/50"
-                  >
-                    {group.calendars.map((calendar) => {
-                      const checked = selectedSet.has(calendar.id)
-                      const pill = calendarPillLabel(calendar)
-                      return (
-                        <li key={calendar.id}>
-                          <label className="flex cursor-default select-none items-center gap-2.5 px-3 py-2 text-sm text-foreground transition-colors hover:bg-secondary/50">
-                            <Checkbox
-                              checked={checked}
-                              disabled={busy}
-                              onCheckedChange={(next) =>
-                                handleToggleCalendar(calendar.id, next === true)
-                              }
-                              aria-label={calendar.title}
-                            />
-                            <span
-                              aria-hidden
-                              className="size-2.5 shrink-0 rounded-full bg-muted-foreground/50 ring-1 ring-black/10 dark:ring-white/15"
-                              style={
-                                calendar.color
-                                  ? { backgroundColor: calendar.color }
-                                  : undefined
-                              }
-                            />
-                            <span className="min-w-0 flex-1 truncate">{calendar.title}</span>
-                            {pill ? <Badge tone="neutral">{pill}</Badge> : null}
-                          </label>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+        <CalendarPicker
+          query={calendarsQuery}
+          savedSelectedIds={settingsQuery.data?.selectedCalendarIds}
+          disabled={busy}
+          onRefresh={handleRefresh}
+          onSelectionChange={(selectedCalendarIds) =>
+            setCalendarSettings.mutate({ enabled: true, selectedCalendarIds })
+          }
+        />
       ) : null}
     </SettingsSection>
   )

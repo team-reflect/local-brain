@@ -56,7 +56,7 @@ pub(super) enum BrainMetadataEdit<'a> {
 }
 
 /// Milliseconds since the Unix epoch (0 if the clock is before the epoch).
-pub(super) fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as u64)
@@ -106,6 +106,24 @@ pub(super) fn info_from_record(
         } else {
             None
         },
+    }
+}
+
+/// Default [`BrainInfo`] for an open brain that has no registry row.
+pub(super) fn uncatalogued_active_info(
+    paths: &brain_schema::BrainPaths,
+    schema_version: Option<i64>,
+) -> BrainInfo {
+    BrainInfo {
+        root_path: paths.root_path.display().to_string(),
+        database_path: paths.database_path.display().to_string(),
+        assets_path: paths.assets_path.display().to_string(),
+        name: derive_name(&paths.root_path),
+        color: DEFAULT_COLOR.to_string(),
+        created_ms: 0,
+        last_opened_ms: 0,
+        is_active: true,
+        schema_version,
     }
 }
 

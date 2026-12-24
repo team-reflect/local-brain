@@ -1,23 +1,43 @@
 //! Shared pure filesystem and hashing primitives used across the desktop app,
 //! CLI, and embedding crate.
 
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
-/// Compute the lowercase hex SHA-256 digest of `bytes` without per-byte
-/// intermediate string allocations.
-pub fn sha256_hex(bytes: &[u8]) -> String {
+/// Format bytes as lowercase hex without per-byte intermediate string
+/// allocations.
+fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let digest = Sha256::digest(bytes);
-    let mut hex = String::with_capacity(digest.len() * 2);
-    for byte in digest {
+    let mut hex = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
         hex.push(HEX[(byte >> 4) as usize] as char);
         hex.push(HEX[(byte & 0x0f) as usize] as char);
     }
     hex
+}
+
+/// Compute the lowercase hex SHA-256 digest of `bytes`.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    hex_encode(&Sha256::digest(bytes))
+}
+
+/// Compute the lowercase hex SHA-256 digest of everything left in `reader`,
+/// reading 1 MiB at a time so large files never load into memory. Any read
+/// error is returned as is, including `Interrupted`.
+pub fn sha256_hex_reader(mut reader: impl Read) -> io::Result<String> {
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0; 1 << 20];
+    loop {
+        let read = reader.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hex_encode(&hasher.finalize()))
 }
 
 /// Atomically write `bytes` to `path` by writing into a unique sibling

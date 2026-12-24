@@ -17,6 +17,7 @@ use brain_embed::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::blocking::run_blocking;
 use crate::error::{AppError, AppResult};
 
 /// How many newly-downloaded bytes accumulate between progress updates.
@@ -237,7 +238,7 @@ impl EmbedState {
             return Err(unsupported_error());
         }
         let model = self.ready_model()?;
-        tauri::async_runtime::spawn_blocking(move || {
+        run_blocking("embedding", move || {
             let mut model = model
                 .lock()
                 .map_err(|_| AppError::io("embedding model lock poisoned"))?;
@@ -246,7 +247,6 @@ impl EmbedState {
                 .map_err(|err| AppError::io(format!("embedding failed: {err}")))
         })
         .await
-        .map_err(|err| AppError::io(format!("embedding task panicked: {err}")))?
     }
 
     /// Embed a batch of pending chunks using the document prompt off the UI
@@ -257,7 +257,7 @@ impl EmbedState {
             return Err(unsupported_error());
         }
         let model = self.ready_model()?;
-        tauri::async_runtime::spawn_blocking(move || {
+        run_blocking("embedding", move || {
             embed_chunk_batch(chunks, |text| {
                 let mut guard = model
                     .lock()
@@ -268,7 +268,6 @@ impl EmbedState {
             })
         })
         .await
-        .map_err(|err| AppError::io(format!("embedding task panicked: {err}")))?
     }
 }
 

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { toAppError } from '../errors'
 import { getBridge } from './bridge'
 import { call } from './invoke'
+import { voidSchema } from './schemas'
 
 /**
  * Typed IPC bindings for live macOS EventKit calendar reads.
@@ -108,8 +109,6 @@ export interface CalendarRange {
 const calendarInfoListSchema = z.array(calendarInfoSchema)
 const calendarEventListSchema = z.array(calendarEventSchema)
 const booleanSchema = z.boolean()
-// Tauri commands returning `()` serialize as JSON `null`; accept and discard it.
-const voidSchema = z.unknown()
 
 /** Read the host OS calendar authorization state without prompting the user. */
 export function getCalendarAuthorizationStatus(): Promise<CalendarAuthorizationStatus> {

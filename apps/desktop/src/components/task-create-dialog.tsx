@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { AlertCircle, ChevronDown, Folder, X } from 'lucide-react'
 import { OPEN_TASK_STATUSES } from '@local-brain/core'
 import { useCreateTask, useProjects } from '../lib/queries'
+import { titleCaseToken } from '../lib/title-case'
 import { sectionLabel } from '../lib/ui'
 import { cn, errorMessage } from '../lib/utils'
 import { Button } from './button'
@@ -166,7 +167,7 @@ export function TaskCreateDialog({
                   <NativeSelect value={status} onChange={(event) => setStatus(event.target.value)}>
                     {OPEN_TASK_STATUSES.map((option) => (
                       <option key={option} value={option}>
-                        {statusLabel(option)}
+                        {titleCaseToken(option)}
                       </option>
                     ))}
                   </NativeSelect>
@@ -249,8 +250,4 @@ export function TaskCreateDialog({
       </DialogContent>
     </Dialog>
   )
-}
-
-function statusLabel(status: string): string {
-  return status.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
 }

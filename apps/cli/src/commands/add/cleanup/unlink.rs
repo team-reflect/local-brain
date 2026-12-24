@@ -1,15 +1,14 @@
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 use serde_json::json;
 
 use super::super::identity::{insert_record_provenance, RecordProvenanceWrite};
+use super::super::person::require_self_person_id;
 use super::super::relationship::{
     cleanup_orphan_relationship_evidence, normalize_relationship_kind,
 };
 use super::super::text::normalize_optional;
-use super::{
-    has_current_affiliation, refresh_person_chunks, sync_person_current_affiliation, CurrentRole,
-    UnlinkArgs,
-};
+use super::UnlinkArgs;
+use crate::commands::add::refresh_person_chunks;
 use crate::commands::compute_last_interaction_at;
 use crate::commands::record_ref::{parse_record_ref, require_record};
 use crate::error::CliError;
@@ -26,9 +25,6 @@ enum LinkSpec {
         table: &'static str,
         a: (&'static str, &'static str),
         b: (&'static str, &'static str),
-        /// After a successful delete, resync this kind's denormalized current
-        /// affiliation (only the person↔organization affiliation needs it).
-        resync_current_affiliation: Option<&'static str>,
     },
     /// The link is a nullable foreign-key column on one entity's own row (no join
     /// table); clearing the column removes the link.
@@ -49,41 +45,12 @@ impl LinkSpec {
         right: (&str, &str),
     ) -> Result<usize, CliError> {
         let changed = match self {
-            LinkSpec::DeleteJoin {
-                table,
-                a,
-                b,
-                resync_current_affiliation,
-            } => {
-                let role_before = match resync_current_affiliation {
-                    Some(kind) => {
-                        let person_id = id_for(kind, left, right);
-                        Some((
-                            person_id,
-                            has_current_affiliation(conn, person_id)?,
-                            CurrentRole::load(conn, person_id)?,
-                        ))
-                    }
-                    None => None,
-                };
+            LinkSpec::DeleteJoin { table, a, b } => {
                 let sql = format!("DELETE FROM {table} WHERE {} = ?1 AND {} = ?2", a.1, b.1);
-                let changed = conn.execute(
+                conn.execute(
                     &sql,
                     params![id_for(a.0, left, right), id_for(b.0, left, right)],
-                )?;
-                if changed > 0 {
-                    if let Some((person_id, had_current, role)) = role_before {
-                        if had_current && !has_current_affiliation(conn, person_id)? {
-                            sync_person_current_affiliation(conn, person_id)?;
-                        } else {
-                            // Only past roles went: the current one still stands.
-                            role.restore(conn, person_id)?;
-                        }
-                        // The profile chunk includes the current role.
-                        refresh_person_chunks(conn, person_id)?;
-                    }
-                }
-                changed
+                )?
             }
             LinkSpec::NullColumn { table, id, fk } => {
                 let sql = format!(
@@ -108,13 +75,14 @@ impl LinkSpec {
 /// linkable pair is a single row here. Asset links are polymorphic
 /// (`record_type` / `record_id`) and handled separately in [`unlink_records`].
 const LINK_SPECS: &[(&str, LinkSpec)] = &[
+    // Triggers on `affiliations` clear the person's current role when the row that
+    // held it goes, and leave it alone when only past roles do.
     (
         "organization|person",
         LinkSpec::DeleteJoin {
             table: "affiliations",
             a: ("person", "person_id"),
             b: ("organization", "organization_id"),
-            resync_current_affiliation: Some("person"),
         },
     ),
     (
@@ -123,7 +91,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "project_people",
             a: ("person", "person_id"),
             b: ("project", "project_id"),
-            resync_current_affiliation: None,
         },
     ),
     (
@@ -132,7 +99,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "task_people",
             a: ("person", "person_id"),
             b: ("task", "task_id"),
-            resync_current_affiliation: None,
         },
     ),
     (
@@ -141,7 +107,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "interaction_participants",
             a: ("interaction", "interaction_id"),
             b: ("person", "person_id"),
-            resync_current_affiliation: None,
         },
     ),
     (
@@ -150,7 +115,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "document_people",
             a: ("document", "document_id"),
             b: ("person", "person_id"),
-            resync_current_affiliation: None,
         },
     ),
     (
@@ -159,7 +123,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "project_organizations",
             a: ("organization", "organization_id"),
             b: ("project", "project_id"),
-            resync_current_affiliation: None,
         },
     ),
     (
@@ -168,7 +131,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "document_organizations",
             a: ("document", "document_id"),
             b: ("organization", "organization_id"),
-            resync_current_affiliation: None,
         },
     ),
     (
@@ -177,7 +139,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "interaction_organizations",
             a: ("interaction", "interaction_id"),
             b: ("organization", "organization_id"),
-            resync_current_affiliation: None,
         },
     ),
     (
@@ -186,7 +147,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "task_organizations",
             a: ("organization", "organization_id"),
             b: ("task", "task_id"),
-            resync_current_affiliation: None,
         },
     ),
     (
@@ -203,7 +163,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "project_documents",
             a: ("document", "document_id"),
             b: ("project", "project_id"),
-            resync_current_affiliation: None,
         },
     ),
     (
@@ -212,7 +171,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "project_interactions",
             a: ("interaction", "interaction_id"),
             b: ("project", "project_id"),
-            resync_current_affiliation: None,
         },
     ),
     (
@@ -221,7 +179,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "task_documents",
             a: ("document", "document_id"),
             b: ("task", "task_id"),
-            resync_current_affiliation: None,
         },
     ),
     (
@@ -230,7 +187,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "task_interactions",
             a: ("interaction", "interaction_id"),
             b: ("task", "task_id"),
-            resync_current_affiliation: None,
         },
     ),
     (
@@ -239,7 +195,6 @@ const LINK_SPECS: &[(&str, LinkSpec)] = &[
             table: "document_interactions",
             a: ("document", "document_id"),
             b: ("interaction", "interaction_id"),
-            resync_current_affiliation: None,
         },
     ),
 ];
@@ -262,15 +217,8 @@ fn provenance_for_unlink(
         insert_record_provenance(
             conn,
             RecordProvenanceWrite {
-                record_type: kind,
-                record_id: id,
-                provenance_kind: "unlinked",
-                source_id: None,
-                original_path: None,
-                original_url: None,
-                model: None,
-                prompt_fingerprint: None,
                 metadata_json: Some(metadata.as_str()),
+                ..RecordProvenanceWrite::new(kind, id, "unlinked")
             },
         )?;
     }
@@ -378,16 +326,7 @@ fn unlink_person_relationship(
 
 fn resolve_person_self_ref(conn: &Connection, kind: &str, id: String) -> Result<String, CliError> {
     if kind == "person" && id.eq_ignore_ascii_case("self") {
-        return conn
-            .query_row(
-                "SELECT id FROM people WHERE is_self = 1 AND archived_at IS NULL LIMIT 1",
-                [],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
-            .ok_or_else(|| {
-                CliError::NotFound("self person not found (run `brain self set ...`)".into())
-            });
+        return require_self_person_id(conn);
     }
     Ok(id)
 }
@@ -439,18 +378,27 @@ pub fn unlink_records(
     // Only record an unlink when a link was actually removed; otherwise the call
     // was a no-op and writing "unlinked" provenance would be misleading.
     if changed > 0 {
-        if relation_key(&left_kind, &right_kind) == "interaction|person" {
-            let person_id = id_for("person", left, right);
-            let last_interaction_at = compute_last_interaction_at(&tx, person_id)?;
-            tx.execute(
-                "UPDATE people
-                 SET last_interaction_at = ?2,
-                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                 WHERE id = ?1
-                   AND is_self = 0
-                   AND archived_at IS NULL",
-                params![person_id, last_interaction_at.as_deref()],
-            )?;
+        let person_id = id_for("person", left, right);
+        match relation_key(&left_kind, &right_kind).as_str() {
+            // Stamps the person even when their recency is unchanged, so `changes`
+            // reports the unlink; the shared recompute skips unchanged people.
+            "interaction|person" => {
+                let last_interaction_at = compute_last_interaction_at(&tx, person_id)?;
+                tx.execute(
+                    "UPDATE people
+                     SET last_interaction_at = ?2,
+                         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                     WHERE id = ?1
+                       AND is_self = 0
+                       AND archived_at IS NULL",
+                    params![person_id, last_interaction_at.as_deref()],
+                )?;
+            }
+            // The profile chunk includes the current role.
+            "organization|person" => {
+                refresh_person_chunks(&tx, person_id)?;
+            }
+            _ => {}
         }
         provenance_for_unlink(&tx, &left_kind, &left_id, &right_kind, &right_id, &reason)?;
     }

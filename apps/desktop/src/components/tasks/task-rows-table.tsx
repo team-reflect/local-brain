@@ -3,6 +3,7 @@ import { CircleAlert, Clock } from 'lucide-react'
 import type { Task, TaskAssignee, TaskStatus } from '@local-brain/core'
 import { activateRowFromKeyboard } from '../../lib/keyboard-row'
 import { formatShortDate, localCalendarDay } from '../../lib/date-format'
+import { taskProjectName } from '../../lib/project-names'
 import { isTerminalTaskStatus } from '../../lib/task-utils'
 import { InitialsAvatar } from '../detail-fields'
 import { cn } from '../../lib/utils'
@@ -85,8 +86,7 @@ export function TaskRowsTable({
           const isTerminal = isTerminalTaskStatus(task.status) || isCompleting
           const isExiting = isCompleting && exitOnComplete
           const displayedUpdatedAt = completingSnapshots?.get(task.id)?.updatedAt ?? task.updatedAt
-          const projectName =
-            task.projectName ?? (task.projectId ? (projectNamesById.get(task.projectId) ?? null) : null)
+          const projectName = taskProjectName(task, projectNamesById)
           const assignees = assigneesByTask.get(task.id) ?? []
           const first = assignees[0]
           const notePreview = firstLinePreview(task.description)

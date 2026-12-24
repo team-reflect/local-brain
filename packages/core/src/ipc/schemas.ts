@@ -13,5 +13,3 @@ export const affectedListSchema = z.array(affectedSchema)
 
 /** Install-state enum shared by bundled CLI and managed-skill installers. */
 export const installStateSchema = z.enum(['unsupported', 'missing', 'current', 'stale', 'conflict'])
-
-export type InstallState = z.infer<typeof installStateSchema>

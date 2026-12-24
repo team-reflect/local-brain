@@ -57,17 +57,66 @@ pub struct AffiliateArgs<'a> {
     pub is_primary: bool,
 }
 
-pub(super) type AffiliationUpsert<'a> = AffiliateArgs<'a>;
+/// Values offered to an existing affiliation row by [`fill_affiliation`].
+pub(super) struct AffiliationFill<'a> {
+    pub title: Option<&'a str>,
+    pub department: Option<&'a str>,
+    pub role: Option<&'a str>,
+    pub role_family: Option<&'a str>,
+    pub seniority: Option<&'a str>,
+    pub make_current: bool,
+    pub make_primary: bool,
+}
+
+/// Fill an affiliation's blank text columns and promote it when asked, never
+/// demoting it. Values are written as given, so callers normalize them first.
+/// Dates are left to the caller: what a promotion does to an end date differs
+/// between resuming a job and merging two people.
+pub(super) fn fill_affiliation(
+    conn: &Connection,
+    affiliation_id: &str,
+    fill: AffiliationFill<'_>,
+) -> Result<(), CliError> {
+    conn.execute(
+        "UPDATE affiliations
+         SET title = CASE
+               WHEN (title IS NULL OR trim(title) = '') AND ?2 IS NOT NULL THEN ?2 ELSE title END,
+             department = CASE
+               WHEN (department IS NULL OR trim(department) = '') AND ?3 IS NOT NULL THEN ?3 ELSE department END,
+             role = CASE
+               WHEN (role IS NULL OR trim(role) = '') AND ?4 IS NOT NULL THEN ?4 ELSE role END,
+             role_family = CASE
+               WHEN (role_family IS NULL OR trim(role_family) = '') AND ?5 IS NOT NULL THEN ?5 ELSE role_family END,
+             seniority = CASE
+               WHEN (seniority IS NULL OR trim(seniority) = '') AND ?6 IS NOT NULL THEN ?6 ELSE seniority END,
+             is_current = CASE WHEN ?7 = 1 THEN 1 ELSE is_current END,
+             is_primary = CASE WHEN ?8 = 1 THEN 1 ELSE is_primary END,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?1",
+        params![
+            affiliation_id,
+            fill.title,
+            fill.department,
+            fill.role,
+            fill.role_family,
+            fill.seniority,
+            i64::from(fill.make_current),
+            i64::from(fill.make_primary),
+        ],
+    )?;
+    Ok(())
+}
 
 /// Upsert one person<->org affiliation. Deduped by (person, org, title), where a
 /// title completes a still-open row recorded without one: an existing row has blank
 /// enrichment fields filled and is promoted to current when asked (dropping an end
 /// date that has passed); a new row is inserted otherwise. When `is_current`, every other
-/// affiliation for the person is demoted and `people.current_organization_id` is
-/// set so exactly one current employer is recorded.
+/// affiliation for the person is demoted so exactly one current employer is
+/// recorded. The denormalized `people.current_*`, `role_family`, and `seniority`
+/// columns follow through the `affiliations_*_sync_person_current` triggers.
 pub(super) fn upsert_affiliation(
     conn: &Connection,
-    args: AffiliationUpsert<'_>,
+    args: AffiliateArgs<'_>,
 ) -> Result<(), CliError> {
     // Demote every current affiliation for the person FIRST, before inserting or
     // promoting the target, so the single-current unique index
@@ -140,49 +189,37 @@ pub(super) fn upsert_affiliation(
             }
         }
     };
-    let affiliation_id = match existing {
+    match existing {
         Some(id) => {
-            conn.execute(
-                "UPDATE affiliations
-                 SET title = CASE
-                       WHEN (title IS NULL OR trim(title) = '') AND ?2 IS NOT NULL THEN ?2 ELSE title END,
-                     department = CASE
-                       WHEN (department IS NULL OR trim(department) = '') AND ?3 IS NOT NULL THEN ?3 ELSE department END,
-                     role = CASE
-                       WHEN (role IS NULL OR trim(role) = '') AND ?4 IS NOT NULL THEN ?4 ELSE role END,
-                     role_family = CASE
-                       WHEN (role_family IS NULL OR trim(role_family) = '') AND ?5 IS NOT NULL THEN ?5 ELSE role_family END,
-                     seniority = CASE
-                       WHEN (seniority IS NULL OR trim(seniority) = '') AND ?6 IS NOT NULL THEN ?6 ELSE seniority END,
-                     is_current = CASE WHEN ?7 = 1 THEN 1 ELSE is_current END,
-                     ended_on = CASE
-                       WHEN ?7 = 1 AND ended_on <= date('now', 'localtime') THEN NULL
-                       ELSE ended_on END,
-                     is_primary = CASE WHEN ?8 = 1 THEN 1 ELSE is_primary END,
-                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                 WHERE id = ?1",
-                params![
-                    id,
-                    normalized_title.as_deref(),
-                    normalize_optional(args.department),
-                    normalize_optional(args.role),
-                    normalize_optional(args.role_family),
-                    normalize_optional(args.seniority),
-                    i64::from(args.is_current),
-                    i64::from(args.is_primary),
-                ],
+            fill_affiliation(
+                conn,
+                &id,
+                AffiliationFill {
+                    title: normalized_title.as_deref(),
+                    department: normalize_optional(args.department).as_deref(),
+                    role: normalize_optional(args.role).as_deref(),
+                    role_family: normalize_optional(args.role_family).as_deref(),
+                    seniority: normalize_optional(args.seniority).as_deref(),
+                    make_current: args.is_current,
+                    make_primary: args.is_primary,
+                },
             )?;
-            id
+            if args.is_current {
+                conn.execute(
+                    "UPDATE affiliations SET ended_on = NULL
+                     WHERE id = ?1 AND ended_on <= date('now', 'localtime')",
+                    params![id],
+                )?;
+            }
         }
         None => {
-            let id = new_id();
             conn.execute(
                 "INSERT INTO affiliations
                    (id, person_id, organization_id, title, department, role,
                     role_family, seniority, is_current, is_primary)
                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
                 params![
-                    id,
+                    new_id(),
                     args.person_id,
                     args.organization_id,
                     normalized_title.as_deref(),
@@ -194,23 +231,7 @@ pub(super) fn upsert_affiliation(
                     i64::from(args.is_primary),
                 ],
             )?;
-            id
         }
-    };
-    // Others were already demoted above, so the target is the sole current row;
-    // sync the denormalized current employer to match.
-    if args.is_current {
-        conn.execute(
-            "UPDATE people
-             SET current_organization_id = ?1,
-                 current_title = (SELECT title FROM affiliations WHERE id = ?3),
-                 current_department = (SELECT department FROM affiliations WHERE id = ?3),
-                 role_family = (SELECT role_family FROM affiliations WHERE id = ?3),
-                 seniority = (SELECT seniority FROM affiliations WHERE id = ?3),
-                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-             WHERE id = ?2",
-            params![args.organization_id, args.person_id, affiliation_id],
-        )?;
     }
     Ok(())
 }
@@ -271,7 +292,7 @@ mod tests {
     ) {
         upsert_affiliation(
             conn,
-            AffiliationUpsert {
+            AffiliateArgs {
                 person_id,
                 organization_id,
                 title,
@@ -430,6 +451,110 @@ mod tests {
             matches!(result, Err(CliError::NotFound(_))),
             "affiliating with an unknown organization must error"
         );
+    }
+
+    type CurrentEmployment = [Option<String>; 5];
+
+    /// `people`'s denormalized organization, title, department, role family, and
+    /// seniority. The `affiliations_*_sync_person_current` triggers maintain them.
+    fn current_employment(conn: &Connection, person_id: &str) -> CurrentEmployment {
+        conn.query_row(
+            "SELECT current_organization_id, current_title, current_department,
+                    role_family, seniority
+             FROM people WHERE id = ?1",
+            params![person_id],
+            |row| {
+                Ok([
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ])
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn current_employment_follows_inserts_updates_and_unlinks() {
+        use crate::commands::add::{unlink_records, UnlinkArgs};
+
+        let mut conn = brain_schema::open_in_memory().unwrap();
+        let (person, org) = seed_person_and_org(&conn);
+        let other = gen_id();
+        conn.execute(
+            "INSERT INTO organizations (id, name) VALUES (?1, 'New Co')",
+            params![other],
+        )
+        .unwrap();
+        let upsert = |conn: &Connection, org: &str, title, seniority, current| {
+            upsert_affiliation(
+                conn,
+                AffiliateArgs {
+                    person_id: &person,
+                    organization_id: org,
+                    title,
+                    department: Some("Studio"),
+                    role: None,
+                    role_family: Some("design"),
+                    seniority,
+                    is_current: current,
+                    is_primary: false,
+                },
+            )
+            .unwrap();
+        };
+        let employment = |org: &str, title: Option<&str>, seniority: Option<&str>| {
+            [
+                Some(org.to_string()),
+                title.map(str::to_string),
+                Some("Studio".to_string()),
+                Some("design".to_string()),
+                seniority.map(str::to_string),
+            ]
+        };
+
+        upsert(&conn, &org, Some("Lead"), None, true);
+        assert_eq!(
+            current_employment(&conn, &person),
+            employment(&org, Some("Lead"), None),
+            "inserted current"
+        );
+        upsert(&conn, &other, Some("Advisor"), None, false);
+        assert_eq!(
+            current_employment(&conn, &person),
+            employment(&org, Some("Lead"), None),
+            "a past affiliation changes nothing"
+        );
+        upsert(&conn, &other, Some("Advisor"), Some("senior"), true);
+        assert_eq!(
+            current_employment(&conn, &person),
+            employment(&other, Some("Advisor"), Some("senior")),
+            "existing row filled and promoted"
+        );
+
+        let mut unlink = |org: &str| {
+            unlink_records(
+                &mut conn,
+                true,
+                UnlinkArgs {
+                    left: &format!("organization:{org}"),
+                    right: &format!("person:{person}"),
+                    reason: "left",
+                    kind: None,
+                    relationship_id: None,
+                },
+            )
+            .unwrap();
+            current_employment(&conn, &person)
+        };
+        assert_eq!(
+            unlink(&org),
+            employment(&other, Some("Advisor"), Some("senior")),
+            "unlinking a past employer keeps the current one"
+        );
+        assert_eq!(unlink(&other), [None, None, None, None, None]);
     }
 
     #[test]

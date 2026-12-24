@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { TaskDetail } from './task'
+import { rawProjectRow } from '../../test/fixtures'
+import { rawTaskRow, type RawTaskRow } from '../../test/task-completion-fixtures'
 import { installFakeBridge, renderWithProviders } from '../../test/utils'
 
 interface CapturedCall {
@@ -9,57 +11,25 @@ interface CapturedCall {
   args: Record<string, unknown>
 }
 
-interface TaskRow {
-  id: string
-  title: string
-  description: string | null
-  status: string
-  priority: number | null
-  project_id: string | null
-  due_at: string | null
-  scheduled_for: string | null
-  completed_at: string | null
-  origin_document_id: string | null
-  origin_interaction_id: string | null
-  created_at: string
-  updated_at: string
-  archived_at: string | null
-}
-
-const taskRow: TaskRow = {
+const taskRow = rawTaskRow({
   id: 't1',
   title: 'Send deck',
   description: 'Old notes',
-  status: 'open',
   priority: 2,
   project_id: 'pr1',
   due_at: '2026-07-01',
-  scheduled_for: null,
-  completed_at: null,
-  origin_document_id: null,
-  origin_interaction_id: null,
   created_at: '2026-06-01T00:00:00.000Z',
   updated_at: '2026-06-01T00:00:00.000Z',
-  archived_at: null,
-}
+})
 
-const projectRow = {
+const projectRow = rawProjectRow({
   id: 'pr1',
-  name: 'Launch',
-  summary: null,
-  status: 'active',
-  target_date: null,
-  completed_on: null,
-  archived_at: null,
   created_at: '2026-06-01T00:00:00.000Z',
   updated_at: '2026-06-01T00:00:00.000Z',
-  kind: null,
-  notes: null,
-  started_on: null,
-}
+})
 
 function installTaskDetailBridge(
-  overrides: Partial<TaskRow> = {},
+  overrides: Partial<RawTaskRow> = {},
   { completionWrite }: { completionWrite?: Promise<number> } = {},
 ): CapturedCall[] {
   const calls: CapturedCall[] = []

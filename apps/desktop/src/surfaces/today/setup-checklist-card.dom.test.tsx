@@ -94,17 +94,19 @@ vi.mock('../../lib/queries', () => ({
   }),
 }))
 
+function allSkills(installState: string): NonNullable<MockQueryState['skills']> {
+  return ['brain', 'brain-backfill', 'brain-sync', 'brain-task-review'].map((id) => ({
+    id,
+    installState,
+  }))
+}
+
 function resetState(): void {
   queryState.brainRoot = '/Users/alex/PersonalBrain'
   queryState.selfName = null
   queryState.cliState = 'missing'
   queryState.skillState = 'missing'
-  queryState.skills = [
-    { id: 'brain', installState: 'missing' },
-    { id: 'brain-backfill', installState: 'missing' },
-    { id: 'brain-sync', installState: 'missing' },
-    { id: 'brain-task-review', installState: 'missing' },
-  ]
+  queryState.skills = allSkills('missing')
   queryState.calendarAuth = 'notDetermined'
   queryState.calendarEnabled = false
   queryState.health = {
@@ -152,12 +154,7 @@ describe('SetupChecklistCard', () => {
     // Even when CLI/skills/health resolve, wait for calendar queries before showing.
     queryState.brainRoot = '/Users/alex/PersonalBrain'
     queryState.skillState = 'current'
-    queryState.skills = [
-      { id: 'brain', installState: 'current' },
-      { id: 'brain-backfill', installState: 'current' },
-      { id: 'brain-sync', installState: 'current' },
-      { id: 'brain-task-review', installState: 'current' },
-    ]
+    queryState.skills = allSkills('current')
     queryState.calendarAuth = undefined
     queryState.calendarEnabled = undefined
 
@@ -199,12 +196,7 @@ describe('SetupChecklistCard', () => {
   it('stays visible on a new brain whose seeded sources all have count 0', () => {
     queryState.cliState = 'current'
     queryState.skillState = 'current'
-    queryState.skills = [
-      { id: 'brain', installState: 'current' },
-      { id: 'brain-backfill', installState: 'current' },
-      { id: 'brain-sync', installState: 'current' },
-      { id: 'brain-task-review', installState: 'current' },
-    ]
+    queryState.skills = allSkills('current')
     queryState.health = {
       sources: [
         { slug: 'gmail', name: 'Gmail', count: 0, latestAt: null, daysStale: null, isRecurring: true },
@@ -226,12 +218,7 @@ describe('SetupChecklistCard', () => {
   it('hides when CLI and skills are current and at least one source is synced', () => {
     queryState.cliState = 'current'
     queryState.skillState = 'current'
-    queryState.skills = [
-      { id: 'brain', installState: 'current' },
-      { id: 'brain-backfill', installState: 'current' },
-      { id: 'brain-sync', installState: 'current' },
-      { id: 'brain-task-review', installState: 'current' },
-    ]
+    queryState.skills = allSkills('current')
     queryState.health = {
       sources: [
         {
@@ -258,12 +245,7 @@ describe('SetupChecklistCard', () => {
   it('hides when CLI and skills are current and Apple Calendar is connected', () => {
     queryState.cliState = 'current'
     queryState.skillState = 'current'
-    queryState.skills = [
-      { id: 'brain', installState: 'current' },
-      { id: 'brain-backfill', installState: 'current' },
-      { id: 'brain-sync', installState: 'current' },
-      { id: 'brain-task-review', installState: 'current' },
-    ]
+    queryState.skills = allSkills('current')
     queryState.calendarAuth = 'fullAccess'
     queryState.calendarEnabled = true
 

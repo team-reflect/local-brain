@@ -7,6 +7,7 @@ import { useOnboardingModal } from '../../providers/onboarding-modal'
 import { Alert } from '../alert'
 import { Button } from '../button'
 import { Input } from '../ui/input'
+import { selfEmailAddresses } from './self-email-addresses'
 
 /** Review individual addresses before updating the saved self profile. */
 export function StepIdentity(): ReactNode {
@@ -17,13 +18,7 @@ export function StepIdentity(): ReactNode {
   const { nameDraft, addresses } = draft
   const [checked, setChecked] = useState(false)
   const currentName = self.data?.fullName ?? ''
-  const current = [
-    ...new Set(
-      [self.data?.primaryEmail, ...(saved.data ?? []).map((e) => e.email)].filter(
-        (value): value is string => Boolean(value),
-      ),
-    ),
-  ]
+  const current = selfEmailAddresses(self.data, saved.data)
   const name = nameDraft ?? currentName
   const emails = addresses?.values ?? (current.length ? current : [''])
   function setEmails(values: string[]): void {

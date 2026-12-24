@@ -5,6 +5,8 @@ import type { DatabaseIdentity } from '../../db/identity'
 import type { CalendarEvent } from '../../ipc/calendar'
 import { normalizeEmail } from '../../text/normalize'
 import {
+  APPLE_CALENDAR_SOURCE_NAME,
+  APPLE_CALENDAR_SOURCE_SLUG,
   calendarCopyKey,
   calendarDayKeyFromIso,
   normalizeTitleForCrossSourceMatch,
@@ -215,27 +217,26 @@ export async function loadExistingInteractionCandidates(
   return [...candidates.values()]
 }
 
+/** Find or create the Apple Calendar `sources` row, tolerating a concurrent insert. */
 export async function ensureAppleCalendarSourceId(
   identity: DatabaseIdentity,
-  slug: string,
-  name: string,
 ): Promise<string> {
   const readDb = dbForDatabase(identity)
   const existing = await readDb
     .selectFrom('sources')
     .select('id')
-    .where('slug', '=', slug)
+    .where('slug', '=', APPLE_CALENDAR_SOURCE_SLUG)
     .executeTakeFirst()
   if (existing) return existing.id
 
-  const candidateId = `source_${slug}`
+  const candidateId = `source_${APPLE_CALENDAR_SOURCE_SLUG}`
   await execute(
     db
       .insertInto('sources')
       .values({
         id: candidateId,
-        slug,
-        name,
+        slug: APPLE_CALENDAR_SOURCE_SLUG,
+        name: APPLE_CALENDAR_SOURCE_NAME,
         description: 'Completed events selectively archived from macOS Apple Calendar (EventKit).',
       })
       .onConflict((conflict) => conflict.column('slug').doNothing()),
@@ -245,7 +246,7 @@ export async function ensureAppleCalendarSourceId(
   const resolved = await readDb
     .selectFrom('sources')
     .select('id')
-    .where('slug', '=', slug)
+    .where('slug', '=', APPLE_CALENDAR_SOURCE_SLUG)
     .executeTakeFirst()
   return resolved?.id ?? candidateId
 }

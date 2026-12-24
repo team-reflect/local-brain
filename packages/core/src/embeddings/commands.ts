@@ -41,9 +41,6 @@ const embedChunksPayloadSchema = z.object({
 
 const vectorSchema = z.array(z.number())
 
-/** Exact active connection an asynchronous embedding pass is bound to. */
-export type EmbeddingDatabaseIdentity = DatabaseIdentity
-
 /** Current runtime status (carries live download progress). Poll this. */
 export function embedStatus(): Promise<EmbedStatus> {
   return call('embed_status', {}, embedStatusSchema)
@@ -52,14 +49,6 @@ export function embedStatus(): Promise<EmbedStatus> {
 /** Capture the active database path + monotonic connection generation. */
 export function embedDatabaseIdentity(): Promise<DatabaseIdentity> {
   return call('embed_database_identity', {}, databaseIdentitySchema)
-}
-
-/** Structural identity comparison, including the ABA-safe connection generation. */
-export function embeddingDatabaseIdentitiesEqual(
-  left: DatabaseIdentity,
-  right: DatabaseIdentity,
-): boolean {
-  return databaseIdentitiesEqual(left, right)
 }
 
 /** Whether the captured connection is still the active Local Brain database. */

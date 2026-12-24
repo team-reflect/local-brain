@@ -483,6 +483,10 @@ fn list_brain_infos_includes_uncatalogued_active_brain() {
         list[0].schema_version,
         Some(brain_schema::LATEST_SCHEMA_VERSION as i64)
     );
+    // The single-brain lookup synthesizes the same record.
+    assert_eq!(list[0].color, DEFAULT_COLOR);
+    assert_eq!((list[0].created_ms, list[0].last_opened_ms), (0, 0));
+    assert_eq!(brains.active_info(&db).unwrap().as_ref(), Some(&list[0]));
 }
 
 #[test]

@@ -32,7 +32,7 @@ interface TaskCompletionFeedbackContextValue {
   completingIds: ReadonlySet<string>
   completingStatuses: ReadonlyMap<string, string>
   completingSnapshots: ReadonlyMap<string, CompletingTaskSnapshot>
-  markCompleting: (taskId: string, snapshot?: string | CompletingTaskSnapshot) => void
+  markCompleting: (taskId: string, snapshot: CompletingTaskSnapshot) => void
   clearCompleting: (taskId: string) => void
   clearAllCompleting: () => void
 }
@@ -104,15 +104,8 @@ export function TaskCompletionFeedbackProvider({ children }: { children: ReactNo
   }, [])
 
   const markCompleting = useCallback(
-    (taskId: string, snapshot?: string | CompletingTaskSnapshot): void => {
+    (taskId: string, snapshot: CompletingTaskSnapshot): void => {
       if (prefersReducedMotion()) return
-
-      const normalized: CompletingTaskSnapshot =
-        typeof snapshot === 'string'
-          ? { status: snapshot }
-          : snapshot
-            ? { status: snapshot.status, updatedAt: snapshot.updatedAt }
-            : { status: 'open' }
 
       const existing = timersRef.current.get(taskId)
       if (existing !== undefined) {
@@ -121,15 +114,11 @@ export function TaskCompletionFeedbackProvider({ children }: { children: ReactNo
 
       setCompletingSnapshots((current) => {
         const prev = current.get(taskId)
-        if (
-          prev &&
-          prev.status === normalized.status &&
-          prev.updatedAt === normalized.updatedAt
-        ) {
+        if (prev?.status === snapshot.status && prev.updatedAt === snapshot.updatedAt) {
           return current
         }
         const next = new Map(current)
-        next.set(taskId, normalized)
+        next.set(taskId, snapshot)
         return next
       })
 

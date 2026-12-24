@@ -47,15 +47,6 @@ function identityArgs(identity: DatabaseIdentity | undefined): [] | [DatabaseIde
   return identity ? [identity] : []
 }
 
-function requireAffected(kind: string, action: string, id: string, affected: number): number {
-  if (affected === 0) {
-    throw new ValidationError(
-      `No ${kind} was ${action}; check that "${id}" is still the correct id.`,
-    )
-  }
-  return affected
-}
-
 export const createTaskSchema = z.object({
   title: z.string().min(1),
   description: nullableString,
@@ -188,6 +179,21 @@ export interface ChatWriteToolOutput {
   affected?: number
 }
 
+/** Result of changing an existing record; throws when the id matched nothing. */
+function affectedResult(
+  kind: string,
+  action: string,
+  id: string,
+  affected: number,
+): ChatWriteToolOutput {
+  if (affected === 0) {
+    throw new ValidationError(
+      `No ${kind} was ${action}; check that "${id}" is still the correct id.`,
+    )
+  }
+  return { kind, action, id, affected }
+}
+
 export function isChatWriteToolName(name: string): name is ChatWriteToolName {
   return CHAT_WRITE_TOOL_NAMES.includes(name as ChatWriteToolName)
 }
@@ -218,7 +224,7 @@ export async function executeChatWriteTool(
     case 'update_task': {
       const { id, ...patch } = updateTaskSchema.parse(input)
       const affected = await updateTask(id, stripUndefined(patch), ...identityArgs(expectedIdentity))
-      return { kind: 'task', action: 'updated', id, affected: requireAffected('task', 'updated', id, affected) }
+      return affectedResult('task', 'updated', id, affected)
     }
     case 'complete_task': {
       const { id, completedAt } = completeTaskSchema.parse(input)
@@ -227,7 +233,7 @@ export async function executeChatWriteTool(
         trimToNull(completedAt) ?? undefined,
         ...identityArgs(expectedIdentity),
       )
-      return { kind: 'task', action: 'completed', id, affected: requireAffected('task', 'completed', id, affected) }
+      return affectedResult('task', 'completed', id, affected)
     }
     case 'create_person': {
       const parsed = createPersonSchema.parse(input)
@@ -237,7 +243,7 @@ export async function executeChatWriteTool(
     case 'update_person': {
       const { id, ...patch } = updatePersonSchema.parse(input)
       const affected = await updatePerson(id, stripUndefined(patch), ...identityArgs(expectedIdentity))
-      return { kind: 'person', action: 'updated', id, affected: requireAffected('person', 'updated', id, affected) }
+      return affectedResult('person', 'updated', id, affected)
     }
     case 'create_organization': {
       const parsed = createOrganizationSchema.parse(input)
@@ -251,12 +257,7 @@ export async function executeChatWriteTool(
         stripUndefined(patch),
         ...identityArgs(expectedIdentity),
       )
-      return {
-        kind: 'organization',
-        action: 'updated',
-        id,
-        affected: requireAffected('organization', 'updated', id, affected),
-      }
+      return affectedResult('organization', 'updated', id, affected)
     }
     case 'create_project': {
       const parsed = createProjectSchema.parse(input)
@@ -266,7 +267,7 @@ export async function executeChatWriteTool(
     case 'update_project': {
       const { id, ...patch } = updateProjectSchema.parse(input)
       const affected = await updateProject(id, stripUndefined(patch), ...identityArgs(expectedIdentity))
-      return { kind: 'project', action: 'updated', id, affected: requireAffected('project', 'updated', id, affected) }
+      return affectedResult('project', 'updated', id, affected)
     }
     case 'log_interaction': {
       const { participants, ...parsed } = logInteractionSchema.parse(input)
@@ -293,7 +294,7 @@ export async function executeChatWriteTool(
     case 'update_memory': {
       const { id, ...patch } = updateMemorySchema.parse(input)
       const affected = await updateMemory(id, stripUndefined(patch), ...identityArgs(expectedIdentity))
-      return { kind: 'memory', action: 'updated', id, affected: requireAffected('memory', 'updated', id, affected) }
+      return affectedResult('memory', 'updated', id, affected)
     }
     case 'upsert_person_relationship': {
       const parsed = upsertPersonRelationshipSchema.parse(input)

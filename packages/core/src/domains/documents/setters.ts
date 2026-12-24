@@ -3,7 +3,6 @@ import { updateContentRecord } from '../../db/content-records'
 import { batch } from '../../db/commands'
 import { activeDatabaseIdentity, type DatabaseIdentity } from '../../db/identity'
 import { newId } from '../../db/id'
-import { archiveRecord } from '../../db/records'
 import { contentChunkProjection } from '../../ingest/content-projection'
 import {
   validateDocumentPatch,
@@ -43,8 +42,4 @@ export function updateDocument(
   expectedIdentity?: DatabaseIdentity,
 ): Promise<number> {
   return updateContentRecord('documents', id, validateDocumentPatch(patch), expectedIdentity)
-}
-
-export function archiveDocument(id: string): Promise<number> {
-  return archiveRecord('documents', id)
 }

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { acceptSuggestion, dismissSuggestion, listOpenSuggestions } from '@local-brain/core'
-import { invalidateBrainRecordQueries, queryKeys } from './keys'
+import { queryKeys } from './keys'
+import { useBrainRecordMutation } from './use-brain-record-mutation'
 
 /**
  * The suggestions curation queue: open project/organization proposals the
@@ -17,11 +18,7 @@ export function useOpenSuggestions() {
 }
 
 export function useAcceptSuggestion() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: (id: string) => acceptSuggestion(id),
-    onSuccess: () => invalidateBrainRecordQueries(queryClient),
-  })
+  return useBrainRecordMutation((id: string) => acceptSuggestion(id))
 }
 
 export function useDismissSuggestion() {

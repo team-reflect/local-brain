@@ -2,37 +2,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen } from '@testing-library/react'
 import type { CalendarEvent } from '@local-brain/core'
+import { nativeCalendarEvent } from '../test/fixtures'
 import { installFakeBridge, renderWithProviders } from '../test/utils'
 import { InspectorSheetProvider } from './inspector-sheet'
+import { UpcomingSchedule } from './upcoming-schedule'
 import {
-  UpcomingSchedule,
   findCurrentTimeIndicatorIndex,
   getScheduleItemTemporalState,
-} from './upcoming-schedule'
-import type { ScheduleTimedItem } from './upcoming-schedule-helpers'
+  type ScheduleTimedItem,
+} from './upcoming-schedule-helpers'
 
 function makeNativeEvent(overrides: Partial<CalendarEvent> = {}): CalendarEvent {
-  const start = new Date(2026, 11, 1, 10, 0, 0, 0).getTime()
-  return {
-    id: 'evt-1',
-    calendarId: 'cal-work',
-    calendarTitle: 'Picardo',
-    calendarSource: 'alex@picardo.health',
-    calendarColor: '#4f46e5',
-    title: 'Product Sync',
-    startsAt: start,
-    endsAt: start + 45 * 60 * 1000,
-    allDay: false,
-    recurring: false,
-    availability: 'busy',
-    canceled: false,
-    location: null,
-    url: null,
-    notes: null,
-    organizer: null,
-    attendees: [],
-    ...overrides,
-  }
+  return nativeCalendarEvent(new Date(2026, 11, 1, 10, 0, 0, 0).getTime(), overrides)
 }
 
 describe('schedule current-time helpers', () => {

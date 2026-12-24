@@ -7,6 +7,7 @@ import { installModel } from './lib/ai/install-model'
 import { installTauriBridge } from './lib/ipc/tauri-bridge'
 import { installNativeMenu } from './lib/native-menu/menu'
 import { installNativeChromeBehaviors } from './lib/window-chrome'
+import { queryKeys } from './lib/queries/keys'
 import { queryClient } from './lib/query-client'
 import { ThemeProvider } from './providers/theme-provider'
 import { UpdateProvider } from './providers/update-provider'
@@ -19,7 +20,7 @@ installNativeMenu().catch((cause: unknown) => {
   console.error('failed to install native menu', cause)
 })
 void installModel().finally(() => {
-  void queryClient.invalidateQueries({ queryKey: ['model-status'] })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.modelStatus() })
 })
 
 const rootElement = document.getElementById('root')

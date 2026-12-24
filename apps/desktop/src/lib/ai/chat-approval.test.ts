@@ -415,6 +415,76 @@ describe('handleChatToolApprovalResponse', () => {
     })
   })
 
+  it.each([
+    ['is denied', false, null, 'output-denied', undefined],
+    ['is denied while the brain cannot be verified', false, new Error('ipc down'), 'output-denied', undefined],
+    [
+      'is approved but the brain cannot be verified',
+      true,
+      new Error('ipc down'),
+      'output-error',
+      'Could not verify this approval. Retry the request.',
+    ],
+    [
+      'is approved after the brain changed',
+      true,
+      { kind: 'stale', message: 'The active brain changed.' },
+      'output-error',
+      'This approval is no longer valid. Retry the request.',
+    ],
+  ] as const)('never runs the write tool when a live request %s', async (_label, approved, identityError, state, errorText) => {
+    let currentMessages: UIMessage[] = [pendingTaskMessage()]
+    if (identityError) coreMocks.assertActiveDatabaseIdentity.mockRejectedValue(identityError)
+    const options = approvalOptions(
+      new QueryClient(),
+      () => currentMessages,
+      (messages) => {
+        currentMessages = messages
+      },
+    )
+
+    await handleChatToolApprovalResponse({ id: 'approval-1', approved }, options)
+
+    const part = firstToolPart(currentMessages)
+    expect(part).toMatchObject({ state, approval: { id: 'approval-1', approved } })
+    expect(part['errorText']).toBe(errorText)
+    // With no expectedDatabasePath, only a verified denial is saved; other outcomes stay local.
+    expect(coreMocks.updateChatMessageSnapshot).toHaveBeenCalledTimes(identityError ? 0 : 1)
+
+    // The settled request cannot be approved afterwards.
+    coreMocks.assertActiveDatabaseIdentity.mockResolvedValue(undefined)
+    await handleChatToolApprovalResponse({ id: 'approval-1', approved: true }, options)
+    expect(coreMocks.executeChatWriteTool).not.toHaveBeenCalled()
+    expect(options.addToolApprovalResponse).not.toHaveBeenCalled()
+    expect(firstToolPart(currentMessages)).toEqual(part)
+  })
+
+  it('runs the write tool once when an approval is submitted twice', async () => {
+    let currentMessages: UIMessage[] = [pendingTaskMessage()]
+    const options = approvalOptions(
+      new QueryClient(),
+      () => currentMessages,
+      (messages) => {
+        currentMessages = messages
+      },
+    )
+    await Promise.all([
+      handleChatToolApprovalResponse({ id: 'approval-1', approved: true }, options),
+      handleChatToolApprovalResponse({ id: 'approval-1', approved: true }, options),
+    ])
+    await handleChatToolApprovalResponse({ id: 'approval-1', approved: true }, options)
+    expect(coreMocks.executeChatWriteTool).toHaveBeenCalledTimes(1)
+  })
+
+  it('hands a request it does not own back to the AI SDK without executing it', async () => {
+    const options = approvalOptions(new QueryClient(), () => [userMessage('user-1')], vi.fn())
+    const response = { id: 'approval-unknown', approved: true }
+    await handleChatToolApprovalResponse(response, options)
+    await handleChatToolApprovalResponse(response, options)
+    expect(options.addToolApprovalResponse).toHaveBeenCalledTimes(2)
+    expect(coreMocks.executeChatWriteTool).not.toHaveBeenCalled()
+  })
+
   it('persists results from the approved message once its thread is off screen', async () => {
     const twoCards: UIMessage = {
       ...pendingTaskMessage(),

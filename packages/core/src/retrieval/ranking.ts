@@ -1,3 +1,4 @@
+import { DAY_MS } from '../db/time'
 import { foldAccents } from '../text/accent-fold'
 
 /**
@@ -36,7 +37,7 @@ export function recencyScore(recordDate: string | null, now: Date = new Date()):
   if (!recordDate) return 0.25
   const then = Date.parse(recordDate)
   if (Number.isNaN(then)) return 0.25
-  const ageDays = Math.max(0, (now.getTime() - then) / 86_400_000)
+  const ageDays = Math.max(0, (now.getTime() - then) / DAY_MS)
   return Math.pow(0.5, ageDays / RECENCY_HALF_LIFE_DAYS)
 }
 
