@@ -5,7 +5,7 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use base64::prelude::{Engine as _, BASE64_STANDARD};
 use serde_json::{json, Value};
@@ -130,16 +130,17 @@ pub(super) fn claude_stdin_message(prompt: &str, images: &[RunImage]) -> String 
     format!("{message}\n")
 }
 
-/// Write the images into the run's own directory. Names are generated, because
-/// `codex --image` splits its value on commas and attachment names are untrusted.
-pub(super) fn write_image_files(dir: &Path, images: &[RunImage]) -> io::Result<Vec<PathBuf>> {
+/// Write the images into the run's own directory and return their file names.
+/// `codex --image` splits its value on commas, so names are generated and leave
+/// out the directory, which could contain one. The CLI runs in that directory.
+pub(super) fn write_image_files(dir: &Path, images: &[RunImage]) -> io::Result<Vec<String>> {
     images
         .iter()
         .enumerate()
         .map(|(index, image)| {
-            let path = dir.join(format!("image-{}.{}", index + 1, image.format.extension()));
-            fs::write(&path, &image.bytes)?;
-            Ok(path)
+            let name = format!("image-{}.{}", index + 1, image.format.extension());
+            fs::write(dir.join(&name), &image.bytes)?;
+            Ok(name)
         })
         .collect()
 }

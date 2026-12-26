@@ -3,7 +3,7 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{ExitStatus, Stdio};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
@@ -59,7 +59,7 @@ fn build_codex_args(
     request: &CliAiStartRequest,
     workdir: &Path,
     schema_path: Option<&Path>,
-    image_paths: &[PathBuf],
+    image_names: &[String],
 ) -> Vec<String> {
     let mut args = vec![
         "exec".to_string(),
@@ -77,12 +77,8 @@ fn build_codex_args(
         args.push("--model".to_string());
         args.push(model.to_string());
     }
-    // `--image` takes any number of values, so `--image <path>` would swallow the final `-`.
-    args.extend(
-        image_paths
-            .iter()
-            .map(|path| format!("--image={}", path.display())),
-    );
+    // `--image` takes any number of values, so `--image <name>` would swallow the final `-`.
+    args.extend(image_names.iter().map(|name| format!("--image={name}")));
     if let Some(path) = schema_path {
         args.push("--output-schema".to_string());
         args.push(path.display().to_string());
@@ -208,8 +204,8 @@ pub(super) fn run_cli_worker(
                 }
                 None => None,
             };
-            let image_paths = match write_image_files(temp_dir.path(), &images) {
-                Ok(paths) => paths,
+            let image_names = match write_image_files(temp_dir.path(), &images) {
+                Ok(names) => names,
                 Err(err) => {
                     emit(CliAiEvent::Error {
                         message: format!("Could not write the attached images for Codex: {err}"),
@@ -221,7 +217,7 @@ pub(super) fn run_cli_worker(
                 request,
                 temp_dir.path(),
                 schema_path.as_deref(),
-                &image_paths,
+                &image_names,
             );
             let stdin_payload = build_codex_stdin(request.system.as_deref(), &request.prompt);
             (args, stdin_payload)
@@ -623,8 +619,7 @@ for arg in "$@"; do
   case "$arg" in
     --image=*)
       file=${arg#--image=}
-      [ "$(dirname "$file")" -ef "$PWD" ] || exit 9
-      out="$out$(basename "$file")=$(base64 < "$file" | tr -d '\n');" ;;
+      out="$out$file=$(base64 < "$file" | tr -d '\n');" ;;
   esac
   last=$arg
 done
