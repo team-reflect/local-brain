@@ -29,12 +29,15 @@ export type LanguageModelV3ToolChoice = NonNullable<LanguageModelV3CallOptions['
 export interface SerializedCliPrompt {
   system: string | null
   prompt: string
+  /** Base64 images that `prompt` refers to by number, starting at 1. */
+  images: string[]
   hasToolHistory: boolean
 }
 
 export interface PreparedCliCall {
   system: string | null
   prompt: string
+  images: string[]
   jsonSchema: string | null
   allowedToolNames: ReadonlySet<string>
   /** The response is one JSON document to normalize, not prose or tool calls. */
@@ -53,11 +56,21 @@ type ToolResultOutput = Extract<
   { type: 'tool-result' }
 >['output']
 
-/** Prompt text standing in for an attachment, because the CLI transport carries text only. */
+/** Whether attached images go to the CLI, or only a note that they exist. */
+export interface CliImageOptions {
+  sendImages: boolean
+}
+
+/** Prompt text standing in for an attachment the CLI does not receive. */
 export function attachmentNote(filename: string | undefined, mediaType: string): string {
   const kind = mediaType.startsWith('image/') ? 'an image' : 'a file'
   const name = filename ? ` named ${JSON.stringify(filename)}` : ''
-  return `[The user attached ${kind}${name}, but its contents are not visible to you. Say that you cannot see it; do not guess what it shows.]`
+  return `[The user attached ${kind}${name}, but its contents are not visible to you. If it matters to your answer, say that you cannot see it; do not guess what it shows.]`
+}
+
+/** Prompt text marking where an image the CLI does receive was attached. */
+function sentImageNote(number: number, filename: string | undefined): string {
+  return `[Attached image ${number}${filename ? `, named ${JSON.stringify(filename)}` : ''}]`
 }
 
 function formatToolResultOutput(output: ToolResultOutput): string {
@@ -93,8 +106,12 @@ function formatToolResultOutput(output: ToolResultOutput): string {
 /**
  * Serialize a Vercel AI SDK v3 prompt into `(system, prompt)` strings for
  * stateless local CLI runs, preserving multi-turn and tool call/result history.
+ * Images attached by the user are collected in the order the prompt numbers them.
  */
-export function serializeCliPrompt(messages: LanguageModelV3Prompt): SerializedCliPrompt {
+export function serializeCliPrompt(
+  messages: LanguageModelV3Prompt,
+  { sendImages }: CliImageOptions = { sendImages: true },
+): SerializedCliPrompt {
   const systemParts: string[] = []
   const nonSystem: Array<Exclude<LanguageModelV3Prompt[number], { role: 'system' }>> = []
 
@@ -116,19 +133,26 @@ export function serializeCliPrompt(messages: LanguageModelV3Prompt): SerializedC
     return {
       system,
       prompt: nonSystem[0].content.map((part) => (part.type === 'text' ? part.text : '')).join(''),
+      images: [],
       hasToolHistory: false,
     }
   }
 
   let hasToolHistory = false
   const sections: string[] = []
+  const images: string[] = []
 
   for (const message of nonSystem) {
     if (message.role === 'user') {
       const parts = message.content
-        .map((part) =>
-          part.type === 'text' ? part.text : attachmentNote(part.filename, part.mediaType),
-        )
+        .map((part) => {
+          if (part.type === 'text') return part.text
+          // The AI SDK has already reduced `data:` URLs to their base64 payload.
+          if (sendImages && part.mediaType.startsWith('image/') && typeof part.data === 'string') {
+            return sentImageNote(images.push(part.data), part.filename)
+          }
+          return attachmentNote(part.filename, part.mediaType)
+        })
         .filter(Boolean)
       if (parts.length > 0) sections.push(`User:\n${parts.join('\n')}`)
     } else if (message.role === 'assistant') {
@@ -173,7 +197,7 @@ export function serializeCliPrompt(messages: LanguageModelV3Prompt): SerializedC
   if (nonSystem.at(-1)?.role === 'tool') {
     sections.push('Continue as the Assistant based on the tool results above.')
   }
-  return { system, prompt: sections.join('\n\n'), hasToolHistory }
+  return { system, prompt: sections.join('\n\n'), images, hasToolHistory }
 }
 
 /** Build the strict tool-calling instruction block appended to `system`. */
@@ -226,8 +250,11 @@ export function normalizeStructuredJsonOutput(rawText: string): string {
 }
 
 /** Assemble the CLI system prompt, user prompt, JSON schema, and active tool set for a call. */
-export function prepareCliCall(options: LanguageModelV3CallOptions): PreparedCliCall {
-  const serialized = serializeCliPrompt(options.prompt)
+export function prepareCliCall(
+  options: LanguageModelV3CallOptions,
+  imageOptions?: CliImageOptions,
+): PreparedCliCall {
+  const serialized = serializeCliPrompt(options.prompt, imageOptions)
   const functionTools = (options.tools ?? []).filter(
     (tool): tool is LanguageModelV3FunctionTool => tool.type === 'function',
   )
@@ -260,6 +287,7 @@ export function prepareCliCall(options: LanguageModelV3CallOptions): PreparedCli
   return {
     system: systemSections.length > 0 ? systemSections.join('\n\n') : null,
     prompt: serialized.prompt,
+    images: serialized.images,
     jsonSchema,
     allowedToolNames,
     isJsonOutput,

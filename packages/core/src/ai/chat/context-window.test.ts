@@ -421,6 +421,30 @@ describe('fitChatMessagesToContextWindow', () => {
     ).toBe(history)
   })
 
+  it('leaves a note where an image had to be dropped to fit the budget', () => {
+    const fitted = fitChatMessagesToContextWindow(
+      [
+        {
+          role: 'user',
+          content: [
+            { type: 'file', mediaType: 'image/png', data: 'AAAA' },
+            { type: 'text', text: 'What is this?' },
+          ],
+        },
+      ],
+      { contextWindow: windowForBudget(200), systemPrompt: '' },
+    )
+    expect(fitted).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: expect.stringContaining('not visible to you') },
+          { type: 'text', text: 'What is this?' },
+        ],
+      },
+    ])
+  })
+
   it('still costs other attached files by their payload', () => {
     expect(
       estimateChatMessageTokens({

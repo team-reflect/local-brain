@@ -233,17 +233,40 @@ describe('tool calls after inline code', () => {
 })
 
 describe('serializeCliPrompt & normalizeStructuredJsonOutput', () => {
-  it('says that an attached image cannot be seen', () => {
-    const { prompt } = serializeCliPrompt([
+  const imagePrompt: Parameters<typeof serializeCliPrompt>[0] = [
+    {
+      role: 'user',
+      content: [
+        { type: 'file', mediaType: 'image/png', filename: 'shot.png', data: 'AAAA' },
+        { type: 'text', text: 'What is this?' },
+      ],
+    },
+  ]
+
+  it('numbers images across the conversation in the order they are sent', () => {
+    const { images, prompt } = serializeCliPrompt([
+      ...imagePrompt,
+      { role: 'assistant', content: [{ type: 'text', text: 'A heron.' }] },
       {
         role: 'user',
         content: [
-          { type: 'file', mediaType: 'image/png', filename: 'shot.png', data: 'AAAA' },
-          { type: 'text', text: 'What is this?' },
+          { type: 'file', mediaType: 'image/webp', data: 'BBBB' },
+          { type: 'file', mediaType: 'application/pdf', filename: 'a.pdf', data: 'CCCC' },
+          { type: 'text', text: 'And this?' },
         ],
       },
     ])
 
+    expect(images).toEqual(['AAAA', 'BBBB'])
+    expect(prompt).toContain('User:\n[Attached image 1, named "shot.png"]\nWhat is this?')
+    expect(prompt).toContain('User:\n[Attached image 2]\n[The user attached a file named "a.pdf"')
+    expect(prompt).not.toMatch(/AAAA|BBBB|CCCC/)
+  })
+
+  it('says that an image cannot be seen when it is not sent', () => {
+    const { images, prompt } = serializeCliPrompt(imagePrompt, { sendImages: false })
+
+    expect(images).toEqual([])
     expect(prompt).toContain('attached an image named "shot.png"')
     expect(prompt).toContain('not visible to you')
     expect(prompt).toContain('What is this?')
@@ -545,6 +568,111 @@ describe('createCliLanguageModel', () => {
     expect(parts).toContainEqual({
       type: 'error',
       error: expect.objectContaining({ message: 'Claude CLI rate limited' }),
+    })
+  })
+
+  describe('when the CLI refuses attached images', () => {
+    const prompt = [
+      {
+        role: 'user' as const,
+        content: [
+          { type: 'file' as const, mediaType: 'image/png', filename: 'shot.png', data: 'AAAA' },
+          { type: 'text' as const, text: 'What is this?' },
+        ],
+      },
+    ]
+
+    /** Answer each CLI run in turn with one event. */
+    function respondWith(events: readonly CliAiEvent[]): void {
+      const harness = setupEventHarness()
+      const remaining = [...events]
+      cliMocks.cliAiStart.mockImplementation(async (request) => {
+        const event = remaining.shift()
+        if (!event) throw new Error('Unexpected CLI run')
+        queueMicrotask(() => harness.emit(request.runId, event))
+      })
+    }
+
+    async function streamedText(
+      model: ReturnType<typeof createCliLanguageModel>,
+    ): Promise<{ text: string; errors: string[] }> {
+      const { stream } = await model.doStream({ prompt })
+      let text = ''
+      const errors: string[] = []
+      const reader = stream.getReader()
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) return { text, errors }
+        if (value.type === 'text-delta') text += value.delta
+        if (value.type === 'error') errors.push(String(value.error))
+      }
+    }
+
+    function startedWith(run: number): Pick<CliAiStartRequest, 'images' | 'prompt'> {
+      const request = cliMocks.cliAiStart.mock.calls[run]?.[0]
+      if (!request) throw new Error(`No CLI run ${run}`)
+      return request
+    }
+
+    it('answers from the text, says so once, and stops sending images that turn', async () => {
+      respondWith([
+        { type: 'error', message: "error: unexpected argument '--image' found" },
+        { type: 'done', text: 'I cannot see it.' },
+        { type: 'done', text: 'Second step.' },
+      ])
+      const model = createCliLanguageModel({ provider: 'codex', model: null })
+
+      const first = await streamedText(model)
+      expect(first.errors).toEqual([])
+      expect(first.text).toMatch(/^Codex CLI could not use the attached images.*'--image' found/)
+      expect(first.text).toMatch(/I cannot see it\.$/)
+      expect(startedWith(0).images).toEqual(['AAAA'])
+      expect(startedWith(1).images).toEqual([])
+      expect(startedWith(1).prompt).toContain('not visible to you')
+
+      expect((await streamedText(model)).text).toBe('Second step.')
+      expect(startedWith(2).images).toEqual([])
+    })
+
+    it('does not retry a failure that has nothing to do with images', async () => {
+      respondWith([{ type: 'error', message: 'usage limit reached' }])
+      const model = createCliLanguageModel({ provider: 'claude', model: null })
+
+      expect(await streamedText(model)).toEqual({
+        text: '',
+        errors: ['Error: usage limit reached'],
+      })
+      expect(cliMocks.cliAiStart).toHaveBeenCalledTimes(1)
+    })
+
+    it('reports the second failure alone when the retry fails too', async () => {
+      respondWith([
+        { type: 'error', message: 'Could not process image' },
+        { type: 'error', message: 'usage limit reached' },
+      ])
+      const model = createCliLanguageModel({ provider: 'claude', model: null })
+
+      expect(await streamedText(model)).toEqual({
+        text: '',
+        errors: ['Error: usage limit reached'],
+      })
+    })
+
+    it('cancels the retried run when the user stops', async () => {
+      const harness = setupEventHarness()
+      const controller = new AbortController()
+      const model = createCliLanguageModel({ provider: 'claude', model: null })
+      const { stream } = await model.doStream({ prompt, abortSignal: controller.signal })
+      const runIds = (): string[] => cliMocks.cliAiStart.mock.calls.map(([request]) => request.runId)
+
+      harness.emit(runIds()[0] ?? '', { type: 'error', message: 'Could not process image' })
+      await vi.waitFor(() => expect(runIds()).toHaveLength(2))
+      controller.abort(new Error('User stopped'))
+
+      const reader = stream.getReader()
+      await expect(reader.read().then(() => reader.read())).rejects.toThrow('User stopped')
+      expect(cliMocks.cliAiCancel).toHaveBeenCalledWith(runIds()[1])
+      expect(harness.handlers.size).toBe(0)
     })
   })
 

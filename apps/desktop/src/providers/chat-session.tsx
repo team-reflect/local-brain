@@ -13,6 +13,7 @@ import { lastAssistantMessageIsCompleteWithApprovalResponses, type UIMessage } f
 import { createChatId, type BrainInfo } from '@local-brain/core'
 import {
   attachmentsToFileParts,
+  queueChatAttachments,
   readChatAttachments,
   type ChatAttachment,
 } from '../lib/ai/chat-attachments'
@@ -80,6 +81,7 @@ export function ChatSessionProvider({ children }: { children: ReactNode }): Reac
   const [hydratedConversationId, setHydratedConversationId] = useState<string | null>(null)
   const [draft, setDraftState] = useState('')
   const [attachments, setAttachmentsState] = useState<ChatAttachment[]>([])
+  const [attachmentProblems, setAttachmentProblems] = useState<readonly string[]>([])
   const [surfaceMountCount, setSurfaceMountCount] = useState(0)
   const [pendingAsk, setPendingAsk] = useState<PendingAskState | null>(null)
 
@@ -112,10 +114,15 @@ export function ChatSessionProvider({ children }: { children: ReactNode }): Reac
     draftRef.current = next
     setDraftState(next)
   }, [])
-  const setAttachments = useCallback((next: ChatAttachment[]): void => {
-    attachmentsRef.current = next
-    setAttachmentsState(next)
-  }, [])
+  /** Replace the queue, along with what the user should know about files left out of it. */
+  const setAttachments = useCallback(
+    (next: ChatAttachment[], problems: readonly string[] = []): void => {
+      attachmentsRef.current = next
+      setAttachmentsState(next)
+      setAttachmentProblems(problems)
+    },
+    [],
+  )
 
   const expectedDatabasePath = queryClient.getQueryData<BrainInfo>(ACTIVE_BRAIN_KEY)?.databasePath
   const expectedDatabasePathRef = useRef(expectedDatabasePath)
@@ -228,22 +235,15 @@ export function ChatSessionProvider({ children }: { children: ReactNode }): Reac
   const attachImages = useCallback(async (files: File[]): Promise<void> => {
     if (files.length === 0) return
     const session = sessionCounterRef.current
-    const queued = await readChatAttachments(files)
-    if (session !== sessionCounterRef.current || queued.length === 0) return
-    setAttachmentsState((current) => {
-      const next = [...current, ...queued]
-      attachmentsRef.current = next
-      return next
-    })
-  }, [])
+    const read = await readChatAttachments(files)
+    if (session !== sessionCounterRef.current) return
+    const queue = queueChatAttachments(attachmentsRef.current, read.attachments)
+    setAttachments(queue.attachments, [...read.problems, ...queue.problems])
+  }, [setAttachments])
 
   const removeAttachment = useCallback((id: string): void => {
-    setAttachmentsState((current) => {
-      const next = current.filter((attachment) => attachment.id !== id)
-      attachmentsRef.current = next
-      return next
-    })
-  }, [])
+    setAttachments(attachmentsRef.current.filter((attachment) => attachment.id !== id))
+  }, [setAttachments])
 
   const switchToConversation = useCallback(
     (id: string): void => {
@@ -456,12 +456,12 @@ export function ChatSessionProvider({ children }: { children: ReactNode }): Reac
       conversations: conversations.data ?? [],
       messages, displayedMessages, status, error, pending, composerPending,
       conversationHydrated, historyUnavailable, waitingForHydration, showThinking,
-      streamingMessageId,
+      streamingMessageId, attachmentProblems,
       deletingConversation: deleteConversationMutation.isPending,
       renamingConversation: renameConversationMutation.isPending,
     }),
     [
-      activeConversationId, chatId, composerPending, conversationHydrated, conversations.data,
+      activeConversationId, attachmentProblems, chatId, composerPending, conversationHydrated, conversations.data,
       deleteConversationMutation.isPending, displayedMessages, error, historyUnavailable,
       hydratedConversationId, messages, pending, renameConversationMutation.isPending,
       showThinking, status, streamingMessageId, waitingForHydration,

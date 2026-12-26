@@ -188,7 +188,7 @@ describe('ChatSessionProvider', () => {
     fireEvent.change(textarea, { target: { value: 'Unsent follow-up draft' } })
 
     const chatRoot = textarea.closest('form')?.parentElement?.parentElement as HTMLElement
-    const pngFile = new File([new Uint8Array([137, 80, 78, 71])], 'receipt.png', {
+    const pngFile = new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], 'receipt.png', {
       type: 'image/png',
     })
     const dropEvent = createEvent.drop(chatRoot)
@@ -242,7 +242,7 @@ describe('ChatSessionProvider', () => {
             <button
               type="button"
               onClick={() => {
-                const file = new File([new Uint8Array([1, 2, 3])], 'late.png', {
+                const file = new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], 'late.png', {
                   type: 'image/png',
                 })
                 void attachImages([file])
@@ -268,7 +268,7 @@ describe('ChatSessionProvider', () => {
       await act(async () => {
         const reader = pendingReaders[0]
         if (reader) {
-          reader.result = 'data:image/png;base64,AQID'
+          reader.result = 'data:image/png;base64,iVBORw0KGgo='
           reader.onload?.()
         }
         await Promise.resolve()
@@ -376,7 +376,7 @@ describe('ChatSessionProvider', () => {
           <button
             type="button"
             onClick={() => {
-              const file = new File([new Uint8Array([137, 80, 78, 71])], 'thread-a.png', {
+              const file = new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], 'thread-a.png', {
                 type: 'image/png',
               })
               void attachImages([file])

@@ -9,6 +9,7 @@ import {
   totalTokens,
   withReplacedTextPart,
   withStringContent,
+  withoutOptionalPart,
 } from './token-estimate'
 import {
   elideDiscoveryResultsBeforeRecordDetails,
@@ -154,7 +155,7 @@ class TurnCompactor {
     if (!selected) return false
     const message = this.messages[selected.messageIndex]
     if (!message || typeof message.content === 'string') return false
-    const updated = filterMessageParts(message, (_, index) => index !== selected.partIndex)
+    const updated = withoutOptionalPart(message, selected.partIndex)
     this.replaceAt(selected.messageIndex, updated)
     this.compactEmptyAt(selected.messageIndex)
     return true

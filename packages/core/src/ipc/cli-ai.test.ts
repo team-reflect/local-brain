@@ -92,6 +92,7 @@ describe('CLI AI IPC bindings', () => {
             system: null,
             prompt: 'Hello world',
             jsonSchema: null,
+            images: [],
           },
         },
       },
@@ -109,6 +110,7 @@ describe('CLI AI IPC bindings', () => {
       system: 'Be concise.',
       prompt: 'Summarize.',
       jsonSchema: '{"type":"object"}',
+      images: ['iVBORw0KGgo='],
     })
 
     expect(calls[0]).toEqual({
@@ -122,6 +124,7 @@ describe('CLI AI IPC bindings', () => {
           system: 'Be concise.',
           prompt: 'Summarize.',
           jsonSchema: '{"type":"object"}',
+          images: ['iVBORw0KGgo='],
         },
       },
     })

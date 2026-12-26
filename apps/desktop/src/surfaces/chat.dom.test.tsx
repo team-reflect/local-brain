@@ -1134,6 +1134,7 @@ describe('ChatSurface', () => {
     })
     fireEvent(root, pdfDrop)
     expect(pdfDrop.defaultPrevented).toBe(true)
+    expect((await screen.findByRole('alert')).textContent).toBe('notes.pdf is not an image.')
     expect(screen.queryByLabelText('Attached images')).toBeNull()
 
     // Image dragover and drop queues the attachment and allows photo-only submit.
@@ -1144,7 +1145,7 @@ describe('ChatSurface', () => {
     fireEvent(root, dragOver)
     expect(dragOver.defaultPrevented).toBe(true)
 
-    const pngFile = new File([new Uint8Array([137, 80, 78, 71])], 'whiteboard.png', {
+    const pngFile = new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], 'whiteboard.png', {
       type: 'image/png',
     })
     const imageDrop = createEvent.drop(root)
@@ -1155,6 +1156,7 @@ describe('ChatSurface', () => {
     expect(imageDrop.defaultPrevented).toBe(true)
 
     expect(await screen.findByAltText('whiteboard.png')).not.toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
     const sendButton = screen.getByRole('button', { name: 'Send' })
     expect(sendButton).toHaveProperty('disabled', false)
 

@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { FileUIPart } from 'ai'
 import {
   MAX_CHAT_ATTACHMENT_BYTES,
   attachmentsToFileParts,
   imageFilesFrom,
+  queueChatAttachments,
   readChatAttachment,
   readChatAttachments,
   type ChatAttachment,
@@ -114,62 +115,83 @@ describe('imageFilesFrom', () => {
   })
 })
 
+const PNG = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+const JPEG = new Uint8Array([255, 216, 255, 224])
+const WEBP = 'RIFF\x04\0\0\0WEBP'
+
 describe('readChatAttachment and readChatAttachments', () => {
-  it('reads image files to data URLs and normalizes metadata', async () => {
-    const png = new File(['hello-png'], 'receipt.png', { type: 'image/png' })
-    const attachment = await readChatAttachment(png, { createId: () => 'att-1' })
+  afterEach(() => vi.unstubAllGlobals())
 
-    expect(attachment).not.toBeNull()
-    expect(attachment?.id).toBe('att-1')
-    expect(attachment?.name).toBe('receipt.png')
-    expect(attachment?.mediaType).toBe('image/png')
-    expect(attachment?.dataUrl).toMatch(/^data:image\/png;base64,/)
+  it('reads image files to data URLs, trusting their content over their declared type', async () => {
+    const mislabelled = new File([JPEG], 'receipt.png', { type: 'image/png' })
+
+    expect(await readChatAttachment(mislabelled, { createId: () => 'att-1' })).toEqual({
+      ok: true,
+      attachment: {
+        id: 'att-1',
+        name: 'receipt.png',
+        mediaType: 'image/jpeg',
+        dataUrl: 'data:image/jpeg;base64,/9j/4A==',
+      },
+    })
   })
 
-  it('assigns a sensible fallback filename when pasted image has no name', async () => {
-    const unnamedJpeg = new File(['jpeg-bytes'], '', { type: 'image/jpeg' })
-    const unnamedPng = new File(['png-bytes'], '   ', { type: 'image/png' })
+  it('accepts an image whose source left its type and name empty', async () => {
+    const { attachments, problems } = await readChatAttachments([
+      new File([JPEG], ''),
+      new File([PNG], '   ', { type: 'image/png' }),
+    ])
 
-    const [jpegAttachment, pngAttachment] = await readChatAttachments(
-      [unnamedJpeg, unnamedPng],
-      { createId: () => 'id' },
-    )
-
-    expect(jpegAttachment?.name).toBe('image.jpg')
-    expect(pngAttachment?.name).toBe('image.png')
+    expect(attachments.map((item) => item.name)).toEqual(['image.jpg', 'image.png'])
+    expect(problems).toEqual([])
   })
 
-  it('skips non-image and oversized files cleanly while preserving valid order', async () => {
-    const smallPng = new File(['a'], 'first.png', { type: 'image/png' })
-    const nonImage = new File(['text'], 'notes.txt', { type: 'text/plain' })
-    const oversized = new File([new Uint8Array(64)], 'huge.png', { type: 'image/png' })
-    const secondWebp = new File(['b'], 'second.webp', { type: 'image/webp' })
-
-    expect(await readChatAttachment(nonImage)).toBeNull()
-    expect(await readChatAttachment(oversized, { maxBytes: 32 })).toBeNull()
-
-    let nextId = 1
-    const attachments = await readChatAttachments(
-      [smallPng, nonImage, oversized, secondWebp],
-      { maxBytes: 32, createId: () => `att-${nextId++}` },
+  it('names each refused file with the reason and keeps the others in order', async () => {
+    const { attachments, problems } = await readChatAttachments(
+      [
+        new File([PNG], 'first.png', { type: 'image/png' }),
+        new File(['text'], 'notes.txt', { type: 'text/plain' }),
+        new File([new Uint8Array(64)], 'huge.png', { type: 'image/png' }),
+        new File(['\0\0\0\x18ftypheic'], 'IMG_1.HEIC', { type: 'image/heic' }),
+        new File([WEBP], 'second.webp', { type: 'image/webp' }),
+      ],
+      { maxBytes: 32 },
     )
 
-    expect(attachments.map((item) => ({ id: item.id, name: item.name, mediaType: item.mediaType }))).toEqual([
-      { id: 'att-1', name: 'first.png', mediaType: 'image/png' },
-      { id: 'att-2', name: 'second.webp', mediaType: 'image/webp' },
+    expect(attachments.map((item) => item.name)).toEqual(['first.png', 'second.webp'])
+    expect(problems).toEqual([
+      'notes.txt is not an image.',
+      expect.stringMatching(/^huge\.png is larger than /),
+      'IMG_1.HEIC is not a supported image. Use PNG, JPEG, GIF, or WebP.',
     ])
   })
 
   it('enforces the 10 MB default byte limit', async () => {
-    const tooLarge = new File(['x'], 'huge.png', { type: 'image/png' })
+    const tooLarge = new File([PNG], 'huge.png', { type: 'image/png' })
     Object.defineProperty(tooLarge, 'size', { value: MAX_CHAT_ATTACHMENT_BYTES + 1 })
 
-    expect(await readChatAttachment(tooLarge)).toBeNull()
+    expect(await readChatAttachment(tooLarge)).toEqual({
+      ok: false,
+      problem: 'huge.png is larger than 10 MB.',
+    })
   })
 
-  it('skips an unreadable file without dropping valid siblings in readChatAttachments', async () => {
-    const good = new File(['ok'], 'good.png', { type: 'image/png' })
-    const broken = new File(['bad'], 'broken.png', { type: 'image/png' })
+  it('refuses a damaged image that the webview cannot open', async () => {
+    const good = new File([PNG], 'good.png', { type: 'image/png' })
+    const damaged = new File([PNG], 'damaged.png', { type: 'image/png' })
+    vi.stubGlobal('createImageBitmap', async (file: File) => {
+      if (file === damaged) throw new Error('InvalidStateError')
+      return { close: () => undefined }
+    })
+
+    const { attachments, problems } = await readChatAttachments([damaged, good])
+    expect(attachments.map((item) => item.name)).toEqual(['good.png'])
+    expect(problems).toEqual(['damaged.png could not be opened. It may be damaged.'])
+  })
+
+  it('reports an unreadable file without dropping its valid siblings', async () => {
+    const good = new File([PNG], 'good.png', { type: 'image/png' })
+    const broken = new File([PNG], 'broken.png', { type: 'image/png' })
 
     const OriginalFileReader = globalThis.FileReader
     class FlakyFileReader extends OriginalFileReader {
@@ -183,17 +205,49 @@ describe('readChatAttachment and readChatAttachments', () => {
         super.readAsDataURL(blob)
       }
     }
-
     vi.stubGlobal('FileReader', FlakyFileReader)
-    try {
-      const attachments = await readChatAttachments([broken, good], {
-        createId: () => 'ok-1',
-      })
-      expect(attachments).toHaveLength(1)
-      expect(attachments[0]?.name).toBe('good.png')
-    } finally {
-      vi.unstubAllGlobals()
+
+    const { attachments, problems } = await readChatAttachments([broken, good])
+    expect(attachments.map((item) => item.name)).toEqual(['good.png'])
+    expect(problems).toEqual(['broken.png could not be read.'])
+  })
+})
+
+describe('queueChatAttachments', () => {
+  function attachment(name: string, bytes = 8): ChatAttachment {
+    return {
+      id: name,
+      name,
+      mediaType: 'image/png',
+      dataUrl: `data:image/png;base64,${'A'.repeat(Math.ceil(bytes / 3) * 4)}`,
     }
+  }
+
+  it('stops at eight images', () => {
+    const queued = Array.from({ length: 7 }, (_, index) => attachment(`${index}.png`))
+    const { attachments, problems } = queueChatAttachments(queued, [
+      attachment('eighth.png'),
+      attachment('ninth.png'),
+    ])
+
+    expect(attachments).toHaveLength(8)
+    expect(attachments.at(-1)?.name).toBe('eighth.png')
+    expect(problems).toEqual([
+      'ninth.png was not attached. A message can have up to 8 images.',
+    ])
+  })
+
+  it('stops at 20 MB in total but still takes a smaller image that fits', () => {
+    const megabyte = 1024 * 1024
+    const { attachments, problems } = queueChatAttachments(
+      [attachment('a.png', 9 * megabyte)],
+      [attachment('b.png', 9 * megabyte), attachment('c.png', 9 * megabyte), attachment('d.png')],
+    )
+
+    expect(attachments.map((item) => item.name)).toEqual(['a.png', 'b.png', 'd.png'])
+    expect(problems).toEqual([
+      'c.png was not attached. Images in a message can total up to 20 MB.',
+    ])
   })
 })
 

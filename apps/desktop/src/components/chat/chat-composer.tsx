@@ -1,5 +1,6 @@
 import { useRef, type ClipboardEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { ArrowUp, Check, ChevronDown, Paperclip, Square, X } from 'lucide-react'
+import { Alert } from '../alert'
 import { Button } from '../button'
 import {
   DropdownMenu,
@@ -26,6 +27,8 @@ export interface ChatComposerProps {
   streaming?: boolean
   onStop?: () => void
   attachments?: readonly ChatAttachment[]
+  /** One sentence per file that could not be attached. */
+  attachmentProblems?: readonly string[]
   onAttachImages?: (files: File[]) => void | Promise<void>
   onRemoveAttachment?: (id: string) => void
 }
@@ -47,6 +50,7 @@ export function ChatComposer({
   streaming = false,
   onStop,
   attachments = [],
+  attachmentProblems = [],
   onAttachImages,
   onRemoveAttachment,
 }: ChatComposerProps): ReactNode {
@@ -121,6 +125,13 @@ export function ChatComposer({
             </div>
           ))}
         </div>
+      ) : null}
+      {attachmentProblems.length > 0 ? (
+        <Alert variant="warning" className="mx-2 mb-3 break-words">
+          {attachmentProblems.map((problem, index) => (
+            <p key={index}>{problem}</p>
+          ))}
+        </Alert>
       ) : null}
       <textarea
         value={draft}

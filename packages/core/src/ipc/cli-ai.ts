@@ -60,6 +60,16 @@ export interface CliAiDetectOptions {
   codexPath?: string | null
 }
 
+/**
+ * Most images one run accepts. The native runner refuses a run over these, so
+ * keep them in step with `apps/desktop/src-tauri/src/cli_ai/images.rs`.
+ */
+export const CLI_AI_IMAGE_LIMITS = {
+  maxCount: 8,
+  maxBytes: 10 * 1024 * 1024,
+  maxTotalBytes: 20 * 1024 * 1024,
+} as const
+
 export interface CliAiStartRequest {
   runId: string
   provider: AiProviderId
@@ -68,6 +78,8 @@ export interface CliAiStartRequest {
   system?: string | null
   prompt: string
   jsonSchema?: string | null
+  /** Base64 PNG, JPEG, GIF, or WebP images, in the order the prompt numbers them. */
+  images?: readonly string[]
 }
 
 /** Detect installed and signed-in Claude and Codex CLIs on the host machine. */
@@ -95,6 +107,7 @@ export async function cliAiStart(request: CliAiStartRequest): Promise<void> {
         system: request.system ?? null,
         prompt: request.prompt,
         jsonSchema: request.jsonSchema ?? null,
+        images: request.images ?? [],
       },
     },
     voidSchema,

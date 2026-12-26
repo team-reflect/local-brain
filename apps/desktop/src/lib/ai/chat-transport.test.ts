@@ -43,6 +43,7 @@ const aiMocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@local-brain/core', () => ({
+  CLI_AI_IMAGE_LIMITS: { maxCount: 8, maxBytes: 10_485_760, maxTotalBytes: 20_971_520 },
   DEFAULT_CONTEXT_WINDOW: 128_000,
   activeDatabaseIdentity: coreMocks.activeDatabaseIdentity,
   assertActiveDatabaseIdentity: coreMocks.assertActiveDatabaseIdentity,

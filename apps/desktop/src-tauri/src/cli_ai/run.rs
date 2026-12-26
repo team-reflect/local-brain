@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use tempfile::TempDir;
 
+use super::images::{claude_stdin_message, decode_images, write_image_files};
 use super::process::{kill_tree, provider_command, POLL_INTERVAL};
 use super::stream::StreamParser;
 use super::{
@@ -47,6 +48,10 @@ fn build_claude_args(request: &CliAiStartRequest) -> Vec<String> {
         args.push("--json-schema".to_string());
         args.push(schema.to_string());
     }
+    if !request.images.is_empty() {
+        args.push("--input-format".to_string());
+        args.push("stream-json".to_string());
+    }
     args
 }
 
@@ -54,6 +59,7 @@ fn build_codex_args(
     request: &CliAiStartRequest,
     workdir: &Path,
     schema_path: Option<&Path>,
+    image_names: &[String],
 ) -> Vec<String> {
     let mut args = vec![
         "exec".to_string(),
@@ -71,6 +77,8 @@ fn build_codex_args(
         args.push("--model".to_string());
         args.push(model.to_string());
     }
+    // `--image` takes any number of values, so `--image <name>` would swallow the final `-`.
+    args.extend(image_names.iter().map(|name| format!("--image={name}")));
     if let Some(path) = schema_path {
         args.push("--output-schema".to_string());
         args.push(path.display().to_string());
@@ -155,6 +163,14 @@ pub(super) fn run_cli_worker(
         return;
     }
 
+    let images = match decode_images(&request.images) {
+        Ok(images) => images,
+        Err(message) => {
+            emit(CliAiEvent::Error { message });
+            return;
+        }
+    };
+
     let temp_dir = match TempDir::new() {
         Ok(dir) => dir,
         Err(err) => {
@@ -166,7 +182,14 @@ pub(super) fn run_cli_worker(
     };
 
     let (args, stdin_payload) = match request.provider {
-        CliAiProvider::Claude => (build_claude_args(request), request.prompt.clone()),
+        CliAiProvider::Claude => {
+            let stdin_payload = if images.is_empty() {
+                request.prompt.clone()
+            } else {
+                claude_stdin_message(&request.prompt, &images)
+            };
+            (build_claude_args(request), stdin_payload)
+        }
         CliAiProvider::Codex => {
             let schema_path = match non_empty_trimmed(request.json_schema.as_deref()) {
                 Some(schema) => {
@@ -181,11 +204,27 @@ pub(super) fn run_cli_worker(
                 }
                 None => None,
             };
-            let args = build_codex_args(request, temp_dir.path(), schema_path.as_deref());
+            let image_names = match write_image_files(temp_dir.path(), &images) {
+                Ok(names) => names,
+                Err(err) => {
+                    emit(CliAiEvent::Error {
+                        message: format!("Could not write the attached images for Codex: {err}"),
+                    });
+                    return;
+                }
+            };
+            let args = build_codex_args(
+                request,
+                temp_dir.path(),
+                schema_path.as_deref(),
+                &image_names,
+            );
             let stdin_payload = build_codex_stdin(request.system.as_deref(), &request.prompt);
             (args, stdin_payload)
         }
     };
+
+    drop(images);
 
     let mut cmd = provider_command(request.provider, binary_path, enriched_path);
     cmd.args(&args)
@@ -321,6 +360,9 @@ mod tests {
     use std::time::Instant;
 
     #[cfg(unix)]
+    use base64::prelude::{Engine as _, BASE64_STANDARD};
+
+    #[cfg(unix)]
     use super::super::test_support::{install_script, shell, text_delta};
     use super::*;
 
@@ -333,6 +375,7 @@ mod tests {
             system: None,
             prompt: "Summarize my recent notes.".to_string(),
             json_schema: None,
+            images: Vec::new(),
         }
     }
 
@@ -384,7 +427,7 @@ mod tests {
     fn builds_codex_args_and_stdin() {
         let mut req = sample_request(CliAiProvider::Codex);
         let workdir = Path::new("/tmp/isolated-codex");
-        let base = build_codex_args(&req, workdir, None);
+        let base = build_codex_args(&req, workdir, None, &[]);
         assert_eq!(
             base,
             vec![
@@ -404,7 +447,7 @@ mod tests {
 
         req.model = Some("gpt-5.4".to_string());
         let schema_path = workdir.join("output-schema.json");
-        let with_opts = build_codex_args(&req, workdir, Some(&schema_path));
+        let with_opts = build_codex_args(&req, workdir, Some(&schema_path), &[]);
         assert!(with_opts.windows(2).any(|w| w == ["--model", "gpt-5.4"]));
         assert!(with_opts
             .windows(2)
@@ -495,6 +538,118 @@ echo "{\"type\":\"item.delta\",\"item_type\":\"agent_message\",\"delta\":\"$sche
                 },
             ]
         );
+    }
+
+    /// A PNG and a JPEG, as far as format detection is concerned.
+    #[cfg(unix)]
+    fn sample_images() -> Vec<String> {
+        vec!["iVBORw0KGgpvbmU=".to_string(), "/9j/4HR3bw==".to_string()]
+    }
+
+    /// The text of a run that streamed one delta and finished.
+    #[cfg(unix)]
+    fn single_text(events: &[CliAiEvent]) -> &str {
+        match events {
+            [CliAiEvent::TextDelta { text }, CliAiEvent::Done { .. }] => text,
+            other => panic!("expected one text delta and done, got {other:?}"),
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn worker_gives_claude_images_as_base64_blocks_on_stdin() {
+        // Echo the arguments and stdin back base64-encoded, so no quoting is needed.
+        let script = r#"#!/bin/sh
+args=$(printf '%s ' "$@" | base64 | tr -d '\n')
+input=$(base64 | tr -d '\n')
+echo "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"$args $input\"}"
+"#;
+        let mut request = sample_request(CliAiProvider::Claude);
+        request.prompt = "What are \"these\"?\nBe brief.".to_string();
+        request.images = sample_images();
+        let events = run_worker(&request, script, &ActiveRun::new());
+        let decoded: Vec<String> = single_text(&events)
+            .split(' ')
+            .map(|part| String::from_utf8(BASE64_STANDARD.decode(part).unwrap()).unwrap())
+            .collect();
+
+        assert!(decoded[0].contains("--input-format stream-json"));
+        assert!(decoded[0].contains("--tools  --strict-mcp-config"));
+        assert_eq!(decoded[1].lines().count(), 1);
+        let message: serde_json::Value = serde_json::from_str(&decoded[1]).unwrap();
+        assert_eq!(
+            message,
+            serde_json::json!({
+                "type": "user",
+                "message": {
+                    "role": "user",
+                    "content": [
+                        { "type": "text", "text": "Attached image 1:" },
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": "image/png",
+                                "data": "iVBORw0KGgpvbmU=",
+                            },
+                        },
+                        { "type": "text", "text": "Attached image 2:" },
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": "image/jpeg",
+                                "data": "/9j/4HR3bw==",
+                            },
+                        },
+                        { "type": "text", "text": "What are \"these\"?\nBe brief." },
+                    ],
+                },
+                "parent_tool_use_id": null,
+            })
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn worker_gives_codex_image_files_in_its_temporary_directory() {
+        let script = r#"#!/bin/sh
+out=""
+for arg in "$@"; do
+  case "$arg" in
+    --image=*)
+      file=${arg#--image=}
+      out="$out$file=$(base64 < "$file" | tr -d '\n');" ;;
+  esac
+  last=$arg
+done
+echo "{\"type\":\"item.delta\",\"item_type\":\"agent_message\",\"delta\":\"$out$last$(cat)\"}"
+"#;
+        let mut request = sample_request(CliAiProvider::Codex);
+        request.prompt = "ping".to_string();
+        request.images = sample_images();
+        let events = run_worker(&request, script, &ActiveRun::new());
+        assert_eq!(
+            single_text(&events),
+            "image-1.png=iVBORw0KGgpvbmU=;image-2.jpg=/9j/4HR3bw==;-ping"
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn worker_refuses_a_bad_image_without_starting_the_cli() {
+        for provider in [CliAiProvider::Claude, CliAiProvider::Codex] {
+            let mut request = sample_request(provider);
+            request.images = vec!["AAAA".to_string()];
+            assert_eq!(
+                run_worker(
+                    &request,
+                    "#!/bin/sh\necho ran >&2; exit 1\n",
+                    &ActiveRun::new()
+                ),
+                vec![error("Image 1 is not a PNG, JPEG, GIF, or WebP file.")]
+            );
+        }
     }
 
     #[test]

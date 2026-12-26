@@ -12,6 +12,7 @@ members = [
 ]
 
 [workspace.dependencies]
+base64 = "0.22.1"
 block2 = "0.6.2"
 brain-calendar = { path = "crates/brain-calendar" }
 brain-embed = { path = "crates/brain-embed" }

@@ -379,21 +379,67 @@ describe('Chat failures', () => {
 })
 
 describe('Chat image attachments', () => {
-  it('tells the model it cannot see an image and keeps the earlier history', async () => {
-    mountApp()
-    await finish(await ask('My codeword is heron'), 'Noted.')
-    const composer = screen.getByLabelText('Chat message')
-    // Larger than a whole history budget if its base64 were counted as text.
-    const image = new File([new Uint8Array(600_000)], 'shot.png', { type: 'image/png' })
-    fireEvent.drop(composer, { dataTransfer: { files: [image], types: ['Files'] } })
-    await screen.findByAltText('shot.png')
+  async function attach(image: File): Promise<void> {
+    fireEvent.drop(await screen.findByLabelText('Chat message'), {
+      dataTransfer: { files: [image], types: ['Files'] },
+    })
+  }
+
+  async function sendImage(name: string, bytes: number): Promise<CliRun> {
+    const content = new Uint8Array(bytes)
+    content.set([137, 80, 78, 71, 13, 10, 26, 10])
+    await attach(new File([content], name, { type: 'image/png' }))
+    await screen.findByAltText(name)
     await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', false))
     click('Send')
+    return await runFor(name)
+  }
 
-    const { request } = await runFor('shot.png')
-    expect(request.prompt).toContain('not visible to you')
+  it('sends the image to the CLI and keeps the earlier history', async () => {
+    mountApp()
+    await finish(await ask('My codeword is heron'), 'Noted.')
+    // Larger than a whole history budget if its base64 were counted as text.
+    const { request } = await sendImage('shot.png', 600_000)
+    expect(request.images).toHaveLength(1)
+    expect(atob(request.images?.[0] ?? '')).toHaveLength(600_000)
+    expect(request.prompt).toContain('[Attached image 1, named "shot.png"]')
     expect(request.prompt).toContain('My codeword is heron')
     expect(request.prompt).not.toContain('base64')
+  })
+
+  it('sends an earlier image again with the next question', async () => {
+    mountApp()
+    await finish(await sendImage('shot.png', 64), 'A heron.')
+    const { request } = await ask('What colour was it?')
+    expect(request.images).toHaveLength(1)
+    expect(request.prompt).toContain('[Attached image 1, named "shot.png"]')
+  })
+
+  it('says above the answer that a CLI could not use the image', async () => {
+    mountApp()
+    const refused = await sendImage('shot.png', 64)
+    await refused.emit({ type: 'error', message: "error: unexpected argument '--image' found" })
+    const retry = await waitFor(() => {
+      const run = runs.at(-1)
+      if (!run || run === refused) throw new Error('No retry yet')
+      return run
+    })
+    expect(retry.request.images).toEqual([])
+    expect(retry.request.prompt).toContain('not visible to you')
+    await finish(retry, 'I cannot see that image.')
+
+    expect(screen.getByText(/could not use the attached images/)).not.toBeNull()
+    expect(screen.getByText('I cannot see that image.')).not.toBeNull()
+  })
+
+  it('names a refused file in the composer', async () => {
+    mountApp()
+    await attach(new File(['\0\0\0\x18ftypheic'], 'IMG_1.HEIC', { type: 'image/heic' }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'IMG_1.HEIC is not a supported image. Use PNG, JPEG, GIF, or WebP.',
+    )
+    expect(screen.queryByLabelText('Attached images')).toBeNull()
   })
 })
 
