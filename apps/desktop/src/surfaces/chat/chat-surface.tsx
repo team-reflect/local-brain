@@ -7,7 +7,6 @@ import { ChatComposer } from '../../components/chat/chat-composer'
 import { ChatMessageList } from '../../components/chat/chat-message-list'
 import { ThreadSwitcher } from '../../components/chat/thread-switcher'
 import { Loading } from '../../components/loading'
-import { imageFilesFrom } from '../../lib/ai/chat-attachments'
 import {
   useChatActions,
   useChatAttachments,
@@ -75,10 +74,7 @@ export function ChatSurface({
     // unhandled file is to navigate to it, replacing the app.
     event.preventDefault()
     if (providerSetupState !== 'ready') return
-    const files = imageFilesFrom(event.dataTransfer)
-    if (files.length > 0) {
-      void attachImages(files)
-    }
+    void attachImages(Array.from(event.dataTransfer.files))
   }
 
   const hasSavedHistory = Boolean(
@@ -178,7 +174,7 @@ function ChatComposerBar({ followUp }: { followUp: boolean }): ReactNode {
   const draft = useChatDraft()
   const attachments = useChatAttachments()
   const { modelOptions, selectedModelValue } = useChatModel()
-  const { composerPending, pending } = useChatState()
+  const { attachmentProblems, composerPending, pending } = useChatState()
   const {
     attachImages,
     removeAttachment,
@@ -205,6 +201,7 @@ function ChatComposerBar({ followUp }: { followUp: boolean }): ReactNode {
       setDraft={setDraft}
       setSelectedModelValue={setSelectedModelValue}
       attachments={attachments}
+      attachmentProblems={attachmentProblems}
       onAttachImages={attachImages}
       onRemoveAttachment={removeAttachment}
       onSubmit={onSubmit}

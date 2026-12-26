@@ -2,9 +2,12 @@ import {
   cliAiCancel,
   cliAiStart,
   onCliAiEvent,
+  safeSlice,
   type AiProviderId,
   type CliAiStartRequest,
 } from '@local-brain/core'
+import { errorMessage } from '../utils'
+import { isCliImageRejection } from './cli-images'
 import {
   createToolCallStreamParser,
   incompleteToolCallError,
@@ -20,6 +23,7 @@ import {
   type LanguageModelV3StreamPart,
   type LanguageModelV3StreamResult,
   type LanguageModelV3Usage,
+  type PreparedCliCall,
 } from './cli-protocol'
 
 export {
@@ -62,6 +66,13 @@ function buildUsage(inputTokens?: number | null, outputTokens?: number | null): 
     inputTokens: { total: input, noCache: input, cacheRead: undefined, cacheWrite: undefined },
     outputTokens: { total: output, text: output, reasoning: undefined },
   }
+}
+
+/** Shown above an answer the CLI gave without the images the user attached. */
+function imagesIgnoredNotice(provider: AiProviderId, reason: string): string {
+  const cli = provider === 'claude' ? 'Claude CLI' : 'Codex CLI'
+  const summary = safeSlice(reason.replace(/\s+/g, ' ').trim(), 200)
+  return `${cli} could not use the attached images, so this answer is based on the text alone. It reported: ${summary}\n\n`
 }
 
 /**
@@ -148,6 +159,9 @@ export function createCliLanguageModel(config: CliLanguageModelConfig): Language
   const normalizedModel = config.model?.trim() || null
   const normalizedBinaryPath = config.binaryPath?.trim() || null
   const modelId = normalizedModel ?? 'default'
+  // Every tool step resends the conversation. Once the CLI has refused its
+  // images, later steps of the same turn go straight to the text note.
+  let imagesRefused = false
 
   return {
     specificationVersion: 'v3',
@@ -165,6 +179,7 @@ export function createCliLanguageModel(config: CliLanguageModelConfig): Language
           system: prepared.system,
           prompt: prepared.prompt,
           jsonSchema: prepared.jsonSchema,
+          images: prepared.images,
         },
         options.abortSignal,
       )
@@ -199,8 +214,9 @@ export function createCliLanguageModel(config: CliLanguageModelConfig): Language
     async doStream(options: LanguageModelV3CallOptions): Promise<LanguageModelV3StreamResult> {
       if (options.abortSignal?.aborted) throw createAbortError(options.abortSignal)
 
-      const prepared = prepareCliCall(options)
-      const runId = crypto.randomUUID()
+      const prepared = prepareCliCall(options, { sendImages: !imagesRefused })
+      let runId = ''
+      let pendingNotice: string | null = null
       let unlisten: (() => void) | null = null
       let closed = false
       let textPartSeq = 0
@@ -247,6 +263,14 @@ export function createCliLanguageModel(config: CliLanguageModelConfig): Language
             },
           })
         : null
+      /** Shown only once the retried run responds, so a second failure reads as itself. */
+      const emitPendingNotice = (): void => {
+        if (!pendingNotice || prepared.isJsonOutput) return
+        const notice = pendingNotice
+        pendingNotice = null
+        emitTextDelta(notice)
+        closeTextIfStarted()
+      }
       const feedText = (chunk: string): void => {
         if (parser) parser.push(chunk)
         else if (prepared.isJsonOutput) rawJsonBuffer += chunk
@@ -284,14 +308,34 @@ export function createCliLanguageModel(config: CliLanguageModelConfig): Language
       })
       if (options.abortSignal) options.abortSignal.addEventListener('abort', handleAbort, { once: true })
 
-      try {
-        const stop = await onCliAiEvent(runId, (event) => {
-          if (closed || !streamController) return
+      /**
+       * After a refusal of the images, answer from the text instead. Returns
+       * false when the failure is about something else.
+       */
+      const retryWithoutImages = (reason: string): boolean => {
+        if (imagesRefused || prepared.images.length === 0 || receivedAnyDelta) return false
+        if (!isCliImageRejection(reason)) return false
+        imagesRefused = true
+        pendingNotice = imagesIgnoredNotice(config.provider, reason)
+        unlisten?.()
+        unlisten = null
+        startRun(prepareCliCall(options, { sendImages: false })).catch((error: unknown) => {
+          if (!closed) failStream(new Error(errorMessage(error)))
+        })
+        return true
+      }
+      const startRun = async (call: PreparedCliCall): Promise<void> => {
+        const currentRunId = crypto.randomUUID()
+        runId = currentRunId
+        const stop = await onCliAiEvent(currentRunId, (event) => {
+          if (closed || !streamController || runId !== currentRunId) return
           if (event.type === 'text-delta') {
             if (!event.text) return
+            emitPendingNotice()
             receivedAnyDelta = true
             feedText(event.text)
           } else if (event.type === 'done') {
+            emitPendingNotice()
             if (!prepared.isJsonOutput && !receivedAnyDelta && event.text) feedText(event.text)
             let incompleteToolCall = false
             if (parser) {
@@ -324,7 +368,7 @@ export function createCliLanguageModel(config: CliLanguageModelConfig): Language
                   : { unified: 'stop', raw: 'stop' },
             })
             closeStream()
-          } else {
+          } else if (!retryWithoutImages(event.message)) {
             closeTextIfStarted()
             failStream(new Error(event.message))
           }
@@ -332,18 +376,23 @@ export function createCliLanguageModel(config: CliLanguageModelConfig): Language
         if (closed || options.abortSignal?.aborted) {
           stop()
           handleAbort()
-          return { stream }
+          return
         }
         unlisten = stop
         await cliAiStart({
-          runId,
+          runId: currentRunId,
           provider: config.provider,
           binaryPath: normalizedBinaryPath,
           model: normalizedModel,
-          system: prepared.system,
-          prompt: prepared.prompt,
-          jsonSchema: prepared.jsonSchema,
+          system: call.system,
+          prompt: call.prompt,
+          jsonSchema: call.jsonSchema,
+          images: call.images,
         })
+      }
+
+      try {
+        await startRun(prepared)
       } catch (error) {
         closed = true
         cleanup()

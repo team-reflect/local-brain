@@ -2352,6 +2352,7 @@ dependencies = [
 name = "local-brain-desktop"
 version = "0.1.60"
 dependencies = [
+ "base64 0.22.1",
  "brain-calendar",
  "brain-embed",
  "brain-schema",

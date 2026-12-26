@@ -307,6 +307,10 @@ recorded for rebuilds, and lexical fallback if unavailable or unsupported. See
   `cli_ai_cancel`), using auto-detected local Claude CLI (`claude`) or Codex CLI
   (`codex`) sessions without Local Brain collecting or storing API keys or using
   a hosted proxy.
+- Send Chat images as base64 over IPC. Rust checks their count, size, and actual format,
+  then gives them to Claude as `stream-json` image blocks on stdin and to Codex as
+  `--image` files in the run's temporary directory. Never enable a CLI's file tools to
+  deliver an attachment.
 - Capture one brain identity at the start of a Chat turn. Pre/post-check reads so a
   switch discards in-flight results; pin conversation writes, generated titles, native
   mutations, and approvals to the captured path + generation.

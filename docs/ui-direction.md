@@ -185,8 +185,12 @@ Settings
   user must retry the request so the new turn can capture the active brain identity.
 - Approve and Deny become available once the reply that proposed the write has finished.
 - Images named in replies or imported notes render as links and never load by themselves.
-- The local CLIs receive text only, so an attached image reaches the model as a note that
-  its contents are not visible.
+- Attached images go to the local Claude or Codex CLI with each request: PNG, JPEG, GIF,
+  or WebP, up to 10 MB each, and up to 8 images or 20 MB per request. The composer names
+  any file it refuses and says why.
+- Older images beyond those limits stay in the conversation, but reach the model as a note
+  that their contents are not visible. If a CLI refuses images, Chat answers from the text
+  and says so above the answer.
 - A user should be able to correct a task, person link, project link, or remembered
   fact from the detail page where it appears.
 - Graph should be a derived navigation and demonstration surface, not the storage

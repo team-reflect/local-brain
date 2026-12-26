@@ -30,6 +30,7 @@ export {
   type WindowAppearanceInput,
 } from './window'
 export {
+  CLI_AI_IMAGE_LIMITS,
   cliAiProviderIdSchema,
   cliAgentStatusSchema,
   cliAiDetectionSchema,

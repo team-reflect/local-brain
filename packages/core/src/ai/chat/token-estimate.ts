@@ -8,6 +8,8 @@ import type {
 export const CHARS_PER_TOKEN = 4
 const IMAGE_TOKENS = 1_600
 const MESSAGE_OVERHEAD_TOKENS = 4
+const OMITTED_CHAT_ATTACHMENT =
+  '[An attachment was left out to fit the context window. Its contents are not visible to you.]'
 
 export type ContentPart = Exclude<ModelMessage['content'], string>[number]
 
@@ -73,6 +75,22 @@ export function filterMessageParts(
     }
     case 'system':
       return message
+  }
+}
+
+/**
+ * Remove one part that the model can do without. An attachment leaves a note
+ * behind, so the model never answers as if the user had sent only text.
+ */
+export function withoutOptionalPart(message: ModelMessage, partIndex: number): ModelMessage {
+  if (message.role !== 'user' || typeof message.content === 'string') {
+    return filterMessageParts(message, (_, index) => index !== partIndex)
+  }
+  return {
+    ...message,
+    content: message.content.map((part, index) =>
+      index === partIndex ? { type: 'text' as const, text: OMITTED_CHAT_ATTACHMENT } : part,
+    ),
   }
 }
 

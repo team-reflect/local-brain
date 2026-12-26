@@ -12,11 +12,13 @@
 //! - [`detect`]: version probes, sign-in checks, and status messages
 //! - [`binary`]: binary lookup and the enriched `PATH`
 //! - [`process`]: provider command setup and bounded subprocess execution
+//! - [`images`]: checks on attached images and the form each CLI accepts
 //! - [`run`]: one streaming run from arguments to its final event
 //! - [`stream`]: JSONL parsers for each CLI's output
 
 mod binary;
 mod detect;
+mod images;
 mod process;
 mod run;
 mod stream;
@@ -99,6 +101,9 @@ pub struct CliAiStartRequest {
     pub system: Option<String>,
     pub prompt: String,
     pub json_schema: Option<String>,
+    /// Base64 images, in the order the prompt numbers them.
+    #[serde(default)]
+    pub images: Vec<String>,
 }
 
 /// Streaming events emitted on `cli-ai:{run_id}`.

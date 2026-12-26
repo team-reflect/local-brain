@@ -34,6 +34,8 @@ export interface ChatSessionState {
   waitingForHydration: boolean
   showThinking: boolean
   streamingMessageId: string | null
+  /** One sentence per file the composer refused, until the queue next changes. */
+  attachmentProblems: readonly string[]
   deletingConversation: boolean
   renamingConversation: boolean
 }

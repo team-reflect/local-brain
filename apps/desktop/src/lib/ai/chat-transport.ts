@@ -38,7 +38,7 @@ import {
   resolveTurnQuestion,
 } from './chat-turn-lifecycle'
 import { chatTurnPolicy } from './chat-turn-policy'
-import { attachmentNote } from './cli-protocol'
+import { selectAttachmentsForCli } from './cli-images'
 import { resolveLanguageModel, type LanguageModelSelection } from './provider'
 
 export { CHAT_NO_REPLY_FALLBACK } from './chat-stream-adapter'
@@ -61,21 +61,6 @@ export interface ChatTransportOptions {
 function responseMessageIdForTurn(messages: readonly UIMessage[]): string {
   const latest = messages[messages.length - 1]
   return latest?.role === 'assistant' ? latest.id : createChatId()
-}
-
-/**
- * Swap attachments for the note the CLI will receive. Done before the context
- * window is fitted, so undeliverable image bytes cannot crowd out real history.
- */
-function describeAttachmentsForCli(messages: readonly UIMessage[]): UIMessage[] {
-  return messages.map((message) => ({
-    ...message,
-    parts: message.parts.map((part) =>
-      part.type === 'file'
-        ? { type: 'text' as const, text: `${attachmentNote(part.filename, part.mediaType)}\n` }
-        : part,
-    ),
-  }))
 }
 
 async function loadChatContext(): Promise<{ system: string }> {
@@ -164,7 +149,7 @@ export function createChatTransport(options: ChatTransportOptions = {}): ChatTra
         await assertActiveDatabaseIdentity(turnIdentity)
         const contextWindow = contextWindowForModel(label)
         const modelMessages = fitChatMessagesToContextWindow(
-          await convertToModelMessages(describeAttachmentsForCli(messages), {
+          await convertToModelMessages(selectAttachmentsForCli(messages), {
             // Stopping mid-lookup persists a tool call without a result, which the
             // SDK would otherwise reject on every later turn of the thread.
             ignoreIncompleteToolCalls: true,
